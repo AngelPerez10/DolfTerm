@@ -471,6 +471,28 @@ mod tests {
         }
     }
 
+    /// Copy of `HOLD_SCRIPT` in `tests/common`: a PowerShell child whose console control handler
+    /// never returns, so it outlives `CTRL_CLOSE_EVENT`. Prints `hold-ready` once installed.
+    const HOLD_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; using System.Threading; \
+        using System.Runtime.InteropServices; public static class Hold { \
+        public delegate bool Handler(uint t); static Handler keep = new Handler(Block); \
+        static bool Block(uint t) { Thread.Sleep(Timeout.Infinite); return true; } \
+        [DllImport(\"kernel32.dll\")] static extern bool SetConsoleCtrlHandler(Handler h, bool add); \
+        public static void Install() { SetConsoleCtrlHandler(keep, true); } }'; \
+        [Hold]::Install(); Write-Host hold-ready; Start-Sleep -Seconds 60";
+
+    /// Windows PowerShell running [`HOLD_SCRIPT`].
+    fn test_spec_hold() -> SessionSpec {
+        let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
+        SessionSpec {
+            program: PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            args: vec!["-NoProfile".into(), "-Command".into(), HOLD_SCRIPT.into()],
+            cwd: None,
+            size: GridSize::new(80, 24),
+            terminal: TerminalConfig::default(),
+        }
+    }
+
     /// Returns the first event matching `pred`, skipping the others.
     fn recv_until(
         rx: &Receiver<SessionEvent>,
@@ -506,25 +528,28 @@ mod tests {
     }
 
     /// `close_until` honours the caller's join deadline: with one already past it does not wait
-    /// for the threads, goes straight to the fallback and still ends the child.
+    /// for the threads (nor for the child, which ignores `CTRL_CLOSE_EVENT` and would otherwise
+    /// only die after `CLOSE_GRACE`), goes straight to the fallback and kills the child.
     #[test]
     fn close_until_a_past_deadline_skips_the_join_wait() {
         let (tx, _rx) = mpsc::channel();
-        let s = Session::spawn(SessionId(3), test_spec_interactive(), tx).unwrap();
+        let s = Session::spawn(SessionId(3), test_spec_hold(), tx).unwrap();
+        assert!(wait_screen(
+            &s,
+            |t| t.contains("hold-ready"),
+            Duration::from_secs(30)
+        ));
         let process = Arc::clone(&s.process);
         let t = Instant::now();
-        let status = s.close_until(t);
+        let status = s.close_until(Instant::now());
         let elapsed = t.elapsed();
         assert!(
             elapsed < Duration::from_millis(1_500),
             "close took {elapsed:?}"
         );
-        assert!(
-            matches!(status, ExitStatus::Exited(_) | ExitStatus::Killed),
-            "unexpected {status:?}"
-        );
+        assert_eq!(status, ExitStatus::Killed);
         assert!(matches!(
-            process.wait(Some(Duration::from_secs(5))),
+            process.wait(Some(Duration::from_secs(1))),
             Ok(Some(_))
         ));
     }
