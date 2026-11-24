@@ -123,3 +123,13 @@ fn text_area_size_query_uses_cell_pixels() {
     t.advance(b"\x1b[14t");
     assert_eq!(t.take_pty_responses(), b"\x1b[4;100;200t");
 }
+
+#[test]
+fn color_query_reply_precedes_following_da1() {
+    let mut t = term(20, 5);
+    t.advance(b"\x1b]11;?\x07\x1b[c");
+    let r = t.take_pty_responses();
+    assert!(r.starts_with(b"\x1b]11;rgb:"), "{r:?}");
+    let osc_end = r.iter().position(|&b| b == 0x07).expect("OSC terminator");
+    assert!(r[osc_end + 1..].starts_with(b"\x1b[?"), "{r:?}");
+}

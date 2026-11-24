@@ -252,14 +252,20 @@ impl Terminal {
             }
         }
         self.scanned = out.events.len();
+        // Answers are spliced at the offset where the query arrived so replies keep the order of
+        // the queries (apps use DA1 as a sentinel after OSC 10/11). The palette is read once the
+        // chunk is fully processed, so a colour changed later in the same chunk is reported new.
+        let mut shift = 0;
         for q in std::mem::take(&mut out.pending_colors) {
             let set = (q.index < COLOR_COUNT)
                 .then(|| self.term.colors()[q.index])
                 .flatten();
             let (r, g, b) =
                 set.map_or_else(|| palette::default_color(q.index), |c| (c.r, c.g, c.b));
-            out.responses
-                .extend_from_slice((q.format)(Rgb { r, g, b }).as_bytes());
+            let reply = (q.format)(Rgb { r, g, b });
+            let at = (q.offset + shift).min(out.responses.len());
+            out.responses.splice(at..at, reply.bytes());
+            shift += reply.len();
         }
     }
 }

@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// A colour query that can only be answered once the `Term` palette is visible.
 pub(crate) struct PendingColor {
     pub(crate) index: usize,
+    /// Length of `Outbox::responses` when the query arrived: where the answer belongs.
+    pub(crate) offset: usize,
     pub(crate) format: Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>,
 }
 
@@ -69,7 +71,12 @@ impl EventListener for EventProxy {
             }
             Event::PtyWrite(s) => out.responses.extend_from_slice(s.as_bytes()),
             Event::ColorRequest(index, format) => {
-                out.pending_colors.push(PendingColor { index, format });
+                let offset = out.responses.len();
+                out.pending_colors.push(PendingColor {
+                    index,
+                    offset,
+                    format,
+                });
             }
             Event::TextAreaSizeRequest(format) => {
                 let reply = format(out.window);

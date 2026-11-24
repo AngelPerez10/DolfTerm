@@ -21,6 +21,9 @@ fn unescape(src: &str) -> Result<Vec<u8>, String> {
             '\\' => out.push(b'\\'),
             'x' => {
                 let h: String = chars.by_ref().take(2).collect();
+                if h.len() != 2 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(format!("bad hex escape {h}"));
+                }
                 out.push(
                     u8::from_str_radix(&h, 16).map_err(|e| format!("bad hex escape {h}: {e}"))?,
                 );
@@ -80,4 +83,14 @@ fn all_fixtures_match() {
     );
     let failures: Vec<String> = vts.iter().filter_map(|p| run(p).err()).collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn unescape_handles_hex_and_rejects_malformed_escapes() {
+    assert_eq!(unescape(r"\x41\e").as_deref(), Ok(&[0x41, 0x1b][..]));
+    assert!(unescape(r"\x4").is_err());
+    assert!(unescape(r"\x+4").is_err());
+    assert!(unescape(r"\xZZ").is_err());
+    assert!(unescape(r"\q").is_err());
+    assert!(unescape(r"abc\").is_err());
 }
