@@ -7,10 +7,12 @@ pub mod command;
 mod harden;
 pub mod os;
 pub mod paths;
+pub mod shells;
 pub mod system;
 
 pub use command::{CommandError, build_command_line, quote_arg, resolve_executable};
 pub use harden::harden_process;
+pub use shells::{ShellKind, ShellProfile, default_shell, discover_shells};
 pub use system::{Hive, RealSystem, SystemView};
 
 /// Errors raised by platform calls.
