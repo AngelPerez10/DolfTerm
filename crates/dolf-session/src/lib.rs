@@ -2,10 +2,12 @@
 #![forbid(unsafe_code)]
 
 mod event;
+mod manager;
 mod session;
 mod threads;
 
 pub use event::{ExitStatus, SessionEvent, SessionId, SessionState};
+pub use manager::SessionManager;
 pub use session::{
     CLOSE_GRACE, CLOSE_LIMIT, INPUT_QUEUE, READ_CHUNK, Session, SessionError, SessionSpec,
 };

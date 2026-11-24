@@ -223,3 +223,10 @@ fn child_ignoring_ctrl_close_is_killed_after_grace() {
     assert_eq!(status, ExitStatus::Killed);
     assert!(!process_is_alive(pid));
 }
+
+/// A `Session` can be shared with (and moved to) other threads, e.g. inside an `Arc`.
+#[test]
+fn session_is_send_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Session>();
+}

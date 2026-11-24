@@ -4,9 +4,9 @@ use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,23 @@ pub const INPUT_QUEUE: usize = 256;
 pub const READ_CHUNK: usize = 65_536;
 
 /// Part of [`CLOSE_LIMIT`] spent waiting for the threads; the rest covers the fallback.
-const JOIN_BUDGET: Duration = Duration::from_millis(4_500);
+///
+/// Worst case of [`Session::close`]: `JOIN_BUDGET` (3.8 s) + `TERMINATE_MAX_WAIT` (1 s) +
+/// `FALLBACK_MARGIN` (0.2 s) = 5 s = [`CLOSE_LIMIT`]. The normal path fits well inside it: the
+/// killer terminates a child that outlives [`CLOSE_GRACE`] (3 s) about 0.8 s before the budget
+/// runs out.
+const JOIN_BUDGET: Duration = Duration::from_millis(3_800);
+/// Longest wait inside `ProcessHandle::terminate` (on `ACCESS_DENIED` it waits up to 1 s for
+/// the process to become signaled).
+const TERMINATE_MAX_WAIT: Duration = Duration::from_secs(1);
+/// Kept free for the fallback's own work: polling the exit code, joining the finished threads
+/// and emitting `Exited`.
+const FALLBACK_MARGIN: Duration = Duration::from_millis(200);
+const _: () = assert!(
+    JOIN_BUDGET.as_millis() + TERMINATE_MAX_WAIT.as_millis() + FALLBACK_MARGIN.as_millis()
+        <= CLOSE_LIMIT.as_millis(),
+    "the close fallback could overshoot CLOSE_LIMIT"
+);
 
 /// What to run in a session.
 #[derive(Debug, Clone)]
@@ -64,8 +80,9 @@ pub struct Session {
     control: SyncSender<Control>,
     process: Arc<ProcessHandle>,
     threads: Vec<JoinHandle<()>>,
-    /// One `()` per thread when it ends.
-    done: Receiver<()>,
+    /// One `()` per thread when it ends. In a `Mutex` only so that `Session` is `Sync`; it is
+    /// read through `&mut self`, never locked.
+    done: Mutex<Receiver<()>>,
     closed: bool,
 }
 
@@ -113,6 +130,9 @@ fn send_error<T>(err: &TrySendError<T>) -> SessionError {
 
 impl Session {
     /// Launches `spec.program` in a new pseudoconsole and starts the session threads.
+    ///
+    /// Events for this session go to `events`; [`SessionEvent::Exited`] is the last one that
+    /// matters, and consumers must ignore anything that arrives for the session after it.
     ///
     /// # Errors
     /// [`SessionError::Spawn`] if the size is out of range, or the pseudoconsole, the process
@@ -204,7 +224,7 @@ impl Session {
             control,
             process,
             threads: handles,
-            done,
+            done: Mutex::new(done),
             closed: false,
         })
     }
@@ -276,6 +296,10 @@ impl Session {
 
     /// Runs `f` on the terminal. Clears the pending-output flag (so the next output sends a new
     /// `Output` event) and first force-closes an expired synchronized update.
+    ///
+    /// `f` runs with the terminal locked: it must not call back into the same session
+    /// ([`Session::send_key`], [`Session::paste`], [`Session::with_terminal`]), which would
+    /// deadlock. It should also be short, since the reader waits for the lock.
     pub fn with_terminal<R>(&self, f: impl FnOnce(&mut Terminal) -> R) -> R {
         let mut terminal = self.shared.terminal();
         self.shared.wake_pending.store(false, Ordering::Release);
@@ -285,11 +309,21 @@ impl Session {
             // Forward what the flush produced, as the control thread would have.
             let responses = terminal.take_pty_responses();
             if !responses.is_empty() {
-                let _ = self.control.try_send(Control::Write(responses));
+                let len = responses.len();
+                if let Err(TrySendError::Full(_)) = self.control.try_send(Control::Write(responses))
+                {
+                    threads::warn_responses_dropped(self.id, len);
+                }
             }
             self.shared.publish(terminal.take_events());
         }
         f(&mut terminal)
+    }
+
+    /// Test hook: makes the control thread panic (fault isolation, §9).
+    #[cfg(test)]
+    pub(crate) fn inject_panic(&self) {
+        let _ = self.control.try_send(Control::InjectPanic);
     }
 
     #[must_use]
@@ -317,10 +351,11 @@ impl Session {
         self.closed = true;
         let deadline = Instant::now() + JOIN_BUDGET;
         self.begin_close();
+        let done = self.done.get_mut().unwrap_or_else(PoisonError::into_inner);
         let mut finished = 0;
         while finished < self.threads.len() {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            match self.done.recv_timeout(remaining) {
+            match done.recv_timeout(remaining) {
                 Ok(()) => finished += 1,
                 Err(_) => break,
             }
@@ -371,5 +406,111 @@ impl Drop for Session {
         if !self.closed {
             let _ = self.shutdown();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+    use std::thread::{self, JoinHandle};
+    use std::time::{Duration, Instant};
+
+    use dolf_term::{GridSize, TerminalConfig};
+
+    use super::{Session, SessionSpec};
+    use crate::event::{ExitStatus, SessionEvent, SessionId};
+    use crate::threads::INJECTED_PANIC as INJECTED;
+
+    /// Keeps the expected panic message of the injected panic out of the test output.
+    fn silence_injected_panics() {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if info.payload().downcast_ref::<&str>() != Some(&INJECTED) {
+                default(info);
+            }
+        }));
+    }
+
+    /// An interactive `cmd.exe` that waits for input.
+    fn test_spec_interactive() -> SessionSpec {
+        let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
+        SessionSpec {
+            program: PathBuf::from(root).join(r"System32\cmd.exe"),
+            args: vec!["/q".into(), "/k".into()],
+            cwd: None,
+            size: GridSize::new(80, 24),
+            terminal: TerminalConfig::default(),
+        }
+    }
+
+    /// Returns the first event matching `pred`, skipping the others.
+    fn recv_until(
+        rx: &Receiver<SessionEvent>,
+        pred: impl Fn(&SessionEvent) -> bool,
+        timeout: Duration,
+    ) -> Option<SessionEvent> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(ev) if pred(&ev) => return Some(ev),
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return None,
+            }
+        }
+    }
+
+    /// Polls `pred` every 20 ms (acceptable only in tests) until it holds or `timeout` elapses.
+    fn wait_until(pred: impl Fn() -> bool, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if pred() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_screen(s: &Session, pred: impl Fn(&str) -> bool, timeout: Duration) -> bool {
+        wait_until(|| pred(&s.with_terminal(|t| t.screen_text())), timeout)
+    }
+
+    #[test]
+    fn control_thread_panic_fails_only_that_session() {
+        silence_injected_panics();
+        let (tx, rx) = mpsc::channel();
+        let bad = Session::spawn(SessionId(1), test_spec_interactive(), tx.clone()).unwrap();
+        let good = Session::spawn(SessionId(2), test_spec_interactive(), tx).unwrap();
+        bad.inject_panic();
+        let ev = recv_until(
+            &rx,
+            |e| matches!(e, SessionEvent::Exited(SessionId(1), _)),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert!(
+            matches!(&ev, SessionEvent::Exited(_, ExitStatus::Failed(m)) if m.contains(INJECTED)),
+            "unexpected {ev:?}"
+        );
+        // Recovery closed the console and ended the child, so every thread of `bad` stops.
+        assert!(wait_until(
+            || bad.threads.iter().all(JoinHandle::is_finished),
+            Duration::from_secs(10)
+        ));
+        assert!(matches!(
+            bad.process.wait(Some(Duration::ZERO)),
+            Ok(Some(_))
+        ));
+        good.write(b"set /a 40+2\r".to_vec()).unwrap();
+        assert!(wait_screen(
+            &good,
+            |t| t.contains("42"),
+            Duration::from_secs(10)
+        ));
+        drop(bad);
+        good.close();
     }
 }

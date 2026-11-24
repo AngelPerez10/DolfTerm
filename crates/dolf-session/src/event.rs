@@ -18,6 +18,10 @@ pub enum ExitStatus {
 }
 
 /// Notifications from a session to the application.
+///
+/// [`SessionEvent::Exited`] is final: a consumer must ignore any event for a session that
+/// arrives after its `Exited` (another thread of the session may still be draining its last
+/// events).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
     /// New output is available; sent at most once until the terminal is read again.

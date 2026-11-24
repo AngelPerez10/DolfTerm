@@ -42,7 +42,14 @@ pub(crate) enum Control {
     Close,
     /// A worker failed (panic or unrecoverable error); it will send nothing else.
     Failed(Worker, String),
+    /// Test hook: panic in the control thread.
+    #[cfg(test)]
+    InjectPanic,
 }
+
+/// Payload of the panic raised by `Control::InjectPanic`.
+#[cfg(test)]
+pub(crate) const INJECTED_PANIC: &str = "injected control panic";
 
 /// Which worker a [`Control::Failed`] comes from.
 #[derive(Debug, Clone, Copy)]
@@ -141,6 +148,16 @@ impl Shared {
     }
 }
 
+/// Logs terminal responses (DSR, DA, ...) lost because the control queue was full: only the
+/// session id and the length, never the bytes (§4.5).
+pub(crate) fn warn_responses_dropped(id: SessionId, len: usize) {
+    tracing::warn!(
+        session = id.0,
+        len,
+        "control queue full; pty responses dropped"
+    );
+}
+
 /// Sends `()` when dropped, i.e. when its thread ends (normally or by unwinding).
 struct DoneSignal(Sender<()>);
 
@@ -195,7 +212,9 @@ pub(crate) fn spawn_reader(
                 Control::Failed(Worker::Reader, panic_message(payload.as_ref()))
             }
         };
-        // Blocking is fine here: the pipe is already at EOF. A gone control thread is ignored.
+        // Blocking is fine here: the reader no longer holds the pipe (at EOF, or dropped while
+        // unwinding), so a full queue cannot stall `ClosePseudoConsole`. A gone control thread
+        // is ignored.
         let _ = control.send(message);
     })
 }
@@ -230,7 +249,7 @@ fn read_loop(shared: &Shared, mut reader: PtyReader, control: &SyncSender<Contro
                         Control::Write(bytes) => bytes.len(),
                         _ => 0,
                     };
-                    tracing::debug!(session = id, len, "control queue full; responses dropped");
+                    warn_responses_dropped(shared.id, len);
                 }
             }
         }
@@ -397,6 +416,8 @@ impl ControlLoop {
                     Worker::Waiter => self.process_gone = true,
                 }
             }
+            #[cfg(test)]
+            Control::InjectPanic => panic::panic_any(INJECTED_PANIC),
         }
     }
 
@@ -472,7 +493,9 @@ impl ControlLoop {
     }
 
     fn finish(&mut self) {
-        // The process is gone, so the killer's wait has returned: this join is immediate.
+        // Not necessarily immediate: the killer returns once the process exits or after
+        // terminating it, so this join can take up to `CLOSE_GRACE` (plus `terminate`'s own
+        // wait), e.g. when a failed waiter marked the process gone while it still runs.
         self.join_killer();
         let killed = self.shared.killed.load(Ordering::SeqCst);
         let status = match (self.failure.take(), self.exit_code) {

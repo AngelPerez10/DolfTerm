@@ -79,3 +79,19 @@ pub(crate) fn process_is_alive(pid: u32) -> bool {
     let needle = format!("\"{pid}\"");
     String::from_utf8_lossy(&out.stdout).contains(&needle)
 }
+
+/// Waits for the next `SessionEvent::Exited` of any session; returns its id and status.
+pub(crate) fn wait_any_exit(
+    rx: &Receiver<SessionEvent>,
+    timeout: Duration,
+) -> Option<(SessionId, ExitStatus)> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(remaining) {
+            Ok(SessionEvent::Exited(id, status)) => return Some((id, status)),
+            Ok(_) => {}
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return None,
+        }
+    }
+}
