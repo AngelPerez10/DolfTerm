@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::system::SystemView;
 
@@ -18,6 +18,9 @@ pub enum CommandError {
     /// Only `.exe` and `.com` files may be launched (batch files are refused on purpose).
     #[error("only .exe and .com executables are supported")]
     UnsupportedExtension,
+    /// The program path contains characters that are unsafe in a command line (a quote or a `:` in a name).
+    #[error("program path contains invalid characters")]
+    InvalidProgram,
     /// No matching executable was found.
     #[error("executable not found")]
     NotFound,
@@ -62,17 +65,23 @@ pub fn quote_arg(arg: &OsStr, out: &mut Vec<u16>) {
     push_quoted(&wide, false, out);
 }
 
-/// Builds a NUL-terminated command line: `argv[0]` is `program` (always quoted), followed by `args`.
+/// Builds a NUL-terminated command line: `argv[0]` is `program` (always quoted, verbatim), followed by `args`.
 ///
 /// # Errors
-/// [`CommandError::InteriorNul`] if the program or any argument contains a NUL character.
+/// [`CommandError::InteriorNul`] if the program or any argument contains a NUL character, and any
+/// error of [`validate_program`].
 pub fn build_command_line(program: &Path, args: &[OsString]) -> Result<Vec<u16>, CommandError> {
     let mut line = Vec::new();
     let prog: Vec<u16> = program.as_os_str().encode_wide().collect();
     if prog.contains(&0) {
         return Err(CommandError::InteriorNul);
     }
-    push_quoted(&prog, true, &mut line);
+    validate_program(program)?;
+    // argv[0] has no escape processing in `CommandLineToArgvW`: write it verbatim in quotes
+    // (`validate_program` guarantees it contains no quote character).
+    line.push(QUOTE);
+    line.extend_from_slice(&prog);
+    line.push(QUOTE);
     for arg in args {
         let wide: Vec<u16> = arg.encode_wide().collect();
         if wide.contains(&0) {
@@ -83,6 +92,35 @@ pub fn build_command_line(program: &Path, args: &[OsString]) -> Result<Vec<u16>,
     }
     line.push(0);
     Ok(line)
+}
+
+/// Checks that `program` is safe to place verbatim in `argv[0]`.
+///
+/// The path must be absolute, contain no `"`, have no `:` inside a normal component (a drive
+/// prefix is a separate component; `:` elsewhere means an NTFS alternate data stream) and end
+/// in `.exe` or `.com`.
+///
+/// # Errors
+/// [`CommandError::RelativePath`] when not absolute, [`CommandError::InvalidProgram`] for a quote
+/// or a `:` in a name, [`CommandError::UnsupportedExtension`] for anything but `.exe`/`.com`.
+pub fn validate_program(program: &Path) -> Result<(), CommandError> {
+    if !program.is_absolute() {
+        return Err(CommandError::RelativePath);
+    }
+    if program.as_os_str().encode_wide().any(|c| c == QUOTE) {
+        return Err(CommandError::InvalidProgram);
+    }
+    let has_colon = program.components().any(|c| match c {
+        Component::Normal(name) => name.encode_wide().any(|u| u == u16::from(b':')),
+        _ => false,
+    });
+    if has_colon {
+        return Err(CommandError::InvalidProgram);
+    }
+    match program.extension() {
+        Some(ext) if is_supported_ext(ext) => Ok(()),
+        _ => Err(CommandError::UnsupportedExtension),
+    }
 }
 
 fn is_supported_ext(ext: &OsStr) -> bool {
@@ -100,8 +138,16 @@ fn with_suffix(name: &OsStr, suffix: &str) -> OsString {
 /// # Errors
 /// [`CommandError::RelativePath`] for non-absolute paths with separators or a drive prefix,
 /// [`CommandError::UnsupportedExtension`] for anything but `.exe`/`.com`, [`CommandError::NotFound`]
-/// when no candidate exists and [`CommandError::InteriorNul`] for NUL characters.
+/// when no candidate exists, [`CommandError::InteriorNul`] for NUL characters and
+/// [`CommandError::InvalidProgram`] for quotes or alternate-data-stream syntax. Every result passes
+/// [`validate_program`].
 pub fn resolve_executable(name: &OsStr, view: &dyn SystemView) -> Result<PathBuf, CommandError> {
+    let resolved = resolve_unvalidated(name, view)?;
+    validate_program(&resolved)?;
+    Ok(resolved)
+}
+
+fn resolve_unvalidated(name: &OsStr, view: &dyn SystemView) -> Result<PathBuf, CommandError> {
     let wide: Vec<u16> = name.encode_wide().collect();
     if wide.contains(&0) {
         return Err(CommandError::InteriorNul);
@@ -177,22 +223,23 @@ mod tests {
     fn command_line_to_argv(line: &[u16]) -> Vec<String> {
         use windows_sys::Win32::Foundation::LocalFree;
         use windows_sys::Win32::UI::Shell::CommandLineToArgvW;
+        assert_eq!(line.last(), Some(&0), "command line must be NUL-terminated");
         let mut count = 0i32;
-        // SAFETY: `line` is NUL-terminated (build_command_line guarantees it) and `count` is a valid out pointer.
+        // SAFETY: `line` is NUL-terminated (asserted above) and `count` is a valid out pointer.
         let items = unsafe { CommandLineToArgvW(line.as_ptr(), &raw mut count) };
         assert!(!items.is_null());
         let mut out = Vec::new();
         for i in 0..usize::try_from(count).unwrap() {
-            // SAFETY: `items` points to `count` valid, NUL-terminated wide-string pointers until `LocalFree`.
-            let s = unsafe {
-                let p = *items.add(i);
-                let mut len = 0;
-                while *p.add(len) != 0 {
-                    len += 1;
-                }
-                String::from_utf16(std::slice::from_raw_parts(p, len)).unwrap()
-            };
-            out.push(s);
+            // SAFETY: `items` points to `count` valid wide-string pointers until `LocalFree`.
+            let p = unsafe { *items.add(i) };
+            let mut len = 0;
+            // SAFETY: each string is NUL-terminated, so reads stop at the terminator.
+            while unsafe { *p.add(len) } != 0 {
+                len += 1;
+            }
+            // SAFETY: `p` is valid for `len` u16 reads (just measured) and not freed yet.
+            let units = unsafe { std::slice::from_raw_parts(p, len) };
+            out.push(String::from_utf16(units).unwrap());
         }
         // SAFETY: `items` was allocated by CommandLineToArgvW and is freed exactly once, after the last use.
         unsafe { LocalFree(items.cast()) };
@@ -219,13 +266,54 @@ mod tests {
     proptest! {
         // Round-trip through the real Windows parser: what we quote is what the child receives.
         #[test]
-        fn quoting_round_trips_through_command_line_to_argv(args in proptest::collection::vec("[ -~\t]{0,12}", 1..5)) {
+        fn quoting_round_trips_through_command_line_to_argv(args in proptest::collection::vec("[ -~\t\n\r\u{e9}\u{65e5}]{0,12}", 1..5)) {
             let os: Vec<OsString> = args.iter().map(OsString::from).collect();
             let line = build_command_line(Path::new(r"C:\Program Files\x.exe"), &os).unwrap();
             let parsed = command_line_to_argv(&line);
             prop_assert_eq!(&parsed[1..], &args[..]);
             prop_assert_eq!(&parsed[0], r"C:\Program Files\x.exe");
         }
+    }
+
+    #[test]
+    fn validate_program_vectors() {
+        let v = |s: &str| validate_program(Path::new(s));
+        assert_eq!(v(r"C:\T\x.exe"), Ok(()));
+        assert_eq!(v(r"C:\T\X.EXE"), Ok(()));
+        assert_eq!(v(r"C:\T\x.com"), Ok(()));
+        assert_eq!(v("x.exe"), Err(CommandError::RelativePath));
+        assert_eq!(v(r#"C:\T\a"b.exe"#), Err(CommandError::InvalidProgram));
+        assert_eq!(v(r"C:\T\a.bat:x.exe"), Err(CommandError::InvalidProgram));
+        assert_eq!(v(r"C:\T\x.exe:stream"), Err(CommandError::InvalidProgram));
+        assert_eq!(v(r"C:\T\run.bat."), Err(CommandError::UnsupportedExtension));
+        assert_eq!(v(r"C:\T\run.bat "), Err(CommandError::UnsupportedExtension));
+        assert_eq!(v(r"C:\T\run.bat"), Err(CommandError::UnsupportedExtension));
+    }
+
+    #[test]
+    fn build_command_line_rejects_quote_in_program() {
+        assert_eq!(
+            build_command_line(Path::new(r#"C:\a"b.exe"#), &[]),
+            Err(CommandError::InvalidProgram)
+        );
+    }
+
+    #[test]
+    fn program_is_written_verbatim_without_escaping() {
+        let line = build_command_line(Path::new(r"C:\dir with space\x.exe"), &[]).unwrap();
+        assert_eq!(
+            String::from_utf16(&line[..line.len() - 1]).unwrap(),
+            r#""C:\dir with space\x.exe""#
+        );
+    }
+
+    #[test]
+    fn resolve_validates_results() {
+        let sys = FakeSystem::default().with_file(r"C:\T\a.bat:x.exe");
+        assert_eq!(
+            resolve_executable(r"C:\T\a.bat:x.exe".as_ref(), &sys),
+            Err(CommandError::InvalidProgram)
+        );
     }
 
     #[test]

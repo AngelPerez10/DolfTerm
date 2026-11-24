@@ -85,7 +85,9 @@ fn windows_powershell(view: &dyn SystemView) -> Option<ShellProfile> {
 }
 
 fn cmd(view: &dyn SystemView) -> Option<ShellProfile> {
-    let from_comspec = abs_env(view, "ComSpec").and_then(|p| existing(view, p));
+    let from_comspec = view
+        .env_var("ComSpec")
+        .and_then(|c| resolve_executable(&c, view).ok());
     let program = from_comspec.or_else(|| {
         let path = abs_env(view, "SystemRoot")?
             .join("System32")
@@ -203,6 +205,26 @@ mod tests {
     #[test]
     fn comspec_must_be_absolute_and_exist() {
         let s = discover_shells(&base().with_env("ComSpec", r"evil\cmd.exe"));
+        let cmd = s.iter().find(|p| p.kind == ShellKind::Cmd).unwrap();
+        assert_eq!(cmd.program, PathBuf::from(r"C:\Windows\System32\cmd.exe"));
+    }
+
+    #[test]
+    fn absolute_comspec_is_honoured() {
+        let sys = base()
+            .with_env("ComSpec", r"C:\Tools\cmd.exe")
+            .with_file(r"C:\Tools\cmd.exe");
+        let s = discover_shells(&sys);
+        let cmd = s.iter().find(|p| p.kind == ShellKind::Cmd).unwrap();
+        assert_eq!(cmd.program, PathBuf::from(r"C:\Tools\cmd.exe"));
+    }
+
+    #[test]
+    fn batch_comspec_falls_back_to_system_cmd() {
+        let sys = base()
+            .with_env("ComSpec", r"C:\Tools\evil.bat")
+            .with_file(r"C:\Tools\evil.bat");
+        let s = discover_shells(&sys);
         let cmd = s.iter().find(|p| p.kind == ShellKind::Cmd).unwrap();
         assert_eq!(cmd.program, PathBuf::from(r"C:\Windows\System32\cmd.exe"));
     }
