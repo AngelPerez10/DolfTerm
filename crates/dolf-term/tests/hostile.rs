@@ -78,8 +78,67 @@ fn mixed_response_flood_is_capped_and_replies_are_never_cut() {
     t.advance(&unit.repeat(5_000));
     let r = t.take_pty_responses();
     assert!(r.len() <= MAX_RESPONSE_BYTES_PER_ADVANCE);
-    // The stream is a whole number of replies: it must end with the end of a reply.
-    assert!(r.ends_with(b"\x07") || r.ends_with(b"R") || r.ends_with(b"c") || r.ends_with(b"t"));
+    // Every ESC starts a reply that is complete (ends with its final byte): none was cut.
+    let replies: Vec<&[u8]> = r.split(|b| *b == 0x1b).skip(1).collect();
+    assert!(replies.len() > 10);
+    for reply in replies {
+        assert!(
+            matches!(reply.last(), Some(b'\x07' | b'R' | b'c' | b't')),
+            "cut reply {reply:?}"
+        );
+    }
+}
+#[test]
+fn escape_prefixed_bytes_cannot_hide_an_osc() {
+    // vte stays in Escape for these bytes, so `ESC <byte> ]` still opens an OSC there.
+    for byte in [0x00u8, 0x0d, 0x7f, 0xc3] {
+        for prefix in [&b"\x1b"[..], b"\x1b]0;a\x1b", b"\x1b\x1b"] {
+            let mut t = term(20, 5);
+            let mut s = prefix.to_vec();
+            s.extend([byte, b']']);
+            s.extend(b"0;");
+            s.extend(std::iter::repeat_n(b'x', 200_000));
+            s.extend(b"\x07after");
+            t.advance(&s);
+            // Only the short, legitimate title of the second prefix may be set.
+            assert!(
+                matches!(t.title(), None | Some("a")),
+                "byte {byte:#x} prefix {prefix:?}"
+            );
+            assert!(t.screen_text().ends_with("after"), "byte {byte:#x}");
+        }
+    }
+}
+#[test]
+fn discarded_osc_does_not_strand_the_parser_in_a_previous_state() {
+    let big = |head: &[u8], tail: &[u8]| {
+        let mut s = head.to_vec();
+        s.extend(b"\x1b]0;");
+        s.extend(std::iter::repeat_n(b'x', 70_000));
+        s.extend(tail);
+        s
+    };
+    for head in [&b"\x1bPq"[..], b"\x1b_apc", b"\x1b\x1b"] {
+        let mut t = term(20, 5);
+        t.advance(&big(head, b"\x07after"));
+        assert_eq!(t.screen_text(), "after", "{head:?}");
+    }
+    // Half a CSI before the dropped OSC must not combine with what follows (ESC [ 2 J).
+    let mut t = term(20, 5);
+    t.advance(b"keep");
+    t.advance(&big(b"\x1b[2", b"\x07Jafter"));
+    assert_eq!(t.screen_text(), "keepJafter");
+}
+#[test]
+fn title_stack_cannot_be_amplified() {
+    let mut t = term(20, 5);
+    t.advance(b"\x1b]2;real\x07");
+    let mut s = b"\x1b]2;".to_vec();
+    s.extend(std::iter::repeat_n(b'x', 65_000));
+    s.extend(b"\x07");
+    s.extend(b"\x1b[22t".repeat(4_096));
+    t.advance(&s);
+    assert_eq!(t.title(), Some("real"));
 }
 #[test]
 fn cap_is_per_advance_not_lifetime() {

@@ -14,7 +14,7 @@ pub(crate) struct PendingColor {
     pub(crate) format: Arc<dyn Fn(Rgb) -> String + Sync + Send + 'static>,
 }
 
-/// Worst-case size of a formatted colour reply (`ESC ] 4 ; 255 ; rgb:ffff/ffff/ffff ESC \`, 27
+/// Worst-case size of a formatted colour reply (`ESC ] 4 ; 255 ; rgb:ffff/ffff/ffff ESC \`, 28
 /// bytes, rounded up). It is reserved from the response budget when the query arrives so the
 /// pending-query queue is bounded by the same cap as the replies themselves.
 pub(crate) const COLOR_REPLY_RESERVE: usize = 32;

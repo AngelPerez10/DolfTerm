@@ -19,7 +19,10 @@ enum State {
     Ground,
     /// An `ESC` was seen and is held back until the next byte decides what it begins.
     Esc,
-    /// Accumulating an OSC (`buf` starts with `ESC ]`).
+    /// The parser is in its Escape state and the `ESC` was already delivered (nothing is held).
+    /// Only reached through bytes that keep the parser in Escape (see `stays_in_escape`).
+    EscSent,
+    /// Accumulating an OSC (`buf` starts with `ESC ]`, or with `]` if the `ESC` was delivered).
     Osc,
     /// Dropping the rest of an oversized OSC.
     Discard,
@@ -30,9 +33,15 @@ enum State {
 pub(crate) struct OscGuard {
     state: State,
     buf: Vec<u8>,
-    /// The parser was left inside an OSC that was ended by an `ESC` we still hold or consumed
-    /// into a new buffer; it must be closed if that buffer ends up discarded.
-    parser_in_osc: bool,
+}
+
+/// Payload size above which OSC 0/1/2 (titles) are dropped: the engine clones the raw title onto
+/// its title stack (4096 deep), so a large title would be amplified.
+const MAX_TITLE_OSC_PAYLOAD: usize = 2_048;
+
+/// Bytes that leave the parser in its Escape state (executed or ignored there).
+fn stays_in_escape(b: u8) -> bool {
+    matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f..=0xff)
 }
 
 fn is_terminator(b: u8) -> bool {
@@ -44,7 +53,6 @@ impl OscGuard {
         OscGuard {
             state: State::Ground,
             buf: Vec::new(),
-            parser_in_osc: false,
         }
     }
 
@@ -82,26 +90,48 @@ impl OscGuard {
                     ESC => {
                         // The held ESC is a lone one; the new ESC is held in turn.
                         sink(&[ESC]);
-                        self.parser_in_osc = false;
+                        i += 1;
+                    }
+                    b if stays_in_escape(b) => {
+                        sink(&[ESC, b]);
+                        self.state = State::EscSent;
                         i += 1;
                     }
                     _ => {
                         sink(&[ESC]);
-                        self.parser_in_osc = false;
                         self.state = State::Ground;
                     }
+                },
+                State::EscSent => match rest[0] {
+                    b']' => {
+                        self.buf.clear();
+                        self.buf.push(b']');
+                        self.state = State::Osc;
+                        i += 1;
+                    }
+                    ESC => {
+                        self.state = State::Esc;
+                        i += 1;
+                    }
+                    b if stays_in_escape(b) => {
+                        sink(&[b]);
+                        i += 1;
+                    }
+                    _ => self.state = State::Ground,
                 },
                 State::Osc => {
                     let n = rest
                         .iter()
                         .position(|&b| is_terminator(b))
                         .unwrap_or(rest.len());
-                    if self.buf.len() + n > MAX_OSC_BYTES {
+                    // Never copy more than one byte past the hard limit.
+                    let take = n.min(MAX_OSC_BYTES + 1 - self.buf.len());
+                    self.buf.extend_from_slice(&rest[..take]);
+                    if self.buf.len() > self.limit() {
                         self.start_discard(sink);
                         i += n;
                         continue;
                     }
-                    self.buf.extend_from_slice(&rest[..n]);
                     i += n;
                     if let Some(&term) = input.get(i) {
                         i += 1;
@@ -109,39 +139,52 @@ impl OscGuard {
                         self.buf.clear();
                         if term == ESC {
                             // Ends the OSC like in the parser, but the ESC is held, not forwarded.
-                            self.parser_in_osc = true;
                             self.state = State::Esc;
                         } else {
                             sink(&[term]);
-                            self.parser_in_osc = false;
                             self.state = State::Ground;
                         }
                     }
                 }
-                State::Discard => {
-                    let n = rest
-                        .iter()
-                        .position(|&b| is_terminator(b))
-                        .unwrap_or(rest.len());
-                    i += n;
-                    if let Some(&term) = input.get(i) {
-                        i += 1;
-                        self.state = if term == ESC {
-                            State::DiscardEsc
-                        } else {
-                            State::Ground
-                        };
-                    }
-                }
-                State::DiscardEsc => {
-                    if rest[0] == BACKSLASH {
-                        i += 1;
-                        self.state = State::Ground;
-                    } else {
-                        self.state = State::Esc;
-                    }
-                }
+                State::Discard | State::DiscardEsc => i += self.discard_step(rest),
             }
+        }
+    }
+
+    /// Advance through the dropped part of an oversized OSC; returns the bytes consumed.
+    fn discard_step(&mut self, rest: &[u8]) -> usize {
+        if self.state == State::DiscardEsc {
+            if rest[0] == BACKSLASH {
+                self.state = State::Ground;
+                return 1;
+            }
+            // Not an ST: the ESC begins something new and `rest[0]` is reprocessed after it.
+            self.state = State::Esc;
+            return 0;
+        }
+        let n = rest
+            .iter()
+            .position(|&b| is_terminator(b))
+            .unwrap_or(rest.len());
+        match rest.get(n) {
+            Some(&ESC) => {
+                self.state = State::DiscardEsc;
+                n + 1
+            }
+            Some(_) => {
+                self.state = State::Ground;
+                n + 1
+            }
+            None => n,
+        }
+    }
+
+    /// Size limit of the OSC being buffered: titles get a much smaller one.
+    fn limit(&self) -> usize {
+        let base = if self.buf.first() == Some(&ESC) { 2 } else { 1 };
+        match self.buf.get(base..base + 2) {
+            Some([b'0' | b'1' | b'2', b';']) => base + 2 + MAX_TITLE_OSC_PAYLOAD,
+            _ => MAX_OSC_BYTES,
         }
     }
 
@@ -149,19 +192,88 @@ impl OscGuard {
     fn start_discard(&mut self, sink: &mut impl FnMut(&[u8])) {
         self.buf.clear();
         self.buf.shrink_to(MAX_OSC_BYTES);
-        if self.parser_in_osc {
-            // Close the previously forwarded, unterminated OSC (`ESC` + ST) so the parser does not
-            // keep accumulating the text that follows the dropped one.
-            sink(&[ESC, BACKSLASH]);
-            self.parser_in_osc = false;
-        }
+        // ESC takes every parser state (open OSC, DCS, APC, half a CSI) to Escape and a backslash
+        // is a no-op ST there: whatever the dropped OSC interrupted can no longer swallow or
+        // combine with what follows.
+        sink(&[ESC, BACKSLASH]);
         self.state = State::Discard;
     }
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bytes_that_keep_the_parser_in_escape_do_not_hide_an_osc() {
+        // vte stays in Escape for these, so `ESC <byte> ]` still opens an OSC there.
+        for b in [0x00u8, 0x0d, 0x17, 0x19, 0x1c, 0x1f, 0x7f, 0x80, 0xc3, 0xff] {
+            for prefix in [&b"\x1b"[..], b"\x1b]0;a\x1b", b"\x1b\x1b"] {
+                let mut g = OscGuard::new();
+                let mut input = prefix.to_vec();
+                input.extend([b, b']']);
+                input.extend(b"0;");
+                input.extend(std::iter::repeat_n(b'x', 200_000));
+                input.extend(b"\x07after");
+                let out = run(&mut g, &input);
+                assert!(
+                    out.len() < 100,
+                    "byte {b:#x} prefix {prefix:?}: {} bytes",
+                    out.len()
+                );
+                assert!(out.ends_with(b"after"));
+            }
+        }
+    }
+    #[test]
+    fn escape_state_bytes_are_forwarded_in_order() {
+        let input = b"\x1b\x00\x0d\x7f\xc3]0;t\x07z";
+        let mut g = OscGuard::new();
+        assert_eq!(run(&mut g, input), input);
+    }
+    #[test]
+    fn can_and_sub_leave_escape_so_a_following_bracket_is_plain_text() {
+        let input = b"\x1b\x00\x18]0;t\x07";
+        let mut g = OscGuard::new();
+        assert_eq!(run(&mut g, input), input);
+        assert_eq!(g.buffered_len(), 0);
+    }
+    #[test]
+    fn discard_always_closes_whatever_the_parser_was_in() {
+        for prefix in [&b"\x1bPq"[..], b"\x1b_apc", b"hi\x1b[2", b"\x1b\x1b"] {
+            let mut g = OscGuard::new();
+            let mut input = prefix.to_vec();
+            input.extend(b"\x1b]0;");
+            input.extend(std::iter::repeat_n(b'x', 70_000));
+            input.extend(b"\x07after");
+            let out = run(&mut g, &input);
+            assert!(out.ends_with(b"\x1b\\after"), "{prefix:?}");
+        }
+    }
+    #[test]
+    fn long_title_osc_is_dropped_but_other_oscs_may_be_long() {
+        for head in [&b"0;"[..], b"1;", b"2;"] {
+            let mut g = OscGuard::new();
+            let mut input = b"\x1b]".to_vec();
+            input.extend(head);
+            input.extend(std::iter::repeat_n(b'x', MAX_TITLE_OSC_PAYLOAD + 1));
+            input.extend(b"\x07");
+            assert_eq!(run(&mut g, &input), b"\x1b\\");
+            let mut input = b"\x1b]".to_vec();
+            input.extend(head);
+            input.extend(std::iter::repeat_n(b'x', MAX_TITLE_OSC_PAYLOAD));
+            input.extend(b"\x07");
+            assert_eq!(run(&mut g, &input), input);
+        }
+        let mut g = OscGuard::new();
+        let mut input = b"\x1b]52;c;".to_vec();
+        input.extend(std::iter::repeat_n(b'x', 10_000));
+        input.extend(b"\x07");
+        assert_eq!(run(&mut g, &input), input);
+    }
 
     fn run(g: &mut OscGuard, input: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
@@ -200,7 +312,8 @@ mod tests {
             assert!(g.buffered_len() <= MAX_OSC_BYTES);
         }
         out.extend(run(&mut g, b"\x07ok"));
-        assert_eq!(out, b"ok");
+        // The dropped OSC is replaced by a no-op ST.
+        assert_eq!(out, b"\x1b\\ok");
     }
     #[test]
     fn bel_can_and_sub_terminate_and_are_forwarded_after_the_buffer() {
@@ -231,7 +344,8 @@ mod tests {
             out.extend(run(&mut g, &vec![b'A'; 65_536]));
         }
         out.extend(run(&mut g, b"\x07ok"));
-        assert_eq!(out, b"\x1bok");
+        // The lone ESC is forwarded, the dropped OSC becomes `ESC \`.
+        assert_eq!(out, b"\x1b\x1b\\ok");
     }
     #[test]
     fn discarding_after_an_unterminated_forwarded_osc_closes_it_for_the_parser() {
@@ -250,10 +364,10 @@ mod tests {
         big.extend(std::iter::repeat_n(b'A', 70_000));
         let mut a = big.clone();
         a.extend(b"\x1b\\ok");
-        assert_eq!(run(&mut g, &a), b"ok");
+        assert_eq!(run(&mut g, &a), b"\x1b\\ok");
         let mut b = big;
         b.extend(b"\x1b[1mok");
-        assert_eq!(run(&mut g, &b), b"\x1b[1mok");
+        assert_eq!(run(&mut g, &b), b"\x1b\\\x1b[1mok");
     }
     #[test]
     fn discard_esc_followed_by_osc_starts_a_new_guarded_osc() {
@@ -261,7 +375,7 @@ mod tests {
         let mut a = b"\x1b]0;".to_vec();
         a.extend(std::iter::repeat_n(b'A', 70_000));
         a.extend(b"\x1b]2;t\x07");
-        assert_eq!(run(&mut g, &a), b"\x1b]2;t\x07");
+        assert_eq!(run(&mut g, &a), b"\x1b\\\x1b]2;t\x07");
     }
     #[test]
     fn oversized_osc_releases_excess_capacity() {

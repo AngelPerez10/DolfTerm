@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7428f8294978345e14e88b42d2d6fd20c9a889da1d59e4c76d274d778a2dd0ca # shrinks to input = [27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 7, 7, 7, 48, 93, 194, 128, 27, 27], chunk = 1
+cc c4af5118695ad293d4ea317ee919c02cda8951818121e778fa252077ec690d53 # shrinks to prefix = [27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27], suffix = [27, 48, 93, 195, 128, 93, 128], which = 2, term = 0, chunk = 7
+cc 820d579e5be2b7c487f439cd658fd2050f06fb46118a315be7673522260f6fff # shrinks to input = [194, 27, 93], chunk = 1
+cc 7e20d1f590f2e7c782494e9e0551adc7ea7757ef251ff1d27d94421a614f5089 # shrinks to prefix = [], suffix = [194, 27], which = 0, term = 0, chunk = 1

@@ -3,11 +3,24 @@
 /// Maximum number of characters kept from a window title.
 pub const MAX_TITLE_CHARS: usize = 256;
 
-/// Strip C0 (U+0000-U+001F), DEL and C1 (U+007F-U+009F) controls and truncate to
-/// [`MAX_TITLE_CHARS`] characters.
+/// Characters that reorder or hide text (tab-title spoofing): bidi controls and zero-width marks.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
+/// Strip C0 (U+0000-U+001F), DEL and C1 (U+007F-U+009F) controls plus bidi and zero-width format
+/// characters, and truncate to [`MAX_TITLE_CHARS`] characters.
 pub(crate) fn sanitize_title(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && !is_invisible_format(*c))
         .take(MAX_TITLE_CHARS)
         .collect()
 }
@@ -26,6 +39,11 @@ mod tests {
     #[test]
     fn keeps_printable_unicode_and_boundary_chars() {
         assert_eq!(sanitize_title("é 日本 \u{a0}\u{20}~"), "é 日本 \u{a0} ~");
+    }
+    #[test]
+    fn strips_bidi_and_zero_width_characters() {
+        let raw = "a\u{202e}b\u{2066}c\u{2069}d\u{200e}e\u{200f}f\u{061c}g\u{200b}h\u{200d}i\u{2060}j\u{feff}k";
+        assert_eq!(sanitize_title(raw), "abcdefghijk");
     }
     #[test]
     fn truncates_by_chars_not_bytes() {
