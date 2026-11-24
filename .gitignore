@@ -1,2 +1,111 @@
-/target
-/.superpowers
+# ---------------------------------------------------------------------------
+# Build output
+# ---------------------------------------------------------------------------
+/target/
+**/*.rs.bk
+*.pdb
+/dist/
+/out/
+*.msi
+*.msix
+*.msixbundle
+*.appx
+
+# ---------------------------------------------------------------------------
+# Secrets and credentials (never commit)
+# ---------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.snk
+*.spc
+*.pvk
+*.jks
+*.keystore
+credentials.json
+credentials*.toml
+secrets.toml
+secrets.json
+/.cargo/credentials
+/.cargo/credentials.toml
+.netrc
+.npmrc
+.pypirc
+id_rsa*
+id_ed25519*
+
+# ---------------------------------------------------------------------------
+# Runtime data, logs and local databases
+# ---------------------------------------------------------------------------
+*.log
+logs/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# ---------------------------------------------------------------------------
+# Profiling, benchmarking and crash dumps
+# ---------------------------------------------------------------------------
+*.profraw
+*.profdata
+perf.data*
+flamegraph*.svg
+dhat-*.json
+*.etl
+*.wpr
+*.dmp
+*.mdmp
+*.trace
+
+# ---------------------------------------------------------------------------
+# AI assistant and agent local state (per-user, may hold session data)
+# ---------------------------------------------------------------------------
+/.superpowers/
+/.claude/
+/.agents/
+/skills-lock.json
+CLAUDE.local.md
+/.codex/
+/.gemini/
+/.cursor/
+/.aider*
+/.continue/
+/.windsurf/
+
+# ---------------------------------------------------------------------------
+# Editors and IDEs
+# ---------------------------------------------------------------------------
+/.vs/
+/.vscode/
+/.idea/
+*.code-workspace
+*.suo
+*.user
+*.swp
+*.swo
+*~
+
+# ---------------------------------------------------------------------------
+# Operating system files
+# ---------------------------------------------------------------------------
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+.DS_Store
+
+# ---------------------------------------------------------------------------
+# Scratch
+# ---------------------------------------------------------------------------
+*.tmp
+*.bak
+*.orig
+*.rej
