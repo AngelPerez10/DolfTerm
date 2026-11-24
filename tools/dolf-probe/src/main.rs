@@ -25,6 +25,13 @@ const INPUT_DELAY: Duration = Duration::from_millis(300);
 const MAX_TIMEOUT: Duration = Duration::from_hours(24);
 const DEFAULT_SIZE: (u16, u16) = (120, 30);
 
+// The configuration accepts exactly the scrollback the terminal keeps (`dolf-config` must not
+// depend on `dolf-term`, so the two limits are tied here, where both are visible).
+const _: () = assert!(
+    dolf_config::MAX_SCROLLBACK == dolf_term::MAX_SCROLLBACK_LINES,
+    "dolf-config and dolf-term scrollback limits differ"
+);
+
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     ListShells,

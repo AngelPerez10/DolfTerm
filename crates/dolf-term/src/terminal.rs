@@ -20,6 +20,9 @@ use std::time::Instant;
 /// Upper bound, in bytes, of everything written to the PTY-response queue during one `advance`.
 pub const MAX_RESPONSE_BYTES_PER_ADVANCE: usize = 4_096;
 
+/// Most scrollback lines a terminal keeps; larger `scrollback_lines` requests are clamped.
+pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
+
 /// Largest number of columns a terminal accepts; larger requests are clamped.
 pub const MAX_COLS: u16 = 1000;
 /// Largest number of rows a terminal accepts; larger requests are clamped.
@@ -60,6 +63,7 @@ pub enum ClipboardPolicy {
 /// Engine configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalConfig {
+    /// Scrollback lines to keep; clamped to [`MAX_SCROLLBACK_LINES`].
     pub scrollback_lines: u32,
     pub clipboard: ClipboardPolicy,
 }
@@ -155,13 +159,14 @@ impl fmt::Debug for Terminal {
 }
 
 impl Terminal {
-    /// Creates a terminal; `size` is clamped to `1..=MAX_COLS` x `1..=MAX_ROWS` (see [`Terminal::size`]).
+    /// Creates a terminal; `size` is clamped to `1..=MAX_COLS` x `1..=MAX_ROWS` (see
+    /// [`Terminal::size`]) and `config.scrollback_lines` to [`MAX_SCROLLBACK_LINES`].
     #[must_use]
     pub fn new(size: GridSize, config: &TerminalConfig) -> Terminal {
         let size = clamp(size);
         let (proxy, outbox) = EventProxy::new(window_size(size), config.clipboard);
         let engine_config = Config {
-            scrolling_history: config.scrollback_lines as usize,
+            scrolling_history: config.scrollback_lines.min(MAX_SCROLLBACK_LINES) as usize,
             osc52: match config.clipboard {
                 ClipboardPolicy::Disabled => Osc52::Disabled,
                 ClipboardPolicy::CopyOnly => Osc52::OnlyCopy,

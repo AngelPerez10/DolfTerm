@@ -33,6 +33,19 @@ fn zero_scrollback_keeps_no_history() {
     assert_eq!(filled(0).scrollback_len(), 0);
 }
 #[test]
+fn scrollback_request_is_capped_at_the_library_limit() {
+    let mut t = Terminal::new(
+        GridSize::new(10, 2),
+        &TerminalConfig {
+            scrollback_lines: u32::MAX,
+            ..Default::default()
+        },
+    );
+    let limit = dolf_term::MAX_SCROLLBACK_LINES as usize;
+    t.advance(&b"x\r\n".repeat(limit + 1_000));
+    assert_eq!(t.scrollback_len(), limit);
+}
+#[test]
 fn scrolling_moves_the_view() {
     let mut t = filled(100);
     t.scroll(Scroll::Lines(3));

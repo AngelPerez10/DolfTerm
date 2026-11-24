@@ -20,5 +20,5 @@ pub use paste::encode_paste;
 pub use sanitize::MAX_TITLE_CHARS;
 pub use terminal::{
     ClipboardPolicy, CursorPos, GridSize, MAX_COLS, MAX_RESPONSE_BYTES_PER_ADVANCE, MAX_ROWS,
-    Terminal, TerminalConfig, TerminalEvent,
+    MAX_SCROLLBACK_LINES, Terminal, TerminalConfig, TerminalEvent,
 };

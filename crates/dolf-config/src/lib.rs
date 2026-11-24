@@ -9,7 +9,8 @@ use serde::Deserialize;
 
 /// Scrollback length used when the configuration does not set one.
 pub const DEFAULT_SCROLLBACK: u32 = 10_000;
-/// Largest accepted `scrollback_lines` value.
+/// Largest accepted `scrollback_lines` value. Must equal `dolf_term::MAX_SCROLLBACK_LINES` (the
+/// terminal's own cap); a const assertion in `dolf-probe` enforces it.
 pub const MAX_SCROLLBACK: u32 = 100_000;
 /// Largest configuration file that is read; bigger files are rejected unread.
 pub const MAX_CONFIG_BYTES: u64 = 1_048_576;
