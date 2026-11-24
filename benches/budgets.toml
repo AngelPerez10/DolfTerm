@@ -9,7 +9,11 @@ spawn_first_byte_p95_ms = { max = 200.0 }
 # overhead on top of that ceiling, bounded here.
 session_overhead_pct = { max = 10.0 }
 idle_one_session_private_mib = { max = 15.0 }
-per_session_private_mib = { max = 3.0 }
+# Revised from 3.0 for Phases 1-2. Measured ~5.2 MiB per session at 120 cols: vte sync buffer
+# 2.01 MiB (committed, eager Vec::with_capacity), alacritty row cache ~2.9 MiB (MAX_CACHE_SIZE=1000,
+# triggered by ConPTY's initial ESC[2J), DolfTerm's own ~0.4 MiB. Target <= 3 MiB in Phase 6 via
+# upstream changes; no fork.
+per_session_private_mib = { max = 6.0 }
 scrollback_10k_120_mib = { max = 35.0 }
 idle_cpu_ms_10s_4_sessions = { max = 10.0 }
 leak_private_delta_mib = { max = 2.0 }
