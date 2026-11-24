@@ -7,7 +7,7 @@ mod common;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::{cmd, powershell, process_is_alive, spec, wait_exit, wait_screen};
+use common::{HOLD_SCRIPT, cmd, powershell, process_is_alive, spec, wait_exit, wait_screen};
 use dolf_session::{
     CLOSE_GRACE, CLOSE_LIMIT, ExitStatus, Session, SessionError, SessionEvent, SessionId,
     SessionState,
@@ -190,17 +190,15 @@ fn input_after_exit_is_rejected() {
 /// must be terminated after `CLOSE_GRACE` and reported as `Killed`, within `CLOSE_LIMIT`.
 #[test]
 fn child_ignoring_ctrl_close_is_killed_after_grace() {
-    const SCRIPT: &str = "Add-Type -TypeDefinition 'using System; using System.Threading; \
-        using System.Runtime.InteropServices; public static class Hold { \
-        public delegate bool Handler(uint t); static Handler keep = new Handler(Block); \
-        static bool Block(uint t) { Thread.Sleep(Timeout.Infinite); return true; } \
-        [DllImport(\"kernel32.dll\")] static extern bool SetConsoleCtrlHandler(Handler h, bool add); \
-        public static void Install() { SetConsoleCtrlHandler(keep, true); } }'; \
-        [Hold]::Install(); Write-Host hold-ready; Start-Sleep -Seconds 60";
     let (tx, _rx) = mpsc::channel();
     let s = Session::spawn(
         SessionId(9),
-        spec(powershell(), &["-NoProfile", "-Command", SCRIPT], 80, 24),
+        spec(
+            powershell(),
+            &["-NoProfile", "-Command", HOLD_SCRIPT],
+            80,
+            24,
+        ),
         tx,
     )
     .unwrap();

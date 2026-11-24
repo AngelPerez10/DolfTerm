@@ -7,8 +7,10 @@ mod common;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use common::{cmd, spec, wait_any_exit};
-use dolf_session::{ExitStatus, SessionError, SessionId, SessionManager};
+use common::{HOLD_SCRIPT, cmd, powershell, spec, wait_any_exit, wait_screen};
+use dolf_session::{
+    CLOSE_GRACE, ExitStatus, SessionError, SessionEvent, SessionId, SessionManager,
+};
 
 #[test]
 fn sessions_are_isolated() {
@@ -55,27 +57,70 @@ fn reap_leaves_running_sessions_alone() {
     assert_eq!(m.len(), 0);
 }
 
+/// A manager holding 8 sessions whose children outlive `CTRL_CLOSE_EVENT`, so each close
+/// takes `CLOSE_GRACE` and ends with the killer.
+fn eight_stubborn_sessions() -> (SessionManager, mpsc::Receiver<SessionEvent>) {
+    let (tx, rx) = mpsc::channel();
+    let mut m = SessionManager::new(tx);
+    let ids: Vec<_> = (0..8)
+        .map(|_| {
+            m.spawn(spec(
+                powershell(),
+                &["-NoProfile", "-Command", HOLD_SCRIPT],
+                80,
+                24,
+            ))
+            .unwrap()
+        })
+        .collect();
+    for id in ids {
+        assert!(wait_screen(
+            m.get(id).unwrap(),
+            |t| t.contains("hold-ready"),
+            Duration::from_secs(60)
+        ));
+    }
+    (m, rx)
+}
+
+/// Every one of the 8 sessions must have been killed after the grace period: otherwise the
+/// timing would not prove that the closes overlapped (8 sequential closes take about 24 s).
+fn assert_all_killed(rx: &mpsc::Receiver<SessionEvent>) {
+    let statuses: Vec<_> = rx
+        .try_iter()
+        .filter_map(|e| match e {
+            SessionEvent::Exited(_, status) => Some(status),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(statuses, vec![ExitStatus::Killed; 8]);
+}
+
 #[test]
 fn close_all_runs_in_parallel() {
-    let (tx, _rx) = mpsc::channel();
-    let mut m = SessionManager::new(tx);
-    for _ in 0..8 {
-        m.spawn(spec(
-            cmd(),
-            &["/c", "for /l %i in (0,0,1) do @ping -n 2 127.0.0.1 >nul"],
-            80,
-            24,
-        ))
-        .unwrap();
-    }
-    std::thread::sleep(Duration::from_millis(300));
+    let (mut m, rx) = eight_stubborn_sessions();
     let t = Instant::now();
     m.close_all();
+    let elapsed = t.elapsed();
     assert!(
-        t.elapsed() < Duration::from_secs(7),
-        "close_all took {:?}",
-        t.elapsed()
+        elapsed < Duration::from_secs(7),
+        "close_all took {elapsed:?}"
     );
+    assert!(
+        elapsed + Duration::from_millis(100) >= CLOSE_GRACE,
+        "close_all took {elapsed:?}"
+    );
+    assert_all_killed(&rx);
+}
+
+#[test]
+fn dropping_the_manager_closes_in_parallel() {
+    let (m, rx) = eight_stubborn_sessions();
+    let t = Instant::now();
+    drop(m);
+    let elapsed = t.elapsed();
+    assert!(elapsed < Duration::from_secs(7), "drop took {elapsed:?}");
+    assert_all_killed(&rx);
 }
 
 #[test]

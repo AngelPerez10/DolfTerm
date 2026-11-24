@@ -24,6 +24,17 @@ pub(crate) fn powershell() -> PathBuf {
     system32().join(r"WindowsPowerShell\v1.0\powershell.exe")
 }
 
+/// PowerShell script whose console control handler never returns, so the child outlives
+/// `CTRL_CLOSE_EVENT` and has to be terminated after `CLOSE_GRACE`. Prints `hold-ready` once
+/// the handler is installed.
+pub(crate) const HOLD_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; using System.Threading; \
+    using System.Runtime.InteropServices; public static class Hold { \
+    public delegate bool Handler(uint t); static Handler keep = new Handler(Block); \
+    static bool Block(uint t) { Thread.Sleep(Timeout.Infinite); return true; } \
+    [DllImport(\"kernel32.dll\")] static extern bool SetConsoleCtrlHandler(Handler h, bool add); \
+    public static void Install() { SetConsoleCtrlHandler(keep, true); } }'; \
+    [Hold]::Install(); Write-Host hold-ready; Start-Sleep -Seconds 60";
+
 pub(crate) fn spec(program: PathBuf, args: &[&str], cols: u16, rows: u16) -> SessionSpec {
     SessionSpec {
         program,

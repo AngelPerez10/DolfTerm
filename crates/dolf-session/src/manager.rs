@@ -5,9 +5,10 @@
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
+use std::time::Instant;
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
-use crate::session::{Session, SessionError, SessionSpec};
+use crate::session::{JOIN_BUDGET, Session, SessionError, SessionSpec};
 
 /// Owns the open sessions and assigns their ids: from 1, monotonic, never reused.
 #[derive(Debug)]
@@ -80,14 +81,28 @@ impl SessionManager {
         self.sessions.remove(&id).map(Session::close)
     }
 
-    /// Closes every session in parallel: all close sequences start before any is joined, so
-    /// the total is about one close, not one per session.
+    /// Closes every session in parallel: all close sequences start before any is joined, and
+    /// all joins share one 3.8 s deadline. The final statuses arrive as [`SessionEvent::Exited`].
+    ///
+    /// Bound: 3.8 s plus, for each session whose threads are still running at the deadline, its
+    /// fallback (terminating the child: up to about 1.2 s each). Sessions that close normally
+    /// all finish inside the shared deadline, so the usual total is about one close
+    /// ([`crate::CLOSE_LIMIT`] at most).
     pub fn close_all(&mut self) {
         for session in self.sessions.values() {
             session.begin_close();
         }
+        let deadline = Instant::now() + JOIN_BUDGET;
         while let Some((_, session)) = self.sessions.pop_first() {
-            let _ = session.close();
+            let _ = session.close_until(deadline);
         }
+    }
+}
+
+/// Dropping the manager closes its sessions as [`SessionManager::close_all`] does (in
+/// parallel), not one after another.
+impl Drop for SessionManager {
+    fn drop(&mut self) {
+        self.close_all();
     }
 }

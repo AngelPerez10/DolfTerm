@@ -31,7 +31,7 @@ pub const READ_CHUNK: usize = 65_536;
 /// `FALLBACK_MARGIN` (0.2 s) = 5 s = [`CLOSE_LIMIT`]. The normal path fits well inside it: the
 /// killer terminates a child that outlives [`CLOSE_GRACE`] (3 s) about 0.8 s before the budget
 /// runs out.
-const JOIN_BUDGET: Duration = Duration::from_millis(3_800);
+pub(crate) const JOIN_BUDGET: Duration = Duration::from_millis(3_800);
 /// Longest wait inside `ProcessHandle::terminate` (on `ACCESS_DENIED` it waits up to 1 s for
 /// the process to become signaled).
 const TERMINATE_MAX_WAIT: Duration = Duration::from_secs(1);
@@ -347,9 +347,18 @@ impl Session {
         self.shutdown()
     }
 
+    /// As [`Session::close`], but waits for the threads only until `join_deadline` (a deadline
+    /// already past goes straight to the fallback). Lets several sessions share one budget.
+    pub(crate) fn close_until(mut self, join_deadline: Instant) -> ExitStatus {
+        self.shutdown_until(join_deadline)
+    }
+
     fn shutdown(&mut self) -> ExitStatus {
+        self.shutdown_until(Instant::now() + JOIN_BUDGET)
+    }
+
+    fn shutdown_until(&mut self, deadline: Instant) -> ExitStatus {
         self.closed = true;
-        let deadline = Instant::now() + JOIN_BUDGET;
         self.begin_close();
         let done = self.done.get_mut().unwrap_or_else(PoisonError::into_inner);
         let mut finished = 0;
@@ -412,6 +421,7 @@ impl Drop for Session {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, Instant};
@@ -476,6 +486,30 @@ mod tests {
 
     fn wait_screen(s: &Session, pred: impl Fn(&str) -> bool, timeout: Duration) -> bool {
         wait_until(|| pred(&s.with_terminal(|t| t.screen_text())), timeout)
+    }
+
+    /// `close_until` honours the caller's join deadline: with one already past it does not wait
+    /// for the threads, goes straight to the fallback and still ends the child.
+    #[test]
+    fn close_until_a_past_deadline_skips_the_join_wait() {
+        let (tx, _rx) = mpsc::channel();
+        let s = Session::spawn(SessionId(3), test_spec_interactive(), tx).unwrap();
+        let process = Arc::clone(&s.process);
+        let t = Instant::now();
+        let status = s.close_until(t);
+        let elapsed = t.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(1_500),
+            "close took {elapsed:?}"
+        );
+        assert!(
+            matches!(status, ExitStatus::Exited(_) | ExitStatus::Killed),
+            "unexpected {status:?}"
+        );
+        assert!(matches!(
+            process.wait(Some(Duration::from_secs(5))),
+            Ok(Some(_))
+        ));
     }
 
     #[test]

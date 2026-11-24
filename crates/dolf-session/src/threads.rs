@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dolf_conpty::{ProcessHandle, Pty, PtyReader, PtySize, PtyWriter};
 use dolf_term::{GridSize, Terminal, TerminalEvent};
@@ -149,7 +149,8 @@ impl Shared {
 }
 
 /// Logs terminal responses (DSR, DA, ...) lost because the control queue was full: only the
-/// session id and the length, never the bytes (§4.5).
+/// session id and the length, never the bytes (§4.5). The reader calls it once per
+/// backpressure episode; later drops in the same episode are not logged.
 pub(crate) fn warn_responses_dropped(id: SessionId, len: usize) {
     tracing::warn!(
         session = id.0,
@@ -222,6 +223,9 @@ pub(crate) fn spawn_reader(
 fn read_loop(shared: &Shared, mut reader: PtyReader, control: &SyncSender<Control>) {
     let id = shared.id.0;
     let mut buf = vec![0u8; READ_CHUNK];
+    // Inside a backpressure episode (responses already dropped since the last successful send),
+    // so the warning is logged once per episode instead of once per chunk.
+    let mut dropping = false;
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) => break,
@@ -243,13 +247,17 @@ fn read_loop(shared: &Shared, mut reader: PtyReader, control: &SyncSender<Contro
         if !responses.is_empty() {
             // Never block here: the reader must keep draining or `ClosePseudoConsole` can hang.
             match control.try_send(Control::Write(responses)) {
-                Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+                Ok(()) => dropping = false,
+                Err(TrySendError::Disconnected(_)) => {}
                 Err(TrySendError::Full(dropped)) => {
-                    let len = match &dropped {
-                        Control::Write(bytes) => bytes.len(),
-                        _ => 0,
-                    };
-                    warn_responses_dropped(shared.id, len);
+                    if !dropping {
+                        let len = match &dropped {
+                            Control::Write(bytes) => bytes.len(),
+                            _ => 0,
+                        };
+                        warn_responses_dropped(shared.id, len);
+                        dropping = true;
+                    }
                 }
             }
         }
@@ -308,6 +316,16 @@ pub(crate) fn spawn_control(parts: ControlParts, done: Sender<()>) -> io::Result
         let recovered = panic::catch_unwind(AssertUnwindSafe(|| ctl.recover(message.clone())));
         if recovered.is_err() {
             tracing::error!(session = shared.id.0, "control recovery panicked");
+            // `recover` may have failed before its killer existed: close the console and end
+            // the child here, so the reader and the waiter still finish.
+            ctl.writer = None;
+            ctl.pty = None;
+            if let Ok(None) = ctl.process.wait(Some(Duration::ZERO)) {
+                shared.killed.store(true, Ordering::SeqCst);
+                if let Err(err) = ctl.process.terminate(1) {
+                    tracing::warn!(session = shared.id.0, error = %err, "terminate failed");
+                }
+            }
             shared.finish(ExitStatus::Failed(message));
         }
     })
