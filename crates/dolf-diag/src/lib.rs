@@ -74,8 +74,9 @@ pub fn init(
     Ok(LogGuard { _guard: guard })
 }
 
-/// Logs panics (thread, location and a `&str`/`String` payload message) via `tracing`,
-/// then runs the previously installed hook.
+/// Logs panics via `tracing` (thread name, location and the LENGTH of a `&str`/`String`
+/// payload; the payload text itself is never logged, since it may embed runtime data), then
+/// runs the previously installed hook.
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
