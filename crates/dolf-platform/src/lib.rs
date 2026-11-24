@@ -2,3 +2,28 @@
 
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
+
+mod harden;
+pub mod os;
+pub mod paths;
+
+pub use harden::harden_process;
+
+/// Errors raised by platform calls.
+#[derive(Debug, thiserror::Error)]
+pub enum PlatformError {
+    /// A Win32 call failed; `code` is the `GetLastError` value (or the returned status).
+    #[error("{call} failed with Win32 error {code}")]
+    Win32 {
+        /// Name of the failing API.
+        call: &'static str,
+        /// Error code reported by the system.
+        code: u32,
+    },
+    /// The host OS is older than the minimum supported Windows 11 build.
+    #[error("unsupported Windows build {build}")]
+    UnsupportedOs {
+        /// Build number of the running system.
+        build: u32,
+    },
+}
