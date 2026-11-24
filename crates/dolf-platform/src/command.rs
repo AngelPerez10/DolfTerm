@@ -314,6 +314,14 @@ mod tests {
             resolve_executable(r"C:\T\a.bat:x.exe".as_ref(), &sys),
             Err(CommandError::InvalidProgram)
         );
+        // PATH branch: a directory containing `:` (alternate data stream syntax) is refused too.
+        let sys = FakeSystem::default()
+            .with_env("PATH", r"C:\T:ads")
+            .with_file(r"C:\T:ads\x.exe");
+        assert_eq!(
+            resolve_executable("x".as_ref(), &sys),
+            Err(CommandError::InvalidProgram)
+        );
     }
 
     #[test]

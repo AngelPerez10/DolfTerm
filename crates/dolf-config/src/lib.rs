@@ -46,6 +46,18 @@ impl Default for Config {
     }
 }
 
+/// Parser message that may quote configuration content; its `Debug` output is redacted.
+///
+/// Read it only through [`ConfigError::detail`], for UI display, never for logging.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ParseDetail(String);
+
+impl std::fmt::Debug for ParseDetail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ParseDetail(<redacted>)")
+    }
+}
+
 /// Errors produced while loading or validating the configuration.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -72,8 +84,8 @@ pub enum ConfigError {
         line: Option<usize>,
         /// 1-based column of the error, when known.
         column: Option<usize>,
-        /// Parser message, which may quote file content.
-        detail: String,
+        /// Parser message, which may quote file content (redacted in `Debug`).
+        detail: ParseDetail,
     },
     /// A value parsed but violates a constraint.
     #[error("invalid configuration: {0}")]
@@ -94,7 +106,7 @@ impl ConfigError {
     #[must_use]
     pub fn detail(&self) -> Option<&str> {
         match self {
-            Self::Parse { detail, .. } => Some(detail),
+            Self::Parse { detail, .. } => Some(&detail.0),
             _ => None,
         }
     }
@@ -111,7 +123,7 @@ impl ConfigError {
         Self::Parse {
             line,
             column,
-            detail: err.message().to_owned(),
+            detail: ParseDetail(err.message().to_owned()),
         }
     }
 }
@@ -255,6 +267,12 @@ mod tests {
         let shown = err.to_string();
         assert!(!shown.contains("secret-value"), "{shown}");
         assert!(shown.contains("line 1"), "{shown}");
+    }
+    #[test]
+    fn parse_error_debug_does_not_echo_content() {
+        let err = Config::from_toml_str("scrollback_lines = \"secret-value\"").unwrap_err();
+        assert!(!format!("{err:?}").contains("secret-value"), "{err:?}");
+        assert!(err.detail().unwrap().contains("secret-value"));
     }
     #[test]
     fn invalid_messages_do_not_echo_values() {

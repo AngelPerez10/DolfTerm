@@ -203,7 +203,7 @@ mod tests {
     }
 
     #[test]
-    fn comspec_must_be_absolute_and_exist() {
+    fn comspec_relative_path_falls_back_to_system_cmd() {
         let s = discover_shells(&base().with_env("ComSpec", r"evil\cmd.exe"));
         let cmd = s.iter().find(|p| p.kind == ShellKind::Cmd).unwrap();
         assert_eq!(cmd.program, PathBuf::from(r"C:\Windows\System32\cmd.exe"));
