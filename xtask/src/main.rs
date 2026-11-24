@@ -1,9 +1,16 @@
 //! Workspace automation: `cargo xtask ci`.
 #![forbid(unsafe_code)]
 
+mod budgets;
+
 use std::process::{Command, ExitCode};
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
 use anyhow::{Context, bail};
+
+use budgets::{Bound, check, criterion_mb_s, describe};
 
 const CI_STEPS: &[&[&str]] = &[
     &["cargo", "fmt", "--all", "--", "--check"],
@@ -22,15 +29,19 @@ const CI_STEPS: &[&[&str]] = &[
 ];
 
 fn main() -> anyhow::Result<ExitCode> {
-    if std::env::args().nth(1).as_deref() == Some("ci") {
+    let command = std::env::args().nth(1);
+    if command.as_deref() == Some("ci") {
         ci()?;
         Ok(ExitCode::SUCCESS)
+    } else if command.as_deref() == Some("bench") {
+        bench()
     } else {
         eprintln!(
             "usage: cargo xtask <command>
 
 commands:
-  ci    run fmt, clippy, test and deny"
+  ci     run fmt, clippy, test and deny
+  bench  run the benchmarks and enforce benches/budgets.toml"
         );
         Ok(ExitCode::from(2))
     }
@@ -47,6 +58,103 @@ fn ci() -> anyhow::Result<()> {
         if !status.success() {
             bail!("`{line}` failed with {status}");
         }
+    }
+    Ok(())
+}
+
+/// Criterion groups of `dolf-term`'s `parse` bench and the report metric each one feeds.
+const CRITERION_METRICS: &[(&str, &str)] = &[
+    ("parse_ascii", "parse_ascii_mb_s"),
+    ("parse_sgr", "parse_sgr_mb_s"),
+];
+
+fn bench() -> anyhow::Result<ExitCode> {
+    let budgets: BTreeMap<String, Bound> = toml::from_str(
+        &std::fs::read_to_string("benches/budgets.toml")
+            .context("cannot read benches/budgets.toml")?,
+    )
+    .context("invalid benches/budgets.toml")?;
+
+    run_step(&[
+        "cargo",
+        "bench",
+        "--locked",
+        "-p",
+        "dolf-term",
+        "--bench",
+        "parse",
+    ])?;
+    let mut report = BTreeMap::new();
+    for (group, metric) in CRITERION_METRICS {
+        let path = Path::new("target/criterion")
+            .join(group)
+            .join("advance_1mib/new/estimates.json");
+        let json = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        report.insert((*metric).to_string(), criterion_mb_s(&json)?);
+    }
+
+    let output = Command::new("cargo")
+        .args([
+            "run",
+            "--release",
+            "--locked",
+            "-p",
+            "dolf-bench",
+            "--",
+            "all",
+        ])
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .context("failed to launch dolf-bench")?;
+    if !output.status.success() {
+        bail!("dolf-bench failed with {}", output.status);
+    }
+    let system: BTreeMap<String, f64> = serde_json::from_slice(&output.stdout)
+        .context("dolf-bench did not print a flat JSON object of numbers")?;
+    report.extend(system);
+
+    std::fs::create_dir_all("target/bench")?;
+    std::fs::write(
+        "target/bench/report.json",
+        serde_json::to_string_pretty(&report)?,
+    )?;
+
+    let violations = check(&report, &budgets);
+    println!(
+        "{:<32} | {:>12} | {:<14} | status",
+        "metric", "value", "bound"
+    );
+    for (metric, bound) in &budgets {
+        let value = report
+            .get(metric)
+            .map_or_else(|| "missing".to_string(), |v| format!("{v:.2}"));
+        let status = if violations.iter().any(|v| &v.metric == metric) {
+            "FAIL"
+        } else {
+            "OK"
+        };
+        println!(
+            "{metric:<32} | {value:>12} | {:<14} | {status}",
+            describe(bound)
+        );
+    }
+    Ok(if violations.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn run_step(step: &[&str]) -> anyhow::Result<()> {
+    let line = step.join(" ");
+    println!("==> {line}");
+    let status = Command::new(step[0])
+        .args(&step[1..])
+        .status()
+        .with_context(|| format!("failed to launch `{line}`"))?;
+    if !status.success() {
+        bail!("`{line}` failed with {status}");
     }
     Ok(())
 }
