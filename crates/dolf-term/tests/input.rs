@@ -103,3 +103,86 @@ fn terminal_reports_application_cursor_mode() {
     t.advance(b"\x1b[?2004h");
     assert!(t.input_modes().bracketed_paste);
 }
+
+fn enc_modes(ev: KeyEvent, modes: InputModes) -> Vec<u8> {
+    let Some(bytes) = encode_key(&ev, modes) else {
+        panic!("no encoding for {ev:?}");
+    };
+    bytes
+}
+fn lnm() -> InputModes {
+    InputModes {
+        newline_mode: true,
+        ..Default::default()
+    }
+}
+fn app_cursor() -> InputModes {
+    InputModes {
+        app_cursor: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn controller_rulings_for_enter_and_backspace() {
+    assert_eq!(enc(with(Key::Backspace, false, true, true)), b"\x1b\x08");
+    assert_eq!(enc(with(Key::Enter, false, false, true)), b"\r");
+    assert_eq!(enc(with(Key::Enter, true, false, false)), b"\r");
+    assert_eq!(
+        enc_modes(with(Key::Enter, true, false, false), lnm()),
+        b"\r\n"
+    );
+    assert_eq!(
+        enc_modes(with(Key::Enter, false, false, false), lnm()),
+        b"\r\n"
+    );
+    assert_eq!(enc(with(Key::Enter, false, true, false)), b"\x1b\r");
+    assert_eq!(enc(with(Key::Backspace, true, false, false)), [0x7f]);
+    assert_eq!(enc(with(Key::Backspace, false, true, false)), b"\x1b\x7f");
+}
+#[test]
+fn controller_rulings_for_tab_and_escape() {
+    assert_eq!(enc(with(Key::Tab, false, false, true)), b"\t");
+    assert_eq!(enc(with(Key::Tab, true, false, true)), b"\x1b[1;6Z");
+    assert_eq!(enc(with(Key::Tab, false, true, false)), b"\x1b\t");
+    assert_eq!(enc(with(Key::Escape, false, true, false)), b"\x1b\x1b");
+}
+#[test]
+fn alt_and_ctrl_edge_cases_on_chars() {
+    assert_eq!(
+        enc(with(Key::Char('ñ'), false, true, false)),
+        "\x1bñ".as_bytes()
+    );
+    assert_eq!(enc(with(Key::Char('?'), false, false, true)), b"?");
+    assert_eq!(enc(with(Key::Char('/'), false, false, true)), [0x1f]);
+}
+#[test]
+fn modified_arrows_ignore_app_cursor() {
+    assert_eq!(
+        enc_modes(with(Key::Up, false, false, true), app_cursor()),
+        b"\x1b[1;5A"
+    );
+    assert_eq!(
+        enc_modes(with(Key::Left, true, false, false), app_cursor()),
+        b"\x1b[1;2D"
+    );
+}
+#[test]
+fn function_key_edges() {
+    assert_eq!(encode_key(&k(Key::F(0)), InputModes::default()), None);
+    assert_eq!(enc(with(Key::F(5), false, false, true)), b"\x1b[15;5~");
+}
+#[test]
+fn shift_backspace_is_plain_del() {
+    assert_eq!(enc(with(Key::Backspace, true, false, false)), [0x7f]);
+}
+#[test]
+fn terminal_reports_newline_and_keypad_modes() {
+    let mut t = Terminal::new(GridSize::new(20, 5), &TerminalConfig::default());
+    assert!(!t.input_modes().newline_mode);
+    t.advance(b"\x1b[20h");
+    assert!(t.input_modes().newline_mode);
+    assert!(!t.input_modes().app_keypad);
+    t.advance(b"\x1b=");
+    assert!(t.input_modes().app_keypad);
+}

@@ -71,11 +71,7 @@ pub fn encode_key(ev: &KeyEvent, modes: InputModes) -> Option<Vec<u8>> {
             alt_prefixed(held.alt, body)
         }
         Key::Enter => {
-            let eol: &[u8] = if modes.newline_mode && !held.shift {
-                b"\r\n"
-            } else {
-                b"\r"
-            };
+            let eol: &[u8] = if modes.newline_mode { b"\r\n" } else { b"\r" };
             alt_prefixed(held.alt, eol.to_vec())
         }
         Key::Tab => {
@@ -133,7 +129,7 @@ fn control_byte(c: char) -> Option<u8> {
         '\\' => Some(0x1c),
         ']' => Some(0x1d),
         '^' | '6' => Some(0x1e),
-        '_' | '-' => Some(0x1f),
+        '_' | '-' | '/' => Some(0x1f),
         _ => None,
     }
 }
