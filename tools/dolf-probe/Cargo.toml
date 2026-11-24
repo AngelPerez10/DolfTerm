@@ -7,3 +7,11 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dolf-config = { path = "../../crates/dolf-config" }
+dolf-diag = { path = "../../crates/dolf-diag" }
+dolf-platform = { path = "../../crates/dolf-platform" }
+dolf-session = { path = "../../crates/dolf-session" }
+dolf-term = { path = "../../crates/dolf-term" }

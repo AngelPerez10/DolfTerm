@@ -247,12 +247,21 @@ dependencies = [
 [[package]]
 name = "dolf-probe"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dolf-config",
+ "dolf-diag",
+ "dolf-platform",
+ "dolf-session",
+ "dolf-term",
+]
 
 [[package]]
 name = "dolf-session"
 version = "0.1.0"
 dependencies = [
  "dolf-conpty",
+ "dolf-platform",
  "dolf-term",
  "thiserror",
  "tracing",

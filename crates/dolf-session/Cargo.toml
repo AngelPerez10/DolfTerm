@@ -13,3 +13,6 @@ dolf-conpty = { path = "../dolf-conpty" }
 dolf-term = { path = "../dolf-term" }
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+dolf-platform = { path = "../dolf-platform" }
