@@ -195,9 +195,11 @@ impl Terminal {
         let offset = grid.display_offset();
         for line in 0..grid.screen_lines() {
             let mut text = String::new();
+            let row = i32::try_from(line)
+                .unwrap_or(i32::MAX)
+                .saturating_sub(i32::try_from(offset).unwrap_or(i32::MAX));
             for col in 0..grid.columns() {
-                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-                let cell = &grid[Line(line as i32 - offset as i32)][Column(col)];
+                let cell = &grid[Line(row)][Column(col)];
                 if cell
                     .flags
                     .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
@@ -234,7 +236,8 @@ impl Terminal {
 
     /// Scroll the viewport; offsets are clamped to the available history.
     pub fn scroll(&mut self, s: Scroll) {
-        self.term.scroll_display(history::to_engine_scroll(s));
+        self.term
+            .scroll_display(history::to_engine_scroll(&self.term, s));
     }
 
     /// Regex search (case-insensitive unless the pattern has an uppercase letter) over the whole
@@ -243,6 +246,10 @@ impl Terminal {
     /// # Errors
     /// `PatternTooLong` above [`MAX_SEARCH_PATTERN_BYTES`]; `InvalidPattern` when the pattern does
     /// not compile (the message never contains the pattern).
+    ///
+    /// `Ok(None)` normally means no match, but it can also mean the regex hit the engine's
+    /// complexity limit, so it is not proof of absence. The scan is synchronous over the whole
+    /// history: call it off the UI thread.
     pub fn search(
         &mut self,
         pattern: &str,
@@ -261,6 +268,9 @@ impl Terminal {
     }
 
     /// Set (or clear with `None`) the selection. The range is inclusive and clamped to the grid.
+    ///
+    /// The engine moves the selection with the content as it scrolls into history, and clears it
+    /// on column resize and on clear.
     pub fn set_selection(&mut self, r: Option<TextRange>, kind: SelectionKind) {
         self.term.selection = r.map(|r| history::selection(&self.term, r, kind));
     }

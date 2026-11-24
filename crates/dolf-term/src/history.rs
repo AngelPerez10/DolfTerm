@@ -59,9 +59,15 @@ use alacritty_terminal::term::search::RegexSearch;
 
 type Engine = Term<EventProxy>;
 
-pub(crate) fn to_engine_scroll(s: Scroll) -> EngineScroll {
+/// `Lines(n)` is clamped to the scrollable extent: the engine adds it to the offset unchecked.
+pub(crate) fn to_engine_scroll(term: &Engine, s: Scroll) -> EngineScroll {
     match s {
-        Scroll::Lines(n) => EngineScroll::Delta(n),
+        Scroll::Lines(n) => {
+            let grid = term.grid();
+            let bound =
+                i32::try_from(grid.history_size() + grid.screen_lines()).unwrap_or(i32::MAX);
+            EngineScroll::Delta(n.clamp(-bound, bound))
+        }
         Scroll::PageUp => EngineScroll::PageUp,
         Scroll::PageDown => EngineScroll::PageDown,
         Scroll::Top => EngineScroll::Top,

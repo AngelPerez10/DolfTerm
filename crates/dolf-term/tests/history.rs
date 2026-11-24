@@ -183,3 +183,31 @@ fn tabs_copy_as_a_tab_but_render_as_spaces() {
     assert_eq!(t.text_in_range(r), "a\tb");
     assert_eq!(t.screen_text(), format!("a{}b", " ".repeat(7)));
 }
+
+#[test]
+fn extreme_scroll_deltas_saturate() {
+    let mut t = filled(100);
+    t.scroll(Scroll::Lines(3));
+    t.scroll(Scroll::Lines(i32::MAX));
+    assert_eq!(t.display_offset(), t.scrollback_len());
+    t.scroll(Scroll::Lines(i32::MIN));
+    assert_eq!(t.display_offset(), 0);
+}
+#[test]
+fn evicted_selection_never_panics() {
+    let mut t = filled(5);
+    t.set_selection(
+        Some(TextRange {
+            start: pt(-5, 0),
+            end: pt(-5, 4),
+        }),
+        SelectionKind::Simple,
+    );
+    let more: Vec<String> = (0..40).map(|i| format!("more{i}")).collect();
+    t.advance(format!("\r\n{}", more.join("\r\n")).as_bytes());
+    let text = t.selection_text();
+    assert!(
+        text.as_ref().is_none_or(|s| !s.contains("line")),
+        "{text:?}"
+    );
+}
