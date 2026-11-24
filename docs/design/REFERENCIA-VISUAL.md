@@ -42,9 +42,24 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
 - Línea superior: carpeta del proyecto, rama git (`main`), acción **Open terminal** a la derecha.
 - Prompt grande con placeholder **"What should we build in <proyecto>?"** e icono del agente.
 - Controles: selector de agente (p. ej. "Antigravity"), selector de modelo ("Default"),
-  modo de permisos ("Full access"), adjuntar archivo, micrófono.
+  modo de permisos, adjuntar archivo, micrófono.
+- **(Requisito del usuario, 2026-11-24)** El icono junto al prompt es el **logo del último agente
+  usado**. El selector de modelo es un desplegable con **todos los modelos instalados**, cada uno con
+  el logo de su proveedor y el agente que lo ofrece. La lista sale de la configuración real de cada
+  agente CLI (fuente a verificar por proveedor en la Fase 4); nunca se inventan modelos.
+- **Modo de permisos por defecto: "Ask before changes"**. "Full access" sólo si el usuario lo elige
+  explícitamente (§1.6 de la arquitectura: nada se ejecuta sin intención explícita).
 - Seguridad: lanzar el agente sólo al confirmar el usuario (Enter); el prompt se pasa como
   argumento citado con `build_command_line`, nunca interpolado en una línea de shell.
+
+### 4.1b Pestaña de proyecto (terminal) — requisito del usuario, 2026-11-24
+- Cabecera sobre la terminal: carpeta (`~/dev/proyecto`), rama git, cambios de git
+  (`±archivos +añadidas −eliminadas`, en amarillo/verde/rojo) y el **icono del lenguaje del proyecto**.
+- Detección del lenguaje por archivos del proyecto, sin procesos en segundo plano: `Cargo.toml` → Rust,
+  `package.json`/`tsconfig.json` → TypeScript/JavaScript, `pyproject.toml`/`requirements.txt` → Python,
+  `go.mod` → Go, etc.
+- El directorio actual llega por integración de shell (OSC 7 / OSC 9;9); la información de git se
+  recalcula al cambiar de directorio o tras un comando, con *debounce*, nunca por sondeo periódico.
 
 ### 4.2 Agent usage (dashboard)
 - Cabecera: título + rango de fechas; segmentado **7 days / 30 days / 90 days / All**; tecla **esc** para cerrar.
@@ -71,4 +86,8 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
   "no disponible", nunca estimado sin marcarlo.
 - Estados **Waiting / Working** de un agente: hay que investigar en la Fase 4 qué fuente fiable
   existe por proveedor (hooks o eventos oficiales). Si no existe, el filtro no se ofrece para ese agente.
-- Logos de proveedores: uso personal correcto; si algún día se distribuye, revisar las guías de marca.
+- **Logos de proveedores (requisito del usuario)**: en todas partes donde aparece un agente o modelo
+  (fila de agentes instalados de la barra lateral con punto de estado, leyenda y tabla de modelos,
+  lista de agentes, New session). Se usan los recursos de marca oficiales de cada proveedor; uso
+  personal correcto; si algún día se distribuye, revisar sus guías de marca.
+- Maqueta de referencia (HTML, sólo visual): https://claude.ai/artifact/4tstvAvkS5yEP4Fm52QHYm
