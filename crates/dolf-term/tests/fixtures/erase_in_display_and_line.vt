@@ -1,0 +1,2 @@
+size=10x4
+aaaa\r\nbbbb\r\ncccc\r\ndddd\e[1;3H\e[K\e[2;3H\e[1K\e[3;1H\e[2K\e[4;3H\e[0J

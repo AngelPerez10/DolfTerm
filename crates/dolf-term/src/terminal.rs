@@ -1,0 +1,265 @@
+//! `Terminal`: the engine-agnostic facade over `alacritty_terminal`.
+use crate::listener::{EventProxy, Outbox, lock};
+use crate::palette;
+use alacritty_terminal::event::WindowSize;
+use alacritty_terminal::grid::Dimensions;
+use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::color::COUNT as COLOR_COUNT;
+use alacritty_terminal::term::{Config, Osc52, Term};
+use alacritty_terminal::vte::ansi::{Processor, Rgb};
+use std::fmt;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// Terminal geometry in cells plus the cell size in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GridSize {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_width_px: u16,
+    pub cell_height_px: u16,
+}
+
+impl GridSize {
+    /// Geometry with the default 10x20 px cell.
+    #[must_use]
+    pub fn new(cols: u16, rows: u16) -> GridSize {
+        GridSize {
+            cols,
+            rows,
+            cell_width_px: 10,
+            cell_height_px: 20,
+        }
+    }
+}
+
+/// OSC 52 policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClipboardPolicy {
+    /// OSC 52 is ignored.
+    Disabled,
+    /// Applications may write to the clipboard, never read it.
+    #[default]
+    CopyOnly,
+}
+
+/// Engine configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalConfig {
+    pub scrollback_lines: u32,
+    pub clipboard: ClipboardPolicy,
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        TerminalConfig {
+            scrollback_lines: 10_000,
+            clipboard: ClipboardPolicy::CopyOnly,
+        }
+    }
+}
+
+/// Notifications for the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalEvent {
+    TitleChanged(String),
+    TitleReset,
+    Bell,
+    ClipboardStore(String),
+}
+
+/// Cursor position, zero-based, relative to the visible screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorPos {
+    pub row: u16,
+    pub col: u16,
+}
+
+/// Private `Dimensions` implementation (the engine helper is test-gated).
+struct Dims {
+    cols: usize,
+    rows: usize,
+}
+
+impl Dimensions for Dims {
+    fn total_lines(&self) -> usize {
+        self.rows
+    }
+    fn screen_lines(&self) -> usize {
+        self.rows
+    }
+    fn columns(&self) -> usize {
+        self.cols
+    }
+}
+
+fn dims(size: GridSize) -> Dims {
+    Dims {
+        cols: usize::from(size.cols.max(1)),
+        rows: usize::from(size.rows.max(1)),
+    }
+}
+
+fn window_size(size: GridSize) -> WindowSize {
+    WindowSize {
+        num_lines: size.rows,
+        num_cols: size.cols,
+        cell_width: size.cell_width_px,
+        cell_height: size.cell_height_px,
+    }
+}
+
+/// A VT terminal: feed it bytes, read back text, events and PTY responses.
+pub struct Terminal {
+    term: Term<EventProxy>,
+    processor: Processor,
+    outbox: Arc<Mutex<Outbox>>,
+    size: GridSize,
+    title: Option<String>,
+    /// Number of leading `outbox.events` already folded into `title`.
+    scanned: usize,
+}
+
+impl fmt::Debug for Terminal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Terminal")
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Terminal {
+    #[must_use]
+    pub fn new(size: GridSize, config: &TerminalConfig) -> Terminal {
+        let (proxy, outbox) = EventProxy::new(window_size(size), config.clipboard);
+        let engine_config = Config {
+            scrolling_history: config.scrollback_lines as usize,
+            osc52: match config.clipboard {
+                ClipboardPolicy::Disabled => Osc52::Disabled,
+                ClipboardPolicy::CopyOnly => Osc52::OnlyCopy,
+            },
+            ..Config::default()
+        };
+        Terminal {
+            term: Term::new(engine_config, &dims(size), proxy),
+            processor: Processor::new(),
+            outbox,
+            size,
+            title: None,
+            scanned: 0,
+        }
+    }
+
+    /// Feed bytes received from the PTY.
+    pub fn advance(&mut self, bytes: &[u8]) {
+        self.processor.advance(&mut self.term, bytes);
+        self.absorb();
+    }
+
+    /// Change the geometry; content is reflowed by the engine.
+    pub fn resize(&mut self, size: GridSize) {
+        self.term.resize(dims(size));
+        self.size = size;
+        lock(&self.outbox).window = window_size(size);
+    }
+
+    #[must_use]
+    pub fn size(&self) -> GridSize {
+        self.size
+    }
+
+    /// Visible rows joined by `\n`: trailing blanks trimmed per row, trailing empty rows dropped,
+    /// wide-character spacer cells omitted.
+    #[must_use]
+    pub fn screen_text(&self) -> String {
+        let grid = self.term.grid();
+        let mut rows: Vec<String> = Vec::with_capacity(grid.screen_lines());
+        for line in 0..grid.screen_lines() {
+            let mut text = String::new();
+            for col in 0..grid.columns() {
+                #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+                let cell = &grid[Line(line as i32)][Column(col)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                // The engine marks cells skipped by HT with '	' (to round-trip tabs on copy);
+                // visually they are blank, as in xterm.
+                text.push(if cell.c == '\t' { ' ' } else { cell.c });
+                if let Some(extra) = cell.zerowidth() {
+                    text.extend(extra);
+                }
+            }
+            text.truncate(text.trim_end_matches(' ').len());
+            rows.push(text);
+        }
+        while rows.last().is_some_and(String::is_empty) {
+            rows.pop();
+        }
+        rows.join("\n")
+    }
+
+    #[must_use]
+    pub fn cursor(&self) -> CursorPos {
+        let p = self.term.grid().cursor.point;
+        CursorPos {
+            row: u16::try_from(p.line.0.max(0)).unwrap_or(u16::MAX),
+            col: u16::try_from(p.column.0).unwrap_or(u16::MAX),
+        }
+    }
+
+    #[must_use]
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    /// Drain pending host notifications.
+    pub fn take_events(&mut self) -> Vec<TerminalEvent> {
+        self.scanned = 0;
+        std::mem::take(&mut lock(&self.outbox).events)
+    }
+
+    /// Drain bytes the terminal wants written back to the PTY (DA, DSR, colour queries, ...).
+    pub fn take_pty_responses(&mut self) -> Vec<u8> {
+        std::mem::take(&mut lock(&self.outbox).responses)
+    }
+
+    /// When an open synchronized update (DEC 2026) must be force-closed, if one is open.
+    #[must_use]
+    pub fn sync_deadline(&self) -> Option<Instant> {
+        self.processor.sync_timeout().sync_timeout()
+    }
+
+    /// Force-close the synchronized update if its deadline has passed.
+    pub fn flush_expired_sync(&mut self, now: Instant) {
+        if self.sync_deadline().is_some_and(|d| now >= d) {
+            self.processor.stop_sync(&mut self.term);
+            self.absorb();
+        }
+    }
+
+    /// Fold engine output into facade state: title tracking and colour-query answers.
+    fn absorb(&mut self) {
+        let mut out = lock(&self.outbox);
+        for event in &out.events[self.scanned..] {
+            match event {
+                TerminalEvent::TitleChanged(t) => self.title = Some(t.clone()),
+                TerminalEvent::TitleReset => self.title = None,
+                _ => {}
+            }
+        }
+        self.scanned = out.events.len();
+        for q in std::mem::take(&mut out.pending_colors) {
+            let set = (q.index < COLOR_COUNT)
+                .then(|| self.term.colors()[q.index])
+                .flatten();
+            let (r, g, b) =
+                set.map_or_else(|| palette::default_color(q.index), |c| (c.r, c.g, c.b));
+            out.responses
+                .extend_from_slice((q.format)(Rgb { r, g, b }).as_bytes());
+        }
+    }
+}

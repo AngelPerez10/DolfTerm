@@ -1,0 +1,2 @@
+size=10x5
+\e[3;4HX\e[A\e[2CY\e[2B\e[3DZ\e[HA
