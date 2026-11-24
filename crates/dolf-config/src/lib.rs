@@ -1,7 +1,7 @@
 //! Configuration schema, loading, validation and defaults.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -64,12 +64,55 @@ pub enum ConfigError {
         /// Size reported by the file system, in bytes.
         size: u64,
     },
-    /// The content is not valid TOML for this schema.
-    #[error("invalid configuration syntax: {0}")]
-    Parse(#[from] toml::de::Error),
+    /// The content is not valid TOML for this schema. The message never contains file content.
+    #[error("{}", parse_display(*line, *column))]
+    Parse {
+        /// 1-based line of the error, when known.
+        line: Option<usize>,
+        /// 1-based column of the error, when known.
+        column: Option<usize>,
+        /// Parser message, which may quote file content.
+        detail: String,
+    },
     /// A value parsed but violates a constraint.
     #[error("invalid configuration: {0}")]
     Invalid(String),
+}
+
+fn parse_display(line: Option<usize>, column: Option<usize>) -> String {
+    match (line, column) {
+        (Some(l), Some(c)) => format!("invalid config at line {l}, column {c}"),
+        _ => "invalid config".to_owned(),
+    }
+}
+
+impl ConfigError {
+    /// Parser detail for a [`ConfigError::Parse`] error (it may quote file content).
+    ///
+    /// For display in the UI only, never log.
+    #[must_use]
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Parse { detail, .. } => Some(detail),
+            _ => None,
+        }
+    }
+
+    fn from_toml(err: &toml::de::Error, input: &str) -> Self {
+        let (line, column) =
+            err.span()
+                .and_then(|span| input.get(..span.start))
+                .map_or((None, None), |upto| {
+                    let line = upto.matches('\n').count() + 1;
+                    let column = upto.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
+                    (Some(line), Some(column))
+                });
+        Self::Parse {
+            line,
+            column,
+            detail: err.message().to_owned(),
+        }
+    }
 }
 
 impl Config {
@@ -80,7 +123,7 @@ impl Config {
     /// Returns [`ConfigError::Parse`] for malformed or unknown content and
     /// [`ConfigError::Invalid`] for values that violate a constraint.
     pub fn from_toml_str(s: &str) -> Result<Self, ConfigError> {
-        let config: Self = toml::from_str(s)?;
+        let config: Self = toml::from_str(s).map_err(|e| ConfigError::from_toml(&e, s))?;
         config.validate()?;
         Ok(config)
     }
@@ -100,22 +143,33 @@ impl Config {
             path: path.to_path_buf(),
             source,
         };
-        let size = fs::metadata(path).map_err(io_err)?.len();
+        let file = fs::File::open(path).map_err(io_err)?;
+        let size = file.metadata().map_err(io_err)?.len();
+        let too_large = || ConfigError::TooLarge {
+            path: path.to_path_buf(),
+            size,
+        };
         if size > MAX_CONFIG_BYTES {
+            return Err(too_large());
+        }
+        // The file may grow after the metadata check: never read more than the limit plus one byte.
+        let mut text = String::new();
+        file.take(MAX_CONFIG_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(io_err)?;
+        if text.len() as u64 > MAX_CONFIG_BYTES {
             return Err(ConfigError::TooLarge {
                 path: path.to_path_buf(),
-                size,
+                size: text.len() as u64,
             });
         }
-        let text = fs::read_to_string(path).map_err(io_err)?;
         Self::from_toml_str(&text)
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
         if self.scrollback_lines > MAX_SCROLLBACK {
             return Err(ConfigError::Invalid(format!(
-                "scrollback_lines must be at most {MAX_SCROLLBACK}, got {}",
-                self.scrollback_lines
+                "scrollback_lines exceeds {MAX_SCROLLBACK}"
             )));
         }
         if self
@@ -184,15 +238,27 @@ mod tests {
     fn unknown_field_is_rejected() {
         assert!(matches!(
             Config::from_toml_str("colour = 1"),
-            Err(ConfigError::Parse(_))
+            Err(ConfigError::Parse { .. })
         ));
     }
     #[test]
     fn unknown_clipboard_mode_is_rejected() {
         assert!(matches!(
             Config::from_toml_str("clipboard = \"copy-and-paste\""),
-            Err(ConfigError::Parse(_))
+            Err(ConfigError::Parse { .. })
         ));
+    }
+    #[test]
+    fn parse_error_display_does_not_echo_content() {
+        let err = Config::from_toml_str("scrollback_lines = \"secret-value\"").unwrap_err();
+        let shown = err.to_string();
+        assert!(!shown.contains("secret-value"), "{shown}");
+        assert!(shown.contains("line 1"), "{shown}");
+    }
+    #[test]
+    fn invalid_messages_do_not_echo_values() {
+        let err = Config::from_toml_str("scrollback_lines = 123456").unwrap_err();
+        assert!(!err.to_string().contains("123456"), "{err}");
     }
     #[test]
     fn empty_default_shell_is_invalid() {
@@ -228,6 +294,6 @@ mod tests {
         std::fs::write(&p, "scrollback_lines = \"many\"").unwrap();
         let (c, err) = load_or_default(&p);
         assert_eq!(c, Config::default());
-        assert!(matches!(err, Some(ConfigError::Parse(_))));
+        assert!(matches!(err, Some(ConfigError::Parse { .. })));
     }
 }
