@@ -22,7 +22,7 @@ const EXIT_TIMEOUT: u8 = 124;
 const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 const INPUT_DELAY: Duration = Duration::from_millis(300);
 /// Longest wait honoured; larger values are capped so the deadline cannot overflow.
-const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
+const MAX_TIMEOUT: Duration = Duration::from_hours(24);
 const DEFAULT_SIZE: (u16, u16) = (120, 30);
 
 #[derive(Debug, PartialEq, Eq)]
