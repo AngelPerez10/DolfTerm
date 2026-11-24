@@ -3,11 +3,15 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+pub mod command;
 mod harden;
 pub mod os;
 pub mod paths;
+pub mod system;
 
+pub use command::{CommandError, build_command_line, quote_arg, resolve_executable};
 pub use harden::harden_process;
+pub use system::{Hive, RealSystem, SystemView};
 
 /// Errors raised by platform calls.
 #[derive(Debug, thiserror::Error)]
