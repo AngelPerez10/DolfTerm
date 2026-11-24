@@ -1,13 +1,16 @@
 //! Owned handle to a child process: exit wait.
 
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::ptr;
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, GetLastError, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    DuplicateHandle, ERROR_ACCESS_DENIED, FALSE, GetLastError, HANDLE, WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_TIMEOUT,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, INFINITE, TerminateProcess, WaitForSingleObject,
+    GetCurrentProcess, GetExitCodeProcess, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 
 use crate::PtyError;
@@ -20,8 +23,30 @@ use crate::PtyError;
 pub struct ProcessHandle(OwnedHandle);
 
 impl ProcessHandle {
-    pub(crate) fn new(handle: OwnedHandle) -> ProcessHandle {
-        ProcessHandle(handle)
+    /// Duplicates `source` into a new handle with only the access this type needs: wait, query
+    /// the exit code and terminate.
+    pub(crate) fn duplicate_from(source: &OwnedHandle) -> Result<ProcessHandle, PtyError> {
+        let mut dup: HANDLE = ptr::null_mut();
+        // SAFETY: `source` is a valid handle borrowed for the call; the current-process
+        // pseudo-handle is always valid as source and target process; `dup` is a live, writable
+        // HANDLE; no inheritance and no DUPLICATE_SAME_ACCESS, so exactly the requested rights
+        // (a subset of the source's full access) are granted.
+        let ok = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                source.as_raw_handle(),
+                GetCurrentProcess(),
+                &raw mut dup,
+                PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                FALSE,
+                0,
+            )
+        };
+        if ok == 0 {
+            return Err(last_error("DuplicateHandle"));
+        }
+        // SAFETY: on success `dup` is a new valid handle that nothing else owns.
+        Ok(ProcessHandle(unsafe { OwnedHandle::from_raw_handle(dup) }))
     }
 
     /// Forcibly ends the process with `exit_code`. Does nothing if it already exited.
@@ -31,16 +56,17 @@ impl ProcessHandle {
     /// having already exited.
     pub fn terminate(&self, exit_code: u32) -> Result<(), PtyError> {
         let handle = self.0.as_raw_handle();
-        // SAFETY: `handle` is a valid process handle owned by `self.0` for the whole call; the
-        // duplicate keeps PROCESS_TERMINATE (DuplicateHandle with DUPLICATE_SAME_ACCESS from the
-        // CreateProcessW handle, which has full access).
+        // SAFETY: `handle` is a valid process handle owned by `self.0` for the whole call; it was
+        // duplicated with PROCESS_TERMINATE access.
         if unsafe { TerminateProcess(handle, exit_code) } != 0 {
             return Ok(());
         }
         let err = last_error("TerminateProcess");
-        // Terminating a process that already exited fails with ACCESS_DENIED; treat it as done.
+        // A process that already exited, or is still exiting after an earlier TerminateProcess,
+        // rejects the call with ACCESS_DENIED; it counts as done once the process is signaled.
+        // The original error is kept if it is not (a wait failure does not replace it).
         if matches!(&err, PtyError::Win32 { code, .. } if *code == ERROR_ACCESS_DENIED)
-            && self.wait(Some(Duration::ZERO))?.is_some()
+            && matches!(self.wait(Some(Duration::from_secs(1))), Ok(Some(_)))
         {
             return Ok(());
         }
@@ -116,21 +142,33 @@ mod tests {
         assert_eq!(timeout_millis(Some(max)), INFINITE - 1);
     }
 
+    /// Kills and reaps the child even if an assertion fails.
+    struct KillOnDrop(std::process::Child);
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
     #[test]
     fn sub_millisecond_wait_on_running_process_times_out() {
         let system_root = std::env::var_os("SystemRoot").unwrap();
-        let ping = std::path::PathBuf::from(system_root).join(r"System32\ping.exe");
-        let mut child = Command::new(ping)
-            .args(["-n", "30", "127.0.0.1"])
+        let cmd = std::path::PathBuf::from(system_root).join(r"System32\cmd.exe");
+        // `cmd /q /k` with a null stdin would exit at once, so keep stdin open and idle.
+        let child = Command::new(cmd)
+            .args(["/q", "/k"])
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let dup = std::os::windows::io::AsHandle::as_handle(&child)
+        let child = KillOnDrop(child);
+        let source = std::os::windows::io::AsHandle::as_handle(&child.0)
             .try_clone_to_owned()
             .unwrap();
-        let handle = ProcessHandle::new(dup);
+        let handle = ProcessHandle::duplicate_from(&source).unwrap();
         assert_eq!(handle.wait(Some(Duration::from_micros(500))).unwrap(), None);
-        child.kill().unwrap();
-        child.wait().unwrap();
     }
 }

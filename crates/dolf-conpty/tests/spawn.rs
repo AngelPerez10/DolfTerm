@@ -166,6 +166,7 @@ fn child_output_goes_through_pty_when_parent_stdio_redirected() {
 #[ignore = "launched by child_output_goes_through_pty_when_parent_stdio_redirected"]
 fn child_output_goes_through_pty_inner() {
     if std::env::var_os(INNER_MARKER).is_none() {
+        eprintln!("SKIP: {INNER_MARKER} is not set; this test only runs from its outer test");
         return;
     }
     let out = run_to_exit(&req(cmd(), &["/c", "echo redirected-ok"], 120, 30));

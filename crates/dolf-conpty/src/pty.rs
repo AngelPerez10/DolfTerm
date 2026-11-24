@@ -142,18 +142,13 @@ impl Pty {
         }
     }
 
-    /// Returns an independently owned handle to the child process (a duplicate of ours).
+    /// Returns an independently owned handle to the child process (a duplicate of ours with only
+    /// wait, query and terminate access).
     ///
     /// # Errors
     /// [`PtyError::Win32`] if the handle cannot be duplicated.
     pub fn process(&self) -> Result<ProcessHandle, PtyError> {
-        self.process
-            .try_clone()
-            .map(ProcessHandle::new)
-            .map_err(|err| PtyError::Win32 {
-                call: "DuplicateHandle",
-                code: err.raw_os_error().map_or(0, i32::cast_unsigned),
-            })
+        ProcessHandle::duplicate_from(&self.process)
     }
 
     /// Closes the pseudoconsole (`ClosePseudoConsole`). Idempotent; later calls do nothing.

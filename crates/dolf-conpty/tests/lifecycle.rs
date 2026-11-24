@@ -5,6 +5,8 @@
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -97,19 +99,69 @@ fn terminate_after_exit_is_ok() {
 // Review Focus #1: closing the console while the child floods the output pipe must not hang.
 #[test]
 fn close_console_completes_while_child_floods() {
-    let (mut pty, reader, _w) =
+    let (mut pty, mut reader, _w) =
         Pty::spawn(&req(&["/c", "for /l %i in (0,0,1) do @echo flood-line"])).unwrap();
-    let drain = spawn_drain(reader);
-    thread::sleep(Duration::from_millis(300));
+    let drained = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&drained);
+    let (tx, done) = mpsc::channel();
+    let reader_thread = thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        while let Ok(n) = reader.read(&mut chunk) {
+            if n == 0 {
+                break;
+            }
+            counter.fetch_add(n, Ordering::Relaxed);
+        }
+        let _ = tx.send(());
+    });
     let p = pty.process().unwrap();
-    let t = Instant::now();
-    pty.close_console();
+    let deadline = Instant::now() + TIMEOUT;
+    while drained.load(Ordering::Relaxed) == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+    thread::sleep(Duration::from_millis(300));
+    assert!(
+        drained.load(Ordering::Relaxed) > 0,
+        "child never produced output"
+    );
+    assert_eq!(
+        p.wait(Some(Duration::ZERO)).unwrap(),
+        None,
+        "flooder exited early"
+    );
+
+    // Close on its own thread so a regression fails the test instead of hanging it.
+    let (closed_tx, closed) = mpsc::channel();
+    let closer = thread::spawn(move || {
+        let t = Instant::now();
+        pty.close_console();
+        let _ = closed_tx.send(t.elapsed());
+        pty
+    });
+    let close_result = closed.recv_timeout(Duration::from_secs(5));
     let code = p.wait(Some(Duration::from_secs(5))).unwrap();
-    let elapsed = t.elapsed();
     if code.is_none() {
         p.terminate(1).unwrap(); // do not leave the flooder behind
     }
-    drain.finish();
+    assert!(
+        close_result.is_ok(),
+        "close_console did not complete within 5s"
+    );
+    let _pty = closer.join().unwrap();
+    done.recv_timeout(TIMEOUT)
+        .expect("reader did not reach EOF");
+    reader_thread.join().unwrap();
     assert!(code.is_some(), "child survived console close");
-    assert!(elapsed < Duration::from_secs(5), "close took {elapsed:?}");
+}
+
+#[test]
+fn terminate_twice_is_ok() {
+    let (mut pty, reader, _w) = Pty::spawn(&req(&["/q", "/k"])).unwrap();
+    let drain = spawn_drain(reader);
+    let p = pty.process().unwrap();
+    p.terminate(1).unwrap();
+    p.terminate(2).unwrap();
+    assert_eq!(p.wait(Some(Duration::from_secs(5))).unwrap(), Some(1));
+    pty.close_console();
+    drain.finish();
 }
