@@ -1,4 +1,7 @@
 //! `Terminal`: the engine-agnostic facade over `alacritty_terminal`.
+use crate::history::{
+    self, GridPoint, Scroll, SearchDirection, SearchError, SelectionKind, TextRange,
+};
 use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
 use crate::osc_guard::OscGuard;
@@ -189,11 +192,12 @@ impl Terminal {
     pub fn screen_text(&self) -> String {
         let grid = self.term.grid();
         let mut rows: Vec<String> = Vec::with_capacity(grid.screen_lines());
+        let offset = grid.display_offset();
         for line in 0..grid.screen_lines() {
             let mut text = String::new();
             for col in 0..grid.columns() {
                 #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
-                let cell = &grid[Line(line as i32)][Column(col)];
+                let cell = &grid[Line(line as i32 - offset as i32)][Column(col)];
                 if cell
                     .flags
                     .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
@@ -214,6 +218,58 @@ impl Terminal {
             rows.pop();
         }
         rows.join("\n")
+    }
+
+    /// Lines currently held in the scrollback history.
+    #[must_use]
+    pub fn scrollback_len(&self) -> usize {
+        self.term.grid().history_size()
+    }
+
+    /// How many lines the view is scrolled up into the history (0 = live screen).
+    #[must_use]
+    pub fn display_offset(&self) -> usize {
+        self.term.grid().display_offset()
+    }
+
+    /// Scroll the viewport; offsets are clamped to the available history.
+    pub fn scroll(&mut self, s: Scroll) {
+        self.term.scroll_display(history::to_engine_scroll(s));
+    }
+
+    /// Regex search (case-insensitive unless the pattern has an uppercase letter) over the whole
+    /// history and screen, starting at `origin` (clamped into the grid) and wrapping around.
+    ///
+    /// # Errors
+    /// `PatternTooLong` above [`MAX_SEARCH_PATTERN_BYTES`]; `InvalidPattern` when the pattern does
+    /// not compile (the message never contains the pattern).
+    pub fn search(
+        &mut self,
+        pattern: &str,
+        origin: GridPoint,
+        dir: SearchDirection,
+    ) -> Result<Option<TextRange>, SearchError> {
+        history::search(&self.term, pattern, origin, dir)
+    }
+
+    /// Text of an inclusive range (endpoints clamped, swapped if reversed). Cells skipped by a
+    /// horizontal tab copy as one tab character (U+0009), exactly as the engine does; `screen_text` instead
+    /// renders them as spaces.
+    #[must_use]
+    pub fn text_in_range(&self, r: TextRange) -> String {
+        history::text_in_range(&self.term, r)
+    }
+
+    /// Set (or clear with `None`) the selection. The range is inclusive and clamped to the grid.
+    pub fn set_selection(&mut self, r: Option<TextRange>, kind: SelectionKind) {
+        self.term.selection = r.map(|r| history::selection(&self.term, r, kind));
+    }
+
+    /// Selected text, if any. Tab-skipped cells copy as one tab character (U+0009), as the engine does; a `Line`
+    /// selection carries no trailing newline.
+    #[must_use]
+    pub fn selection_text(&self) -> Option<String> {
+        history::selection_text(&self.term)
     }
 
     #[must_use]
