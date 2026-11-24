@@ -42,14 +42,26 @@ pub(crate) enum Control {
     Close,
     /// A worker failed (panic or unrecoverable error); it will send nothing else.
     Failed(Worker, String),
-    /// Test hook: panic in the control thread.
+    /// Test hook: make the control thread fail.
     #[cfg(test)]
-    InjectPanic,
+    Inject(Fault),
 }
 
-/// Payload of the panic raised by `Control::InjectPanic`.
+/// Payload of the panics raised by `Control::Inject`.
 #[cfg(test)]
 pub(crate) const INJECTED_PANIC: &str = "injected control panic";
+
+/// How `Control::Inject` makes the control thread fail.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// The control loop panics; the recovery works.
+    Run,
+    /// The control loop, its recovery and the hardening after the recovery all panic.
+    Hardening,
+    /// The control loop ends the child and returns without finishing the session.
+    LostFinish,
+}
 
 /// Which worker a [`Control::Failed`] comes from.
 #[derive(Debug, Clone, Copy)]
@@ -369,14 +381,24 @@ pub(crate) fn spawn_control(parts: ControlParts, done: Sender<()>) -> io::Result
             tracing::error!(session = shared.id.0, "control recovery panicked");
             // `recover` may have failed before its killer existed: close the console and end
             // the child here, so the reader and the waiter still finish.
-            ctl.writer = None;
-            ctl.pty = None;
-            if let Ok(None) = ctl.process.wait(Some(Duration::ZERO)) {
-                shared.killed.store(true, Ordering::SeqCst);
-                if let Err(err) = ctl.process.terminate(1) {
-                    tracing::warn!(session = shared.id.0, error = %err, "terminate failed");
+            let hardened = panic::catch_unwind(AssertUnwindSafe(|| {
+                #[cfg(test)]
+                if ctl.fault == Some(Fault::Hardening) {
+                    panic::panic_any(INJECTED_PANIC);
                 }
+                ctl.writer = None;
+                ctl.pty = None;
+                if let Ok(None) = ctl.process.wait(Some(Duration::ZERO)) {
+                    shared.killed.store(true, Ordering::SeqCst);
+                    if let Err(err) = ctl.process.terminate(1) {
+                        tracing::warn!(session = shared.id.0, error = %err, "terminate failed");
+                    }
+                }
+            }));
+            if hardened.is_err() {
+                tracing::error!(session = shared.id.0, "control hardening panicked");
             }
+            // Whatever happened above, `Exited` is emitted (once: `finish` is first-wins).
             shared.finish(ExitStatus::Failed(message));
         }
     })
@@ -395,6 +417,9 @@ struct ControlLoop {
     failure: Option<String>,
     closing: bool,
     killer: Option<JoinHandle<()>>,
+    /// Set by `Control::Inject`.
+    #[cfg(test)]
+    fault: Option<Fault>,
 }
 
 impl ControlLoop {
@@ -411,6 +436,8 @@ impl ControlLoop {
             failure: None,
             closing: false,
             killer: None,
+            #[cfg(test)]
+            fault: None,
         }
     }
 
@@ -422,6 +449,12 @@ impl ControlLoop {
         while !self.done() {
             if let Some(message) = self.next_message() {
                 self.handle(message);
+                #[cfg(test)]
+                if self.fault == Some(Fault::LostFinish) {
+                    let _ = self.process.terminate(1);
+                    // Returning drops the console and the queue, so the workers finish too.
+                    return;
+                }
             } else {
                 // Every sender is gone; nothing can arrive any more.
                 self.failure
@@ -486,7 +519,12 @@ impl ControlLoop {
                 }
             }
             #[cfg(test)]
-            Control::InjectPanic => panic::panic_any(INJECTED_PANIC),
+            Control::Inject(fault) => {
+                self.fault = Some(fault);
+                if fault != Fault::LostFinish {
+                    panic::panic_any(INJECTED_PANIC);
+                }
+            }
         }
     }
 
@@ -583,6 +621,10 @@ impl ControlLoop {
     /// make sure the process ends within [`CLOSE_GRACE`], wait (bounded) for the workers and
     /// finish as `Failed`.
     fn recover(&mut self, message: String) {
+        #[cfg(test)]
+        if self.fault == Some(Fault::Hardening) {
+            panic::panic_any(INJECTED_PANIC);
+        }
         self.failure.get_or_insert(message);
         self.writer = None;
         self.closing = true;

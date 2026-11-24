@@ -14,6 +14,8 @@ use dolf_conpty::{ProcessHandle, Pty, PtyError, PtySize, SpawnRequest};
 use dolf_term::{GridSize, KeyEvent, Terminal, TerminalConfig, encode_key, encode_paste};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
+#[cfg(test)]
+use crate::threads::Fault;
 use crate::threads::{self, Control, ControlParts, Shared};
 
 /// How long a closing child gets to exit on its own before it is terminated.
@@ -31,6 +33,9 @@ pub const READ_CHUNK: usize = 65_536;
 /// `FALLBACK_MARGIN` (0.2 s) = 5 s = [`CLOSE_LIMIT`]. The normal path fits well inside it: the
 /// killer terminates a child that outlives [`CLOSE_GRACE`] (3 s) about 0.8 s before the budget
 /// runs out.
+///
+/// The bound of `SessionManager::close_all` (see its doc) is stated in terms of `JOIN_BUDGET`,
+/// `TERMINATE_MAX_WAIT` and `FALLBACK_MARGIN`; keep it in sync when they change.
 pub(crate) const JOIN_BUDGET: Duration = Duration::from_millis(3_800);
 /// Longest wait inside `ProcessHandle::terminate` (on `ACCESS_DENIED` it waits up to 1 s for
 /// the process to become signaled).
@@ -337,10 +342,10 @@ impl Session {
         self.shared.take_clipboard()
     }
 
-    /// Test hook: makes the control thread panic (fault isolation, §9).
+    /// Test hook: makes the control thread fail (fault isolation, §9).
     #[cfg(test)]
-    pub(crate) fn inject_panic(&self) {
-        let _ = self.control.try_send(Control::InjectPanic);
+    pub(crate) fn inject(&self, fault: Fault) {
+        let _ = self.control.try_send(Control::Inject(fault));
     }
 
     #[must_use]
@@ -402,8 +407,19 @@ impl Session {
             );
             self.shared.finish(self.fallback_status());
         }
+        if !matches!(self.shared.state(), SessionState::Exited(_)) {
+            // Every thread ended without finishing the session (a bug, or a failure the threads
+            // could not report): `Exited` must still be emitted once.
+            tracing::warn!(
+                session = self.id.0,
+                "threads ended without finishing the session"
+            );
+            self.shared
+                .finish(ExitStatus::Failed("session did not finish".into()));
+        }
         match self.shared.state() {
             SessionState::Exited(status) => status,
+            // Unreachable: `finish` above always leaves the session `Exited`.
             SessionState::Running | SessionState::Closing => {
                 ExitStatus::Failed("session did not finish".into())
             }
@@ -445,9 +461,9 @@ mod tests {
 
     use dolf_term::{GridSize, TerminalConfig};
 
-    use super::{Session, SessionSpec};
+    use super::{CLOSE_LIMIT, Session, SessionSpec};
     use crate::event::{ExitStatus, SessionEvent, SessionId};
-    use crate::threads::INJECTED_PANIC as INJECTED;
+    use crate::threads::{Fault, INJECTED_PANIC as INJECTED};
 
     /// Keeps the expected panic message of the injected panic out of the test output.
     fn silence_injected_panics() {
@@ -560,7 +576,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let bad = Session::spawn(SessionId(1), test_spec_interactive(), tx.clone()).unwrap();
         let good = Session::spawn(SessionId(2), test_spec_interactive(), tx).unwrap();
-        bad.inject_panic();
+        bad.inject(Fault::Run);
         let ev = recv_until(
             &rx,
             |e| matches!(e, SessionEvent::Exited(SessionId(1), _)),
@@ -588,5 +604,58 @@ mod tests {
         ));
         drop(bad);
         good.close();
+    }
+
+    /// Exited events of session `id` among `events`.
+    fn exits(events: &[SessionEvent], id: SessionId) -> Vec<ExitStatus> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                SessionEvent::Exited(sid, status) if *sid == id => Some(status.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Even when the recovery after a control panic and the hardening after it both panic, the
+    /// session finishes on its own (`Exited` exactly once) and closes within the limit.
+    #[test]
+    fn failed_recovery_still_emits_exited_once() {
+        silence_injected_panics();
+        let (tx, rx) = mpsc::channel();
+        let s = Session::spawn(SessionId(4), test_spec_interactive(), tx).unwrap();
+        s.inject(Fault::Hardening);
+        let ev = recv_until(
+            &rx,
+            |e| matches!(e, SessionEvent::Exited(SessionId(4), _)),
+            Duration::from_secs(10),
+        );
+        assert!(
+            matches!(&ev, Some(SessionEvent::Exited(_, ExitStatus::Failed(m))) if m.contains(INJECTED)),
+            "unexpected {ev:?}"
+        );
+        let t = Instant::now();
+        assert!(matches!(s.close(), ExitStatus::Failed(_)));
+        assert!(t.elapsed() <= CLOSE_LIMIT, "close took {:?}", t.elapsed());
+        assert_eq!(exits(&rx.try_iter().collect::<Vec<_>>(), SessionId(4)), []);
+    }
+
+    /// If every thread ends without the session being finished, `close` still emits `Exited`
+    /// exactly once, with the status it returns.
+    #[test]
+    fn close_emits_exited_when_the_threads_ended_without_finishing() {
+        let (tx, rx) = mpsc::channel();
+        let s = Session::spawn(SessionId(5), test_spec_interactive(), tx).unwrap();
+        s.inject(Fault::LostFinish);
+        assert!(wait_until(
+            || s.threads.iter().all(JoinHandle::is_finished),
+            Duration::from_secs(10)
+        ));
+        let status = s.close();
+        assert!(matches!(status, ExitStatus::Failed(_)), "{status:?}");
+        assert_eq!(
+            exits(&rx.try_iter().collect::<Vec<_>>(), SessionId(5)),
+            [status]
+        );
     }
 }

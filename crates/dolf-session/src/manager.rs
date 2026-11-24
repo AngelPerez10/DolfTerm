@@ -82,11 +82,13 @@ impl SessionManager {
     }
 
     /// Closes every session in parallel: all close sequences start before any is joined, and
-    /// all joins share one 3.8 s deadline. The final statuses arrive as [`SessionEvent::Exited`].
+    /// all joins share one deadline, `JOIN_BUDGET` from now. The final statuses arrive as
+    /// [`SessionEvent::Exited`].
     ///
-    /// Bound: 3.8 s plus, for each session whose threads are still running at the deadline, its
-    /// fallback (terminating the child: up to about 1.2 s each). Sessions that close normally
-    /// all finish inside the shared deadline, so the usual total is about one close
+    /// Bound: `JOIN_BUDGET` plus, for each session whose threads are still running at the
+    /// deadline, its fallback (terminating the child: up to `TERMINATE_MAX_WAIT` +
+    /// `FALLBACK_MARGIN` each). These constants live in `session.rs`. Sessions that close
+    /// normally all finish inside the shared deadline, so the usual total is about one close
     /// ([`crate::CLOSE_LIMIT`] at most).
     pub fn close_all(&mut self) {
         for session in self.sessions.values() {
