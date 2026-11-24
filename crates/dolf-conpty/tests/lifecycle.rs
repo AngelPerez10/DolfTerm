@@ -131,11 +131,11 @@ fn close_console_completes_while_child_floods() {
     );
 
     // Close on its own thread so a regression fails the test instead of hanging it.
-    let (closed_tx, closed) = mpsc::channel();
-    let closer = thread::spawn(move || {
+    let (done_tx, closed) = mpsc::channel();
+    let close_thread = thread::spawn(move || {
         let t = Instant::now();
         pty.close_console();
-        let _ = closed_tx.send(t.elapsed());
+        let _ = done_tx.send(t.elapsed());
         pty
     });
     let close_result = closed.recv_timeout(Duration::from_secs(5));
@@ -147,7 +147,7 @@ fn close_console_completes_while_child_floods() {
         close_result.is_ok(),
         "close_console did not complete within 5s"
     );
-    let _pty = closer.join().unwrap();
+    let _pty = close_thread.join().unwrap();
     done.recv_timeout(TIMEOUT)
         .expect("reader did not reach EOF");
     reader_thread.join().unwrap();
