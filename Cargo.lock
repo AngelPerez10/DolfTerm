@@ -154,6 +154,12 @@ dependencies = [
 [[package]]
 name = "dolf-conpty"
 version = "0.1.0"
+dependencies = [
+ "dolf-platform",
+ "tempfile",
+ "thiserror",
+ "windows-sys",
+]
 
 [[package]]
 name = "dolf-diag"
