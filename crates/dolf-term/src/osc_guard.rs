@@ -33,6 +33,40 @@ enum State {
 pub(crate) struct OscGuard {
     state: State,
     buf: Vec<u8>,
+    /// Incomplete UTF-8 sequence (at most 3 bytes) held back at the end of the last call, so the
+    /// parser is never handed a split valid sequence (its partial-sequence path drops bytes).
+    pend: Vec<u8>,
+}
+
+/// Length of the UTF-8 sequence a lead byte starts (0 if it is not a lead byte).
+fn utf8_len(lead: u8) -> usize {
+    match lead {
+        0xc2..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf4 => 4,
+        _ => 0,
+    }
+}
+
+fn is_continuation(b: u8) -> bool {
+    b & 0xc0 == 0x80
+}
+
+/// Number of trailing bytes of `bytes` that form an incomplete (but so far well-formed) UTF-8
+/// sequence.
+fn incomplete_utf8_tail(bytes: &[u8]) -> usize {
+    for back in 1..=bytes.len().min(3) {
+        let b = bytes[bytes.len() - back];
+        if !is_continuation(b) {
+            return if utf8_len(b) > back { back } else { 0 };
+        }
+    }
+    0
+}
+
+/// C0 bytes the parser silently ignores inside an OSC string.
+fn ignored_in_osc(b: u8) -> bool {
+    matches!(b, 0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1c..=0x1f)
 }
 
 /// Payload size above which OSC 0/1/2 (titles) are dropped: the engine clones the raw title onto
@@ -53,6 +87,7 @@ impl OscGuard {
         OscGuard {
             state: State::Ground,
             buf: Vec::new(),
+            pend: Vec::new(),
         }
     }
 
@@ -69,14 +104,20 @@ impl OscGuard {
             let rest = &input[i..];
             match self.state {
                 State::Ground => {
-                    if let Some(p) = rest.iter().position(|&b| b == ESC) {
+                    if !self.pend.is_empty() {
+                        i += self.complete_pending(rest, sink);
+                    } else if let Some(p) = rest.iter().position(|&b| b == ESC) {
                         if p > 0 {
                             sink(&rest[..p]);
                         }
                         self.state = State::Esc;
                         i += p + 1;
                     } else {
-                        sink(rest);
+                        let keep = incomplete_utf8_tail(rest);
+                        if keep < rest.len() {
+                            sink(&rest[..rest.len() - keep]);
+                        }
+                        self.pend.extend_from_slice(&rest[rest.len() - keep..]);
                         i = input.len();
                     }
                 }
@@ -124,9 +165,16 @@ impl OscGuard {
                         .iter()
                         .position(|&b| is_terminator(b))
                         .unwrap_or(rest.len());
-                    // Never copy more than one byte past the hard limit.
-                    let take = n.min(MAX_OSC_BYTES + 1 - self.buf.len());
-                    self.buf.extend_from_slice(&rest[..take]);
+                    // Ignored C0 bytes are not stored (so the size checks are exact), and nothing
+                    // is copied past one byte over the hard limit.
+                    let room = MAX_OSC_BYTES + 1 - self.buf.len();
+                    self.buf.extend(
+                        rest[..n]
+                            .iter()
+                            .copied()
+                            .filter(|&b| !ignored_in_osc(b))
+                            .take(room),
+                    );
                     if self.buf.len() > self.limit() {
                         self.start_discard(sink);
                         i += n;
@@ -149,6 +197,22 @@ impl OscGuard {
                 State::Discard | State::DiscardEsc => i += self.discard_step(rest),
             }
         }
+    }
+
+    /// Finish the held UTF-8 sequence with bytes from `rest`; returns the bytes consumed.
+    fn complete_pending(&mut self, rest: &[u8], sink: &mut impl FnMut(&[u8])) -> usize {
+        let need = utf8_len(self.pend[0]);
+        let mut used = 0;
+        while self.pend.len() < need && used < rest.len() && is_continuation(rest[used]) {
+            self.pend.push(rest[used]);
+            used += 1;
+        }
+        // Complete, or interrupted by a non-continuation byte (invalid: forwarded as it is).
+        if self.pend.len() == need || used < rest.len() {
+            sink(&self.pend);
+            self.pend.clear();
+        }
+        used
     }
 
     /// Advance through the dropped part of an oversized OSC; returns the bytes consumed.
@@ -251,6 +315,28 @@ mod tests {
             input.extend(b"\x07after");
             let out = run(&mut g, &input);
             assert!(out.ends_with(b"\x1b\\after"), "{prefix:?}");
+        }
+    }
+    #[test]
+    fn padded_title_heads_are_limited_and_ignored_c0_bytes_are_not_forwarded() {
+        let padded: [(&[u8], &[u8]); 4] = [
+            (b"2\x01;", b"2;"),
+            (b"\x012;", b"2;"),
+            (b"0\x1f;", b"0;"),
+            (b"\x00\x002\x00;", b"2;"),
+        ];
+        for (head, clean) in padded {
+            let mut g = OscGuard::new();
+            let mut input = b"\x1b]".to_vec();
+            input.extend(head);
+            input.extend(std::iter::repeat_n(b'x', MAX_TITLE_OSC_PAYLOAD + 1));
+            input.extend(b"\x07");
+            assert_eq!(run(&mut g, &input), b"\x1b\\");
+            let mut input = b"\x1b]".to_vec();
+            input.extend(head);
+            input.extend(b"h\x02i\x07");
+            let expected = [b"\x1b]", clean, b"hi\x07"].concat();
+            assert_eq!(run(&mut g, &input), expected);
         }
     }
     #[test]

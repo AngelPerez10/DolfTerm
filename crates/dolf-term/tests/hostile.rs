@@ -82,10 +82,13 @@ fn mixed_response_flood_is_capped_and_replies_are_never_cut() {
     let replies: Vec<&[u8]> = r.split(|b| *b == 0x1b).skip(1).collect();
     assert!(replies.len() > 10);
     for reply in replies {
-        assert!(
-            matches!(reply.last(), Some(b'\x07' | b'R' | b'c' | b't')),
-            "cut reply {reply:?}"
-        );
+        // An OSC reply ends with BEL; a CSI reply with its final byte (R, c or t).
+        let ok = if reply.first() == Some(&b']') {
+            reply.last() == Some(&7)
+        } else {
+            reply.first() == Some(&b'[') && matches!(reply.last(), Some(b'R' | b'c' | b't'))
+        };
+        assert!(ok, "cut or malformed reply {reply:?}");
     }
 }
 #[test]
@@ -131,14 +134,26 @@ fn discarded_osc_does_not_strand_the_parser_in_a_previous_state() {
 }
 #[test]
 fn title_stack_cannot_be_amplified() {
-    let mut t = term(20, 5);
-    t.advance(b"\x1b]2;real\x07");
-    let mut s = b"\x1b]2;".to_vec();
-    s.extend(std::iter::repeat_n(b'x', 65_000));
-    s.extend(b"\x07");
-    s.extend(b"\x1b[22t".repeat(4_096));
-    t.advance(&s);
-    assert_eq!(t.title(), Some("real"));
+    // `vte` ignores some C0 bytes inside an OSC, so a padded head is still a title.
+    let heads: [&[u8]; 6] = [
+        b"2;",
+        b"2\x01;",
+        b"\x012;",
+        b"0\x1f;",
+        b"\x00\x002\x00;",
+        b"1\x08;",
+    ];
+    for head in heads {
+        let mut t = term(20, 5);
+        t.advance(b"\x1b]2;real\x07");
+        let mut s = b"\x1b]".to_vec();
+        s.extend(head);
+        s.extend(std::iter::repeat_n(b'x', 65_000));
+        s.extend(b"\x07");
+        s.extend(b"\x1b[22t".repeat(4_096));
+        t.advance(&s);
+        assert_eq!(t.title(), Some("real"), "head {head:?}");
+    }
 }
 #[test]
 fn cap_is_per_advance_not_lifetime() {

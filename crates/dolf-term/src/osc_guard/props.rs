@@ -48,16 +48,8 @@ fn guarded(input: &[u8], chunk: usize) -> Vec<String> {
     let mut rec = Rec::default();
     let mut parser = Parser::new();
     let mut guard = OscGuard::new();
-    // `vte` itself is sensitive to chunk boundaries inside a UTF-8 sequence (it prints C1 bytes it
-    // would execute, and mis-counts consumed bytes), so only split after ASCII bytes.
-    let mut start = 0;
-    while start < input.len() {
-        let mut end = (start + chunk.max(1)).min(input.len());
-        while end < input.len() && input[end - 1] >= 0x80 {
-            end += 1;
-        }
-        guard.filter(&input[start..end], &mut |s| parser.advance(&mut rec, s));
-        start = end;
+    for c in input.chunks(chunk.max(1)) {
+        guard.filter(c, &mut |s| parser.advance(&mut rec, s));
     }
     rec.0
 }
@@ -93,7 +85,7 @@ proptest! {
     fn oversized_osc_is_equivalent_to_an_st(
         prefix in proptest::collection::vec(byte(), 0..40),
         suffix in proptest::collection::vec(byte(), 0..40),
-        which in 0usize..5,
+        which in 0usize..8,
         term in 0usize..4,
         chunk in prop_oneof![Just(1usize), Just(7), Just(4_096), Just(1_000_000)],
     ) {
@@ -103,6 +95,9 @@ proptest! {
             (b"1;".as_slice(), 9_000),
             (b"".as_slice(), MAX_OSC_BYTES + 10),
             (b"52;".as_slice(), MAX_OSC_BYTES + 10),
+            (b"2\x01;".as_slice(), 3_000),
+            (b"\x010;".as_slice(), 2_100),
+            (b"\x00\x001\x1f;".as_slice(), 5_000),
         ][which];
         // The terminator: BEL, CAN, SUB or ESC \ (the span replaced includes it).
         let terminator: &[u8] = [b"\x07".as_slice(), b"\x18", b"\x1a", b"\x1b\\"][term];
