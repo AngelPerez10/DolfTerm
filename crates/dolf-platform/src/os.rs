@@ -8,7 +8,7 @@ use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 pub const MIN_WINDOWS_BUILD: u32 = 22_621;
 
 pub(crate) fn is_supported(major: u32, build: u32) -> bool {
-    major == 10 && build >= MIN_WINDOWS_BUILD
+    major > 10 || (major == 10 && build >= MIN_WINDOWS_BUILD)
 }
 
 fn version() -> (u32, u32) {
@@ -65,5 +65,6 @@ mod tests {
         assert!(!is_supported(10, 22_620));
         assert!(!is_supported(10, 19_045));
         assert!(!is_supported(6, 30_000));
+        assert!(is_supported(11, 0));
     }
 }

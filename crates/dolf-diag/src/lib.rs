@@ -1,4 +1,5 @@
 //! Tracing initialization, rotating logs and panic hook.
+#![forbid(unsafe_code)]
 
 use std::path::Path;
 use tracing_appender::non_blocking::WorkerGuard;

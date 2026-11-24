@@ -1,4 +1,5 @@
 //! Configuration schema, loading, validation and defaults.
+#![forbid(unsafe_code)]
 
 use std::fs;
 use std::io::{self, Read};

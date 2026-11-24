@@ -1,4 +1,5 @@
 //! Workspace automation: `cargo xtask ci`.
+#![forbid(unsafe_code)]
 
 use std::process::{Command, ExitCode};
 
@@ -11,11 +12,12 @@ const CI_STEPS: &[&[&str]] = &[
         "clippy",
         "--workspace",
         "--all-targets",
+        "--locked",
         "--",
         "-D",
         "warnings",
     ],
-    &["cargo", "test", "--workspace"],
+    &["cargo", "test", "--workspace", "--locked"],
     &["cargo", "deny", "check"],
 ];
 
