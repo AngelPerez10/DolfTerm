@@ -251,6 +251,12 @@ version = "0.1.0"
 [[package]]
 name = "dolf-session"
 version = "0.1.0"
+dependencies = [
+ "dolf-conpty",
+ "dolf-term",
+ "thiserror",
+ "tracing",
+]
 
 [[package]]
 name = "dolf-term"
@@ -258,6 +264,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "proptest",
+ "thiserror",
 ]
 
 [[package]]

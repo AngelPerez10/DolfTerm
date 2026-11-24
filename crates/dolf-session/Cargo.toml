@@ -7,3 +7,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+dolf-conpty = { path = "../dolf-conpty" }
+dolf-term = { path = "../dolf-term" }
+thiserror.workspace = true
+tracing.workspace = true
