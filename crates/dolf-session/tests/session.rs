@@ -143,6 +143,44 @@ fn output_wakeups_are_coalesced_under_flood() {
     s.close();
 }
 
+// Review Focus #1 and #3: a close while the child floods output must stay bounded. The flood
+// carries `ESC [ c` (DA1) queries for the response path; current Windows 11 conhost answers
+// them itself instead of forwarding them, but should a build forward them, this flood also
+// drives the reader's PTY responses.
+#[test]
+fn close_is_bounded_under_flood_with_queries() {
+    let (tx, _rx) = mpsc::channel();
+    let s = Session::spawn(
+        SessionId(11),
+        spec(
+            cmd(),
+            &["/c", "for /l %i in (0,0,1) do @echo \x1b[cflood"],
+            80,
+            24,
+        ),
+        tx,
+    )
+    .unwrap();
+    assert!(wait_screen(
+        &s,
+        |t| t.contains("flood"),
+        Duration::from_secs(10)
+    ));
+    let pid = s.pid();
+    let t = Instant::now();
+    let status = s.close();
+    let elapsed = t.elapsed();
+    assert!(elapsed <= CLOSE_LIMIT, "close took {elapsed:?}");
+    // `cmd` honours `CTRL_CLOSE_EVENT`, so the normal sequence (the reader drains while the
+    // console closes) must finish it: the join fallback would only end it after `JOIN_BUDGET`.
+    assert!(elapsed < CLOSE_GRACE, "close took {elapsed:?}");
+    assert!(
+        matches!(status, ExitStatus::Exited(_) | ExitStatus::Killed),
+        "{status:?}"
+    );
+    assert!(!process_is_alive(pid));
+}
+
 #[test]
 fn title_and_bell_events_are_forwarded() {
     let (tx, rx) = mpsc::channel();
