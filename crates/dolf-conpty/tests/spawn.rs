@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -103,8 +104,70 @@ fn echo_output_is_read() {
 
 // Review Focus #2: cargo test runs with redirected stdio; if the child inherited it, the marker
 // would go to the test harness instead of the PTY and this assertion would fail.
+const INNER_MARKER: &str = "DOLF_CONPTY_REDIRECTED_INNER";
+const INNER_TEST: &str = "child_output_goes_through_pty_inner";
+
+// The outer test re-launches this test binary with piped stdio, so the inner test is guaranteed
+// to run with redirected stdin/stdout/stderr regardless of how `cargo test` itself was started.
 #[test]
 fn child_output_goes_through_pty_when_parent_stdio_redirected() {
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", INNER_TEST, "--ignored", "--nocapture"])
+        .env(INNER_MARKER, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut stderr = child.stderr.take().unwrap();
+    let out_reader = thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stdout.read_to_string(&mut s);
+        s
+    });
+    let err_reader = thread::spawn(move || {
+        let mut s = String::new();
+        let _ = stderr.read_to_string(&mut s);
+        s
+    });
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    let out = out_reader.join().unwrap();
+    let err = err_reader.join().unwrap();
+    let status = status.expect("inner test timed out");
+    assert!(
+        status.success(),
+        "inner test failed:
+{out}
+{err}"
+    );
+    // A filter that matched nothing also exits successfully; require that the test really ran.
+    assert!(
+        out.contains("1 passed"),
+        "inner test did not run:
+{out}
+{err}"
+    );
+}
+
+/// Run only by the test above, with redirected stdio.
+#[test]
+#[ignore = "launched by child_output_goes_through_pty_when_parent_stdio_redirected"]
+fn child_output_goes_through_pty_inner() {
+    if std::env::var_os(INNER_MARKER).is_none() {
+        return;
+    }
     let out = run_to_exit(&req(cmd(), &["/c", "echo redirected-ok"], 120, 30));
     assert!(out.contains("redirected-ok"), "{out:?}");
 }
@@ -142,7 +205,14 @@ fn written_input_reaches_child() {
         collected.text()
     );
     writer.write_all(b"exit\r\n").unwrap();
-    pty.process().unwrap().wait(Some(TIMEOUT)).unwrap();
+    assert!(
+        pty.process()
+            .unwrap()
+            .wait(Some(TIMEOUT))
+            .unwrap()
+            .is_some(),
+        "process did not exit in time"
+    );
     pty.close_console();
     collected.finish();
 }
@@ -159,7 +229,14 @@ fn resize_is_visible_to_child() {
         collected.text()
     );
     writer.write_all(b"exit\r\n").unwrap();
-    pty.process().unwrap().wait(Some(TIMEOUT)).unwrap();
+    assert!(
+        pty.process()
+            .unwrap()
+            .wait(Some(TIMEOUT))
+            .unwrap()
+            .is_some(),
+        "process did not exit in time"
+    );
     pty.close_console();
     collected.finish();
 }
@@ -183,7 +260,14 @@ fn cwd_and_env_are_applied() {
 fn close_console_is_idempotent() {
     let (mut pty, reader, _writer) = Pty::spawn(&req(cmd(), &["/c", "exit 0"], 80, 24)).unwrap();
     let collected = spawn_collector(reader);
-    pty.process().unwrap().wait(Some(TIMEOUT)).unwrap();
+    assert!(
+        pty.process()
+            .unwrap()
+            .wait(Some(TIMEOUT))
+            .unwrap()
+            .is_some(),
+        "process did not exit in time"
+    );
     pty.close_console();
     pty.close_console();
     collected.finish();
@@ -196,7 +280,14 @@ fn pid_matches_a_live_process() {
     let collected = spawn_collector(reader);
     assert_ne!(pty.pid(), 0);
     assert_ne!(pty.pid(), std::process::id());
-    pty.process().unwrap().wait(Some(TIMEOUT)).unwrap();
+    assert!(
+        pty.process()
+            .unwrap()
+            .wait(Some(TIMEOUT))
+            .unwrap()
+            .is_some(),
+        "process did not exit in time"
+    );
     pty.close_console();
     collected.finish();
 }
