@@ -133,3 +133,20 @@ fn color_query_reply_precedes_following_da1() {
     let osc_end = r.iter().position(|&b| b == 0x07).expect("OSC terminator");
     assert!(r[osc_end + 1..].starts_with(b"\x1b[?"), "{r:?}");
 }
+
+#[test]
+fn new_clamps_oversized_grid() {
+    let t = term(65535, 65535);
+    let s = t.size();
+    assert_eq!((s.cols, s.rows), (dolf_term::MAX_COLS, dolf_term::MAX_ROWS));
+    assert_eq!((s.cols, s.rows), (1000, 500));
+}
+
+#[test]
+fn resize_clamps_to_valid_range() {
+    let mut t = term(80, 24);
+    t.resize(GridSize::new(0, 0));
+    assert_eq!((t.size().cols, t.size().rows), (1, 1));
+    t.resize(GridSize::new(65535, 65535));
+    assert_eq!((t.size().cols, t.size().rows), (1000, 500));
+}

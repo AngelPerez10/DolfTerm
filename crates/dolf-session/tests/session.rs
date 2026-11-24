@@ -228,3 +228,33 @@ fn session_is_send_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Session>();
 }
+
+#[test]
+fn spawn_and_resize_reject_sizes_outside_limits() {
+    let (tx, _rx) = mpsc::channel();
+    for (cols, rows) in [
+        (0, 24),
+        (80, 0),
+        (dolf_term::MAX_COLS + 1, 24),
+        (80, dolf_term::MAX_ROWS + 1),
+    ] {
+        let r = Session::spawn(SessionId(1), spec(cmd(), &[], cols, rows), tx.clone());
+        assert!(matches!(r, Err(SessionError::Spawn(_))), "{cols}x{rows}");
+    }
+    let s = Session::spawn(SessionId(2), spec(cmd(), &[], 80, 24), tx).unwrap();
+    for (cols, rows) in [
+        (0, 24),
+        (dolf_term::MAX_COLS + 1, 24),
+        (80, dolf_term::MAX_ROWS + 1),
+    ] {
+        assert!(matches!(
+            s.resize(GridSize::new(cols, rows)),
+            Err(SessionError::Spawn(_))
+        ));
+    }
+    assert!(
+        s.resize(GridSize::new(dolf_term::MAX_COLS, dolf_term::MAX_ROWS))
+            .is_ok()
+    );
+    let _ = s.close();
+}

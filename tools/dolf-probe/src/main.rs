@@ -14,13 +14,15 @@ use dolf_platform::{
     RealSystem, default_shell, discover_shells, harden_process, os, paths, resolve_executable,
 };
 use dolf_session::{ExitStatus, Session, SessionEvent, SessionId, SessionSpec};
-use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
+use dolf_term::{ClipboardPolicy, GridSize, MAX_COLS, MAX_ROWS, TerminalConfig};
 
 const EXIT_USAGE: u8 = 2;
 const EXIT_UNSUPPORTED_OS: u8 = 3;
 const EXIT_TIMEOUT: u8 = 124;
 const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 const INPUT_DELAY: Duration = Duration::from_millis(300);
+/// Longest wait honoured; larger values are capped so the deadline cannot overflow.
+const MAX_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 const DEFAULT_SIZE: (u16, u16) = (120, 30);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -67,8 +69,8 @@ fn parse_size(text: &str) -> Result<(u16, u16)> {
         .context("--size must look like <COLS>x<ROWS>")?;
     let cols: u16 = c.parse().context("invalid columns in --size")?;
     let rows: u16 = r.parse().context("invalid rows in --size")?;
-    if cols == 0 || rows == 0 {
-        bail!("--size dimensions must be greater than zero");
+    if !(1..=MAX_COLS).contains(&cols) || !(1..=MAX_ROWS).contains(&rows) {
+        bail!("--size must be within 1x1 and {MAX_COLS}x{MAX_ROWS}");
     }
     Ok((cols, rows))
 }
@@ -120,6 +122,10 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         bail!("--shell and --program are mutually exclusive");
     }
     Ok(Command::Run(run))
+}
+
+fn deadline_after(start: Instant, timeout_ms: u64) -> Instant {
+    start + Duration::from_millis(timeout_ms).min(MAX_TIMEOUT)
 }
 
 fn list_shells() {
@@ -194,7 +200,7 @@ fn run(opts: &RunArgs) -> Result<u8> {
     let id = SessionId(1);
     let session = Session::spawn(id, spec, tx).context("cannot start the session")?;
     let start = Instant::now();
-    let deadline = start + Duration::from_millis(opts.timeout_ms);
+    let deadline = deadline_after(start, opts.timeout_ms);
     let mut pending_input = opts.input.clone();
     let mut exit = None;
     while exit.is_none() {
@@ -310,6 +316,23 @@ mod tests {
     }
 
     #[test]
+    fn size_limits_are_inclusive() {
+        let Command::Run(r) = parse(&["--size", "1000x500"]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(r.size, (1000, 500));
+    }
+
+    #[test]
+    fn huge_timeout_does_not_overflow() {
+        let Command::Run(r) = parse(&["--timeout-ms", "18446744073709551615"]).unwrap() else {
+            panic!()
+        };
+        let start = Instant::now();
+        assert!(deadline_after(start, r.timeout_ms) > start);
+    }
+
+    #[test]
     fn rejects_bad_usage() {
         for bad in [
             &["--bogus"][..],
@@ -317,6 +340,8 @@ mod tests {
             &["--input", "x\\"],
             &["--size", "0x10"],
             &["--size", "80"],
+            &["--size", "1001x10"],
+            &["--size", "10x501"],
             &["--timeout-ms", "abc"],
             &["--shell"],
             &["--shell", "a", "--program", "b"],

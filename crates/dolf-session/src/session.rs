@@ -121,6 +121,14 @@ fn join_all(handles: Vec<JoinHandle<()>>) {
     }
 }
 
+/// Validates `size` against the terminal limits (`1..=MAX_COLS` x `1..=MAX_ROWS`).
+fn pty_size(size: GridSize) -> Result<PtySize, PtyError> {
+    if size.cols > dolf_term::MAX_COLS || size.rows > dolf_term::MAX_ROWS {
+        return Err(PtyError::InvalidSize);
+    }
+    PtySize::new(size.cols, size.rows)
+}
+
 fn send_error<T>(err: &TrySendError<T>) -> SessionError {
     match err {
         TrySendError::Full(_) => SessionError::InputBackpressure,
@@ -147,7 +155,7 @@ impl Session {
             args: spec.args,
             cwd: spec.cwd,
             env: session_env(id),
-            size: PtySize::new(spec.size.cols, spec.size.rows)?,
+            size: pty_size(spec.size)?,
         };
         let (pty, reader, writer) = Pty::spawn(&request)?;
         let pid = pty.pid();
@@ -281,7 +289,7 @@ impl Session {
     /// [`SessionError::Spawn`] with [`PtyError::InvalidSize`] for an out-of-range size; else as
     /// [`Session::write`].
     pub fn resize(&self, size: GridSize) -> Result<(), SessionError> {
-        PtySize::new(size.cols, size.rows)?;
+        pty_size(size)?;
         self.send(Control::Resize(size))
     }
 

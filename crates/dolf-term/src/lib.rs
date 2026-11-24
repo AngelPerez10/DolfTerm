@@ -19,6 +19,6 @@ pub use osc_guard::MAX_OSC_BYTES;
 pub use paste::encode_paste;
 pub use sanitize::MAX_TITLE_CHARS;
 pub use terminal::{
-    ClipboardPolicy, CursorPos, GridSize, MAX_RESPONSE_BYTES_PER_ADVANCE, Terminal, TerminalConfig,
-    TerminalEvent,
+    ClipboardPolicy, CursorPos, GridSize, MAX_COLS, MAX_RESPONSE_BYTES_PER_ADVANCE, MAX_ROWS,
+    Terminal, TerminalConfig, TerminalEvent,
 };

@@ -20,6 +20,11 @@ use std::time::Instant;
 /// Upper bound, in bytes, of everything written to the PTY-response queue during one `advance`.
 pub const MAX_RESPONSE_BYTES_PER_ADVANCE: usize = 4_096;
 
+/// Largest number of columns a terminal accepts; larger requests are clamped.
+pub const MAX_COLS: u16 = 1000;
+/// Largest number of rows a terminal accepts; larger requests are clamped.
+pub const MAX_ROWS: u16 = 500;
+
 /// Terminal geometry in cells plus the cell size in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GridSize {
@@ -102,6 +107,15 @@ impl Dimensions for Dims {
     }
 }
 
+/// Cols in `1..=MAX_COLS` and rows in `1..=MAX_ROWS`.
+fn clamp(size: GridSize) -> GridSize {
+    GridSize {
+        cols: size.cols.clamp(1, MAX_COLS),
+        rows: size.rows.clamp(1, MAX_ROWS),
+        ..size
+    }
+}
+
 fn dims(size: GridSize) -> Dims {
     Dims {
         cols: usize::from(size.cols.max(1)),
@@ -139,8 +153,10 @@ impl fmt::Debug for Terminal {
 }
 
 impl Terminal {
+    /// Creates a terminal; `size` is clamped to `1..=MAX_COLS` x `1..=MAX_ROWS` (see [`Terminal::size`]).
     #[must_use]
     pub fn new(size: GridSize, config: &TerminalConfig) -> Terminal {
+        let size = clamp(size);
         let (proxy, outbox) = EventProxy::new(window_size(size), config.clipboard);
         let engine_config = Config {
             scrolling_history: config.scrollback_lines as usize,
@@ -174,8 +190,9 @@ impl Terminal {
         self.absorb();
     }
 
-    /// Change the geometry; content is reflowed by the engine.
+    /// Change the geometry (clamped like in [`Terminal::new`]); content is reflowed by the engine.
     pub fn resize(&mut self, size: GridSize) {
+        let size = clamp(size);
         self.term.resize(dims(size));
         self.size = size;
         lock(&self.outbox).window = window_size(size);
