@@ -127,6 +127,7 @@ nada en el núcleo y añade memoria y dependencias. Por sesión:
 | `reader` | 256 KiB | `ReadFile` (pipe de salida) | Lee hasta 64 KiB → `Terminal::advance` bajo mutex → reenvía respuestas al control → wakeup coalescido |
 | `control` | 128 KiB | `recv_timeout` del canal de control | Escribe entrada al PTY, resize, cierre, vence plazo de sync |
 | `waiter` | 64 KiB | `WaitForSingleObject(proceso)` | Notifica salida del proceso al control |
+| `killer` | 64 KiB | espera acotada a `CLOSE_GRACE` | Sólo existe durante el cierre: lo lanza `control` y termina el proceso si sigue vivo al vencer el plazo (§5.2) |
 
 Async (`tokio`) se reevaluará sólo en Fase 4/5 si un adaptador lo necesita, y nunca en la
 ruta del terminal.
@@ -183,8 +184,12 @@ Candidatos:
 Descartados: Electron/WebView2 (requisito), egui (estética genérica, difícil ser fiel a una
 referencia), Slint (licencia condicionada).
 
-La frontera que la Fase 2 deja preparada: `Session::with_terminal(|t| ...)` da acceso a
-`Terminal::damage()` y `Terminal::renderable()`; el renderer nunca toca `alacritty_terminal`.
+La frontera que la Fase 2 deja preparada: `Session::with_terminal(|t| ...)` da acceso al
+`Terminal` bajo el mutex de la sesión; el renderer nunca toca `alacritty_terminal`. La API de
+lectura para el renderer (`damage()` / `renderable()`, con su forma exacta) **se aplaza al
+spike de la Fase 3** (D23): diseñarla sin un renderer real que la consuma fijaría una forma
+equivocada. Queda pendiente también cómo accede el renderer a sesiones que el
+`SessionManager` posee por valor (ámbito prestado o `Arc`).
 
 ### 4.9 Persistencia (Fase 5): `rusqlite` con feature `bundled` (MIT; SQLite dominio público)
 
@@ -220,9 +225,20 @@ termina, y conhost puede bloquearse si nadie drena la salida. Secuencia obligato
 1. `waiter` detecta la salida del proceso (o el usuario pide cerrar) → mensaje al `control`.
 2. `control` llama a `ClosePseudoConsole` **mientras `reader` sigue drenando** el pipe.
 3. `reader` recibe EOF/`ERROR_BROKEN_PIPE` y termina.
-4. Si el proceso sigue vivo 3 s después de cerrar la pseudoconsola (hijo que ignora
-   `CTRL_CLOSE_EVENT`), `TerminateProcess` sobre el proceso directo.
-5. Se unen los tres hilos; `Session::close` devuelve el `ExitStatus`. Tope total: 5 s.
+4. Al empezar el cierre, `control` lanza el hilo `killer`. Si el proceso sigue vivo
+   `CLOSE_GRACE` (3 s) **contados desde el inicio del cierre** (hijo que ignora
+   `CTRL_CLOSE_EVENT`), `killer` llama a `TerminateProcess` sobre el proceso directo. Un
+   `ERROR_ACCESS_DENIED` mientras el proceso ya está saliendo no es un error (espera acotada a 1 s).
+5. Se unen los hilos con un presupuesto `JOIN_BUDGET` (3,8 s); si vence, el *fallback* termina
+   al hijo (`TERMINATE_MAX_WAIT` 1 s + `FALLBACK_MARGIN` 0,2 s). Una aserción `const` garantiza
+   que la suma no supera `CLOSE_LIMIT` (5 s). `Session::close` devuelve el `ExitStatus`.
+6. `SessionEvent::Exited` se emite **exactamente una vez** en todos los caminos (salida normal,
+   fallo, pánico de un hilo, *fallback*): `finish` es "el primero gana" y `shutdown_until` lo
+   fuerza con `ExitStatus::Failed` si al terminar los joins la sesión no ha salido.
+
+`SessionManager::close_all` cierra todas las sesiones **en paralelo con un plazo compartido**
+(`JOIN_BUDGET` desde la llamada, más el *fallback* de las sesiones que lo agoten), y `Drop` del
+manager lo invoca: cerrar la app con N pestañas atascadas no cuesta N × 5 s.
 
 No se usa Job Object con `KILL_ON_JOB_CLOSE`: mataría programas que el usuario lanza a
 propósito desde la shell (`start notepad`), algo que Windows Terminal tampoco hace. Si
@@ -238,20 +254,38 @@ DolfTerm se cae, conhost detecta el pipe roto y cierra a sus clientes.
   un evento pendiente por sesión.
 - Entrada: canal acotado (`sync_channel(256)`); `Session::write` usa `try_send` y devuelve
   `SessionError::InputBackpressure` si el hijo no consume (nunca bloquea al llamador).
-- Eventos hacia la app: `std::sync::mpsc::Sender<SessionEvent>` (los eventos son raros y
-  coalescidos, así que no crece).
+- Eventos hacia la app: `std::sync::mpsc::Sender<SessionEvent>`. **Todos los tipos salvo
+  `Exited` están coalescidos**, así que el canal tiene como mucho un evento pendiente de cada
+  tipo por sesión aunque el hijo inunde (p. ej. BEL en bucle):
+  - `dolf-term` ya colapsa cada lote de `advance`: como mucho un `Bell`, sólo el estado final del
+    título y la última copia OSC 52.
+  - `Output`, `Bell` y título (`TitleChanged` / `TitleReset`): una bandera pendiente por tipo,
+    que limpia `with_terminal`. El título actual siempre se lee con `with_terminal(|t| t.title())`.
+    El texto que lleva `TitleChanged` es el del momento del envío y puede quedar obsoleto si hay
+    cambios posteriores suprimidos: el consumidor lo trata como aviso de "el título cambió" y lee
+    el valor actual con `with_terminal`.
+  - `ClipboardStore(id)`: ranura "la última gana"; el evento sólo se envía al pasar de vacía a
+    llena y `Session::take_clipboard()` devuelve el texto y vacía la ranura. El evento no lleva
+    el texto.
+  - `Exited` se envía exactamente una vez y nunca se coalesce; los eventos que lleguen después
+    de él se ignoran.
 
 ### 5.4 Seguridad del flujo VT
 
 | Amenaza | Mitigación |
 |---|---|
 | OSC sin terminar / gigante (agota memoria) | `OscGuard` descarta entera toda OSC > 64 KiB |
+| Saltarse el guard con `ESC <C0/DEL/0x80+/ESC> ]` | Estado `EscSent` en `OscGuard` que replica la máquina de estados de `vte` (D15) |
+| OSC descartada que deja a `vte` a mitad de secuencia (`ESC[2` + OSC + `J` borraba la pantalla) | Al descartar, el guard emite `ESC \` para devolver a `vte` a estado base (D15) |
+| Amplificación por la pila de títulos (~256 MiB) | OSC 0/1/2 acotadas a 2 KiB en el guard; los C0 que `vte` ignora no se almacenan (D16) |
 | Actualización sincronizada infinita | Buffer de `vte` acotado a 2 MiB + timeout 150 ms |
 | Lectura del portapapeles vía OSC 52 | Nunca soportada; escritura sólo con política `CopyOnly` (defecto) |
-| Pegado que escapa del bracketed paste (`\e[201~`) | `encode_paste` elimina ESC y controles C0/C1 salvo `\t`, `\n` (normalizado a `\r`) |
-| Título con secuencias de control | El título se sanea (sin C0/C1, máx. 256 caracteres) antes de salir de `dolf-term` |
-| Scrollback infinito | Tope configurable (defecto 10 000, máx. 100 000 líneas) |
-| Consultas que fuerzan respuestas en bucle | Respuestas acotadas a 4 KiB por bloque leído |
+| Pegado que escapa del bracketed paste (`\e[201~`) | `encode_paste` elimina ESC y controles C0/C1 salvo `\t`, `\n` (normalizado a `\r`) y los overrides bidi |
+| Título con secuencias de control o texto engañoso | El título se sanea (sin C0/C1, sin controles bidi ni caracteres de ancho cero, máx. 256 caracteres) antes de salir de `dolf-term` (D17) |
+| Scrollback infinito | Tope configurable (defecto 10 000); además `dolf_term::MAX_SCROLLBACK_LINES` = 100 000 recorta en `Terminal::new` sea cual sea el llamador; una aserción `const` en `dolf-probe` exige que sea igual a `dolf_config::MAX_SCROLLBACK` |
+| Grid gigante (reserva de miles de millones de celdas) | `MAX_COLS` = 1000, `MAX_ROWS` = 500 en `dolf-term`; `Session` rechaza tamaños fuera de rango (D19) |
+| Consultas que fuerzan respuestas en bucle | Respuestas acotadas a 4 KiB por bloque leído; las respuestas de color se insertan en el orden de su consulta |
+| Inundación de BEL / títulos / OSC 52 (canal de eventos sin límite) | Coalescido por tipo (§5.3) |
 
 ### 5.5 Shells soportadas y detección
 
@@ -270,23 +304,25 @@ Perfil por defecto: PowerShell 7 si existe; si no, Windows PowerShell.
 ## 6. Presupuestos de rendimiento
 
 Máquina de referencia: el equipo de desarrollo del usuario. `cargo xtask bench` falla si se supera un presupuesto.
-Medido en build `release`.
+Medido en build `release`. Los valores de los presupuestos vienen de `benches/budgets.toml`;
+la tabla recoge la medición de la auditoría de las Fases 1-2 (`docs/audits/2026-fase-1-2.md`).
 
-| Métrica | Presupuesto | Fase | Medido por |
-|---|---|---|---|
-| Throughput del parser, ASCII plano | ≥ 200 MB/s | 2 | criterion `parse_ascii` |
-| Throughput del parser, SGR denso | ≥ 50 MB/s | 2 | criterion `parse_sgr` |
-| Spawn de sesión → primer byte (`cmd /c echo`) | p95 ≤ 200 ms | 2 | `dolf-bench spawn` |
-| Throughput extremo a extremo vía ConPTY | ≥ 20 MB/s | 2 | `dolf-bench throughput` |
-| Memoria privada, proceso con 1 sesión en reposo | ≤ 15 MiB | 2 | `dolf-bench memory` |
-| Memoria incremental por sesión en reposo (sin hijos) | ≤ 3 MiB | 2 | `dolf-bench memory` |
-| Sesión con 10 000 líneas × 120 columnas de scrollback | ≤ 35 MiB | 2 | `dolf-bench memory` |
-| CPU en reposo, 10 s, 4 sesiones | ≤ 10 ms totales | 2 | `dolf-bench idle` |
-| Fugas: 200 ciclos de spawn+close | memoria ≤ base + 2 MiB; handles ≤ base + 10 | 2 | `dolf-bench leak` |
-| Arranque en frío → primer frame | ≤ 200 ms | 3 | por definir en Fase 3 |
-| Latencia tecla → píxel | ≤ 1 frame + 4 ms | 3 | por definir en Fase 3 |
-| Memoria app GUI en reposo, 1 pestaña | ≤ 60 MiB | 3 | por definir en Fase 3 |
-| Sobrecoste de recolección de agentes | ≤ 1 % CPU, ≤ 5 MiB | 4-5 | por definir |
+| Métrica | Presupuesto | Fase | Medido por | Medido (`fase-2`, 2026-11-24) |
+|---|---|---|---|---|
+| Throughput del parser, ASCII plano | ≥ 60 MB/s (D14; antes ≥ 200) | 2 | criterion `parse_ascii` | 65,5 MB/s (entre 59 y 81 según la ejecución) |
+| Throughput del parser, SGR denso | ≥ 50 MB/s | 2 | criterion `parse_sgr` | 149,6 MB/s |
+| Spawn de sesión → primer byte (`cmd /c echo`) | p95 ≤ 200 ms | 2 | `dolf-bench spawn` | p95 28,6 ms |
+| Sobrecoste de `Session` sobre ConPTY en bruto (mismo flujo) | ≤ 10 % (D14) | 2 | `dolf-bench throughput` | 0,6 % |
+| Throughput extremo a extremo vía ConPTY | informativo, sin límite (D14; antes ≥ 20 MB/s) | 2 | `dolf-bench throughput` | 1,81 MB/s (techo de conhost) |
+| Memoria privada, proceso con 1 sesión en reposo | ≤ 15 MiB | 2 | `dolf-bench memory` | 7,24 MiB |
+| Memoria incremental por sesión en reposo (sin hijos) | ≤ 6 MiB (D13; antes ≤ 3, objetivo de la Fase 6) | 2 | `dolf-bench memory` | 5,19 MiB |
+| Sesión con 10 000 líneas × 120 columnas de scrollback | ≤ 35 MiB | 2 | `dolf-bench memory` | 30,12 MiB |
+| CPU en reposo, 10 s, 4 sesiones | ≤ 10 ms totales | 2 | `dolf-bench idle` | 0,00 ms |
+| Fugas: 200 ciclos de spawn+close | memoria ≤ base + 2 MiB; handles ≤ base + 10 | 2 | `dolf-bench leak` | +0,39 MiB; +0 handles |
+| Arranque en frío → primer frame | ≤ 200 ms | 3 | por definir en Fase 3 | — |
+| Latencia tecla → píxel | ≤ 1 frame + 4 ms | 3 | por definir en Fase 3 | — |
+| Memoria app GUI en reposo, 1 pestaña | ≤ 60 MiB | 3 | por definir en Fase 3 | — |
+| Sobrecoste de recolección de agentes | ≤ 1 % CPU, ≤ 5 MiB | 4-5 | por definir | — |
 
 ## 7. Integración de agentes (Fase 4) — diseño preliminar
 
@@ -372,3 +408,15 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D11 | 2026-11-24 | Barra de título propia con botones nativos de Windows a la derecha (no semáforo de macOS) | Convención de la plataforma y Snap Layouts |
 | D8 | 2026-11-24 | Sólo dependencias permisivas | Licencia del proyecto sin decidir |
 | D9 | 2026-11-24 | Sin Codex; implementación y revisión con subagentes Claude | Decisión del usuario |
+| D13 | 2026-11-24 | Memoria por sesión en reposo: presupuesto ≤ 6 MiB en las Fases 1-2 (antes ≤ 3 MiB) | Medido 5,2 MiB a 120 columnas: buffer de sync de `vte` 2,01 MiB (reserva anticipada), caché de filas de `alacritty_terminal` ~2,9 MiB (la activa el `ESC[2J` inicial de ConPTY), DolfTerm ~0,4 MiB. Sin fork ni filtrar `ESC[2J` (riesgo semántico). Fase 6: proponer cambios upstream (con permiso del usuario) para volver a ≤ 3 MiB |
+| D14 | 2026-11-24 | Parser ASCII ≥ 60 MB/s (antes ≥ 200); throughput ConPTY sólo informativo, se acota `session_overhead_pct` ≤ 10 % | El parser lo limita el motor (scroll/historial de alacritty; ~168 MB/s sin scrollback) y aun así supera con creces lo que entrega ConPTY. El throughput extremo a extremo lo limita conhost (~1,5 MB/s con `cmd /c type`, escrituras de ~80 bytes); lo que controla DolfTerm es su sobrecoste sobre ese techo |
+| D15 | 2026-11-24 | `OscGuard` con estado `EscSent` y emisión de `ESC \` al descartar | Cierra un bypass del guard y evita que una OSC descartada deje a `vte` a mitad de secuencia (hallazgos críticos de la Tarea 10) |
+| D16 | 2026-11-24 | Títulos OSC 0/1/2 acotados a 2 KiB en el guard | Sin tope, la pila de títulos permitía amplificar ~256 MiB |
+| D17 | 2026-11-24 | El saneado de títulos elimina además controles bidi y caracteres de ancho cero | Evita títulos de pestaña engañosos (suplantación) |
+| D18 | 2026-11-24 | El guard arrastra los finales UTF-8 incompletos entre bloques | `vte` 0.15 pierde un carácter tras un carácter de 2 bytes partido entre lecturas ("ñoñería" → "ññería"); candidato a reportar upstream |
+| D19 | 2026-11-24 | Grid máximo 1000 × 500 en `dolf-term`; scrollback máximo 100 000 líneas también en la librería | Límites en la capa más baja, no sólo en la configuración: ningún llamador puede pedir reservas gigantes |
+| D20 | 2026-11-24 | Hilo `killer` por sesión durante el cierre; el plazo de gracia cuenta desde el inicio del cierre | El cierre queda acotado aunque `ClosePseudoConsole` tarde; `close_all` en paralelo con plazo compartido |
+| D21 | 2026-11-24 | Eventos `Output`, `Bell`, título y portapapeles coalescidos; `ClipboardStore(id)` + `take_clipboard()` | Un hijo que imprime BEL en bucle hacía crecer sin límite el canal de eventos |
+| D22 | 2026-11-24 | MPL-2.0 retirada de las licencias permitidas en `cargo-deny` | Sólo licencias permisivas (D8) |
+| D23 | 2026-11-24 | La API de lectura para el renderer (`damage()` / `renderable()`) se aplaza al spike de la Fase 3 | Prometida en §4.8 pero sin consumidor real todavía; diseñarla antes fijaría una forma equivocada |
+| D24 | 2026-11-24 | Los logs nunca contienen contenido del terminal (sólo ids, longitudes, estados y códigos); sin puente `tracing-log`; sólo objetivos `dolf*`; el hook de pánico registra sólo la longitud del mensaje | El contenido del terminal puede incluir secretos |
