@@ -73,12 +73,16 @@ impl Default for TerminalConfig {
     }
 }
 
-/// Notifications for the host.
+/// Notifications for the host, collapsed per [`Terminal::take_events`] batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEvent {
+    /// The final (sanitized) title of the batch.
     TitleChanged(String),
+    /// The final title state of the batch is "no title".
     TitleReset,
+    /// One or more BELs arrived.
     Bell,
+    /// The latest OSC 52 copy of the batch (only with [`ClipboardPolicy::CopyOnly`]).
     ClipboardStore(String),
 }
 
@@ -140,8 +144,6 @@ pub struct Terminal {
     outbox: Arc<Mutex<Outbox>>,
     size: GridSize,
     title: Option<String>,
-    /// Number of leading `outbox.events` already folded into `title`.
-    scanned: usize,
 }
 
 impl fmt::Debug for Terminal {
@@ -173,7 +175,6 @@ impl Terminal {
             outbox,
             size,
             title: None,
-            scanned: 0,
         }
     }
 
@@ -325,10 +326,12 @@ impl Terminal {
         self.title.as_deref()
     }
 
-    /// Drain pending host notifications.
+    /// Drain pending host notifications, collapsed since the previous call: at most one
+    /// [`TerminalEvent::Bell`], only the final title state ([`TerminalEvent::TitleChanged`] or
+    /// [`TerminalEvent::TitleReset`]) and at most one [`TerminalEvent::ClipboardStore`] with the
+    /// latest text. Pending notifications take constant memory however many arrive.
     pub fn take_events(&mut self) -> Vec<TerminalEvent> {
-        self.scanned = 0;
-        std::mem::take(&mut lock(&self.outbox).events)
+        lock(&self.outbox).take_events()
     }
 
     /// Drain bytes the terminal wants written back to the PTY (DA, DSR, colour queries, ...).
@@ -354,14 +357,12 @@ impl Terminal {
     /// Fold engine output into facade state: title tracking and colour-query answers.
     fn absorb(&mut self) {
         let mut out = lock(&self.outbox);
-        for event in &out.events[self.scanned..] {
-            match event {
-                TerminalEvent::TitleChanged(t) => self.title = Some(t.clone()),
-                TerminalEvent::TitleReset => self.title = None,
-                _ => {}
-            }
+        // The pending title slot always holds the latest state, so re-applying it is harmless.
+        match &out.title {
+            Some(TerminalEvent::TitleChanged(t)) => self.title = Some(t.clone()),
+            Some(TerminalEvent::TitleReset) => self.title = None,
+            _ => {}
         }
-        self.scanned = out.events.len();
         // Answers are spliced at the offset where the query arrived so replies keep the order of
         // the queries (apps use DA1 as a sentinel after OSC 10/11). The palette is read once the
         // chunk is fully processed, so a colour changed later in the same chunk is reported new.

@@ -302,15 +302,16 @@ impl Session {
             .map_err(|err| send_error(&err))
     }
 
-    /// Runs `f` on the terminal. Clears the pending-output flag (so the next output sends a new
-    /// `Output` event) and first force-closes an expired synchronized update.
+    /// Runs `f` on the terminal. Acknowledges the pending `Output`, `Bell` and title events (so
+    /// the next output, bell or title change each send a new event; see [`SessionEvent`]) and
+    /// first force-closes an expired synchronized update.
     ///
     /// `f` runs with the terminal locked: it must not call back into the same session
     /// ([`Session::send_key`], [`Session::paste`], [`Session::with_terminal`]), which would
     /// deadlock. It should also be short, since the reader waits for the lock.
     pub fn with_terminal<R>(&self, f: impl FnOnce(&mut Terminal) -> R) -> R {
         let mut terminal = self.shared.terminal();
-        self.shared.wake_pending.store(false, Ordering::Release);
+        self.shared.acknowledge();
         let now = Instant::now();
         if terminal.sync_deadline().is_some_and(|d| now >= d) {
             terminal.flush_expired_sync(now);
@@ -326,6 +327,14 @@ impl Session {
             self.shared.publish(terminal.take_events());
         }
         f(&mut terminal)
+    }
+
+    /// Takes the latest text an application copied with OSC 52, if any (earlier copies not taken
+    /// in time are replaced). After this, the next copy sends a new
+    /// [`SessionEvent::ClipboardStore`].
+    #[must_use]
+    pub fn take_clipboard(&self) -> Option<String> {
+        self.shared.take_clipboard()
     }
 
     /// Test hook: makes the control thread panic (fault isolation, §9).

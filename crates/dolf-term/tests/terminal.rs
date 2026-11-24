@@ -69,15 +69,10 @@ fn title_reset_clears_title() {
     // Push the (unset) title, set one, pop: the engine resets to the default title.
     t.advance(b"\x1b[22t\x1b]2;x\x07");
     assert_eq!(t.title(), Some("x"));
+    assert_eq!(t.take_events(), [TerminalEvent::TitleChanged("x".into())]);
     t.advance(b"\x1b[23t");
     assert_eq!(t.title(), None);
-    assert_eq!(
-        t.take_events(),
-        [
-            TerminalEvent::TitleChanged("x".into()),
-            TerminalEvent::TitleReset
-        ]
-    );
+    assert_eq!(t.take_events(), [TerminalEvent::TitleReset]);
 }
 #[test]
 fn osc52_copy_emits_clipboard_store() {
@@ -149,4 +144,54 @@ fn resize_clamps_to_valid_range() {
     assert_eq!((t.size().cols, t.size().rows), (1, 1));
     t.resize(GridSize::new(65535, 65535));
     assert_eq!((t.size().cols, t.size().rows), (1000, 500));
+}
+
+#[test]
+fn events_are_collapsed_per_batch() {
+    let mut t = term(20, 5);
+    let mut bytes = vec![0x07; 10_000];
+    for i in 0..50 {
+        bytes.extend_from_slice(format!("\x1b]2;title-{i}\x07").as_bytes());
+    }
+    bytes.extend_from_slice(b"\x1b]2;final\x07");
+    for _ in 0..5 {
+        bytes.extend_from_slice(b"\x1b]52;c;aGk=\x07");
+    }
+    bytes.extend_from_slice(b"\x1b]52;c;bGFzdA==\x07");
+    t.advance(&bytes);
+    let events = t.take_events();
+    let count = |pred: fn(&TerminalEvent) -> bool| events.iter().filter(|e| pred(e)).count();
+    assert!(
+        count(|e| *e == TerminalEvent::Bell) <= 1,
+        "{} bells",
+        count(|e| *e == TerminalEvent::Bell)
+    );
+    let titles: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                TerminalEvent::TitleChanged(_) | TerminalEvent::TitleReset
+            )
+        })
+        .collect();
+    assert_eq!(titles, [&TerminalEvent::TitleChanged("final".into())]);
+    let clips: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, TerminalEvent::ClipboardStore(_)))
+        .collect();
+    assert!(clips.len() <= 1, "{} clipboard stores", clips.len());
+    assert_eq!(
+        clips.last(),
+        Some(&&TerminalEvent::ClipboardStore("last".into()))
+    );
+    assert_eq!(t.title(), Some("final"));
+}
+
+#[test]
+fn collapsed_title_reset_wins_over_earlier_change() {
+    let mut t = term(20, 5);
+    t.advance(b"\x1b[22t\x1b]2;x\x07\x1b[23t");
+    assert_eq!(t.take_events(), [TerminalEvent::TitleReset]);
+    assert_eq!(t.title(), None);
 }

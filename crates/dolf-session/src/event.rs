@@ -1,7 +1,5 @@
 //! Session identity, lifecycle states and the events a session sends to the application.
 
-use dolf_term::TerminalEvent;
-
 /// Application-assigned identifier of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub u64);
@@ -19,18 +17,33 @@ pub enum ExitStatus {
 
 /// Notifications from a session to the application.
 ///
+/// Every kind except `Exited` is coalesced (§5.3), so a flood from the child leaves at most one
+/// pending event of each kind per session: a new one is sent only after the application has
+/// acknowledged the previous one, by reading the terminal with
+/// [`Session::with_terminal`](crate::Session::with_terminal) (`Output`, `Bell`, title events)
+/// or by taking the text with [`Session::take_clipboard`](crate::Session::take_clipboard)
+/// (`ClipboardStore`).
+///
 /// [`SessionEvent::Exited`] is final: a consumer must ignore any event for a session that
 /// arrives after its `Exited` (another thread of the session may still be draining its last
 /// events).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionEvent {
-    /// New output is available; sent at most once until the terminal is read again.
+    /// New output is available. Not sent again until `with_terminal` is called.
     Output(SessionId),
+    /// The title changed; it carries the title at send time. Title events (this and
+    /// `TitleReset`) are not sent again until `with_terminal` is called, so later changes are
+    /// read from there: `with_terminal(|t| t.title())` always gives the current title.
     TitleChanged(SessionId, String),
+    /// The title was reset to none; coalesced together with `TitleChanged`.
     TitleReset(SessionId),
+    /// The child rang the bell, once or more. Not sent again until `with_terminal` is called.
     Bell(SessionId),
-    ClipboardStore(SessionId, String),
-    /// The session finished; sent exactly once.
+    /// The child copied text with OSC 52 (only with `ClipboardPolicy::CopyOnly`); the text is
+    /// taken with `take_clipboard`, which always returns the latest copy. Not sent again until
+    /// `take_clipboard` has emptied the slot.
+    ClipboardStore(SessionId),
+    /// The session finished; sent exactly once, never coalesced.
     Exited(SessionId, ExitStatus),
 }
 
@@ -50,15 +63,5 @@ impl ExitStatus {
             ExitStatus::Killed => "killed",
             ExitStatus::Failed(_) => "failed",
         }
-    }
-}
-
-/// Tags a terminal notification with its session.
-pub(crate) fn session_event(id: SessionId, event: TerminalEvent) -> SessionEvent {
-    match event {
-        TerminalEvent::TitleChanged(title) => SessionEvent::TitleChanged(id, title),
-        TerminalEvent::TitleReset => SessionEvent::TitleReset(id),
-        TerminalEvent::Bell => SessionEvent::Bell(id),
-        TerminalEvent::ClipboardStore(text) => SessionEvent::ClipboardStore(id, text),
     }
 }

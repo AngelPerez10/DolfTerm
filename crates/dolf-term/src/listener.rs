@@ -20,8 +20,17 @@ pub(crate) struct PendingColor {
 pub(crate) const COLOR_REPLY_RESERVE: usize = 32;
 
 /// Everything the engine produced that the host must act upon.
+///
+/// Notifications are collapsed as they arrive, so a flood of BELs, titles or OSC 52 copies
+/// between two `take_events` calls holds constant memory: at most one bell, the final title
+/// state and the latest clipboard text.
 pub(crate) struct Outbox {
-    pub(crate) events: Vec<TerminalEvent>,
+    /// A BEL arrived since the last `take_events`.
+    pub(crate) bell: bool,
+    /// Final title state since the last `take_events`: a `TitleChanged` or a `TitleReset`.
+    pub(crate) title: Option<TerminalEvent>,
+    /// Latest OSC 52 copy since the last `take_events`.
+    pub(crate) clipboard: Option<String>,
     pub(crate) responses: Vec<u8>,
     pub(crate) pending_colors: Vec<PendingColor>,
     /// Current text-area geometry, used to answer `CSI 14 t` / `CSI 18 t`.
@@ -34,6 +43,18 @@ impl Outbox {
     /// Start a new `advance`: the response budget is replenished.
     pub(crate) fn begin_advance(&mut self) {
         self.budget = MAX_RESPONSE_BYTES_PER_ADVANCE;
+    }
+
+    /// Drain the collapsed notifications: title state first, then bell, then clipboard.
+    pub(crate) fn take_events(&mut self) -> Vec<TerminalEvent> {
+        let mut events: Vec<TerminalEvent> = self.title.take().into_iter().collect();
+        if std::mem::take(&mut self.bell) {
+            events.push(TerminalEvent::Bell);
+        }
+        if let Some(text) = self.clipboard.take() {
+            events.push(TerminalEvent::ClipboardStore(text));
+        }
+        events
     }
 
     /// Queue a whole reply for the PTY, or drop it if it does not fit in the budget.
@@ -58,7 +79,9 @@ impl EventProxy {
         clipboard: ClipboardPolicy,
     ) -> (EventProxy, Arc<Mutex<Outbox>>) {
         let outbox = Arc::new(Mutex::new(Outbox {
-            events: Vec::new(),
+            bell: false,
+            title: None,
+            clipboard: None,
             responses: Vec::new(),
             pending_colors: Vec::new(),
             window,
@@ -85,14 +108,12 @@ impl EventListener for EventProxy {
     fn send_event(&self, event: Event) {
         let mut out = lock(&self.outbox);
         match event {
-            Event::Title(t) => out
-                .events
-                .push(TerminalEvent::TitleChanged(sanitize_title(&t))),
-            Event::ResetTitle => out.events.push(TerminalEvent::TitleReset),
-            Event::Bell => out.events.push(TerminalEvent::Bell),
+            Event::Title(t) => out.title = Some(TerminalEvent::TitleChanged(sanitize_title(&t))),
+            Event::ResetTitle => out.title = Some(TerminalEvent::TitleReset),
+            Event::Bell => out.bell = true,
             Event::ClipboardStore(ClipboardType::Clipboard, text) => {
                 if self.clipboard != ClipboardPolicy::Disabled {
-                    out.events.push(TerminalEvent::ClipboardStore(text));
+                    out.clipboard = Some(text);
                 }
             }
             Event::PtyWrite(s) => out.push_reply(s.as_bytes()),

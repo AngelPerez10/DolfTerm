@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use dolf_conpty::{ProcessHandle, Pty, PtyReader, PtySize, PtyWriter};
 use dolf_term::{GridSize, Terminal, TerminalEvent};
 
-use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState, session_event};
+use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 use crate::session::{CLOSE_GRACE, READ_CHUNK};
 
 const READER_STACK: usize = 256 * 1024;
@@ -63,7 +63,14 @@ pub(crate) struct Shared {
     pub(crate) id: SessionId,
     terminal: Mutex<Terminal>,
     /// `true` while an `Output` event is pending (set by producers, cleared by readers).
-    pub(crate) wake_pending: AtomicBool,
+    wake_pending: AtomicBool,
+    /// `true` while a `Bell` event is pending (cleared by readers, like `wake_pending`).
+    bell_pending: AtomicBool,
+    /// `true` while a `TitleChanged` / `TitleReset` event is pending (cleared by readers).
+    title_pending: AtomicBool,
+    /// Latest OSC 52 text not yet taken by the application; `ClipboardStore` is sent when it
+    /// goes from empty to full.
+    clipboard: Mutex<Option<String>>,
     state: Mutex<SessionState>,
     events: Sender<SessionEvent>,
     /// Set by `begin_close`; the control thread checks it after every message, so a close is
@@ -79,6 +86,9 @@ impl Shared {
             id,
             terminal: Mutex::new(terminal),
             wake_pending: AtomicBool::new(false),
+            bell_pending: AtomicBool::new(false),
+            title_pending: AtomicBool::new(false),
+            clipboard: Mutex::new(None),
             state: Mutex::new(SessionState::Running),
             events,
             close_requested: AtomicBool::new(false),
@@ -134,17 +144,58 @@ impl Shared {
         let _ = self.events.send(event);
     }
 
+    /// Forwards terminal notifications, coalesced like `Output` (§5.3): a bell or a title event
+    /// only while none of its kind is pending, a clipboard event only when the slot fills.
     pub(crate) fn publish(&self, events: Vec<TerminalEvent>) {
+        let id = self.id;
         for event in events {
-            self.emit(session_event(self.id, event));
+            match event {
+                TerminalEvent::Bell => self.emit_once(&self.bell_pending, SessionEvent::Bell(id)),
+                TerminalEvent::TitleChanged(title) => {
+                    self.emit_once(&self.title_pending, SessionEvent::TitleChanged(id, title));
+                }
+                TerminalEvent::TitleReset => {
+                    self.emit_once(&self.title_pending, SessionEvent::TitleReset(id));
+                }
+                TerminalEvent::ClipboardStore(text) => {
+                    let was_empty = self.clipboard_slot().replace(text).is_none();
+                    if was_empty {
+                        self.emit(SessionEvent::ClipboardStore(id));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Emits `event` only on the `false → true` transition of `pending`.
+    fn emit_once(&self, pending: &AtomicBool, event: SessionEvent) {
+        if !pending.swap(true, Ordering::AcqRel) {
+            self.emit(event);
         }
     }
 
     /// Emits `Output` only on the `false → true` transition of `wake_pending` (§5.3).
     pub(crate) fn wake(&self) {
-        if !self.wake_pending.swap(true, Ordering::AcqRel) {
-            self.emit(SessionEvent::Output(self.id));
-        }
+        self.emit_once(&self.wake_pending, SessionEvent::Output(self.id));
+    }
+
+    /// The application has read the terminal: the next output, bell and title change each send
+    /// a new event.
+    pub(crate) fn acknowledge(&self) {
+        self.wake_pending.store(false, Ordering::Release);
+        self.bell_pending.store(false, Ordering::Release);
+        self.title_pending.store(false, Ordering::Release);
+    }
+
+    fn clipboard_slot(&self) -> MutexGuard<'_, Option<String>> {
+        self.clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the latest OSC 52 text; the next copy sends a new `ClipboardStore`.
+    pub(crate) fn take_clipboard(&self) -> Option<String> {
+        self.clipboard_slot().take()
     }
 }
 

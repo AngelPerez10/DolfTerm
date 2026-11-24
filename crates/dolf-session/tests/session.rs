@@ -258,3 +258,100 @@ fn spawn_and_resize_reject_sizes_outside_limits() {
     );
     let _ = s.close();
 }
+
+fn is_title(e: &SessionEvent) -> bool {
+    matches!(
+        e,
+        SessionEvent::TitleChanged(..) | SessionEvent::TitleReset(_)
+    )
+}
+
+/// Counts of `(Output, Bell, title, ClipboardStore)` events in `events`.
+fn kinds(events: &[SessionEvent]) -> (usize, usize, usize, usize) {
+    let count = |pred: &dyn Fn(&SessionEvent) -> bool| events.iter().filter(|e| pred(e)).count();
+    (
+        count(&|e| matches!(e, SessionEvent::Output(_))),
+        count(&|e| matches!(e, SessionEvent::Bell(_))),
+        count(&is_title),
+        count(&|e| matches!(e, SessionEvent::ClipboardStore(_))),
+    )
+}
+
+/// Receives events until each kind counted by [`kinds`] has arrived at least `min` times
+/// (component-wise); panics with what was seen after `timeout`.
+fn recv_kinds(
+    rx: &mpsc::Receiver<SessionEvent>,
+    min: (usize, usize, usize, usize),
+    timeout: Duration,
+) -> Vec<SessionEvent> {
+    let deadline = Instant::now() + timeout;
+    let mut seen = Vec::new();
+    loop {
+        let have = kinds(&seen);
+        if have.0 >= min.0 && have.1 >= min.1 && have.2 >= min.2 && have.3 >= min.3 {
+            return seen;
+        }
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(ev) => seen.push(ev),
+            Err(err) => panic!("{err}; saw {have:?}"),
+        }
+    }
+}
+
+/// Number `n` of a `dolf-<n>` title, 0 for any other title.
+fn title_number(title: Option<&str>) -> u64 {
+    title
+        .and_then(|t| t.strip_prefix("dolf-"))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+// Review Focus #3: BEL, OSC 0 and OSC 52 floods must not grow the event channel.
+#[test]
+fn bell_title_and_clipboard_events_are_coalesced_under_flood() {
+    // Each iteration rings twice, sets the title `dolf-<i>` and copies "last" ("bGFzdA==").
+    let script = "$e = [char]27; $b = [char]7; $i = 0; \
+        $end = (Get-Date).AddSeconds(30); \
+        while ((Get-Date) -lt $end) { $i++; \
+        [Console]::Write($e + ']0;dolf-' + $i + $b + $b + $e + ']52;c;bGFzdA==' + $b) }";
+    let (tx, rx) = mpsc::channel();
+    let session = Session::spawn(
+        SessionId(10),
+        spec(powershell(), &["-NoProfile", "-Command", script], 80, 24),
+        tx,
+    )
+    .unwrap();
+    // The loop runs once the first bell arrives; from then on the consumer reads nothing.
+    let mut seen = recv_kinds(&rx, (0, 1, 0, 0), Duration::from_secs(30));
+    std::thread::sleep(Duration::from_secs(1));
+    seen.extend(rx.try_iter());
+    assert_eq!(kinds(&seen), (1, 1, 1, 1), "one pending event per kind");
+    let sent = seen
+        .iter()
+        .find_map(|e| match e {
+            SessionEvent::TitleChanged(_, title) => Some(title_number(Some(title))),
+            SessionEvent::TitleReset(_) => Some(0),
+            _ => None,
+        })
+        .unwrap();
+
+    // Acknowledge: the current title (newer than the one sent) and the latest copy are readable.
+    let current = session.with_terminal(|t| title_number(t.title()));
+    assert!(current > sent, "title {current} not newer than {sent}");
+    assert_eq!(session.take_clipboard().as_deref(), Some("last"));
+    assert_eq!(session.take_clipboard(), None);
+    // Each kind flows again, once.
+    let again = recv_kinds(&rx, (1, 1, 1, 1), Duration::from_secs(10));
+    assert_eq!(kinds(&again), (1, 1, 1, 1));
+
+    let pid = session.pid();
+    let start = Instant::now();
+    let status = session.close();
+    assert!(
+        start.elapsed() <= CLOSE_LIMIT,
+        "close took {:?}",
+        start.elapsed()
+    );
+    assert!(matches!(status, ExitStatus::Exited(_) | ExitStatus::Killed));
+    assert!(!process_is_alive(pid));
+}
