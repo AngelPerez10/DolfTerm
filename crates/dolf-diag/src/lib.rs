@@ -3,7 +3,10 @@
 use std::path::Path;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{InitError, Rotation};
-use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::{EnvFilter, FilterExt, filter_fn};
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::{Layer, fmt};
 
 /// Errors raised while setting up logging.
 #[derive(Debug, thiserror::Error)]
@@ -29,12 +32,21 @@ pub struct LogGuard {
 }
 
 /// Installs the global subscriber writing daily-rolled files (`dolfterm.<date>.log`, 7 kept)
-/// into `log_dir`. The filter comes from `DOLFTERM_LOG`, falling back to `default_filter`.
+/// into `log_dir`.
+///
+/// The filter is `filter_override` (the binary passes `DOLFTERM_LOG`) when it is a valid
+/// directive, otherwise `default_filter`. Independently of the filter, only events whose target
+/// starts with `dolf` are written, so third-party crates (which may log raw terminal bytes)
+/// can never reach the log file.
 ///
 /// # Errors
-/// Fails if the directory or appender cannot be created, the filter is invalid, or a
+/// Fails if the directory or appender cannot be created, `default_filter` is invalid, or a
 /// global subscriber is already installed.
-pub fn init(log_dir: &Path, default_filter: &str) -> Result<LogGuard, DiagError> {
+pub fn init(
+    log_dir: &Path,
+    default_filter: &str,
+    filter_override: Option<&str>,
+) -> Result<LogGuard, DiagError> {
     std::fs::create_dir_all(log_dir).map_err(DiagError::CreateDir)?;
     let appender = tracing_appender::rolling::Builder::new()
         .rotation(Rotation::DAILY)
@@ -44,15 +56,18 @@ pub fn init(log_dir: &Path, default_filter: &str) -> Result<LogGuard, DiagError>
         .build(log_dir)
         .map_err(DiagError::Appender)?;
     let (writer, guard) = tracing_appender::non_blocking(appender);
-    let filter = match std::env::var("DOLFTERM_LOG") {
-        Ok(v) if !v.is_empty() => EnvFilter::try_new(v),
-        _ => EnvFilter::try_new(default_filter),
-    }
-    .map_err(DiagError::Filter)?;
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
+    let filter = filter_override
+        .filter(|v| !v.is_empty())
+        .and_then(|v| EnvFilter::try_new(v).ok())
+        .map_or_else(|| EnvFilter::try_new(default_filter), Ok)
+        .map_err(DiagError::Filter)?;
+    let own_targets_only = filter_fn(|meta| meta.target().starts_with("dolf"));
+    let layer = fmt::layer()
         .with_writer(writer)
         .with_ansi(false)
+        .with_filter(filter.and(own_targets_only));
+    tracing_subscriber::registry()
+        .with(layer)
         .try_init()
         .map_err(|_| DiagError::AlreadyInitialized)?;
     Ok(LogGuard { _guard: guard })
