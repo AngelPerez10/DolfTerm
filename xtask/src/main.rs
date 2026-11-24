@@ -139,6 +139,9 @@ fn bench() -> anyhow::Result<ExitCode> {
             describe(bound)
         );
     }
+    for (metric, value) in report.iter().filter(|(m, _)| !budgets.contains_key(*m)) {
+        println!("{metric:<32} | {value:>12.2} | {:<14} | info", "-");
+    }
     Ok(if violations.is_empty() {
         ExitCode::SUCCESS
     } else {
