@@ -1,5 +1,6 @@
 //! `Terminal`: the engine-agnostic facade over `alacritty_terminal`.
-use crate::listener::{EventProxy, Outbox, lock};
+use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
+use crate::osc_guard::OscGuard;
 use crate::palette;
 use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::grid::Dimensions;
@@ -11,6 +12,9 @@ use alacritty_terminal::vte::ansi::{Processor, Rgb};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+/// Upper bound, in bytes, of everything written to the PTY-response queue during one `advance`.
+pub const MAX_RESPONSE_BYTES_PER_ADVANCE: usize = 4_096;
 
 /// Terminal geometry in cells plus the cell size in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,6 +118,7 @@ fn window_size(size: GridSize) -> WindowSize {
 pub struct Terminal {
     term: Term<EventProxy>,
     processor: Processor,
+    guard: OscGuard,
     outbox: Arc<Mutex<Outbox>>,
     size: GridSize,
     title: Option<String>,
@@ -144,6 +149,7 @@ impl Terminal {
         Terminal {
             term: Term::new(engine_config, &dims(size), proxy),
             processor: Processor::new(),
+            guard: OscGuard::new(),
             outbox,
             size,
             title: None,
@@ -153,7 +159,14 @@ impl Terminal {
 
     /// Feed bytes received from the PTY.
     pub fn advance(&mut self, bytes: &[u8]) {
-        self.processor.advance(&mut self.term, bytes);
+        lock(&self.outbox).begin_advance();
+        let Terminal {
+            processor,
+            term,
+            guard,
+            ..
+        } = self;
+        guard.filter(bytes, &mut |chunk| processor.advance(term, chunk));
         self.absorb();
     }
 
@@ -236,6 +249,7 @@ impl Terminal {
     /// Force-close the synchronized update if its deadline has passed.
     pub fn flush_expired_sync(&mut self, now: Instant) {
         if self.sync_deadline().is_some_and(|d| now >= d) {
+            lock(&self.outbox).begin_advance();
             self.processor.stop_sync(&mut self.term);
             self.absorb();
         }
@@ -263,6 +277,12 @@ impl Terminal {
             let (r, g, b) =
                 set.map_or_else(|| palette::default_color(q.index), |c| (c.r, c.g, c.b));
             let reply = (q.format)(Rgb { r, g, b });
+            // The reserve was taken when the query arrived: refund what the reply does not use.
+            // A reply that somehow exceeds it is dropped, never truncated.
+            if reply.len() > COLOR_REPLY_RESERVE {
+                continue;
+            }
+            out.budget += COLOR_REPLY_RESERVE - reply.len();
             let at = (q.offset + shift).min(out.responses.len());
             out.responses.splice(at..at, reply.bytes());
             shift += reply.len();

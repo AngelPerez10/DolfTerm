@@ -2,7 +2,14 @@
 #![forbid(unsafe_code)]
 
 mod listener;
+mod osc_guard;
 mod palette;
+mod sanitize;
 mod terminal;
 
-pub use terminal::{ClipboardPolicy, CursorPos, GridSize, Terminal, TerminalConfig, TerminalEvent};
+pub use osc_guard::MAX_OSC_BYTES;
+pub use sanitize::MAX_TITLE_CHARS;
+pub use terminal::{
+    ClipboardPolicy, CursorPos, GridSize, MAX_RESPONSE_BYTES_PER_ADVANCE, Terminal, TerminalConfig,
+    TerminalEvent,
+};
