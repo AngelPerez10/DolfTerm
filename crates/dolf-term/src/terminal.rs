@@ -1,4 +1,5 @@
 //! `Terminal`: the engine-agnostic facade over `alacritty_terminal`.
+use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
 use crate::osc_guard::OscGuard;
 use crate::palette;
@@ -7,7 +8,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::COUNT as COLOR_COUNT;
-use alacritty_terminal::term::{Config, Osc52, Term};
+use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Processor, Rgb};
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -221,6 +222,18 @@ impl Terminal {
         CursorPos {
             row: u16::try_from(p.line.0.max(0)).unwrap_or(u16::MAX),
             col: u16::try_from(p.column.0).unwrap_or(u16::MAX),
+        }
+    }
+
+    /// Modes that change keyboard encoding, as currently set by the application.
+    #[must_use]
+    pub fn input_modes(&self) -> InputModes {
+        let mode = self.term.mode();
+        InputModes {
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+            app_keypad: mode.contains(TermMode::APP_KEYPAD),
+            bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
+            newline_mode: mode.contains(TermMode::LINE_FEED_NEW_LINE),
         }
     }
 
