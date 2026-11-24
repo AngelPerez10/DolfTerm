@@ -5,11 +5,13 @@ mod input;
 mod listener;
 mod osc_guard;
 mod palette;
+mod paste;
 mod sanitize;
 mod terminal;
 
 pub use input::{InputModes, Key, KeyEvent, Modifiers, encode_key};
 pub use osc_guard::MAX_OSC_BYTES;
+pub use paste::encode_paste;
 pub use sanitize::MAX_TITLE_CHARS;
 pub use terminal::{
     ClipboardPolicy, CursorPos, GridSize, MAX_RESPONSE_BYTES_PER_ADVANCE, Terminal, TerminalConfig,
