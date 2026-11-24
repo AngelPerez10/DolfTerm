@@ -67,15 +67,17 @@ pub fn install_panic_hook() {
         let location = info
             .location()
             .map_or_else(String::new, ToString::to_string);
+        // Only the payload length is logged: panic messages may embed runtime data (ARCHITECTURE.md 4.5).
         let payload = info.payload();
-        let reason = payload
+        let payload_len = payload
             .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+            .map(|s| s.len())
+            .or_else(|| payload.downcast_ref::<String>().map(String::len))
+            .unwrap_or(0);
         tracing::error!(
             thread = thread.name().unwrap_or("<unnamed>"),
             location,
-            reason,
+            payload_len,
             "panic"
         );
         previous(info);
