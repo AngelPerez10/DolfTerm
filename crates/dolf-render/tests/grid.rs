@@ -168,12 +168,50 @@ fn golden_colors_and_inverse() {
     );
 }
 
+/// Pixel rows of the cell (col, 0) that are entirely `color`, relative to the top of the cell.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "cell metrics are small whole positive pixel values"
+)]
+fn full_rows(r: &GridRenderer, img: &Image, col: u32, color: [u8; 4]) -> Vec<u32> {
+    let m = r.metrics();
+    let (cw, ch) = (m.width_px as u32, m.height_px as u32);
+    let (x0, y0) = (MARGIN as u32 + col * cw, MARGIN as u32);
+    (0..ch)
+        .filter(|&dy| (x0..x0 + cw).all(|x| pixel(img, x, y0 + dy) == color))
+        .collect()
+}
+
 #[test]
 fn golden_bold_underline_strike() {
-    check_golden(
-        "bold_underline_strike",
-        &render(40, 3, b"\x1b[1mB\x1b[0m \x1b[4mU\x1b[0m \x1b[9mS", true),
+    // B in column 0, U in column 2, S in column 4.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let frame = frame_of(40, 3, b"\x1b[1mB\x1b[0m \x1b[4mU\x1b[0m \x1b[9mS");
+    let img = draw(&gpu, &mut r, &frame, true);
+    check_golden("bold_underline_strike", &img);
+
+    // The goldens' 0.5 % budget is larger than a 1 px bar, so check the bars themselves: a bar
+    // fills whole pixel rows of its cell with the foreground, and no other row of the cell is
+    // filled (no glyph row spans a whole cell).
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (underline_y, strike_y, bar) = (
+        m.underline_y_px.round() as u32,
+        m.strike_y_px.round() as u32,
+        m.underline_h_px.round().max(1.0) as u32,
     );
+    assert_ne!(underline_y, strike_y);
+    let fg = [0xe5, 0xe5, 0xe5, 255];
+    let rows = |from: u32| (from..from + bar).collect::<Vec<_>>();
+    assert_eq!(full_rows(&r, &img, 2, fg), rows(underline_y), "U cell");
+    assert_eq!(full_rows(&r, &img, 4, fg), rows(strike_y), "S cell");
+    assert_eq!(full_rows(&r, &img, 0, fg), Vec::<u32>::new(), "B cell");
 }
 
 #[test]
@@ -200,6 +238,47 @@ fn golden_cursor_focused_and_unfocused() {
     // Unfocused: a 1 px outline, so the corner is #ededed and the centre is not.
     assert_eq!(pixel(&unfocused, x, y), [0xed, 0xed, 0xed, 255]);
     assert_ne!(pixel(&unfocused, x + 1, y + 1), [0xed, 0xed, 0xed, 255]);
+}
+
+#[test]
+fn cursor_on_a_wide_spacer_covers_both_halves() {
+    // "日" fills columns 0-1; CSI D puts the cursor on column 1, its WIDE_SPACER half, which
+    // has no record of its own: the cursor must still cover the whole character.
+    let frame = frame_of(10, 1, "日\x1b[D".as_bytes());
+    assert_eq!(frame.cursor.map(|c| (c.row, c.col)), Some((0, 1)));
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let focused = draw(&gpu, &mut r, &frame, true);
+    let unfocused = draw(&gpu, &mut r, &frame, false);
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (x0, y0, cw, ch) = (
+        MARGIN as u32,
+        MARGIN as u32,
+        m.width_px as u32,
+        m.height_px as u32,
+    );
+    let cursor = [0xed, 0xed, 0xed, 255];
+    let black = [0, 0, 0, 255];
+    // Focused block: both halves recoloured (top row corners carry no glyph coverage), and
+    // nothing past them.
+    for x in [x0, x0 + cw - 1, x0 + cw, x0 + 2 * cw - 1] {
+        assert_eq!(pixel(&focused, x, y0), cursor, "focused, x = {x}");
+        assert_eq!(pixel(&focused, x, y0 + ch - 1), cursor, "focused, x = {x}");
+    }
+    assert_eq!(pixel(&focused, x0 + 2 * cw, y0), black);
+    // Unfocused: one 1 px outline around both cells, with its right edge at the end of the
+    // second cell (not at the end of the first).
+    assert_eq!(pixel(&unfocused, x0, y0 + ch / 2), cursor);
+    assert_eq!(pixel(&unfocused, x0 + 2 * cw - 1, y0 + ch / 2), cursor);
+    assert_eq!(pixel(&unfocused, x0 + cw, y0), cursor);
+    assert_eq!(pixel(&unfocused, x0 + cw, y0 + ch - 1), cursor);
+    assert_ne!(pixel(&unfocused, x0 + cw - 1, y0 + ch / 2), cursor);
+    assert_eq!(pixel(&unfocused, x0 + 2 * cw, y0), black);
 }
 
 #[test]

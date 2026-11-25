@@ -38,6 +38,8 @@ const BACKGROUND: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
 /// Bytes per cell record (`shaders/grid.hlsl`, `CellRecord`).
 const RECORD_BYTES: u32 = 16;
+/// Size of the `GridConstants` buffer (`shaders/grid.hlsl`): three `float4`.
+const CONSTANTS_BYTES: u32 = 48;
 /// Largest column / row the 12-bit fields of a record can hold, plus one.
 const MAX_GRID_DIM: u16 = 4096;
 /// Smallest cell buffer allocated, in records.
@@ -61,6 +63,13 @@ struct CellBuffer {
     buffer: ID3D11Buffer,
     view: ID3D11ShaderResourceView,
     capacity: usize,
+}
+
+impl CellBuffer {
+    /// The buffer's size in bytes (`ByteWidth`).
+    fn bytes(&self) -> usize {
+        self.capacity * RECORD_BYTES as usize
+    }
 }
 
 /// Draws `RenderFrame`s with one font, on the `Gpu` it was created with.
@@ -132,7 +141,7 @@ impl GridRenderer {
             ..Default::default()
         };
         let constants_desc = D3D11_BUFFER_DESC {
-            ByteWidth: 48,
+            ByteWidth: CONSTANTS_BYTES,
             Usage: D3D11_USAGE_DYNAMIC,
             BindFlags: flag_bits(D3D11_BIND_CONSTANT_BUFFER.0),
             CPUAccessFlags: flag_bits(D3D11_CPU_ACCESS_WRITE.0),
@@ -246,7 +255,12 @@ impl GridRenderer {
 
         let (width, height) = target.size_px();
         let constants = self.constants(origin_px, (width, height));
-        write_discard(gpu, &self.constants, constants.as_flattened())?;
+        write_discard(
+            gpu,
+            &self.constants,
+            CONSTANTS_BYTES as usize,
+            constants.as_flattened(),
+        )?;
 
         let atlas_view = self.atlas.shader_view(gpu)?.clone();
         #[expect(
@@ -400,7 +414,12 @@ impl GridRenderer {
             )?);
         }
         let cells = self.cells.as_ref().ok_or_else(invalid_arg)?;
-        write_discard(gpu, &cells.buffer, self.records.as_flattened())?;
+        write_discard(
+            gpu,
+            &cells.buffer,
+            cells.bytes(),
+            self.records.as_flattened(),
+        )?;
         Ok(cells.view.clone())
     }
 
@@ -516,25 +535,62 @@ fn create_cell_buffer(device: &ID3D11Device, records: usize) -> Result<CellBuffe
     })
 }
 
-/// Maps the dynamic buffer `buffer` with `WRITE_DISCARD` and copies `data` to its start.
+/// Maps the dynamic buffer `buffer` of `capacity` bytes (its `ByteWidth`) with `WRITE_DISCARD`
+/// and copies `data` to its start.
 ///
-/// `T` is plain data without padding (`u32`, `f32`); the callers pass a buffer of at least
-/// `size_of_val(data)` bytes.
-fn write_discard<T: Copy>(gpu: &Gpu, buffer: &ID3D11Buffer, data: &[T]) -> Result<(), RenderError> {
+/// `T` is plain data without padding (`u32`, `f32`). Data larger than the buffer is a bug of
+/// the caller: it asserts in debug builds and is refused with `E_INVALIDARG` otherwise, never
+/// written past the mapping.
+fn write_discard<T: Copy>(
+    gpu: &Gpu,
+    buffer: &ID3D11Buffer,
+    capacity: usize,
+    data: &[T],
+) -> Result<(), RenderError> {
+    let len = std::mem::size_of_val(data);
+    debug_assert!(
+        len <= capacity,
+        "write_discard: {len} bytes into a buffer of {capacity}"
+    );
+    if len > capacity {
+        return Err(invalid_arg());
+    }
     let ctx = gpu.context();
     let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
     // SAFETY: the buffer is DYNAMIC with CPU write access and belongs to this device, so a
-    // WRITE_DISCARD mapping of subresource 0 is valid; while mapped, `pData` points to at least
-    // `ByteWidth >= size_of_val(data)` writable bytes that do not overlap `data`.
+    // WRITE_DISCARD mapping of subresource 0 is valid; while mapped, `pData` points to
+    // `capacity >= size_of_val(data)` writable bytes (checked above; `capacity` is the
+    // buffer's ByteWidth) that do not overlap `data`.
     unsafe {
         ctx.Map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&raw mut mapped))
             .map_err(map_err)?;
-        std::ptr::copy_nonoverlapping(
-            data.as_ptr().cast::<u8>(),
-            mapped.pData.cast::<u8>(),
-            std::mem::size_of_val(data),
-        );
+        std::ptr::copy_nonoverlapping(data.as_ptr().cast::<u8>(), mapped.pData.cast::<u8>(), len);
         ctx.Unmap(buffer, 0);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::GpuPreference;
+
+    #[test]
+    fn write_discard_fills_a_buffer_that_fits() {
+        let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+        let cells = create_cell_buffer(gpu.device(), 2).unwrap();
+        let records: [Record; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]];
+        write_discard(&gpu, &cells.buffer, cells.bytes(), records.as_flattened()).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(debug_assertions, should_panic(expected = "write_discard"))]
+    fn write_discard_refuses_data_larger_than_the_buffer() {
+        let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+        let cells = create_cell_buffer(gpu.device(), 1).unwrap();
+        let records: [Record; 2] = [[1, 2, 3, 4], [5, 6, 7, 8]];
+        // Release builds report it instead of writing past the mapping.
+        let result = write_discard(&gpu, &cells.buffer, cells.bytes(), records.as_flattened());
+        assert!(matches!(result, Err(RenderError::Hresult(_))), "{result:?}");
+    }
 }
