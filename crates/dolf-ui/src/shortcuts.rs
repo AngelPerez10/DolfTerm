@@ -58,6 +58,9 @@ mod tests {
             },
             repeat: false,
             base_char: None,
+            extended: false,
+            control: 0,
+            unicode: None,
         }
     }
 

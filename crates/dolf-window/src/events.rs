@@ -40,7 +40,55 @@ impl KeyMods {
     }
 }
 
-/// A key press (`WM_KEYDOWN`/`WM_SYSKEYDOWN`).
+/// The pressed keys and toggles, as the console's `dwControlKeyState` reports them.
+// One flag per bit of the mask.
+#[allow(clippy::struct_excessive_bools)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct ControlKeys {
+    pub(crate) right_alt: bool,
+    pub(crate) left_alt: bool,
+    pub(crate) right_ctrl: bool,
+    pub(crate) left_ctrl: bool,
+    pub(crate) shift: bool,
+    pub(crate) num_lock: bool,
+    pub(crate) scroll_lock: bool,
+    pub(crate) caps_lock: bool,
+    pub(crate) extended: bool,
+}
+
+// The `dwControlKeyState` bits (wincon.h); `dolf_term` defines the same values.
+const RIGHT_ALT_PRESSED: u32 = 0x01;
+const LEFT_ALT_PRESSED: u32 = 0x02;
+const RIGHT_CTRL_PRESSED: u32 = 0x04;
+const LEFT_CTRL_PRESSED: u32 = 0x08;
+const SHIFT_PRESSED: u32 = 0x10;
+const NUMLOCK_ON: u32 = 0x20;
+const SCROLLLOCK_ON: u32 = 0x40;
+const CAPSLOCK_ON: u32 = 0x80;
+const ENHANCED_KEY: u32 = 0x100;
+
+impl ControlKeys {
+    /// The `dwControlKeyState` mask. `AltGr` is not special: Windows reports it as Right Alt
+    /// with a synthesised Left Ctrl, and so does the console.
+    pub(crate) fn mask(self) -> u32 {
+        [
+            (self.right_alt, RIGHT_ALT_PRESSED),
+            (self.left_alt, LEFT_ALT_PRESSED),
+            (self.right_ctrl, RIGHT_CTRL_PRESSED),
+            (self.left_ctrl, LEFT_CTRL_PRESSED),
+            (self.shift, SHIFT_PRESSED),
+            (self.num_lock, NUMLOCK_ON),
+            (self.scroll_lock, SCROLLLOCK_ON),
+            (self.caps_lock, CAPSLOCK_ON),
+            (self.extended, ENHANCED_KEY),
+        ]
+        .into_iter()
+        .filter(|&(set, _)| set)
+        .fold(0, |mask, (_, bit)| mask | bit)
+    }
+}
+
+/// A key press (`WM_KEYDOWN`/`WM_SYSKEYDOWN`) or release (`WM_KEYUP`/`WM_SYSKEYUP`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyInput {
     /// Virtual-key code.
@@ -48,11 +96,24 @@ pub struct KeyInput {
     /// Hardware scan code (bits 16-23 of lParam, without the extended-key flag).
     pub scan: u16,
     pub mods: KeyMods,
-    /// The key was already down (auto-repeat).
+    /// The key was already down (auto-repeat); always `false` for a release.
     pub repeat: bool,
     /// The character of the key with only Shift applied (for Ctrl/Alt+letter), computed without
     /// touching the dead-key state; `None` for keys without one and for dead keys.
     pub base_char: Option<char>,
+    /// An extended key (bit 24 of lParam): right Ctrl/Alt, the arrow and editing block, keypad
+    /// Enter and `/`.
+    pub extended: bool,
+    /// The console's `dwControlKeyState`: `RIGHT_ALT_PRESSED` (0x01), `LEFT_ALT_PRESSED`
+    /// (0x02), `RIGHT_CTRL_PRESSED` (0x04), `LEFT_CTRL_PRESSED` (0x08), `SHIFT_PRESSED` (0x10),
+    /// `NUMLOCK_ON` (0x20), `SCROLLLOCK_ON` (0x40), `CAPSLOCK_ON` (0x80) and `ENHANCED_KEY`
+    /// (0x100). `AltGr` sets Right Alt and Left Ctrl, as Windows does.
+    pub control: u32,
+    /// The character the key produces with every modifier and toggle as they are (control
+    /// characters included, e.g. `'\r'` for Enter or U+0001 for Ctrl+A), computed without
+    /// touching the dead-key state; `None` for keys without one, dead keys and keys that
+    /// produce more than one character.
+    pub unicode: Option<char>,
 }
 
 /// A mouse button the window reports.
@@ -99,9 +160,11 @@ impl MouseButtons {
 /// Mouse coordinates are physical pixels relative to the client area's top-left corner. While
 /// a button is held the window has the mouse capture, so they can lie outside the client area
 /// (negative or past its size).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowEvent {
     Key(KeyInput),
+    /// A key release; `repeat` is always `false`.
+    KeyUp(KeyInput),
     /// A character from `WM_CHAR`/`WM_SYSCHAR`, with UTF-16 surrogate pairs combined.
     Text(char),
     /// New client size in physical pixels (never sent for a minimise).
@@ -156,6 +219,18 @@ pub enum WindowEvent {
     /// The mouse capture or the focus was lost with buttons held: every held button is
     /// released without a `MouseUp`.
     MouseCancel,
+    /// The IME's provisional text changed: draw it at the cursor in place of the system
+    /// composition window. `text` holds at most [`crate::MAX_COMPOSITION_CHARS`] characters
+    /// (an empty one clears it) and `cursor` is the caret's position in it, in characters.
+    /// Never send it to the session and never log it (S13).
+    ImeComposition {
+        text: String,
+        cursor: usize,
+    },
+    /// The IME confirmed this text; it replaces the provisional text, which is gone.
+    ImeCommit(String),
+    /// The composition ended (confirmed or cancelled): clear any provisional text.
+    ImeEnd,
 }
 
 /// What the run loop does after the app handled an event or a frame.
@@ -176,19 +251,29 @@ pub(crate) struct EventQueue {
 }
 
 impl EventQueue {
-    /// Queues `event`. Several undelivered wakes reach the app as one, and a `Resized` or
-    /// `MouseMove` that follows another of its kind replaces it (only the latest matters).
+    /// Queues `event`. Several undelivered wakes reach the app as one, and a `Resized`,
+    /// `MouseMove` or `ImeComposition` that follows another of its kind replaces it (only the
+    /// latest matters).
     pub(crate) fn push(&mut self, event: WindowEvent) {
         if event == WindowEvent::Wake && self.events.contains(&WindowEvent::Wake) {
             return;
         }
-        match (event, self.events.back_mut()) {
-            (WindowEvent::Resized { .. }, Some(last @ WindowEvent::Resized { .. }))
-            | (WindowEvent::MouseMove { .. }, Some(last @ WindowEvent::MouseMove { .. })) => {
+        if let Some(last) = self.events.back_mut() {
+            let replaces = matches!(
+                (&event, &*last),
+                (WindowEvent::Resized { .. }, WindowEvent::Resized { .. })
+                    | (WindowEvent::MouseMove { .. }, WindowEvent::MouseMove { .. })
+                    | (
+                        WindowEvent::ImeComposition { .. },
+                        WindowEvent::ImeComposition { .. }
+                    )
+            );
+            if replaces {
                 *last = event;
+                return;
             }
-            _ => self.events.push_back(event),
         }
+        self.events.push_back(event);
     }
 
     pub(crate) fn pop(&mut self) -> Option<WindowEvent> {
@@ -242,6 +327,7 @@ pub(crate) fn low_word(v: usize) -> u16 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeyLparam {
     pub(crate) scan: u16,
+    pub(crate) extended: bool,
     pub(crate) alt_context: bool,
     pub(crate) repeat: bool,
 }
@@ -253,6 +339,7 @@ impl KeyLparam {
         let bits = lparam as usize;
         Self {
             scan: low_word(bits >> 16) & 0xFF,
+            extended: bits & (1 << 24) != 0,
             alt_context: bits & (1 << 29) != 0,
             repeat: bits & (1 << 30) != 0,
         }
@@ -261,7 +348,9 @@ impl KeyLparam {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyLparam, KeyMods, MouseButton, MouseButtons, Utf16Decoder, WindowEvent};
+    use super::{
+        ControlKeys, KeyLparam, KeyMods, MouseButton, MouseButtons, Utf16Decoder, WindowEvent,
+    };
 
     #[test]
     fn decoder_combines_pairs_and_drops_lone_surrogates() {
@@ -333,7 +422,7 @@ mod tests {
             clicks: 1,
         };
         q.push(mv(1));
-        q.push(down);
+        q.push(down.clone());
         q.push(mv(4));
         assert_eq!(q.pop(), Some(mv(1)));
         assert_eq!(q.pop(), Some(down));
@@ -348,12 +437,13 @@ mod tests {
             p,
             KeyLparam {
                 scan: 0x4B,
+                extended: true,
                 alt_context: true,
                 repeat: true
             }
         );
         let p = KeyLparam::parse(1 | (0x1E << 16));
-        assert!(!p.alt_context && !p.repeat);
+        assert!(!p.alt_context && !p.repeat && !p.extended);
     }
 
     #[test]
@@ -370,5 +460,58 @@ mod tests {
         );
         let m = KeyMods::resolve(false, true, true, false);
         assert!(m.ctrl && m.alt && !m.alt_gr);
+    }
+
+    #[test]
+    fn control_mask_matches_the_console() {
+        assert_eq!(ControlKeys::default().mask(), 0);
+        let all = ControlKeys {
+            right_alt: true,
+            left_alt: true,
+            right_ctrl: true,
+            left_ctrl: true,
+            shift: true,
+            num_lock: true,
+            scroll_lock: true,
+            caps_lock: true,
+            extended: true,
+        };
+        assert_eq!(all.mask(), 0x1FF);
+        let enhanced = ControlKeys {
+            extended: true,
+            ..ControlKeys::default()
+        };
+        assert_eq!(enhanced.mask(), 0x100);
+    }
+
+    #[test]
+    fn alt_gr_reports_right_alt_and_left_ctrl() {
+        // Windows reports AltGr as Right Alt plus a synthesised Left Ctrl, and so does the
+        // console's dwControlKeyState.
+        let alt_gr = ControlKeys {
+            right_alt: true,
+            left_ctrl: true,
+            ..ControlKeys::default()
+        };
+        assert_eq!(alt_gr.mask(), 0x01 | 0x08);
+    }
+
+    #[test]
+    fn consecutive_compositions_coalesce() {
+        let comp = |text: &str| WindowEvent::ImeComposition {
+            text: text.to_owned(),
+            cursor: text.chars().count(),
+        };
+        let mut q = super::EventQueue::default();
+        q.push(comp("k"));
+        q.push(comp("ka"));
+        q.push(WindowEvent::ImeCommit("か".to_owned()));
+        q.push(comp("s"));
+        q.push(WindowEvent::ImeEnd);
+        assert_eq!(q.pop(), Some(comp("ka")));
+        assert_eq!(q.pop(), Some(WindowEvent::ImeCommit("か".to_owned())));
+        assert_eq!(q.pop(), Some(comp("s")));
+        assert_eq!(q.pop(), Some(WindowEvent::ImeEnd));
+        assert_eq!(q.pop(), None);
     }
 }

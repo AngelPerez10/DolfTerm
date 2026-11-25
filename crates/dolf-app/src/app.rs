@@ -673,9 +673,9 @@ impl Terminal {
     }
 
     /// Handles a mouse button, move or wheel event.
-    fn on_pointer(&mut self, window: &Window, event: WindowEvent) -> Control {
+    fn on_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
         let ctx = self.pointer_context();
-        let actions = match event {
+        let actions = match *event {
             WindowEvent::MouseDown {
                 button,
                 x,
@@ -1072,7 +1072,7 @@ impl App for Terminal {
             WindowEvent::MouseDown { .. }
             | WindowEvent::MouseUp { .. }
             | WindowEvent::MouseMove { .. }
-            | WindowEvent::Wheel { .. } => self.on_pointer(window, event),
+            | WindowEvent::Wheel { .. } => self.on_pointer(window, &event),
             // Capture or focus lost with buttons held (also when a paste dialog opens from a
             // press): forget the press, whose release the window drops, and release the buttons
             // the application saw pressed.
@@ -1080,6 +1080,11 @@ impl App for Terminal {
                 let releases = self.pointer.cancel();
                 self.apply_pointer(window, releases)
             }
+            // Wired in milestone 3.2b (win32-input-mode key-ups and IME composition).
+            WindowEvent::KeyUp(_)
+            | WindowEvent::ImeComposition { .. }
+            | WindowEvent::ImeCommit(_)
+            | WindowEvent::ImeEnd => Control::Idle,
         }
     }
 

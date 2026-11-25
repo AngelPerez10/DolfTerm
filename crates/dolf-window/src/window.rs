@@ -65,6 +65,17 @@
 //! - `WM_TIMER` with the drag timer's id: repeats the last pointer move, and only while that
 //!   timer runs and a button is held; otherwise it is ignored.
 //! - `WM_SETCURSOR`: only sets the I-beam cursor (over the client area).
+//! - Key messages: `WM_KEYDOWN`/`WM_SYSKEYDOWN` and `WM_KEYUP`/`WM_SYSKEYUP` become `Key` and
+//!   `KeyUp` events whose code, scan code and lParam flags are whatever the sender chose (the
+//!   modifiers and `control` come from this thread's key state). A spoof types like a spoofed
+//!   `WM_CHAR` does; UIPI still blocks lower integrity levels.
+//! - IME messages (S13): `WM_IME_STARTCOMPOSITION` is consumed and does nothing.
+//!   `WM_IME_COMPOSITION` uses its lParam only as flags (`GCS_COMPSTR`, `GCS_RESULTSTR`) and
+//!   reads the strings from this window's own input context (`ImmGetContext` of this window),
+//!   never from the message, with every read bounded. A spoofed one can only re-deliver what
+//!   the window's IME already holds (normally nothing: an empty commit is dropped) or clear
+//!   the provisional text, and since `DefWindowProcW` never sees it, no `WM_IME_CHAR`/`WM_CHAR`
+//!   follows. `WM_IME_ENDCOMPOSITION` only queues `ImeEnd`, which clears the provisional text.
 //!
 //! The S5 bans stand: no `ChangeWindowMessageFilterEx` (the filter is never widened) and no
 //! `DragAcceptFiles` (files are never accepted).
@@ -90,8 +101,9 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetCapture, GetDoubleClickTime, GetKeyState, GetKeyboardLayout,
-    ReleaseCapture, SetCapture, ToUnicodeEx, VK_CONTROL, VK_F4, VK_LCONTROL, VK_MENU, VK_RMENU,
-    VK_SHIFT, VK_SPACE,
+    GetKeyboardState, ReleaseCapture, SetCapture, ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL,
+    VK_F4, VK_LCONTROL, VK_LMENU, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_SCROLL, VK_SHIFT,
+    VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
@@ -102,7 +114,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCursor, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
     WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ENTERMENULOOP,
-    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
     WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASS_STYLES,
@@ -110,7 +123,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::events::{EventQueue, KeyLparam, Utf16Decoder, low_word};
+use crate::events::{ControlKeys, EventQueue, KeyLparam, Utf16Decoder, low_word};
 use crate::mouse::{ClickCounter, ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::waker::{WM_WAKE, WakeShared};
 use crate::{KeyInput, KeyMods, MouseButton, MouseButtons, Waker, WindowEvent};
@@ -249,7 +262,27 @@ pub(crate) struct State {
     /// Client position and modifiers of the last mouse message (repeated by the drag timer).
     pointer: Cell<Pointer>,
     /// The last `MouseMove` queued; an identical one from `WM_MOUSEMOVE` is dropped.
-    last_move: Cell<Option<WindowEvent>>,
+    last_move: Cell<Option<MoveEvent>>,
+}
+
+/// The fields of a `MouseMove` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MoveEvent {
+    x: i32,
+    y: i32,
+    mods: KeyMods,
+    buttons: MouseButtons,
+}
+
+impl MoveEvent {
+    fn event(self) -> WindowEvent {
+        WindowEvent::MouseMove {
+            x: self.x,
+            y: self.y,
+            mods: self.mods,
+            buttons: self.buttons,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -516,6 +549,14 @@ impl Window {
         let _ = unsafe { SetWindowTextW(self.hwnd, PCWSTR(wide.as_ptr())) };
     }
 
+    /// Places the IME composition at (`x`, `y`), the top-left corner of the cursor cell, and
+    /// keeps the candidate list off the line of height `line_height` that starts there. All in
+    /// physical client pixels. Does nothing when the window has no input context (no IME) or is
+    /// gone.
+    pub fn set_ime_area(&self, x: i32, y: i32, line_height: i32) {
+        crate::ime::set_area(self.hwnd, x, y, line_height);
+    }
+
     /// A handle that wakes this window's run loop from any thread.
     #[must_use]
     pub fn waker(&self) -> Waker {
@@ -594,20 +635,62 @@ fn key_down(vk: u16) -> bool {
     state < 0
 }
 
-fn key_input(vk: u16, lparam: isize, sys: bool) -> KeyInput {
+/// This thread's key state (as `GetKeyState` sees it), all zero if it cannot be read.
+fn keyboard_state() -> [u8; 256] {
+    let mut keys = [0u8; 256];
+    // SAFETY: a valid 256-byte output array.
+    if unsafe { GetKeyboardState(&mut keys) }.is_err() {
+        keys = [0; 256];
+    }
+    keys
+}
+
+fn pressed(keys: &[u8; 256], vk: VIRTUAL_KEY) -> bool {
+    keys[usize::from(vk.0)] & 0x80 != 0
+}
+
+fn toggled(keys: &[u8; 256], vk: VIRTUAL_KEY) -> bool {
+    keys[usize::from(vk.0)] & 0x01 != 0
+}
+
+/// Translates a key message. `sys` is `WM_SYSKEYDOWN`/`WM_SYSKEYUP` and `up` a release.
+fn key_input(vk: u16, lparam: isize, sys: bool, up: bool) -> KeyInput {
     let lp = KeyLparam::parse(lparam);
+    let mut keys = keyboard_state();
+    let alt_released = up && [VK_MENU.0, VK_LMENU.0, VK_RMENU.0].contains(&vk);
+    if sys && lp.alt_context && !pressed(&keys, VK_MENU) && !alt_released {
+        // The message says Alt is down (context code) although the key state disagrees (a
+        // synthetic message): report it as the left Alt, like the console would. The release
+        // of Alt itself is exempt: Alt is no longer down then.
+        keys[usize::from(VK_MENU.0)] |= 0x80;
+        keys[usize::from(VK_LMENU.0)] |= 0x80;
+    }
     let mods = KeyMods::resolve(
-        key_down(VK_SHIFT.0),
-        key_down(VK_CONTROL.0),
-        key_down(VK_MENU.0) || (sys && lp.alt_context),
-        key_down(VK_RMENU.0) && key_down(VK_LCONTROL.0),
+        pressed(&keys, VK_SHIFT),
+        pressed(&keys, VK_CONTROL),
+        pressed(&keys, VK_MENU),
+        pressed(&keys, VK_RMENU) && pressed(&keys, VK_LCONTROL),
     );
+    let control = ControlKeys {
+        right_alt: pressed(&keys, VK_RMENU),
+        left_alt: pressed(&keys, VK_LMENU),
+        right_ctrl: pressed(&keys, VK_RCONTROL),
+        left_ctrl: pressed(&keys, VK_LCONTROL),
+        shift: pressed(&keys, VK_SHIFT),
+        num_lock: toggled(&keys, VK_NUMLOCK),
+        scroll_lock: toggled(&keys, VK_SCROLL),
+        caps_lock: toggled(&keys, VK_CAPITAL),
+        extended: lp.extended,
+    };
     KeyInput {
         vk,
         scan: lp.scan,
         mods,
-        repeat: lp.repeat,
+        repeat: lp.repeat && !up,
         base_char: base_char(vk, lp.scan, mods.shift),
+        extended: lp.extended,
+        control: control.mask(),
+        unicode: to_unicode(vk, lp.scan, &keys),
     }
 }
 
@@ -617,6 +700,12 @@ fn base_char(vk: u16, scan: u16, shift: bool) -> Option<char> {
     if shift {
         keys[usize::from(VK_SHIFT.0)] = 0x80;
     }
+    to_unicode(vk, scan, &keys).filter(|c| !c.is_control())
+}
+
+/// The single character `vk` produces with the key state `keys`, without changing dead-key
+/// state; `None` for no character, a dead key or more than one character.
+fn to_unicode(vk: u16, scan: u16, keys: &[u8; 256]) -> Option<char> {
     let mut buf = [0u16; 8];
     // SAFETY: plain query of the current thread's layout.
     let layout = unsafe { GetKeyboardLayout(0) };
@@ -626,7 +715,7 @@ fn base_char(vk: u16, scan: u16, shift: bool) -> Option<char> {
         ToUnicodeEx(
             u32::from(vk),
             u32::from(scan),
-            &keys,
+            keys,
             &mut buf,
             TO_UNICODE_KEEP_STATE,
             Some(layout),
@@ -635,7 +724,7 @@ fn base_char(vk: u16, scan: u16, shift: bool) -> Option<char> {
     let len = usize::try_from(n).ok().filter(|n| (1..=2).contains(n))?;
     let mut chars = char::decode_utf16(buf[..len].iter().copied());
     let c = chars.next()?.ok()?;
-    (chars.next().is_none() && !c.is_control()).then_some(c)
+    chars.next().is_none().then_some(c)
 }
 
 fn loword(v: usize) -> u32 {
@@ -900,7 +989,7 @@ fn mouse_move(state: &State, hwnd: HWND, wp: usize, lp: isize) {
     let mods = mouse_mods(wp);
     state.pointer.set(Pointer { x, y, mods });
     track_pointer(state, hwnd, x, y);
-    let event = WindowEvent::MouseMove {
+    let event = MoveEvent {
         x,
         y,
         mods,
@@ -909,7 +998,7 @@ fn mouse_move(state: &State, hwnd: HWND, wp: usize, lp: isize) {
     // The system re-sends unchanged moves (e.g. when windows change above a still pointer).
     if state.last_move.get() != Some(event) {
         state.last_move.set(Some(event));
-        state.push(event);
+        state.push(event.event());
     }
 }
 
@@ -920,14 +1009,14 @@ fn drag_tick(state: &State) {
         return; // a stale or spoofed WM_TIMER
     }
     let Pointer { x, y, mods } = state.pointer.get();
-    let event = WindowEvent::MouseMove {
+    let event = MoveEvent {
         x,
         y,
         mods,
         buttons,
     };
     state.last_move.set(Some(event));
-    state.push(event);
+    state.push(event.event());
 }
 
 fn mouse_wheel(state: &State, hwnd: HWND, wp: usize, lp: isize) {
@@ -957,6 +1046,26 @@ fn cancel_press(state: &State, hwnd: HWND) {
     release_capture(hwnd);
 }
 
+/// A key press or release; `None` means "pass to `DefWindowProcW`".
+fn key_message(state: &State, hwnd: HWND, msg: u32, vk: u16, lparam: isize) -> Option<LRESULT> {
+    let sys = msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP;
+    let up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+    if sys && is_system_shortcut(vk, lparam) {
+        if vk == VK_F4.0 && !up {
+            return alt_f4(hwnd, lparam);
+        }
+        return None;
+    }
+    let key = key_input(vk, lparam, sys, up);
+    // A WM_SYSKEYUP is not passed on either, so a lone Alt or F10 does not enter menu mode.
+    state.push(if up {
+        WindowEvent::KeyUp(key)
+    } else {
+        WindowEvent::Key(key)
+    });
+    Some(LRESULT(0))
+}
+
 /// Handles a message for `state`; `None` means "pass to `DefWindowProcW`".
 fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let wp = wparam.0;
@@ -971,27 +1080,22 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             #[allow(clippy::cast_possible_truncation)]
             state.push(WindowEvent::Marker(wp as u32));
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN => {
-            let vk = low_word(wp);
-            if msg == WM_SYSKEYDOWN && is_system_shortcut(vk, lparam.0) {
-                if vk == VK_F4.0 {
-                    return alt_f4(hwnd, lparam.0);
-                }
-                return None;
-            }
-            state.push(WindowEvent::Key(key_input(
-                vk,
-                lparam.0,
-                msg == WM_SYSKEYDOWN,
-            )));
+        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
+            return key_message(state, hwnd, msg, low_word(wp), lparam.0);
         }
-        WM_SYSKEYUP => {
-            let vk = low_word(wp);
-            if is_system_shortcut(vk, lparam.0) {
-                return None;
+        // No system composition window: the app draws the provisional text itself.
+        WM_IME_STARTCOMPOSITION => {}
+        WM_IME_COMPOSITION => {
+            // lParam carries only the GCS_* flags (low 32 bits); the strings are read from the
+            // window's own input context. Not passed to DefWindowProcW, so the confirmed text
+            // does not come back as WM_IME_CHAR/WM_CHAR.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let flags = lparam.0 as u32;
+            for event in crate::ime::composition_events(hwnd, flags) {
+                state.push(event);
             }
-            // Swallowed so that a lone Alt or F10 does not enter menu mode.
         }
+        WM_IME_ENDCOMPOSITION => state.push(WindowEvent::ImeEnd),
         WM_CHAR | WM_SYSCHAR => {
             let unit = low_word(wp);
             if msg == WM_SYSCHAR && unit == u16::from(b' ') {

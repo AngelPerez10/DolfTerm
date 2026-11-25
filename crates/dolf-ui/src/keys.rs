@@ -130,6 +130,9 @@ mod tests {
             mods,
             repeat: false,
             base_char: base,
+            extended: false,
+            control: 0,
+            unicode: None,
         }
     }
 

@@ -189,6 +189,17 @@ fn keys(events: &[WindowEvent]) -> Vec<KeyInput> {
         .collect()
 }
 
+/// The keys with the toggle bits (`NumLock`, `ScrollLock`, `CapsLock`) cleared from
+/// `control`: they follow the machine running the tests.
+fn without_toggles(keys: &[KeyInput]) -> Vec<KeyInput> {
+    keys.iter()
+        .map(|k| KeyInput {
+            control: k.control & !TOGGLE_BITS,
+            ..*k
+        })
+        .collect()
+}
+
 #[test]
 fn posted_char_becomes_text() {
     let events = record(|w| post(w.hwnd(), WM_CHAR, 0xF1, 1));
@@ -224,13 +235,16 @@ fn syschar_becomes_text() {
 fn keydown_reports_vk_scan_and_mods() {
     let events = record(|w| post(w.hwnd(), WM_KEYDOWN, usize::from(VK_LEFT), 1 | (0x4B << 16)));
     assert_eq!(
-        keys(&events),
+        without_toggles(&keys(&events)),
         [KeyInput {
             vk: 0x25,
             scan: 0x4B,
             mods: KeyMods::default(),
             repeat: false,
             base_char: None,
+            extended: false,
+            control: 0,
+            unicode: None,
         }]
     );
 }
@@ -246,14 +260,21 @@ fn keydown_reports_repeat_and_base_char() {
             1 | (0x1E << 16) | PREVIOUS_STATE,
         );
     });
+    let keys = keys(&events);
+    assert_eq!(keys.len(), 1);
+    // CapsLock may be on where the tests run.
+    assert!(matches!(keys[0].unicode, Some('a' | 'A')));
     assert_eq!(
-        keys(&events),
+        without_toggles(&keys),
         [KeyInput {
             vk: 0x41,
             scan: 0x1E,
             mods: KeyMods::default(),
             repeat: true,
             base_char: Some('a'),
+            extended: false,
+            control: 0,
+            unicode: keys[0].unicode,
         }]
     );
 }
@@ -279,6 +300,11 @@ fn syskeydown_reports_alt() {
         }
     );
     assert_eq!(keys[0].base_char, Some('x'));
+    assert_eq!(
+        keys[0].control & !TOGGLE_BITS,
+        0x02,
+        "the Alt context reads as LEFT_ALT_PRESSED"
+    );
 }
 
 #[test]
@@ -1258,7 +1284,6 @@ fn point_lparam(x: i32, y: i32) -> isize {
 fn presses(events: &[WindowEvent]) -> Vec<WindowEvent> {
     events
         .iter()
-        .copied()
         .filter(|e| {
             matches!(
                 e,
@@ -1268,6 +1293,7 @@ fn presses(events: &[WindowEvent]) -> Vec<WindowEvent> {
                     | WindowEvent::MouseCancel
             )
         })
+        .cloned()
         .collect()
 }
 
@@ -1424,4 +1450,167 @@ fn class_has_no_double_click_style() {
     // SAFETY: plain query on a window of this thread.
     let style = unsafe { GetClassLongPtrW(HWND(window.hwnd() as *mut _), GCL_STYLE) };
     assert_eq!(style & CS_DBLCLKS.0 as usize, 0);
+}
+
+/// Bit 24 of a key message's lParam: an extended key (right-hand Ctrl/Alt, arrows, keypad Enter).
+const EXTENDED: isize = 1 << 24;
+/// Bits 30 and 31 of a key-up lParam: the key was down and is being released.
+const KEY_UP_BITS: isize = (1 << 30) | (1 << 31);
+/// `dwControlKeyState` bits that come from the keyboard toggles (`NumLock`, `ScrollLock`,
+/// `CapsLock`), whose state depends on the machine running the tests.
+const TOGGLE_BITS: u32 = 0x20 | 0x40 | 0x80;
+const ENHANCED_KEY: u32 = 0x100;
+const WM_KEYUP: u32 = 0x0101;
+const WM_SYSKEYUP: u32 = 0x0105;
+const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
+const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
+const WM_IME_COMPOSITION: u32 = 0x010F;
+const GCS_COMPSTR: isize = 0x0008;
+const GCS_RESULTSTR: isize = 0x0800;
+
+fn key_ups(events: &[WindowEvent]) -> Vec<KeyInput> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            WindowEvent::KeyUp(k) => Some(*k),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sends `msg` to `hwnd` from its own thread and returns the window procedure's result.
+fn send(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
+    assert_owned(hwnd);
+    // SAFETY: the window belongs to this process and thread; no pointers are passed.
+    unsafe {
+        SendMessageW(
+            HWND(hwnd as *mut _),
+            msg,
+            Some(WPARAM(wparam)),
+            Some(LPARAM(lparam)),
+        )
+    }
+    .0
+}
+
+#[test]
+fn key_up_is_delivered() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_KEYUP, 0x41, 1 | (0x1E << 16) | KEY_UP_BITS);
+        post(
+            w.hwnd(),
+            WM_SYSKEYUP,
+            0x58,
+            1 | (0x2D << 16) | ALT_CONTEXT | KEY_UP_BITS,
+        );
+        // The release of Alt itself (VK_MENU).
+        post(
+            w.hwnd(),
+            WM_SYSKEYUP,
+            0x12,
+            1 | (0x38 << 16) | ALT_CONTEXT | KEY_UP_BITS,
+        );
+    });
+    let ups = key_ups(&events);
+    assert_eq!(ups.len(), 3, "{events:?}");
+    assert_eq!((ups[0].vk, ups[0].scan), (0x41, 0x1E));
+    assert!(!ups[0].repeat, "a key-up is never a repeat");
+    assert!(!ups[0].extended);
+    assert_eq!(ups[1].vk, 0x58);
+    assert!(ups[1].mods.alt);
+    assert_eq!(
+        ups[1].control & !TOGGLE_BITS,
+        0x02,
+        "Left Alt from the context code"
+    );
+    assert_eq!(ups[2].vk, 0x12);
+    assert_eq!(
+        ups[2].control & !TOGGLE_BITS,
+        0,
+        "Alt is no longer down once it is released"
+    );
+    assert!(keys(&events).is_empty(), "no key-down for a release");
+}
+
+#[test]
+fn extended_bit_is_exposed() {
+    const VK_RETURN: usize = 0x0D;
+    let events = record(|w| {
+        post(w.hwnd(), WM_KEYDOWN, VK_RETURN, 1 | (0x1C << 16) | EXTENDED);
+        post(w.hwnd(), WM_KEYDOWN, VK_RETURN, 1 | (0x1C << 16));
+    });
+    let keys = keys(&events);
+    assert_eq!(keys.len(), 2);
+    assert!(keys[0].extended);
+    assert_eq!(keys[0].control & ENHANCED_KEY, ENHANCED_KEY);
+    assert_eq!(
+        keys[0].scan, 0x1C,
+        "the extended flag is not part of the scan code"
+    );
+    assert!(!keys[1].extended);
+    assert_eq!(keys[1].control & ENHANCED_KEY, 0);
+    assert_eq!(keys[1].control & !TOGGLE_BITS, 0, "no modifier is held");
+    assert_eq!(
+        keys[1].unicode,
+        Some('\r'),
+        "Enter produces a carriage return"
+    );
+}
+
+#[test]
+fn keydown_reports_the_unicode_char() {
+    let events = record(|w| post(w.hwnd(), WM_KEYDOWN, 0x41, 1 | (0x1E << 16)));
+    let keys = keys(&events);
+    assert_eq!(keys.len(), 1);
+    // CapsLock may be on where the tests run.
+    assert!(matches!(keys[0].unicode, Some('a' | 'A')), "{:?}", keys[0]);
+}
+
+#[test]
+fn ime_start_composition_is_consumed() {
+    let mut result = None;
+    let events = record(|w| result = Some(send(w.hwnd(), WM_IME_STARTCOMPOSITION, 0, 0)));
+    assert_eq!(result, Some(0));
+    assert!(events.is_empty(), "{events:?}");
+}
+
+#[test]
+fn ime_end_composition_is_reported() {
+    let mut result = None;
+    let events = record(|w| result = Some(send(w.hwnd(), WM_IME_ENDCOMPOSITION, 0, 0)));
+    assert_eq!(result, Some(0));
+    assert_eq!(events, [WindowEvent::ImeEnd]);
+}
+
+#[test]
+fn spoofed_ime_composition_reads_only_the_own_context() {
+    // No IME is composing in this thread's context, so a spoofed WM_IME_COMPOSITION finds no
+    // result string: nothing is committed, and no WM_IME_CHAR/WM_CHAR is synthesised.
+    let mut results = Vec::new();
+    let events = record(|w| {
+        results.push(send(w.hwnd(), WM_IME_COMPOSITION, 0x41, GCS_RESULTSTR));
+        results.push(send(
+            w.hwnd(),
+            WM_IME_COMPOSITION,
+            0x41,
+            GCS_COMPSTR | GCS_RESULTSTR,
+        ));
+    });
+    assert_eq!(results, [0, 0]);
+    assert!(
+        events.iter().all(
+            |e| matches!(e, WindowEvent::ImeComposition { text, cursor: 0 } if text.is_empty())
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn set_ime_area_does_not_fail_without_ime() {
+    let window = hidden_window();
+    window.set_ime_area(10, 20, 16);
+    window.set_ime_area(-5, i32::MAX, i32::MAX);
+    window.set_ime_area(0, 0, -1);
+    window.close();
+    window.set_ime_area(1, 1, 1);
 }

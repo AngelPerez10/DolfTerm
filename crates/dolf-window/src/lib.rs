@@ -4,6 +4,7 @@
 
 mod dialog;
 mod events;
+mod ime;
 mod mouse;
 mod run;
 mod waker;
@@ -11,6 +12,7 @@ mod window;
 
 pub use dialog::show_error;
 pub use events::{Control, KeyInput, KeyMods, MouseButton, MouseButtons, WindowEvent};
+pub use ime::MAX_COMPOSITION_CHARS;
 pub use mouse::WheelLines;
 pub use run::{App, run};
 pub use waker::Waker;
