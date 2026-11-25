@@ -56,6 +56,67 @@ bucle y medición, `REPORT.md`).
   frame ≤ 200 ms; tecla → Present p95 ≤ 20.7 ms (1 frame a 60 Hz + 4 ms); CPU en reposo 10 s
   ≤ 10 ms; frames en reposo = 0.
 
+## Seguridad (revisión del plan, 2026-11-25)
+
+Estas reglas son vinculantes; cada una indica la tarea que la implementa y cómo se prueba.
+
+- **S1 — Manifiesto embebido** (Task 8). `dolfterm.exe` lleva un manifiesto con:
+  - `requestedExecutionLevel level="asInvoker" uiAccess="false"`;
+  - `supportedOS` de Windows 10/11;
+  - `dpiAwareness PerMonitorV2`.
+
+  Se embebe sólo con el enlazador (`/MANIFEST:EMBED /MANIFESTINPUT:<archivo>` mediante
+  `cargo:rustc-link-arg-bins` en el `build.rs` de `dolf-app`), sin `rc.exe` ni dependencias
+  nuevas. Test: `manifest_requests_as_invoker` busca `asInvoker` y `PerMonitorV2` en los bytes del
+  binario.
+- **S2 — Mitigaciones del proceso GUI** (Task 8). Nueva función
+  `dolf_platform::harden_gui_process()`, llamada justo después de `harden_process()`, que activa
+  con `SetProcessMitigationPolicy`:
+  - `ProcessImageLoadPolicy`: `NoRemoteImages`, `NoLowMandatoryLabelImages` y
+    `PreferSystem32Images`;
+  - `ProcessStrictHandleCheckPolicy`.
+
+  Test: `gui_mitigations_are_active`, que lo comprueba con `GetProcessMitigationPolicy`. **No** se
+  activan ACG (código dinámico; algunos drivers de GPU lo necesitan) ni
+  `ExtensionPointDisable`, que puede romper IMEs; esta última se evalúa en el hito 3.2 con los
+  tests de IME. La prueba manual de Task 8 confirma que la GPU real arranca con las mitigaciones
+  activas.
+- **S3 — Nada de variables de entorno para modos de prueba** (Tasks 8 y 9). Las variables se
+  heredarían a la shell y a todo lo que el usuario lance desde ella. La redirección de config y
+  la medición son **argumentos de línea de comandos**, visibles y no heredables: `dolfterm
+  --config <archivo.toml>` y `dolfterm --metrics-dir <dir>` (sustituyen a `DOLFTERM_CONFIG_DIR` y
+  `DOLFTERM_METRICS` en el resto del plan).
+  - `--metrics-dir` exige una ruta absoluta a un directorio existente.
+  - Los archivos `ready` y `metrics.json` se crean con `create_new`: no sobrescriben ni siguen
+    archivos existentes.
+  - Sin el argumento, el mensaje `"DolfTerm.MetricsMark"` se ignora.
+
+  Tests: `metrics_dir_must_be_absolute_and_existing` y `metrics_files_are_never_overwritten`.
+- **S4 — `ui_probe` fuera del binario de producción** (Task 8). Va detrás de la feature
+  `ui-probe` de `dolf-platform`, que sólo activan `dolf-uibench` y las dev-dependencies de
+  `dolf-app`. Test: en `dolf-app` no se compila `ui_probe` sin la feature (`cargo tree -e
+  features -p dolf-app --edges normal` no la muestra; queda documentado en el informe).
+  - La comprobación de dueño de la HWND tiene una carrera teórica (la HWND se destruye y se
+    reutiliza entre la comprobación y el envío). Es aceptable en una herramienta de pruebas y
+    queda anotada en la doc del módulo.
+- **S5 — Mensajes de otras ventanas.** Los procesos del mismo usuario y con el mismo nivel de
+  integridad pueden enviar `WM_CHAR` a cualquier ventana; es una propiedad de Win32 que comparten
+  todos los terminales. El plan prohíbe **ampliar** esa superficie:
+  - nunca `ChangeWindowMessageFilterEx`, de modo que UIPI sigue bloqueando los procesos de menor
+    integridad;
+  - nunca `DragAcceptFiles` en 3.1;
+  - `WM_COPYDATA` y los mensajes desconocidos van a `DefWindowProcW`.
+
+  Test (Task 6): `copydata_is_ignored` comprueba que ningún evento llega a la app.
+- **S6 — Rutas en comandos de prueba** (Task 9). El archivo temporal de la inundación se escribe
+  en un directorio sin espacios creado por la herramienta, y la ruta va entre comillas en el
+  comando `type "<ruta>"`.
+- **S7 — Pánico en el hilo de UI** (Task 8). `main` captura el pánico con `catch_unwind` y cierra
+  todas las sesiones con `SessionManager::close_all`, que ya está acotado; ningún hijo queda
+  huérfano. El log sólo registra la longitud del mensaje (D24). Test:
+  `panic_in_ui_closes_sessions`, con un `--test-panic-after-ms` que sólo existe con
+  `debug_assertions`.
+
 ## Review Focus
 
 1. **Minimizar la ventana** (área cliente 0×0) → la sesión conserva su tamaño de grid, no se
@@ -543,7 +604,7 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
     ordenada.
 
 - [ ] **Step 1: Tests que fallan** (`tests/app.rs`; lanzan `env!("CARGO_BIN_EXE_dolfterm")` con
-  `DOLFTERM_CONFIG_DIR` apuntando a un tempdir cuya config fija `default_shell = "Command Prompt"`;
+  `--config <tempdir>/config.toml` cuya config fija `default_shell = "Command Prompt"`;
   la entrada se envía sólo con `ui_probe`)
 
 ```rust
@@ -554,7 +615,7 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
 #[test] fn shell_resolution_follows_config() { /* unit: shell::resolve con default_shell "Command Prompt" → cmd.exe */ }
 ```
   (Añadir a `ui_probe` `post_syscommand(hwnd, owner_pid, cmd: usize)` para el test de minimizar.)
-  Si `dolf-platform` necesita leer `DOLFTERM_CONFIG_DIR` para redirigir `paths::config_file()`
+  `--config` se resuelve en `dolf-app` (no en `paths::config_file()`)
   en tests, se añade ahí con prueba propia; nunca se toca la config real del usuario en tests.
 
 - [ ] **Step 2: Verificar que fallan** — Run: `cargo test -p dolf-app` · Expected: FAIL.
@@ -574,9 +635,9 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
 - Modify: `crates/dolf-app/src/app.rs`, `xtask/src/main.rs`, `benches/budgets.toml`
 
 **Interfaces:**
-- Contrato de métricas en `dolfterm` (sólo si existe `DOLFTERM_METRICS=<dir>`; sin la variable
+- Contrato de métricas en `dolfterm` (sólo con `--metrics-dir <dir>` (S3); sin el argumento
   no hay coste):
-  - escribe `<dir>/ready` cuando un `Present` muestra la primera salida de la shell;
+  - escribe `<dir>/ready` (con `create_new`) cuando un `Present` muestra la primera salida de la shell;
   - por cada `Key`/`Text` enviado a la sesión, latencia = QPC en el manejador → QPC tras el
     primer `Present` cuyo frame incluye salida llegada después de esa tecla (sin salida en 1 s →
     se descarta);
@@ -587,7 +648,7 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
 - `dolf-uibench` (`anyhow`, sin `unsafe`; usa `dolf_platform::ui_probe` y lectura de memoria/CPU
   de **otro** proceso — añadir `dolf_platform::metrics::process_metrics(pid) -> Result<ProcessMetrics, PlatformError>`
   con `cpu_time: Duration` si aún no existe): lanza `target/release/dolfterm.exe` con
-  `DOLFTERM_METRICS` y config temporal (`Command Prompt`), espera `ready` (≤ 30 s) y:
+  `--metrics-dir` y `--config` temporales (`Command Prompt`), espera `ready` (≤ 30 s) y:
   1. espera 5 s, `Marker(0)`, mide memoria privada y CPU, espera 10 s, mide de nuevo, `Marker(1)`;
   2. envía 200 caracteres `x` con `post_char` cada 40 ms y luego Escape;
   3. escenario `flood`: escribe `type <archivo temporal de 8 MiB>\r`, y mientras inunda envía 50
