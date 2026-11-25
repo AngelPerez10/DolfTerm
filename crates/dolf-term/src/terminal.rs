@@ -7,6 +7,7 @@ use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
 use crate::mouse::{MouseEncoding, MouseModes, MouseTracking};
 use crate::osc_guard::OscGuard;
 use crate::palette;
+use crate::win32_input::ModeScanner;
 use alacritty_terminal::event::WindowSize;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
@@ -146,6 +147,7 @@ pub struct Terminal {
     term: Term<EventProxy>,
     processor: Processor,
     guard: OscGuard,
+    scanner: ModeScanner,
     outbox: Arc<Mutex<Outbox>>,
     size: GridSize,
     title: Option<String>,
@@ -178,6 +180,7 @@ impl Terminal {
             term: Term::new(engine_config, &dims(size), proxy),
             processor: Processor::new(),
             guard: OscGuard::new(),
+            scanner: ModeScanner::new(),
             outbox,
             size,
             title: None,
@@ -191,10 +194,18 @@ impl Terminal {
             processor,
             term,
             guard,
+            scanner,
             ..
         } = self;
+        scanner.scan(bytes);
         guard.filter(bytes, &mut |chunk| processor.advance(term, chunk));
         self.absorb();
+    }
+
+    /// Whether the session switched `ConPTY`'s win32-input-mode (DECSET 9001) on.
+    #[must_use]
+    pub fn win32_input_mode(&self) -> bool {
+        self.scanner.enabled()
     }
 
     /// Change the geometry (clamped like in [`Terminal::new`]); content is reflowed by the engine.

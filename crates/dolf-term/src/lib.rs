@@ -11,6 +11,7 @@ mod paste;
 mod render;
 mod sanitize;
 mod terminal;
+mod win32_input;
 
 pub use history::{
     GridPoint, MAX_SEARCH_PATTERN_BYTES, Scroll, SearchDirection, SearchError, SelectionKind, Side,
@@ -28,4 +29,8 @@ pub use sanitize::MAX_TITLE_CHARS;
 pub use terminal::{
     ClipboardPolicy, CursorPos, GridSize, MAX_COLS, MAX_RESPONSE_BYTES_PER_ADVANCE, MAX_ROWS,
     MAX_SCROLLBACK_LINES, Terminal, TerminalConfig, TerminalEvent,
+};
+pub use win32_input::{
+    CAPSLOCK_ON, ENHANCED_KEY, LEFT_ALT_PRESSED, LEFT_CTRL_PRESSED, NUMLOCK_ON, RIGHT_ALT_PRESSED,
+    RIGHT_CTRL_PRESSED, SCROLLLOCK_ON, SHIFT_PRESSED, Win32Key, encode_win32_key,
 };
