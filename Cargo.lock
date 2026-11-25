@@ -424,7 +424,11 @@ dependencies = [
 name = "dolf-render"
 version = "0.1.0"
 dependencies = [
+ "dolf-render",
+ "dolf-term",
+ "tempfile",
  "thiserror",
+ "tracing",
  "windows",
 ]
 

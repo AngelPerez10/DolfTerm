@@ -1,0 +1,190 @@
+//! The Direct3D 11 device shared by every render target.
+
+use std::cell::Cell;
+use std::fmt;
+
+use windows::Win32::Foundation::{HMODULE, S_OK};
+use windows::Win32::Graphics::Direct3D::{
+    D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
+    D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
+    ID3D11DeviceContext,
+};
+use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
+
+use crate::RenderError;
+
+/// Which Direct3D driver to create.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GpuPreference {
+    /// The default hardware adapter; falls back to WARP if it cannot be created.
+    Hardware,
+    /// The WARP software rasteriser (deterministic; used by tests and as a fallback).
+    Warp,
+}
+
+/// A Direct3D 11 device (with BGRA support for Direct2D interop) and its immediate context.
+///
+/// Single-threaded: the immediate context is not thread-safe, so `Gpu` is `!Sync`.
+pub struct Gpu {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    warp: bool,
+    /// Set by `simulate_device_lost` (feature `test-support`); otherwise always `false`.
+    lost: Cell<bool>,
+}
+
+impl fmt::Debug for Gpu {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Gpu")
+            .field("warp", &self.warp)
+            .field("lost", &self.lost.get())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Gpu {
+    /// Creates the device. `Hardware` falls back to WARP (logged) when the hardware device fails.
+    ///
+    /// # Errors
+    /// `RenderError::Hresult` if no device could be created.
+    pub fn new(pref: GpuPreference) -> Result<Gpu, RenderError> {
+        match pref {
+            GpuPreference::Warp => Self::create(D3D_DRIVER_TYPE_WARP),
+            GpuPreference::Hardware => Self::create(D3D_DRIVER_TYPE_HARDWARE).or_else(|err| {
+                tracing::warn!(error = %err, "hardware D3D11 device unavailable; falling back to WARP");
+                Self::create(D3D_DRIVER_TYPE_WARP)
+            }),
+        }
+    }
+
+    fn create(driver: D3D_DRIVER_TYPE) -> Result<Gpu, RenderError> {
+        let levels = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];
+        let mut device = None;
+        let mut level = D3D_FEATURE_LEVEL::default();
+        let mut context = None;
+        // SAFETY: every out-pointer refers to a live local; no adapter and no software module are
+        // passed, which is valid for the HARDWARE and WARP driver types.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                driver,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&levels),
+                D3D11_SDK_VERSION,
+                Some(&raw mut device),
+                Some(&raw mut level),
+                Some(&raw mut context),
+            )
+        }
+        .map_err(map_err)?;
+        let (Some(device), Some(context)) = (device, context) else {
+            return Err(RenderError::Hresult(hresult_bits(
+                windows::Win32::Foundation::E_POINTER,
+            )));
+        };
+        tracing::debug!(
+            warp = driver == D3D_DRIVER_TYPE_WARP,
+            feature_level = level.0,
+            "D3D11 device created"
+        );
+        Ok(Gpu {
+            device,
+            context,
+            warp: driver == D3D_DRIVER_TYPE_WARP,
+            lost: Cell::new(false),
+        })
+    }
+
+    /// Whether this is the WARP software device.
+    #[must_use]
+    pub fn is_warp(&self) -> bool {
+        self.warp
+    }
+
+    /// Reports whether the device is still usable.
+    ///
+    /// # Errors
+    /// `RenderError::DeviceLost` if the device was removed or reset; the caller drops this `Gpu`
+    /// and every target created from it, then creates new ones.
+    pub fn check_device(&self) -> Result<(), RenderError> {
+        if self.lost.get() {
+            return Err(RenderError::DeviceLost);
+        }
+        // SAFETY: plain query on a live device.
+        let removed = unsafe { self.device.GetDeviceRemovedReason() };
+        match removed {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                tracing::warn!(hresult = hresult_bits(err.code()), "D3D11 device lost");
+                Err(RenderError::DeviceLost)
+            }
+        }
+    }
+
+    /// Marks this device as lost, so `check_device` reports `RenderError::DeviceLost`.
+    #[cfg(feature = "test-support")]
+    pub fn simulate_device_lost(&self) {
+        self.lost.set(true);
+    }
+
+    pub(crate) fn device(&self) -> &ID3D11Device {
+        &self.device
+    }
+
+    pub(crate) fn context(&self) -> &ID3D11DeviceContext {
+        &self.context
+    }
+}
+
+/// The raw bits of an `HRESULT`, as stored in `RenderError::Hresult` and logged.
+pub(crate) fn hresult_bits(hr: windows::core::HRESULT) -> u32 {
+    u32::from_ne_bytes(hr.0.to_ne_bytes())
+}
+
+/// Maps a failed Direct3D/DXGI call: device removal/reset becomes `DeviceLost`.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "by value so it can be passed directly to `Result::map_err`"
+)]
+pub(crate) fn map_err(err: windows::core::Error) -> RenderError {
+    map_hresult(err.code())
+}
+
+/// Maps a failing `HRESULT` (see `map_err`).
+pub(crate) fn map_hresult(hr: windows::core::HRESULT) -> RenderError {
+    if hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET {
+        RenderError::DeviceLost
+    } else {
+        debug_assert_ne!(hr, S_OK);
+        RenderError::Hresult(hresult_bits(hr))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{hresult_bits, map_hresult};
+    use crate::RenderError;
+    use windows::Win32::Foundation::E_INVALIDARG;
+    use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
+
+    #[test]
+    fn device_removal_and_reset_map_to_device_lost() {
+        assert!(matches!(
+            map_hresult(DXGI_ERROR_DEVICE_REMOVED),
+            RenderError::DeviceLost
+        ));
+        assert!(matches!(
+            map_hresult(DXGI_ERROR_DEVICE_RESET),
+            RenderError::DeviceLost
+        ));
+        assert!(matches!(
+            map_hresult(E_INVALIDARG),
+            RenderError::Hresult(0x8007_0057)
+        ));
+        assert_eq!(hresult_bits(DXGI_ERROR_DEVICE_REMOVED), 0x887A_0005);
+    }
+}

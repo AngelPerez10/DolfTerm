@@ -3,8 +3,14 @@
 #![allow(unsafe_code)]
 
 mod error;
+mod gpu;
+mod target;
+#[cfg(feature = "test-support")]
+pub mod testing;
 
 pub use error::RenderError;
+pub use gpu::{Gpu, GpuPreference};
+pub use target::{Offscreen, RenderTarget, Surface};
 
 /// Vertex shader of the grid (`shaders/grid.hlsl`, `vs_main`), compiled by `cargo xtask shaders`.
 #[cfg_attr(

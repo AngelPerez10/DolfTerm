@@ -1,0 +1,407 @@
+//! Render targets: the window swap chain (`Surface`) and an off-screen texture (`Offscreen`).
+//!
+//! Both use `DXGI_FORMAT_B8G8R8A8_UNORM` render target views: non-sRGB, as the grid shader
+//! contract requires (`shaders/grid.hlsl`), and BGRA so Direct2D can draw into them.
+
+use std::ffi::c_void;
+
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11RenderTargetView,
+    ID3D11Texture2D,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN,
+    DXGI_SAMPLE_DESC,
+};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
+    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
+    IDXGISwapChain2,
+};
+use windows::core::Interface;
+
+use crate::RenderError;
+use crate::gpu::{Gpu, map_err, map_hresult};
+
+/// Pixel format of every render target view of this crate (non-sRGB, see the module docs).
+const TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
+
+/// Swap chain flags; `ResizeBuffers` must be given the same ones the chain was created with.
+const SWAP_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+
+/// Number of swap chain buffers (the flip model needs at least 2).
+const BUFFER_COUNT: u32 = 2;
+
+/// Something the renderer can draw into.
+pub trait RenderTarget {
+    /// Size of the target in physical pixels.
+    fn size_px(&self) -> (u32, u32);
+}
+
+/// Converts an 8-bit colour to the normalised clear colour of a UNORM target (alpha 1).
+fn clear_color(rgb: dolf_term::Rgb) -> [f32; 4] {
+    [
+        f32::from(rgb.r) / 255.0,
+        f32::from(rgb.g) / 255.0,
+        f32::from(rgb.b) / 255.0,
+        1.0,
+    ]
+}
+
+fn create_rtv(gpu: &Gpu, texture: &ID3D11Texture2D) -> Result<ID3D11RenderTargetView, RenderError> {
+    let mut rtv = None;
+    // SAFETY: `texture` is a live texture of this device bound as a render target; a null
+    // descriptor creates a view of mip 0 in the texture's own (UNORM) format.
+    unsafe {
+        gpu.device()
+            .CreateRenderTargetView(texture, None, Some(&raw mut rtv))
+    }
+    .map_err(map_err)?;
+    rtv.ok_or(RenderError::Hresult(crate::gpu::hresult_bits(
+        windows::Win32::Foundation::E_POINTER,
+    )))
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// An off-screen BGRA texture: the target of golden-image tests and benchmarks.
+pub struct Offscreen {
+    texture: ID3D11Texture2D,
+    rtv: ID3D11RenderTargetView,
+    width: u32,
+    height: u32,
+}
+
+impl std::fmt::Debug for Offscreen {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offscreen")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Offscreen {
+    /// Creates a `width` x `height` render target texture.
+    ///
+    /// # Errors
+    /// `RenderError::Hresult` for a zero or too large size or a failing device;
+    /// `RenderError::DeviceLost` if the device is gone.
+    pub fn new(gpu: &Gpu, width: u32, height: u32) -> Result<Offscreen, RenderError> {
+        let desc = texture_desc(width, height, false);
+        let mut texture = None;
+        // SAFETY: `desc` describes a plain 2D render target texture with no initial data; the
+        // out-pointer refers to a live local.
+        unsafe {
+            gpu.device()
+                .CreateTexture2D(&raw const desc, None, Some(&raw mut texture))
+        }
+        .map_err(map_err)?;
+        let texture = texture.ok_or(RenderError::Hresult(crate::gpu::hresult_bits(
+            windows::Win32::Foundation::E_POINTER,
+        )))?;
+        let rtv = create_rtv(gpu, &texture)?;
+        Ok(Offscreen {
+            texture,
+            rtv,
+            width,
+            height,
+        })
+    }
+
+    /// Fills the whole target with `rgb` (alpha 255).
+    pub fn clear(&self, gpu: &Gpu, rgb: dolf_term::Rgb) {
+        // SAFETY: the view belongs to this device; the colour array outlives the call.
+        unsafe {
+            gpu.context()
+                .ClearRenderTargetView(self.rtv(), &clear_color(rgb));
+        }
+    }
+
+    /// Copies the target back to the CPU: `width * height * 4` bytes, row-major, top row first,
+    /// each pixel in R, G, B, A order.
+    ///
+    /// # Errors
+    /// `RenderError::DeviceLost` or `RenderError::Hresult` if the copy or the mapping fails.
+    pub fn read_rgba(&self, gpu: &Gpu) -> Result<Vec<u8>, RenderError> {
+        let desc = texture_desc(self.width, self.height, true);
+        let mut staging = None;
+        // SAFETY: `desc` describes a CPU-readable staging copy of this texture; the out-pointer
+        // refers to a live local.
+        unsafe {
+            gpu.device()
+                .CreateTexture2D(&raw const desc, None, Some(&raw mut staging))
+        }
+        .map_err(map_err)?;
+        let staging: ID3D11Texture2D = staging.ok_or(RenderError::Hresult(
+            crate::gpu::hresult_bits(windows::Win32::Foundation::E_POINTER),
+        ))?;
+        let ctx = gpu.context();
+        // SAFETY: both textures belong to this device and have the same size and format.
+        unsafe { ctx.CopyResource(&staging, &self.texture) };
+
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the staging texture was created with CPU read access; subresource 0 exists.
+        unsafe { ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)) }
+            .map_err(map_err)?;
+
+        let row_bytes = self.width as usize * 4;
+        let height = self.height as usize;
+        let pitch = mapped.RowPitch as usize;
+        let mut out = Vec::with_capacity(row_bytes * height);
+        for row in 0..height {
+            // SAFETY: while mapped, `pData` points to `height` rows spaced `RowPitch` bytes
+            // apart, each holding at least `width * 4` bytes of B8G8R8A8 pixels.
+            let src = unsafe {
+                std::slice::from_raw_parts(
+                    mapped.pData.cast::<u8>().cast_const().add(row * pitch),
+                    row_bytes,
+                )
+            };
+            for &[b, g, r, a] in src.as_chunks::<4>().0 {
+                out.extend_from_slice(&[r, g, b, a]);
+            }
+        }
+        // SAFETY: matches the successful `Map` above; `src` slices are no longer used.
+        unsafe { ctx.Unmap(&staging, 0) };
+        Ok(out)
+    }
+
+    /// The render target view (consumed by the grid renderer).
+    pub(crate) fn rtv(&self) -> &ID3D11RenderTargetView {
+        &self.rtv
+    }
+}
+
+impl RenderTarget for Offscreen {
+    fn size_px(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+}
+
+fn texture_desc(width: u32, height: u32, staging: bool) -> D3D11_TEXTURE2D_DESC {
+    D3D11_TEXTURE2D_DESC {
+        Width: width,
+        Height: height,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: TARGET_FORMAT,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: if staging {
+            D3D11_USAGE_STAGING
+        } else {
+            D3D11_USAGE_DEFAULT
+        },
+        BindFlags: if staging {
+            0
+        } else {
+            flag_bits(D3D11_BIND_RENDER_TARGET.0)
+        },
+        CPUAccessFlags: if staging {
+            flag_bits(D3D11_CPU_ACCESS_READ.0)
+        } else {
+            0
+        },
+        MiscFlags: 0,
+    }
+}
+
+/// D3D11 flag enums are `i32` newtypes while the descriptor fields are `u32` bit sets.
+fn flag_bits(flags: i32) -> u32 {
+    u32::from_ne_bytes(flags.to_ne_bytes())
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// The flip-model swap chain of a window.
+pub struct Surface {
+    swap_chain: IDXGISwapChain2,
+    rtv: Option<ID3D11RenderTargetView>,
+    waitable: HANDLE,
+    width: u32,
+    height: u32,
+}
+
+impl std::fmt::Debug for Surface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Surface")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Surface {
+    /// Creates a `FLIP_DISCARD` swap chain (2 buffers, `SCALING_NONE`, frame-latency waitable
+    /// object, maximum frame latency 1) for the window `hwnd`.
+    ///
+    /// # Errors
+    /// `RenderError::Hresult` if `hwnd` is not a valid window or the size is zero;
+    /// `RenderError::DeviceLost` if the device is gone.
+    pub fn for_window(
+        gpu: &Gpu,
+        hwnd: isize,
+        width: u32,
+        height: u32,
+    ) -> Result<Surface, RenderError> {
+        let hwnd = HWND(hwnd as *mut c_void);
+        // SAFETY: COM queries and getters on live objects of this device.
+        let factory: IDXGIFactory2 = unsafe {
+            let dxgi_device: IDXGIDevice = gpu.device().cast().map_err(map_err)?;
+            let adapter = dxgi_device.GetAdapter().map_err(map_err)?;
+            adapter.GetParent().map_err(map_err)?
+        };
+        let desc = DXGI_SWAP_CHAIN_DESC1 {
+            Width: width,
+            Height: height,
+            Format: TARGET_FORMAT,
+            Stereo: false.into(),
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            BufferCount: BUFFER_COUNT,
+            Scaling: DXGI_SCALING_NONE,
+            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+            AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+            Flags: flag_bits(SWAP_FLAGS.0),
+        };
+        // SAFETY: `desc` is fully initialised; DXGI validates `hwnd` and fails on an invalid one.
+        let swap_chain: IDXGISwapChain2 = unsafe {
+            let chain = factory
+                .CreateSwapChainForHwnd(gpu.device(), hwnd, &raw const desc, None, None)
+                .map_err(map_err)?;
+            // DolfTerm handles full screen itself; DXGI must not toggle it on Alt+Enter.
+            factory
+                .MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)
+                .map_err(map_err)?;
+            chain.cast().map_err(map_err)?
+        };
+        // SAFETY: the chain was created with FRAME_LATENCY_WAITABLE_OBJECT, which both calls
+        // require; the returned handle is owned by us and closed in `Drop`.
+        let waitable = unsafe {
+            swap_chain.SetMaximumFrameLatency(1).map_err(map_err)?;
+            swap_chain.GetFrameLatencyWaitableObject()
+        };
+        let mut surface = Surface {
+            swap_chain,
+            rtv: None,
+            waitable,
+            width,
+            height,
+        };
+        surface.create_rtv(gpu)?;
+        tracing::debug!(width, height, "swap chain created");
+        Ok(surface)
+    }
+
+    fn create_rtv(&mut self, gpu: &Gpu) -> Result<(), RenderError> {
+        // SAFETY: buffer 0 of a flip-model chain is always a valid 2D texture.
+        let back: ID3D11Texture2D = unsafe { self.swap_chain.GetBuffer(0) }.map_err(map_err)?;
+        self.rtv = Some(create_rtv(gpu, &back)?);
+        Ok(())
+    }
+
+    /// Resizes the buffers to `width` x `height`. A zero dimension (minimised window) is a no-op:
+    /// the surface keeps its previous size and `ResizeBuffers` is not called.
+    ///
+    /// # Errors
+    /// `RenderError::DeviceLost` or `RenderError::Hresult` if `ResizeBuffers` fails; the surface
+    /// then has no render target view until a later successful resize.
+    pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<(), RenderError> {
+        if width == 0 || height == 0 || (width, height) == (self.width, self.height) {
+            return Ok(());
+        }
+        // Every reference to the back buffers must be released before `ResizeBuffers`.
+        self.rtv = None;
+        // SAFETY: unbinding render targets and flushing are always valid on the immediate
+        // context; afterwards no view of the old buffers is alive, as `ResizeBuffers` requires.
+        unsafe {
+            gpu.context().OMSetRenderTargets(None, None);
+            gpu.context().Flush();
+            self.swap_chain.ResizeBuffers(
+                BUFFER_COUNT,
+                width,
+                height,
+                DXGI_FORMAT_UNKNOWN,
+                SWAP_FLAGS,
+            )
+        }
+        .map_err(map_err)?;
+        self.width = width;
+        self.height = height;
+        self.create_rtv(gpu)
+    }
+
+    /// The frame-latency waitable object (a `HANDLE`): signalled when the swap chain can accept
+    /// a new frame. Owned by the surface; valid until it is dropped.
+    #[must_use]
+    pub fn waitable(&self) -> isize {
+        self.waitable.0 as isize
+    }
+
+    /// Presents the back buffer with vsync (`Present(1, 0)`).
+    ///
+    /// # Errors
+    /// `RenderError::DeviceLost` if DXGI reports the device removed or reset;
+    /// `RenderError::Hresult` for any other failure.
+    pub fn present(&mut self) -> Result<(), RenderError> {
+        // SAFETY: presenting a live swap chain; DXGI reports misuse through the HRESULT.
+        let hr = unsafe { self.swap_chain.Present(1, DXGI_PRESENT(0)) };
+        if hr.is_ok() {
+            Ok(())
+        } else {
+            Err(map_hresult(hr))
+        }
+    }
+
+    /// The render target view of the current back buffer (`None` after a failed resize).
+    #[expect(
+        dead_code,
+        reason = "consumed by the grid renderer (phase 3.1, Task 5)"
+    )]
+    pub(crate) fn rtv(&self) -> Option<&ID3D11RenderTargetView> {
+        self.rtv.as_ref()
+    }
+}
+
+impl RenderTarget for Surface {
+    fn size_px(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        if !self.waitable.is_invalid() {
+            // SAFETY: the handle came from `GetFrameLatencyWaitableObject`, which transfers
+            // ownership to the caller, and is closed exactly once here.
+            let _ = unsafe { CloseHandle(self.waitable) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clear_color;
+    use dolf_term::Rgb;
+
+    #[test]
+    fn clear_color_is_normalised_and_opaque() {
+        assert_eq!(
+            clear_color(Rgb {
+                r: 0,
+                g: 255,
+                b: 51
+            }),
+            [0.0, 1.0, 0.2, 1.0]
+        );
+    }
+}
