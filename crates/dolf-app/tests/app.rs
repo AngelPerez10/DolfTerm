@@ -23,6 +23,7 @@ fn manifest_requests_as_invoker() {
         has("{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"),
         "no supportedOS"
     );
+    assert!(has("longPathAware"), "no longPathAware setting");
 }
 
 #[test]
@@ -148,6 +149,7 @@ fn gui_mitigations_are_active() {
     assert!(m.no_low_mandatory_label_images, "{m:?}");
     assert!(m.prefer_system32_images, "{m:?}");
     assert!(m.strict_handle_checks, "{m:?}");
+    assert!(m.extension_points_disabled, "{m:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(6)).is_some());
 }
@@ -471,4 +473,51 @@ fn wheel_scrolls_the_history_and_typing_snaps_back() {
     );
     app.type_text(hwnd, "\rexit\r");
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+/// Posts each character of `text` as a key press and release of its own virtual key (letters,
+/// digits and space; `'\r'` is Enter), the way a keyboard would send it.
+fn type_keys(app: &Dolfterm, hwnd: isize, text: &str) {
+    for ch in text.chars() {
+        let vk = match ch {
+            '\r' => 0x0D,
+            ' ' => 0x20,
+            c if c.is_ascii_digit() || c.is_ascii_lowercase() => {
+                u16::from(c.to_ascii_uppercase() as u8)
+            }
+            c => panic!("no key for {c:?}"),
+        };
+        ui_probe::post_key(hwnd, app.pid, vk).unwrap();
+    }
+}
+
+/// `ConPTY` asks for win32-input-mode (`CSI ? 9001 h`) as it starts, so typing reaches cmd as
+/// win32 key records. Each posted key-down carries its character, and the `WM_CHAR` that
+/// follows it must not be sent again: a doubled letter would change the title.
+#[test]
+fn win32_mode_typing_reaches_the_shell() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    // Characters without a key of their own (as an IME or Alt+numpad sends them). They come
+    // first: a posted key's WM_CHAR arrives after its WM_KEYUP, so text posted after a key is
+    // still taken for that key's character and dropped.
+    app.type_text(hwnd, "title DOLFREADY\r");
+    let ready = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "DOLFREADY");
+    assert!(ready.is_ok(), "the shell did not answer: {ready:?}");
+    type_keys(&app, hwnd, "title dolfw32\r");
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "dolfw32");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    type_keys(&app, hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    // The keys went the win32 way: the app saw the mode (the log holds no typed text).
+    let log = std::fs::read_dir(app.log_dir())
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(
+        log.contains("keyboard mode changed") && log.contains("win32=true"),
+        "win32-input-mode was never used"
+    );
+    assert!(!log.contains("dolfw32"), "typed text reached the log");
 }

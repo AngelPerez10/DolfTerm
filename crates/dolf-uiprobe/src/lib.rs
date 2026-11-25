@@ -25,12 +25,13 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::SystemServices::{
-    PROCESS_MITIGATION_IMAGE_LOAD_POLICY, PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY,
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY, PROCESS_MITIGATION_IMAGE_LOAD_POLICY,
+    PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY,
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessMitigationPolicy, OpenProcess, PROCESS_MITIGATION_POLICY, PROCESS_QUERY_INFORMATION,
-    PROCESS_SYNCHRONIZE, ProcessImageLoadPolicy, ProcessStrictHandleCheckPolicy,
-    WaitForSingleObject,
+    PROCESS_SYNCHRONIZE, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
+    ProcessStrictHandleCheckPolicy, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
@@ -397,6 +398,9 @@ pub struct GuiMitigations {
     pub prefer_system32_images: bool,
     /// Both `RaiseExceptionOnInvalidHandleReference` and `HandleExceptionsPermanentlyEnabled`.
     pub strict_handle_checks: bool,
+    /// `DisableExtensionPoints`: no `AppInit` DLLs, global window hooks, Winsock LSPs or legacy
+    /// IMEs are loaded.
+    pub extension_points_disabled: bool,
 }
 
 fn policy_flags<T: Copy>(
@@ -420,7 +424,7 @@ fn policy_flags<T: Copy>(
     Ok(())
 }
 
-/// Reads the image-load and strict-handle-check policies of process `pid`.
+/// Reads the image-load, strict-handle-check and extension-point policies of process `pid`.
 ///
 /// # Errors
 /// [`PlatformError::Win32`] if the process cannot be opened or queried.
@@ -432,18 +436,27 @@ pub fn process_mitigations(pid: u32) -> Result<GuiMitigations, PlatformError> {
     }
     let mut image = PROCESS_MITIGATION_IMAGE_LOAD_POLICY::default();
     let mut handles = PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY::default();
+    let mut extensions = PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY::default();
     let result = policy_flags(process, ProcessImageLoadPolicy, &mut image)
-        .and_then(|()| policy_flags(process, ProcessStrictHandleCheckPolicy, &mut handles));
+        .and_then(|()| policy_flags(process, ProcessStrictHandleCheckPolicy, &mut handles))
+        .and_then(|()| policy_flags(process, ProcessExtensionPointDisablePolicy, &mut extensions));
     // SAFETY: the process handle is owned here and closed once.
     unsafe { CloseHandle(process) };
     result?;
     // SAFETY: every bit pattern of the union is a valid `u32`.
-    let (image, handles) = unsafe { (image.Anonymous.Flags, handles.Anonymous.Flags) };
+    let (image, handles, extensions) = unsafe {
+        (
+            image.Anonymous.Flags,
+            handles.Anonymous.Flags,
+            extensions.Anonymous.Flags,
+        )
+    };
     Ok(GuiMitigations {
         no_remote_images: image & 0b001 != 0,
         no_low_mandatory_label_images: image & 0b010 != 0,
         prefer_system32_images: image & 0b100 != 0,
         strict_handle_checks: handles & STRICT_HANDLE_FLAGS == STRICT_HANDLE_FLAGS,
+        extension_points_disabled: extensions & 0b1 != 0,
     })
 }
 

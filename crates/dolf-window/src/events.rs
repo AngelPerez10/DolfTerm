@@ -160,7 +160,10 @@ impl MouseButtons {
 /// Mouse coordinates are physical pixels relative to the client area's top-left corner. While
 /// a button is held the window has the mouse capture, so they can lie outside the client area
 /// (negative or past its size).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Its `Debug` output never shows typed or composed text (D24, S13): `Text`, `ImeComposition`
+/// and `ImeCommit` print only how many characters they carry.
+#[derive(Clone, PartialEq, Eq)]
 pub enum WindowEvent {
     Key(KeyInput),
     /// A key release; `repeat` is always `false`.
@@ -231,6 +234,81 @@ pub enum WindowEvent {
     ImeCommit(String),
     /// The composition ended (confirmed or cancelled): clear any provisional text.
     ImeEnd,
+}
+
+impl std::fmt::Debug for WindowEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Key(key) => f.debug_tuple("Key").field(key).finish(),
+            Self::KeyUp(key) => f.debug_tuple("KeyUp").field(key).finish(),
+            Self::Text(_) => f.debug_struct("Text").field("chars", &1).finish(),
+            Self::Resized {
+                width_px,
+                height_px,
+            } => f
+                .debug_struct("Resized")
+                .field("width_px", width_px)
+                .field("height_px", height_px)
+                .finish(),
+            Self::Minimized => f.write_str("Minimized"),
+            Self::DpiChanged { dpi } => f.debug_struct("DpiChanged").field("dpi", dpi).finish(),
+            Self::Focus(focused) => f.debug_tuple("Focus").field(focused).finish(),
+            Self::CloseRequested => f.write_str("CloseRequested"),
+            Self::Wake => f.write_str("Wake"),
+            Self::Marker(mark) => f.debug_tuple("Marker").field(mark).finish(),
+            Self::MouseDown {
+                button,
+                x,
+                y,
+                mods,
+                clicks,
+            } => f
+                .debug_struct("MouseDown")
+                .field("button", button)
+                .field("x", x)
+                .field("y", y)
+                .field("mods", mods)
+                .field("clicks", clicks)
+                .finish(),
+            Self::MouseUp { button, x, y, mods } => f
+                .debug_struct("MouseUp")
+                .field("button", button)
+                .field("x", x)
+                .field("y", y)
+                .field("mods", mods)
+                .finish(),
+            Self::MouseMove {
+                x,
+                y,
+                mods,
+                buttons,
+            } => f
+                .debug_struct("MouseMove")
+                .field("x", x)
+                .field("y", y)
+                .field("mods", mods)
+                .field("buttons", buttons)
+                .finish(),
+            Self::Wheel { x, y, mods, delta } => f
+                .debug_struct("Wheel")
+                .field("x", x)
+                .field("y", y)
+                .field("mods", mods)
+                .field("delta", delta)
+                .finish(),
+            Self::MouseCancel => f.write_str("MouseCancel"),
+            Self::ImeComposition { text, cursor } => f
+                .debug_struct("ImeComposition")
+                .field("chars", &text.chars().count())
+                .field("cursor", cursor)
+                .finish(),
+            Self::ImeCommit(text) => f
+                .debug_struct("ImeCommit")
+                .field("chars", &text.chars().count())
+                .finish(),
+            Self::ImeEnd => f.write_str("ImeEnd"),
+        }
+    }
 }
 
 /// What the run loop does after the app handled an event or a frame.
@@ -494,6 +572,35 @@ mod tests {
             ..ControlKeys::default()
         };
         assert_eq!(alt_gr.mask(), 0x01 | 0x08);
+    }
+
+    #[test]
+    fn debug_never_shows_typed_or_composed_text() {
+        let events = [
+            WindowEvent::ImeComposition {
+                text: "secretkana".to_owned(),
+                cursor: 3,
+            },
+            WindowEvent::ImeCommit("secret\u{306b}".to_owned()),
+            WindowEvent::Text('Q'),
+        ];
+        let shown: Vec<String> = events.iter().map(|e| format!("{e:?}")).collect();
+        assert_eq!(
+            shown,
+            [
+                "ImeComposition { chars: 10, cursor: 3 }",
+                "ImeCommit { chars: 7 }",
+                "Text { chars: 1 }",
+            ]
+        );
+        for s in &shown {
+            assert!(!s.contains("secret") && !s.contains('Q'), "{s}");
+        }
+        assert_eq!(format!("{:?}", WindowEvent::ImeEnd), "ImeEnd");
+        assert_eq!(
+            format!("{:?}", WindowEvent::DpiChanged { dpi: 144 }),
+            "DpiChanged { dpi: 144 }"
+        );
     }
 
     #[test]

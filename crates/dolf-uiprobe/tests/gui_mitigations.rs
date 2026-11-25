@@ -14,4 +14,5 @@ fn harden_gui_process_enables_the_policies() {
     assert!(m.no_low_mandatory_label_images, "{m:?}");
     assert!(m.prefer_system32_images, "{m:?}");
     assert!(m.strict_handle_checks, "{m:?}");
+    assert!(m.extension_points_disabled, "{m:?}");
 }

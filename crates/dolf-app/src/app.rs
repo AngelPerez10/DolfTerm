@@ -25,7 +25,9 @@ use dolf_session::{
     ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec,
 };
 use dolf_term::{ClipboardPolicy, GridSize, KeyEvent, TerminalConfig};
-use dolf_ui::{KeyTranslator, PointerController, TerminalPane, grid_for, padding_px};
+use dolf_ui::{
+    Composition, PointerController, TerminalPane, grid_for, overlay_composition, padding_px,
+};
 use dolf_window::{
     App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions, wheel_scroll_lines,
 };
@@ -222,7 +224,10 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         text,
         gfx: Some(gfx),
         pane: TerminalPane::new(grid),
-        keys: KeyTranslator::default(),
+        keyboard: input::Keyboard::default(),
+        composition: None,
+        ime_anchor: None,
+        ime_area_due: false,
         pointer: PointerController::new(wheel_scroll_lines()),
         host: host(options),
         session: None,
@@ -328,7 +333,15 @@ struct Terminal {
     /// `None` after a device loss until the recreation succeeds.
     gfx: Option<Gfx>,
     pane: TerminalPane,
-    keys: KeyTranslator,
+    /// The VT and win32-input-mode key translators.
+    keyboard: input::Keyboard,
+    /// The IME's provisional text, drawn over every rendered frame while it lasts (S13: never
+    /// sent, never logged).
+    composition: Option<Composition>,
+    /// The cell (`row`, `col`) where the composition is drawn, once rendered.
+    ime_anchor: Option<(u16, u16)>,
+    /// The IME windows must be moved to `ime_anchor` (done on the next frame).
+    ime_area_due: bool,
     /// Selection, mouse reporting and wheel scrolling from the pointer events.
     pointer: PointerController,
     /// The clipboard and the dialogs.
@@ -432,11 +445,49 @@ impl Terminal {
     /// Renders the terminal into the pane's frame again (after a selection or scroll change)
     /// and asks for a frame.
     fn refresh(&mut self) -> Control {
-        let frame = self.pane.frame_mut();
-        let _ = with_session(&self.shared, self.session, |s| {
-            s.with_terminal(|t| t.render_into(frame));
-        });
+        self.render();
         self.redraw()
+    }
+
+    /// Renders the terminal into the pane's frame, with the IME composition (if any) drawn at
+    /// the cursor on top.
+    fn render(&mut self) {
+        let frame = self.pane.frame_mut();
+        let live_cursor = with_session(&self.shared, self.session, |s| {
+            s.with_terminal(|t| {
+                t.render_into(frame);
+                let at = t.cursor();
+                (at.row, at.col)
+            })
+        });
+        let (Some(composition), Some(live_cursor)) = (&self.composition, live_cursor) else {
+            return;
+        };
+        // The shown cursor, or where the hidden one is.
+        let at = frame.cursor.map_or(live_cursor, |c| (c.row, c.col));
+        overlay_composition(frame, composition, at);
+        if self.ime_anchor != Some(at) {
+            self.ime_anchor = Some(at);
+            self.ime_area_due = true;
+        }
+    }
+
+    /// Moves the IME windows to the composition's cell, in client pixels.
+    fn place_ime(&self, window: &Window) {
+        let (Some((row, col)), Some(cell)) = (self.ime_anchor, self.metrics()) else {
+            return;
+        };
+        let pad = padding_px(self.dpi);
+        let x = pad + cell.width_px * f32::from(col);
+        let y = pad + cell.height_px * f32::from(row);
+        // Client coordinates are far inside the `i32` range.
+        #[allow(clippy::cast_possible_truncation)]
+        let (x, y, h) = (
+            x.round() as i32,
+            y.round() as i32,
+            cell.height_px.round() as i32,
+        );
+        window.set_ime_area(x, y, h);
     }
 
     /// `Redraw` while a frame is owed (some handler changed what is shown), else `Idle`.
@@ -507,6 +558,7 @@ impl Terminal {
 
     fn on_dpi(&mut self, window: &Window, dpi: u32) -> Control {
         self.dpi = dpi;
+        self.ime_area_due = self.composition.is_some();
         let result = match &mut self.gfx {
             Some(gfx) => gfx
                 .renderer
@@ -607,10 +659,7 @@ impl Terminal {
         let ours = |id: SessionId| Some(id) == current;
         match event {
             SessionEvent::Output(id) if ours(id) => {
-                let frame = self.pane.frame_mut();
-                let _ = with_session(&self.shared, self.session, |s| {
-                    s.with_terminal(|t| t.render_into(frame));
-                });
+                self.render();
                 if let Some(metrics) = self.metrics.as_mut() {
                     metrics.on_output(Instant::now());
                 }
@@ -702,11 +751,10 @@ impl App for Terminal {
                 let releases = self.pointer.cancel();
                 self.apply_pointer(window, releases)
             }
-            // Wired in milestone 3.2b (win32-input-mode key-ups and IME composition).
-            WindowEvent::KeyUp(_)
-            | WindowEvent::ImeComposition { .. }
-            | WindowEvent::ImeCommit(_)
-            | WindowEvent::ImeEnd => Control::Idle,
+            WindowEvent::KeyUp(key) => self.on_key_up(&key),
+            WindowEvent::ImeComposition { text, cursor } => self.on_ime_composition(text, cursor),
+            WindowEvent::ImeCommit(text) => self.on_ime_commit(&text),
+            WindowEvent::ImeEnd => self.end_composition(),
         }
     }
 
@@ -716,6 +764,9 @@ impl App for Terminal {
         // chain's only frame token, which only a `Present` gives back.
         if self.frame_waitable().is_some() {
             self.frame_token = true;
+        }
+        if std::mem::take(&mut self.ime_area_due) {
+            self.place_ime(window);
         }
         if self.minimized {
             return Control::Idle;

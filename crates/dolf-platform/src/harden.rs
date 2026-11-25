@@ -7,11 +7,12 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 use windows_sys::Win32::System::Memory::{HeapEnableTerminationOnCorruption, HeapSetInformation};
 use windows_sys::Win32::System::SystemServices::{
-    PROCESS_MITIGATION_IMAGE_LOAD_POLICY, PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY,
+    PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY, PROCESS_MITIGATION_IMAGE_LOAD_POLICY,
+    PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY,
 };
 use windows_sys::Win32::System::Threading::{
-    PROCESS_MITIGATION_POLICY, ProcessImageLoadPolicy, ProcessStrictHandleCheckPolicy,
-    SetProcessMitigationPolicy,
+    PROCESS_MITIGATION_POLICY, ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy,
+    ProcessStrictHandleCheckPolicy, SetProcessMitigationPolicy,
 };
 
 /// `PROCESS_MITIGATION_IMAGE_LOAD_POLICY` bits: `NoRemoteImages`, `NoLowMandatoryLabelImages`
@@ -20,6 +21,8 @@ pub(crate) const IMAGE_LOAD_FLAGS: u32 = 0b111;
 /// `PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY` bits: `RaiseExceptionOnInvalidHandleReference`
 /// and `HandleExceptionsPermanentlyEnabled`.
 pub(crate) const STRICT_HANDLE_FLAGS: u32 = 0b11;
+/// `PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY` bit: `DisableExtensionPoints`.
+pub(crate) const EXTENSION_POINT_FLAGS: u32 = 0b1;
 
 /// Restricts DLL search to System32 and terminates the process on heap corruption. Idempotent.
 ///
@@ -62,14 +65,17 @@ pub fn harden_process() -> Result<(), PlatformError> {
 ///
 /// - image loads: no images from remote (UNC) shares, none with a low mandatory label, and
 ///   System32 is searched before the application directory;
-/// - strict handle checks: using an invalid handle raises an exception instead of failing quietly.
+/// - strict handle checks: using an invalid handle raises an exception instead of failing quietly;
+/// - extension points disabled (security rule S14): no `AppInit` DLLs, global window hooks,
+///   Winsock LSPs or legacy (non-TSF) IMEs are loaded into the process. The Windows 11 IMEs are
+///   TSF and keep working.
 ///
-/// Arbitrary code guard and extension-point disabling are deliberately not applied (some GPU
-/// drivers generate code; IMEs are extension points). Idempotent.
+/// Arbitrary code guard is deliberately not applied (some GPU drivers generate code).
+/// Idempotent.
 ///
 /// # Errors
 /// Returns [`PlatformError::Win32`] naming the first policy whose `SetProcessMitigationPolicy`
-/// failed; the other policy is applied anyway.
+/// failed; the other policies are applied anyway.
 pub fn harden_gui_process() -> Result<(), PlatformError> {
     apply_gui_policies(set_gui_policy)
 }
@@ -79,6 +85,7 @@ pub fn harden_gui_process() -> Result<(), PlatformError> {
 enum GuiPolicy {
     ImageLoad,
     StrictHandleCheck,
+    ExtensionPointDisable,
 }
 
 /// Applies every GUI policy through `set`, also after one fails (each is independent), and
@@ -88,14 +95,30 @@ fn apply_gui_policies(
 ) -> Result<(), PlatformError> {
     let image = set(GuiPolicy::ImageLoad);
     let handles = set(GuiPolicy::StrictHandleCheck);
-    image.and(handles)
+    let extensions = set(GuiPolicy::ExtensionPointDisable);
+    image.and(handles).and(extensions)
 }
 
 fn set_gui_policy(policy: GuiPolicy) -> Result<(), PlatformError> {
     match policy {
         GuiPolicy::ImageLoad => set_image_load_policy(),
         GuiPolicy::StrictHandleCheck => set_strict_handle_policy(),
+        GuiPolicy::ExtensionPointDisable => set_extension_point_policy(),
     }
+}
+
+fn set_extension_point_policy() -> Result<(), PlatformError> {
+    let extensions = PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY {
+        Anonymous:
+            windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_EXTENSION_POINT_DISABLE_POLICY_0 {
+                Flags: EXTENSION_POINT_FLAGS,
+            },
+    };
+    set_policy(
+        ProcessExtensionPointDisablePolicy,
+        &extensions,
+        "SetProcessMitigationPolicy(ExtensionPointDisable)",
+    )
 }
 
 fn set_image_load_policy() -> Result<(), PlatformError> {
@@ -163,11 +186,16 @@ mod tests {
             match policy {
                 GuiPolicy::ImageLoad => Err(fail("image")),
                 GuiPolicy::StrictHandleCheck => Err(fail("handles")),
+                GuiPolicy::ExtensionPointDisable => Err(fail("extensions")),
             }
         });
         assert_eq!(
             applied,
-            [GuiPolicy::ImageLoad, GuiPolicy::StrictHandleCheck],
+            [
+                GuiPolicy::ImageLoad,
+                GuiPolicy::StrictHandleCheck,
+                GuiPolicy::ExtensionPointDisable
+            ],
             "a failed policy must not keep the next one from being applied"
         );
         assert!(
@@ -179,16 +207,30 @@ mod tests {
         let result = apply_gui_policies(|policy| {
             applied.push(policy);
             match policy {
-                GuiPolicy::ImageLoad => Ok(()),
+                GuiPolicy::ImageLoad | GuiPolicy::ExtensionPointDisable => Ok(()),
                 GuiPolicy::StrictHandleCheck => Err(fail("handles")),
             }
         });
-        assert_eq!(applied.len(), 2);
+        assert_eq!(applied.len(), 3);
         assert!(
             matches!(
                 result,
                 Err(PlatformError::Win32 {
                     call: "handles",
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        let result = apply_gui_policies(|policy| match policy {
+            GuiPolicy::ExtensionPointDisable => Err(fail("extensions")),
+            _ => Ok(()),
+        });
+        assert!(
+            matches!(
+                result,
+                Err(PlatformError::Win32 {
+                    call: "extensions",
                     ..
                 })
             ),

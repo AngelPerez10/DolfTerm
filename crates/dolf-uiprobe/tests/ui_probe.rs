@@ -91,4 +91,5 @@ fn mitigations_of_this_process_can_be_read() {
     let m = ui_probe::process_mitigations(std::process::id()).unwrap();
     // This test binary never hardens itself.
     assert!(!m.strict_handle_checks, "{m:?}");
+    assert!(!m.extension_points_disabled, "{m:?}");
 }

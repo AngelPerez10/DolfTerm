@@ -1,18 +1,20 @@
-//! The input wiring of the window app: keys and text, shortcuts, the pointer (selection, mouse
-//! reports, wheel), copy and paste, and the focus.
+//! The input wiring of the window app: keys and text (VT or win32-input-mode, chosen per event),
+//! shortcuts, the IME composition, the pointer (selection, mouse reports, wheel), copy and
+//! paste, and the focus.
 
 use std::time::Instant;
 
 use dolf_session::SessionError;
 use dolf_term::{
-    InputModes, KeyEvent, Modifiers, Scroll, Side, encode_focus, encode_mouse, encode_paste,
+    InputModes, KeyEvent, Modifiers, Scroll, Side, Win32Key, encode_focus, encode_mouse,
+    encode_paste, encode_win32_key,
 };
 use dolf_ui::{
-    CellHit, Command, PastePlan, PointerAction, PointerContext, cell_at, padding_px, plan_paste,
-    shortcut,
+    CellHit, Command, Composition, KeyTranslator, PastePlan, PointerAction, PointerContext,
+    Win32KeyTranslator, cell_at, padding_px, plan_paste, shortcut,
 };
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
-use tracing::debug;
+use tracing::{debug, info};
 
 use super::{Terminal, merge, with_session};
 use crate::host::{ClipboardRead, clears_selection_after_copy, right_click_accepted};
@@ -51,28 +53,222 @@ fn prepare_paste(text: &str, modes: InputModes) -> (PastePlan, Vec<u8>) {
     (plan, bytes)
 }
 
+/// What a keyboard event sends to the session, in the keyboard mode of that event.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Encoded {
+    /// Key events, encoded by the session with the terminal's input modes.
+    Vt(Vec<KeyEvent>),
+    /// win32-input-mode key records.
+    Win32(Vec<Win32Key>),
+}
+
+/// A keyboard event that may send keys (shortcuts are handled before).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum KeyboardEvent<'a> {
+    Down(&'a KeyInput),
+    Up(&'a KeyInput),
+    Text(char),
+    /// Text the IME confirmed; it takes the text path of the mode, as if typed.
+    Commit(&'a str),
+}
+
+/// Both key translators and the keyboard mode of the last event.
+///
+/// The mode is the terminal's `win32_input_mode()` at each event (only the session's output
+/// changes it, security rule S12); when it changes, both translators are reset so that no
+/// pending swallow of one mode applies to the other.
+#[derive(Debug, Default)]
+pub(super) struct Keyboard {
+    vt: KeyTranslator,
+    win32: Win32KeyTranslator,
+    win32_mode: bool,
+}
+
+impl Keyboard {
+    /// Translates `event` with the translator of the mode `win32`.
+    pub(super) fn translate(&mut self, win32: bool, event: KeyboardEvent<'_>) -> Encoded {
+        self.set_mode(win32);
+        if win32 {
+            let t = &mut self.win32;
+            Encoded::Win32(match event {
+                KeyboardEvent::Down(k) => t.on_key_down(k),
+                KeyboardEvent::Up(k) => t.on_key_up(k),
+                KeyboardEvent::Text(ch) => t.on_text(ch),
+                KeyboardEvent::Commit(text) => {
+                    // Committed text is never the character of a key-down already sent, so a
+                    // pending drop must not swallow it.
+                    t.reset();
+                    text.chars().flat_map(|ch| t.on_text(ch)).collect()
+                }
+            })
+        } else {
+            let t = &mut self.vt;
+            Encoded::Vt(match event {
+                KeyboardEvent::Down(k) => t.on_key(k).into_iter().collect(),
+                // The VT encodings have no key releases.
+                KeyboardEvent::Up(_) => Vec::new(),
+                KeyboardEvent::Text(ch) => t.on_text(ch).into_iter().collect(),
+                KeyboardEvent::Commit(text) => {
+                    t.reset();
+                    text.chars().filter_map(|ch| t.on_text(ch)).collect()
+                }
+            })
+        }
+    }
+
+    /// Follows the terminal's keyboard mode, resetting both translators when it changes.
+    pub(super) fn set_mode(&mut self, win32: bool) {
+        if win32 != self.win32_mode {
+            info!(win32, "keyboard mode changed");
+            self.win32_mode = win32;
+            self.vt.reset();
+            self.win32.reset();
+        }
+    }
+
+    /// The current key-down ran a shortcut: neither translator sends its character.
+    pub(super) fn consumed(&mut self) {
+        self.vt.consumed();
+        self.win32.consumed();
+    }
+
+    /// Clears what both translators keep pending (on focus loss).
+    pub(super) fn reset(&mut self) {
+        self.vt.reset();
+        self.win32.reset();
+    }
+}
+
+/// Whether sending `records` first clears the selection and returns to the live screen, as a
+/// typed key does: only a key-down that is not a lone modifier or lock key (pressing Ctrl and
+/// Shift before Ctrl+Shift+C must keep the selection to copy).
+fn snaps_to_input(records: &[Win32Key]) -> bool {
+    records.iter().any(|r| {
+        r.down
+            && !matches!(
+                r.vk,
+                // SHIFT, CONTROL, MENU, PAUSE, CAPITAL, LWIN, RWIN, NUMLOCK, SCROLL and the
+                // left/right SHIFT, CONTROL and MENU keys.
+                0x10..=0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5
+            )
+    })
+}
+
 impl Terminal {
-    /// A key-down: a shortcut runs first; any other key goes to the session.
+    /// The terminal's keyboard mode and whether it has a selection; VT without a session.
+    fn keyboard_state(&self) -> (bool, bool) {
+        self.with_terminal(|t| (t.win32_input_mode(), t.has_selection()))
+            .unwrap_or((false, false))
+    }
+
+    /// A key-down: a shortcut runs first, in both keyboard modes; any other key goes to the
+    /// session.
     pub(super) fn on_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         let typed = self.metrics.is_some().then(Instant::now);
-        let selected = self.with_terminal(|t| t.has_selection()).unwrap_or(false);
+        let (win32, selected) = self.keyboard_state();
+        self.keyboard.set_mode(win32);
         if let Some(command) = shortcut(key, selected) {
-            self.keys.consumed();
+            self.keyboard.consumed();
             return self.run_command(window, command);
         }
-        if let Some(key) = self.keys.on_key(key) {
-            self.send_key(key, typed);
-        }
+        let encoded = self.keyboard.translate(win32, KeyboardEvent::Down(key));
+        self.send_encoded(encoded, typed);
+        self.pending_frame()
+    }
+
+    /// A key-up: sent only in win32-input-mode.
+    pub(super) fn on_key_up(&mut self, key: &KeyInput) -> Control {
+        let (win32, _) = self.keyboard_state();
+        let encoded = self.keyboard.translate(win32, KeyboardEvent::Up(key));
+        self.send_encoded(encoded, None);
         self.pending_frame()
     }
 
     /// A character from the window.
     pub(super) fn on_text(&mut self, ch: char) -> Control {
         let typed = self.metrics.is_some().then(Instant::now);
-        if let Some(key) = self.keys.on_text(ch) {
-            self.send_key(key, typed);
-        }
+        let (win32, _) = self.keyboard_state();
+        let encoded = self.keyboard.translate(win32, KeyboardEvent::Text(ch));
+        self.send_encoded(encoded, typed);
         self.pending_frame()
+    }
+
+    /// The IME's provisional text changed: it is drawn at the cursor, never sent (S13).
+    pub(super) fn on_ime_composition(&mut self, text: String, cursor: usize) -> Control {
+        if text.is_empty() {
+            return self.end_composition();
+        }
+        self.composition = Some(Composition { text, cursor });
+        self.ime_area_due = true;
+        self.refresh()
+    }
+
+    /// The IME confirmed `text`: it goes to the session by the text path of the current mode,
+    /// and the provisional text is gone.
+    pub(super) fn on_ime_commit(&mut self, text: &str) -> Control {
+        let typed = self.metrics.is_some().then(Instant::now);
+        let composing = self.clear_composition();
+        let (win32, _) = self.keyboard_state();
+        let encoded = self.keyboard.translate(win32, KeyboardEvent::Commit(text));
+        self.send_encoded(encoded, typed);
+        if composing {
+            self.refresh()
+        } else {
+            self.pending_frame()
+        }
+    }
+
+    /// The composition ended or was cancelled: the provisional text is removed.
+    pub(super) fn end_composition(&mut self) -> Control {
+        if self.clear_composition() {
+            self.refresh()
+        } else {
+            self.pending_frame()
+        }
+    }
+
+    /// Forgets the composition; `true` if there was one (the frame must be rendered again).
+    fn clear_composition(&mut self) -> bool {
+        self.ime_anchor = None;
+        self.ime_area_due = false;
+        self.composition.take().is_some()
+    }
+
+    /// Sends what a keyboard event produced.
+    fn send_encoded(&mut self, encoded: Encoded, typed: Option<Instant>) {
+        match encoded {
+            Encoded::Vt(keys) => {
+                for key in keys {
+                    if !self.send_key(key, typed) {
+                        break;
+                    }
+                }
+            }
+            Encoded::Win32(records) => self.send_records(&records, typed),
+        }
+    }
+
+    /// Writes win32-input-mode key records (`encode_win32_key`) to the session.
+    fn send_records(&mut self, records: &[Win32Key], typed: Option<Instant>) {
+        if records.is_empty() {
+            return;
+        }
+        if snaps_to_input(records) {
+            self.snap_to_input();
+        }
+        let bytes: Vec<u8> = records.iter().flat_map(encode_win32_key).collect();
+        match with_session(&self.shared, self.session, |s| s.write(bytes)) {
+            Some(Ok(())) => {
+                if let (Some(metrics), Some(at)) = (self.metrics.as_mut(), typed) {
+                    metrics.on_key(at);
+                }
+            }
+            Some(Err(SessionError::InputBackpressure)) => {
+                debug!(records = records.len(), "input queue full; keys dropped");
+            }
+            Some(Err(err)) => debug!(error = %err, "keys not sent"),
+            None => debug!("keys dropped: no session"),
+        }
     }
 
     /// Sends `key` to the session (or keeps it until the session starts). A key typed at `typed`
@@ -389,7 +585,10 @@ impl Terminal {
         self.focused = focused;
         let mut control = Control::Idle;
         if !focused {
-            self.keys.reset();
+            self.keyboard.reset();
+            if self.clear_composition() {
+                self.refresh();
+            }
             // The buttons the application saw pressed are released before the focus-out report.
             let releases = self.pointer.cancel();
             control = self.apply_pointer(window, releases);
@@ -441,5 +640,183 @@ mod paste_dialog_tests {
             confirm_body(2, "a\nb"),
             "Paste 2 lines? Each one runs as a command as soon as it is pasted.\n\na\nb"
         );
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::{Encoded, Keyboard, KeyboardEvent, snaps_to_input};
+    use dolf_term::{ENHANCED_KEY, Key, KeyEvent, LEFT_CTRL_PRESSED, Modifiers, Win32Key};
+    use dolf_window::{KeyInput, KeyMods};
+
+    fn key(vk: u16, unicode: Option<char>, extended: bool) -> KeyInput {
+        KeyInput {
+            vk,
+            scan: 0x1C,
+            mods: KeyMods::default(),
+            repeat: false,
+            base_char: None,
+            extended,
+            control: 0,
+            unicode,
+        }
+    }
+
+    fn ctrl_a() -> KeyInput {
+        KeyInput {
+            vk: 0x41,
+            scan: 0x1E,
+            mods: KeyMods {
+                ctrl: true,
+                ..KeyMods::default()
+            },
+            repeat: false,
+            base_char: Some('a'),
+            extended: false,
+            control: LEFT_CTRL_PRESSED,
+            unicode: Some('\u{1}'),
+        }
+    }
+
+    fn text(ch: char) -> KeyEvent {
+        KeyEvent {
+            key: Key::Char(ch),
+            mods: Modifiers::default(),
+            vk: 0,
+            scan: 0,
+        }
+    }
+
+    #[test]
+    fn keyboard_mode_is_chosen_per_event() {
+        let mut kb = Keyboard::default();
+        // Keypad Enter (extended): a plain Enter outside win32-input-mode...
+        let enter = key(0x0D, Some('\r'), true);
+        let Encoded::Vt(keys) = kb.translate(false, KeyboardEvent::Down(&enter)) else {
+            panic!("VT mode must use the VT translator");
+        };
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].key, Key::Enter);
+        // ...and a record with ENHANCED_KEY in it, decided by the mode of this event.
+        let Encoded::Win32(records) = kb.translate(true, KeyboardEvent::Down(&enter)) else {
+            panic!("win32 mode must use the win32 translator");
+        };
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].vk, 0x0D);
+        assert_eq!(records[0].unicode, u16::from(b'\r'));
+        assert!(records[0].down);
+        assert_ne!(records[0].control & ENHANCED_KEY, 0);
+        assert_eq!(
+            kb.translate(true, KeyboardEvent::Text('\r')),
+            Encoded::Win32(Vec::new())
+        );
+        let Encoded::Win32(up) = kb.translate(true, KeyboardEvent::Up(&enter)) else {
+            panic!("win32 key-up");
+        };
+        assert_eq!(up.len(), 1);
+        assert!(!up[0].down);
+        // Key-ups are not sent in VT mode.
+        assert_eq!(
+            kb.translate(false, KeyboardEvent::Up(&enter)),
+            Encoded::Vt(Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_mode_change_resets_both_translators() {
+        let mut kb = Keyboard::default();
+        // Ctrl+A in VT mode swallows the next character...
+        let Encoded::Vt(keys) = kb.translate(false, KeyboardEvent::Down(&ctrl_a())) else {
+            panic!("VT");
+        };
+        assert_eq!(keys.len(), 1);
+        // ...unless the mode changed in between, which resets the pending swallow.
+        let _ = kb.translate(true, KeyboardEvent::Text('x'));
+        assert_eq!(
+            kb.translate(false, KeyboardEvent::Text('b')),
+            Encoded::Vt(vec![text('b')])
+        );
+        // Without a mode change the swallow stands.
+        let _ = kb.translate(false, KeyboardEvent::Down(&ctrl_a()));
+        assert_eq!(
+            kb.translate(false, KeyboardEvent::Text('\u{1}')),
+            Encoded::Vt(Vec::new())
+        );
+    }
+
+    #[test]
+    fn a_shortcut_is_consumed_in_both_translators() {
+        let mut kb = Keyboard::default();
+        kb.consumed();
+        assert_eq!(
+            kb.translate(false, KeyboardEvent::Text('\u{3}')),
+            Encoded::Vt(Vec::new())
+        );
+        let mut kb = Keyboard::default();
+        kb.consumed();
+        assert_eq!(
+            kb.translate(true, KeyboardEvent::Text('\u{3}')),
+            Encoded::Win32(Vec::new())
+        );
+    }
+
+    #[test]
+    fn ime_commit_goes_through_the_text_path() {
+        let mut kb = Keyboard::default();
+        assert_eq!(
+            kb.translate(false, KeyboardEvent::Commit("é")),
+            Encoded::Vt(vec![text('é')])
+        );
+        let Encoded::Win32(records) = kb.translate(true, KeyboardEvent::Commit("é")) else {
+            panic!("win32");
+        };
+        let expected = |down| Win32Key {
+            vk: 0,
+            scan: 0,
+            unicode: 0xE9,
+            down,
+            repeat: 1,
+            control: 0,
+        };
+        assert_eq!(records, [expected(true), expected(false)]);
+        // A commit right after a key that carried its character is still sent whole.
+        let _ = kb.translate(true, KeyboardEvent::Down(&key(0x41, Some('a'), false)));
+        let Encoded::Win32(records) = kb.translate(true, KeyboardEvent::Commit("é")) else {
+            panic!("win32");
+        };
+        assert_eq!(records.len(), 2);
+        let _ = kb.translate(false, KeyboardEvent::Down(&ctrl_a()));
+        assert_eq!(
+            kb.translate(false, KeyboardEvent::Commit("é")),
+            Encoded::Vt(vec![text('é')])
+        );
+        // Every character of a longer commit is sent.
+        let Encoded::Vt(keys) = kb.translate(false, KeyboardEvent::Commit("日本")) else {
+            panic!("VT");
+        };
+        assert_eq!(keys, [text('日'), text('本')]);
+    }
+
+    #[test]
+    fn only_keys_that_type_return_to_the_live_screen() {
+        let record = |vk, unicode, down| Win32Key {
+            vk,
+            scan: 0,
+            unicode,
+            down,
+            repeat: 1,
+            control: 0,
+        };
+        // Ctrl, Shift or Alt alone (for example before Ctrl+Shift+C) keep the selection.
+        for vk in [0x10, 0x11, 0x12, 0xA0, 0xA3, 0x5B, 0x14] {
+            assert!(!snaps_to_input(&[record(vk, 0, true)]), "{vk:#x}");
+        }
+        assert!(!snaps_to_input(&[record(0x41, 0x61, false)]), "a key-up");
+        assert!(snaps_to_input(&[record(0x41, 0x61, true)]));
+        assert!(snaps_to_input(&[record(0x26, 0, true)]), "an arrow");
+        assert!(snaps_to_input(&[
+            record(0, 0xE9, true),
+            record(0, 0xE9, false)
+        ]));
     }
 }
