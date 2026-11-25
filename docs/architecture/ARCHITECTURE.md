@@ -473,8 +473,8 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     texto con algún salto de línea (incluido uno final, que ejecutaría el comando) pide
     confirmación con una vista previa saneada (sin controles ni bidi) de hasta 5 líneas de 80
     caracteres, y el botón por defecto es **Cancelar**. Un texto codificado de más de
-    `MAX_PASTE_BYTES` = 4 MiB no se pega y se avisa al usuario. No existe camino que pegue sin
-    una acción explícita del usuario. El plan y los bytes salen de una sola lectura de los
+    `MAX_PASTE_BYTES` = 4 MiB no se pega y se avisa al usuario. Ningún camino pega sin una
+    acción del usuario, salvo el clic derecho falsificado de S11 (mismo usuario e integridad). El plan y los bytes salen de una sola lectura de los
     modos (`prepare_paste`).
   - **S9 — Portapapeles**: se lee sólo como respuesta a un atajo o clic de pegar; OSC 52 nunca
     lee. Una escritura OSC 52 se aplica sólo si la ventana tiene el foco; si no, se descarta y se
@@ -487,8 +487,11 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     lleva `#[ignore]`.
   - **S11 — Mensajes de ratón ajenos**: como S5, cualquier proceso del mismo usuario e
     integridad puede enviar `WM_LBUTTONDOWN` o `WM_RBUTTONDOWN` a la ventana, y un clic derecho
-    falsificado pegaría. Lo mitiga S8: un pegado con salto de línea siempre pregunta y uno sin
-    salto no se ejecuta solo. Se mantiene la prohibición de `ChangeWindowMessageFilterEx` y de
+    falsificado pegaría. UIPI sigue bloqueando a los procesos de menor integridad. Lo mitiga S8
+    sólo sin *bracketed paste*: entonces un pegado con salto de línea pregunta. **Excepción**: con
+    *bracketed paste* activo, un clic derecho falsificado pega texto multilínea sin preguntar; la
+    aplicación lo recibe como pegado (datos entre marcas, no como comandos) y `encode_paste` quita
+    ESC, de modo que el texto no puede cerrar la marca antes de tiempo. Se mantiene la prohibición de `ChangeWindowMessageFilterEx` y de
     `DragAcceptFiles`.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
