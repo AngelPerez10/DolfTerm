@@ -5,6 +5,7 @@
 mod atlas;
 mod error;
 mod gpu;
+mod grid;
 mod target;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -12,6 +13,7 @@ mod text;
 
 pub use error::RenderError;
 pub use gpu::{Gpu, GpuPreference};
+pub use grid::GridRenderer;
 pub use target::{Offscreen, RenderTarget, Surface};
 pub use text::{CellMetrics, FontSpec, TextSystem};
 
@@ -20,23 +22,9 @@ pub use text::{CellMetrics, FontSpec, TextSystem};
 pub use atlas::{AtlasSlot, GlyphAtlas, GlyphKey};
 
 /// Vertex shader of the grid (`shaders/grid.hlsl`, `vs_main`), compiled by `cargo xtask shaders`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "consumed by the grid renderer (phase 3.1, Task 5)"
-    )
-)]
 pub(crate) static GRID_VS: &[u8] = include_bytes!("../shaders/grid_vs.cso");
 
 /// Pixel shader of the grid (`shaders/grid.hlsl`, `ps_main`), compiled by `cargo xtask shaders`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "consumed by the grid renderer (phase 3.1, Task 5)"
-    )
-)]
 pub(crate) static GRID_PS: &[u8] = include_bytes!("../shaders/grid_ps.cso");
 
 #[cfg(test)]

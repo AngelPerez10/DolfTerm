@@ -35,10 +35,27 @@ const SWAP_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAIT
 /// Number of swap chain buffers (the flip model needs at least 2).
 const BUFFER_COUNT: u32 = 2;
 
-/// Something the renderer can draw into.
-pub trait RenderTarget {
+/// Something the renderer can draw into: `Offscreen` or `Surface` (the trait is sealed).
+pub trait RenderTarget: sealed::Sealed {
     /// Size of the target in physical pixels.
     fn size_px(&self) -> (u32, u32);
+}
+
+pub(crate) mod sealed {
+    use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
+
+    use crate::{Gpu, RenderError};
+
+    /// Crate-private half of `RenderTarget`: the view the grid renderer draws into. Being in a
+    /// private module, it cannot be named, so only this crate can implement `RenderTarget`.
+    pub trait Sealed {
+        /// The render target view of this target, for `gpu`.
+        ///
+        /// # Errors
+        /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the
+        /// target, or if the target has no view (a `Surface` after a failed resize).
+        fn render_view(&self, gpu: &Gpu) -> Result<&ID3D11RenderTargetView, RenderError>;
+    }
 }
 
 /// `E_INVALIDARG` as a `RenderError`: bad sizes and targets used with a foreign `Gpu`.
@@ -58,7 +75,7 @@ pub(crate) fn ensure_same_device(owner: &ID3D11Device, gpu: &Gpu) -> Result<(), 
 }
 
 /// Converts an 8-bit colour to the normalised clear colour of a UNORM target (alpha 1).
-fn clear_color(rgb: dolf_term::Rgb) -> [f32; 4] {
+pub(crate) fn clear_color(rgb: dolf_term::Rgb) -> [f32; 4] {
     [
         f32::from(rgb.r) / 255.0,
         f32::from(rgb.g) / 255.0,
@@ -141,7 +158,7 @@ impl Offscreen {
         // the call.
         unsafe {
             gpu.context()
-                .ClearRenderTargetView(self.rtv(), &clear_color(rgb));
+                .ClearRenderTargetView(&self.rtv, &clear_color(rgb));
         }
         Ok(())
     }
@@ -157,16 +174,18 @@ impl Offscreen {
         ensure_same_device(&self.device, gpu)?;
         read_texture_rgba(gpu, &self.texture, self.width, self.height)
     }
-
-    /// The render target view (consumed by the grid renderer).
-    pub(crate) fn rtv(&self) -> &ID3D11RenderTargetView {
-        &self.rtv
-    }
 }
 
 impl RenderTarget for Offscreen {
     fn size_px(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+}
+
+impl sealed::Sealed for Offscreen {
+    fn render_view(&self, gpu: &Gpu) -> Result<&ID3D11RenderTargetView, RenderError> {
+        ensure_same_device(&self.device, gpu)?;
+        Ok(&self.rtv)
     }
 }
 
@@ -250,7 +269,7 @@ fn texture_desc(width: u32, height: u32, staging: bool) -> D3D11_TEXTURE2D_DESC 
 }
 
 /// D3D11 flag enums are `i32` newtypes while the descriptor fields are `u32` bit sets.
-fn flag_bits(flags: i32) -> u32 {
+pub(crate) fn flag_bits(flags: i32) -> u32 {
     u32::from_ne_bytes(flags.to_ne_bytes())
 }
 
@@ -431,20 +450,18 @@ impl Surface {
     pub fn simulate_lost_target_view(&mut self) {
         self.rtv = None;
     }
-
-    /// The render target view of the current back buffer (`None` after a failed resize).
-    #[expect(
-        dead_code,
-        reason = "consumed by the grid renderer (phase 3.1, Task 5)"
-    )]
-    pub(crate) fn rtv(&self) -> Option<&ID3D11RenderTargetView> {
-        self.rtv.as_ref()
-    }
 }
 
 impl RenderTarget for Surface {
     fn size_px(&self) -> (u32, u32) {
         (self.width, self.height)
+    }
+}
+
+impl sealed::Sealed for Surface {
+    fn render_view(&self, gpu: &Gpu) -> Result<&ID3D11RenderTargetView, RenderError> {
+        ensure_same_device(&self.device, gpu)?;
+        self.rtv.as_ref().ok_or_else(invalid_arg)
     }
 }
 

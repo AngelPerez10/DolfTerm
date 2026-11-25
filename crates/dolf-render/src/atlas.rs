@@ -347,10 +347,6 @@ impl GlyphAtlas {
     ///
     /// # Errors
     /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the atlas.
-    #[expect(
-        dead_code,
-        reason = "consumed by the grid renderer (phase 3.1, Task 5)"
-    )]
     pub(crate) fn shader_view(&self, gpu: &Gpu) -> Result<&ID3D11ShaderResourceView, RenderError> {
         ensure_same_device(&self.device, gpu)?;
         Ok(&self.srv)

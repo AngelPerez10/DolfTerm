@@ -2,3 +2,4 @@
 *.vt binary
 *.screen -text
 *.cso binary
+*.png binary

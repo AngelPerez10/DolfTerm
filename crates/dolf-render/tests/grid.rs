@@ -1,0 +1,366 @@
+//! Grid renderer golden-image tests (WARP, `FontSpec::terminal(96)`).
+//!
+//! `DOLF_UPDATE_GOLDENS=1` rewrites `tests/golden/*.png`; otherwise every image is compared with
+//! its golden with a per-channel tolerance of 8 and at most 0.5 % bad pixels.
+#![allow(clippy::unwrap_used)]
+
+use std::path::PathBuf;
+
+use dolf_render::testing::{images_match, read_png, write_png};
+use dolf_render::{FontSpec, Gpu, GpuPreference, GridRenderer, Offscreen, RenderError, TextSystem};
+use dolf_term::{GridSize, RenderFrame, Rgb, Terminal, TerminalConfig};
+
+/// Inner margin of the terminal: 10 DIP, which is 10 px at 96 DPI.
+const MARGIN: f32 = 10.0;
+
+const PLAIN_TEXT: &[u8] = b"PS C:\\> echo hola";
+
+struct Image {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+fn frame_of(cols: u16, rows: u16, bytes: &[u8]) -> RenderFrame {
+    let mut t = Terminal::new(GridSize::new(cols, rows), &TerminalConfig::default());
+    t.advance(bytes);
+    let mut f = RenderFrame::default();
+    t.render_into(&mut f);
+    f
+}
+
+fn renderer(gpu: &Gpu) -> GridRenderer {
+    GridRenderer::new(gpu, &TextSystem::new().unwrap(), FontSpec::terminal(96)).unwrap()
+}
+
+/// Size of the target that holds `frame` plus the margin on every side.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "cell metrics are small whole positive pixel values"
+)]
+fn target_size(r: &GridRenderer, frame: &RenderFrame) -> (u32, u32) {
+    let m = r.metrics();
+    let w = f32::from(frame.cols) * m.width_px + 2.0 * MARGIN;
+    let h = f32::from(frame.rows) * m.height_px + 2.0 * MARGIN;
+    (w as u32, h as u32)
+}
+
+fn draw_at(
+    gpu: &Gpu,
+    r: &mut GridRenderer,
+    frame: &RenderFrame,
+    origin: (f32, f32),
+    focused: bool,
+) -> Image {
+    let (width, height) = target_size(r, frame);
+    let target = Offscreen::new(gpu, width, height).unwrap();
+    r.draw(gpu, &target, frame, origin, focused).unwrap();
+    Image {
+        width,
+        height,
+        rgba: target.read_rgba(gpu).unwrap(),
+    }
+}
+
+fn draw(gpu: &Gpu, r: &mut GridRenderer, frame: &RenderFrame, focused: bool) -> Image {
+    draw_at(gpu, r, frame, (MARGIN, MARGIN), focused)
+}
+
+fn render(cols: u16, rows: u16, bytes: &[u8], focused: bool) -> Image {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    draw(&gpu, &mut r, &frame_of(cols, rows, bytes), focused)
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden")
+        .join(format!("{name}.png"))
+}
+
+fn updating_goldens() -> bool {
+    std::env::var_os("DOLF_UPDATE_GOLDENS").is_some_and(|v| v == "1")
+}
+
+/// Writes the golden (`DOLF_UPDATE_GOLDENS=1`) or compares `img` with it.
+fn check_golden(name: &str, img: &Image) {
+    if updating_goldens() {
+        let path = golden_path(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_png(&path, img.width, img.height, &img.rgba).unwrap();
+        return;
+    }
+    compare_golden(name, img);
+}
+
+/// Compares `img` with a golden owned (and written) by another test. Skipped while the goldens
+/// are being regenerated, so concurrent tests never read a half-written file.
+fn compare_reused_golden(name: &str, img: &Image) {
+    if !updating_goldens() {
+        compare_golden(name, img);
+    }
+}
+
+fn compare_golden(name: &str, img: &Image) {
+    let path = golden_path(name);
+    let (w, h, golden) = read_png(&path)
+        .unwrap_or_else(|e| panic!("missing golden {name} ({e}); run with DOLF_UPDATE_GOLDENS=1"));
+    assert_eq!(
+        (w, h),
+        (img.width, img.height),
+        "golden {name}: size differs"
+    );
+    let max_bad = (img.width as usize * img.height as usize) / 200;
+    if !images_match(&img.rgba, &golden, 8, max_bad) {
+        let actual = std::env::temp_dir().join(format!("dolf-grid-{name}.actual.png"));
+        write_png(&actual, img.width, img.height, &img.rgba).unwrap();
+        panic!("golden {name} differs; actual image written to the temp directory");
+    }
+}
+
+/// The RGBA pixel at (x, y).
+fn pixel(img: &Image, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * img.width + x) * 4) as usize;
+    [
+        img.rgba[i],
+        img.rgba[i + 1],
+        img.rgba[i + 2],
+        img.rgba[i + 3],
+    ]
+}
+
+/// Brightest channel value inside the cell (col, row) drawn at the default margin.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "cell metrics are small whole positive pixel values"
+)]
+fn cell_max(r: &GridRenderer, img: &Image, col: u32, row: u32) -> u8 {
+    let m = r.metrics();
+    let (cw, ch) = (m.width_px as u32, m.height_px as u32);
+    let (x0, y0) = (MARGIN as u32 + col * cw, MARGIN as u32 + row * ch);
+    let mut max = 0;
+    for y in y0..y0 + ch {
+        for x in x0..x0 + cw {
+            max = max.max(pixel(img, x, y)[..3].iter().copied().max().unwrap_or(0));
+        }
+    }
+    max
+}
+
+#[test]
+fn golden_plain_text() {
+    check_golden("plain_text", &render(40, 3, PLAIN_TEXT, true));
+}
+
+#[test]
+fn golden_colors_and_inverse() {
+    check_golden(
+        "colors_and_inverse",
+        &render(
+            40,
+            3,
+            b"\x1b[31mred \x1b[42mgreen-bg \x1b[7minverse\x1b[0m",
+            true,
+        ),
+    );
+}
+
+#[test]
+fn golden_bold_underline_strike() {
+    check_golden(
+        "bold_underline_strike",
+        &render(40, 3, b"\x1b[1mB\x1b[0m \x1b[4mU\x1b[0m \x1b[9mS", true),
+    );
+}
+
+#[test]
+fn golden_cursor_focused_and_unfocused() {
+    // The cursor sits on the 'h' of "hola", so the focused block shows the glyph in black.
+    let bytes = b"PS C:\\> echo hola\x1b[4D";
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let frame = frame_of(40, 3, bytes);
+    let focused = draw(&gpu, &mut r, &frame, true);
+    let unfocused = draw(&gpu, &mut r, &frame, false);
+    check_golden("cursor_focused", &focused);
+    check_golden("cursor_unfocused", &unfocused);
+
+    // Focused: the cursor cell is #ededed (its corner pixel is never glyph coverage).
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (x, y) = ((MARGIN + 13.0 * m.width_px) as u32, MARGIN as u32);
+    assert_eq!(pixel(&focused, x, y), [0xed, 0xed, 0xed, 255]);
+    // Unfocused: a 1 px outline, so the corner is #ededed and the centre is not.
+    assert_eq!(pixel(&unfocused, x, y), [0xed, 0xed, 0xed, 255]);
+    assert_ne!(pixel(&unfocused, x + 1, y + 1), [0xed, 0xed, 0xed, 255]);
+}
+
+#[test]
+fn golden_cursor_bar_shapes() {
+    // DECSCUSR 4 (steady underline) and 6 (steady beam), cursor after the text.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let underline = draw(&gpu, &mut r, &frame_of(40, 3, b"PS C:\\> \x1b[4 q"), true);
+    let beam = draw(&gpu, &mut r, &frame_of(40, 3, b"PS C:\\> \x1b[6 q"), true);
+    check_golden("cursor_underline", &underline);
+    check_golden("cursor_beam", &beam);
+
+    // The goldens' 0.5 % budget (115 px here) is larger than a cursor, so check its pixels:
+    // the underline fills the bottom row of cell 8, the beam its left column.
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (x0, y0, cw, ch) = (
+        (MARGIN + 8.0 * m.width_px) as u32,
+        MARGIN as u32,
+        m.width_px as u32,
+        m.height_px as u32,
+    );
+    let cursor = [0xed, 0xed, 0xed, 255];
+    let black = [0, 0, 0, 255];
+    assert_eq!(pixel(&underline, x0 + cw / 2, y0 + ch - 1), cursor);
+    assert_eq!(pixel(&underline, x0, y0 + ch / 2), black);
+    assert_eq!(pixel(&beam, x0, y0 + ch / 2), cursor);
+    assert_eq!(pixel(&beam, x0 + cw / 2, y0 + ch - 1), black);
+}
+
+#[test]
+fn fallback_and_wide_glyphs() {
+    let frame = frame_of(20, 1, "日本語 😀 x".as_bytes());
+    // Three wide CJK characters (columns 0-5), a space, a wide emoji (7-8), a space: 'x' is 10.
+    let x_col = frame.row(0).iter().position(|c| c.ch == 'x');
+    assert_eq!(x_col, Some(10));
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &frame, true);
+    check_golden("fallback_and_wide", &img);
+    // Both halves of every wide character are drawn (fallback fonts supply the glyphs).
+    for col in [0, 1, 2, 3, 4, 5, 7, 8, 10] {
+        assert!(cell_max(&r, &img, col, 0) > 100, "column {col} is empty");
+    }
+}
+
+#[test]
+fn set_font_rebuilds_metrics_at_new_size() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let text = TextSystem::new().unwrap();
+    let mut r = GridRenderer::new(&gpu, &text, FontSpec::terminal(96)).unwrap();
+    let small = r.metrics();
+    r.set_font(&gpu, &text, FontSpec::terminal(144)).unwrap();
+    let big = r.metrics();
+    assert!(
+        (big.width_px - small.width_px * 1.5).abs() <= 1.0,
+        "{small:?} -> {big:?}"
+    );
+    assert!(
+        (big.height_px - small.height_px * 1.5).abs() <= 1.0,
+        "{small:?} -> {big:?}"
+    );
+    // The rebuilt atlas draws at the new size.
+    let frame = frame_of(10, 1, b"x");
+    let img = draw(&gpu, &mut r, &frame, false);
+    assert!(cell_max(&r, &img, 0, 0) > 100);
+}
+
+#[test]
+fn renderer_recovers_after_device_lost() {
+    let frame = frame_of(40, 3, PLAIN_TEXT);
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let (w, h) = target_size(&r, &frame);
+    let target = Offscreen::new(&gpu, w, h).unwrap();
+    r.draw(&gpu, &target, &frame, (MARGIN, MARGIN), true)
+        .unwrap();
+
+    gpu.simulate_device_lost();
+    assert!(matches!(
+        r.draw(&gpu, &target, &frame, (MARGIN, MARGIN), true),
+        Err(RenderError::DeviceLost)
+    ));
+
+    drop((target, r, gpu));
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    compare_reused_golden("plain_text", &draw(&gpu, &mut r, &frame, true));
+}
+
+#[test]
+fn empty_frame_draws_black() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let target = Offscreen::new(&gpu, 32, 16).unwrap();
+    // Start from a non-black target: draw must clear it.
+    target.clear(&gpu, Rgb { r: 200, g: 0, b: 0 }).unwrap();
+    r.draw(&gpu, &target, &RenderFrame::default(), (0.0, 0.0), true)
+        .unwrap();
+    let px = target.read_rgba(&gpu).unwrap();
+    assert!(px.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 255]));
+}
+
+#[test]
+fn fractional_origin_is_snapped_to_whole_pixels() {
+    // 10.4 and 9.6 both snap to 10: the image is the plain-text golden.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let frame = frame_of(40, 3, PLAIN_TEXT);
+    compare_reused_golden(
+        "plain_text",
+        &draw_at(&gpu, &mut r, &frame, (10.4, 9.6), true),
+    );
+}
+
+#[test]
+fn dim_text_is_drawn_at_reduced_intensity() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &frame_of(10, 1, b"X\x1b[2mX"), false);
+    let (normal, dim) = (cell_max(&r, &img, 0, 0), cell_max(&r, &img, 1, 0));
+    // Foreground #e5e5e5 (229) at 2/3 intensity is 153.
+    assert!(normal >= 220, "normal {normal}");
+    assert!(dim.abs_diff(153) <= 8, "dim {dim}");
+}
+
+#[test]
+fn a_full_atlas_draws_the_cell_without_its_glyph() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = GridRenderer::with_atlas_capacity(
+        &gpu,
+        &TextSystem::new().unwrap(),
+        FontSpec::terminal(96),
+        2,
+    )
+    .unwrap();
+    // Three distinct glyphs in one frame, two atlas cells: the frame still draws.
+    let img = draw(&gpu, &mut r, &frame_of(10, 1, b"\x1b[4mabc"), false);
+    assert!(cell_max(&r, &img, 0, 0) > 100);
+    assert!(cell_max(&r, &img, 1, 0) > 100);
+    // The third cell has no glyph but keeps its underline.
+    assert!(cell_max(&r, &img, 2, 0) > 100);
+}
+
+#[test]
+fn draw_rejects_a_foreign_gpu() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let other = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let target = Offscreen::new(&other, 8, 8).unwrap();
+    let frame = frame_of(2, 1, b"x");
+    assert!(matches!(
+        r.draw(&gpu, &target, &frame, (0.0, 0.0), true),
+        Err(RenderError::Hresult(0x8007_0057))
+    ));
+    assert!(matches!(
+        r.draw(&other, &target, &frame, (0.0, 0.0), true),
+        Err(RenderError::Hresult(0x8007_0057))
+    ));
+}
