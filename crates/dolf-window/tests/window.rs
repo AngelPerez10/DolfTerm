@@ -13,20 +13,26 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dolf_window::{App, Control, KeyInput, KeyMods, Window, WindowEvent, WindowOptions, run};
-use windows::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, RECT, WPARAM};
+use dolf_window::{
+    App, Control, KeyInput, KeyMods, MouseButton, MouseButtons, Window, WindowEvent, WindowOptions,
+    run,
+};
+use windows::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, DestroyWindow, EnableMenuItem, GWLP_USERDATA, GetSystemMenu, GetWindowLongPtrW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND, MF_GRAYED,
-    PostMessageW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW,
-    SetWindowPos, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
-    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE,
-    WM_SYSCHAR, WM_SYSKEYDOWN,
+    CREATESTRUCTW, CS_DBLCLKS, DestroyWindow, EnableMenuItem, GCL_STYLE, GWLP_USERDATA,
+    GetClassLongPtrW, GetSystemMenu, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND, MF_GRAYED, PostMessageW,
+    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
+    WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
 };
 use windows::core::w;
 
@@ -1226,4 +1232,196 @@ fn panic_in_a_modal_tick_unwinds_out_of_run() {
     assert!(!app.timed_out);
     let payload = outcome.expect_err("run returned instead of unwinding");
     assert_eq!(payload.downcast_ref::<&str>(), Some(&"modal boom"));
+}
+
+/// `MK_*` flags of a mouse message's wParam (winuser.h).
+const MK_LBUTTON: usize = 0x0001;
+const MK_RBUTTON: usize = 0x0002;
+const MK_SHIFT: usize = 0x0004;
+/// `HTCLIENT` hit-test code.
+const HTCLIENT: isize = 1;
+
+const SHIFT: KeyMods = KeyMods {
+    shift: true,
+    ctrl: false,
+    alt: false,
+    alt_gr: false,
+};
+
+/// A mouse message's lParam: signed 16-bit x and y (`MAKELPARAM`).
+fn point_lparam(x: i32, y: i32) -> isize {
+    let word = |v: i32| usize::from(i16::try_from(v).unwrap().cast_unsigned());
+    ((word(y) << 16) | word(x)).cast_signed()
+}
+
+/// The button, wheel and cancel events (pointer moves dropped: the system may synthesise some).
+fn presses(events: &[WindowEvent]) -> Vec<WindowEvent> {
+    events
+        .iter()
+        .copied()
+        .filter(|e| {
+            matches!(
+                e,
+                WindowEvent::MouseDown { .. }
+                    | WindowEvent::MouseUp { .. }
+                    | WindowEvent::Wheel { .. }
+                    | WindowEvent::MouseCancel
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn mouse_messages_become_events() {
+    let events = record(|w| {
+        post(
+            w.hwnd(),
+            WM_LBUTTONDOWN,
+            MK_LBUTTON | MK_SHIFT,
+            point_lparam(10, 20),
+        );
+        post(w.hwnd(), WM_LBUTTONUP, MK_SHIFT, point_lparam(10, 20));
+    });
+    assert_eq!(
+        presses(&events),
+        [
+            WindowEvent::MouseDown {
+                button: MouseButton::Left,
+                x: 10,
+                y: 20,
+                mods: SHIFT,
+                clicks: 1,
+            },
+            WindowEvent::MouseUp {
+                button: MouseButton::Left,
+                x: 10,
+                y: 20,
+                mods: SHIFT,
+            },
+        ]
+    );
+}
+
+#[test]
+fn mouse_moves_report_signed_coordinates_and_held_buttons() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, point_lparam(10, 20));
+        post(w.hwnd(), WM_MOUSEMOVE, MK_LBUTTON, point_lparam(-3, -4));
+        post(w.hwnd(), WM_LBUTTONUP, 0, point_lparam(-3, -4));
+        // Never pressed in this window: no release is reported.
+        post(w.hwnd(), WM_RBUTTONUP, 0, point_lparam(1, 1));
+    });
+    assert!(events.contains(&WindowEvent::MouseMove {
+        x: -3,
+        y: -4,
+        mods: KeyMods::default(),
+        buttons: MouseButtons {
+            left: true,
+            middle: false,
+            right: false,
+        },
+    }));
+    assert_eq!(
+        presses(&events).last(),
+        Some(&WindowEvent::MouseUp {
+            button: MouseButton::Left,
+            x: -3,
+            y: -4,
+            mods: KeyMods::default(),
+        })
+    );
+}
+
+#[test]
+fn repeated_down_counts_clicks() {
+    let events = record(|w| {
+        for _ in 0..3 {
+            post(w.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, point_lparam(30, 40));
+            post(w.hwnd(), WM_LBUTTONUP, 0, point_lparam(30, 40));
+        }
+    });
+    let clicks: Vec<u8> = events
+        .iter()
+        .filter_map(|e| match e {
+            WindowEvent::MouseDown { clicks, .. } => Some(*clicks),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(clicks, [1, 2, 3]);
+}
+
+#[test]
+fn capture_or_focus_loss_cancels_the_press() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_LBUTTONDOWN, MK_LBUTTON, point_lparam(1, 2));
+        post(w.hwnd(), WM_CAPTURECHANGED, 0, 0);
+        // The press was cancelled: its release is not reported.
+        post(w.hwnd(), WM_LBUTTONUP, 0, point_lparam(1, 2));
+        post(w.hwnd(), WM_RBUTTONDOWN, MK_RBUTTON, point_lparam(1, 2));
+        post(w.hwnd(), WM_KILLFOCUS, 0, 0);
+        // Nothing is held any more: no second cancel.
+        post(w.hwnd(), WM_CAPTURECHANGED, 0, 0);
+    });
+    let kinds: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e {
+            WindowEvent::MouseDown { .. } => Some("down"),
+            WindowEvent::MouseUp { .. } => Some("up"),
+            WindowEvent::MouseCancel => Some("cancel"),
+            WindowEvent::Focus(false) => Some("blur"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, ["down", "cancel", "down", "cancel", "blur"]);
+}
+
+#[test]
+fn wheel_coordinates_are_client_relative() {
+    let events = record(|w| {
+        let mut origin = POINT { x: 0, y: 0 };
+        // SAFETY: a window of this thread and a valid in/out pointer.
+        assert!(unsafe { ClientToScreen(HWND(w.hwnd() as *mut _), &raw mut origin) }.as_bool());
+        post(
+            w.hwnd(),
+            WM_MOUSEWHEEL,
+            120 << 16,
+            point_lparam(origin.x + 5, origin.y + 7),
+        );
+    });
+    assert_eq!(
+        presses(&events),
+        [WindowEvent::Wheel {
+            x: 5,
+            y: 7,
+            mods: KeyMods::default(),
+            delta: 120,
+        }]
+    );
+}
+
+#[test]
+fn ibeam_cursor_over_client() {
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    assert_owned(hwnd);
+    // SAFETY: a window of this thread, sent synchronously; no pointers.
+    let r = unsafe {
+        SendMessageW(
+            HWND(hwnd as *mut _),
+            WM_SETCURSOR,
+            Some(WPARAM(hwnd.cast_unsigned())),
+            Some(LPARAM(
+                HTCLIENT | (isize::try_from(WM_MOUSEMOVE).unwrap() << 16),
+            )),
+        )
+    };
+    assert_eq!(r.0, 1, "WM_SETCURSOR over the client area is handled");
+}
+
+#[test]
+fn class_has_no_double_click_style() {
+    let window = hidden_window();
+    // SAFETY: plain query on a window of this thread.
+    let style = unsafe { GetClassLongPtrW(HWND(window.hwnd() as *mut _), GCL_STYLE) };
+    assert_eq!(style & CS_DBLCLKS.0 as usize, 0);
 }

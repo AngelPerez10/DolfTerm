@@ -55,7 +55,50 @@ pub struct KeyInput {
     pub base_char: Option<char>,
 }
 
+/// A mouse button the window reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Middle,
+    Right,
+}
+
+/// The buttons pressed in this window and not yet released or cancelled (a press that began
+/// over another window is not included).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MouseButtons {
+    pub left: bool,
+    pub middle: bool,
+    pub right: bool,
+}
+
+impl MouseButtons {
+    pub(crate) fn any(self) -> bool {
+        self.left || self.middle || self.right
+    }
+
+    pub(crate) fn get(self, button: MouseButton) -> bool {
+        match button {
+            MouseButton::Left => self.left,
+            MouseButton::Middle => self.middle,
+            MouseButton::Right => self.right,
+        }
+    }
+
+    pub(crate) fn set(&mut self, button: MouseButton, down: bool) {
+        match button {
+            MouseButton::Left => self.left = down,
+            MouseButton::Middle => self.middle = down,
+            MouseButton::Right => self.right = down,
+        }
+    }
+}
+
 /// An event of the window, delivered to [`crate::App::event`] by [`crate::run`].
+///
+/// Mouse coordinates are physical pixels relative to the client area's top-left corner. While
+/// a button is held the window has the mouse capture, so they can lie outside the client area
+/// (negative or past its size).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowEvent {
     Key(KeyInput),
@@ -78,6 +121,41 @@ pub enum WindowEvent {
     Wake,
     /// The registered `"DolfTerm.MetricsMark"` message, with its wParam.
     Marker(u32),
+    /// A button was pressed. `clicks` is 1, 2 or 3: presses of the same button within the
+    /// system double-click time and rectangle count up, and a fourth starts again at 1.
+    MouseDown {
+        button: MouseButton,
+        x: i32,
+        y: i32,
+        mods: KeyMods,
+        clicks: u8,
+    },
+    /// A button pressed in this window was released (unmatched releases are not reported).
+    MouseUp {
+        button: MouseButton,
+        x: i32,
+        y: i32,
+        mods: KeyMods,
+    },
+    /// The pointer moved; while a drag holds the pointer outside the client area this repeats
+    /// every 50 ms with the last position, so the app can auto-scroll.
+    MouseMove {
+        x: i32,
+        y: i32,
+        mods: KeyMods,
+        buttons: MouseButtons,
+    },
+    /// The wheel turned by `delta` (`WHEEL_DELTA` = 120 per notch, positive away from the user,
+    /// i.e. up), with the pointer at (`x`, `y`) in client coordinates.
+    Wheel {
+        x: i32,
+        y: i32,
+        mods: KeyMods,
+        delta: i16,
+    },
+    /// The mouse capture or the focus was lost with buttons held: every held button is
+    /// released without a `MouseUp`.
+    MouseCancel,
 }
 
 /// What the run loop does after the app handled an event or a frame.
@@ -98,17 +176,16 @@ pub(crate) struct EventQueue {
 }
 
 impl EventQueue {
-    /// Queues `event`. Several undelivered wakes reach the app as one, and a `Resized` that
-    /// follows another replaces it (only the latest size matters).
+    /// Queues `event`. Several undelivered wakes reach the app as one, and a `Resized` or
+    /// `MouseMove` that follows another of its kind replaces it (only the latest matters).
     pub(crate) fn push(&mut self, event: WindowEvent) {
-        match event {
-            WindowEvent::Wake if self.events.contains(&WindowEvent::Wake) => {}
-            WindowEvent::Resized { .. }
-                if matches!(self.events.back(), Some(WindowEvent::Resized { .. })) =>
-            {
-                if let Some(last) = self.events.back_mut() {
-                    *last = event;
-                }
+        if event == WindowEvent::Wake && self.events.contains(&WindowEvent::Wake) {
+            return;
+        }
+        match (event, self.events.back_mut()) {
+            (WindowEvent::Resized { .. }, Some(last @ WindowEvent::Resized { .. }))
+            | (WindowEvent::MouseMove { .. }, Some(last @ WindowEvent::MouseMove { .. })) => {
+                *last = event;
             }
             _ => self.events.push_back(event),
         }
@@ -184,7 +261,7 @@ impl KeyLparam {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyLparam, KeyMods, Utf16Decoder, WindowEvent};
+    use super::{KeyLparam, KeyMods, MouseButton, MouseButtons, Utf16Decoder, WindowEvent};
 
     #[test]
     fn decoder_combines_pairs_and_drops_lone_surrogates() {
@@ -231,6 +308,36 @@ mod tests {
                 height_px: 9
             })
         );
+        assert_eq!(q.pop(), None);
+    }
+
+    #[test]
+    fn consecutive_moves_coalesce() {
+        let mv = |x| WindowEvent::MouseMove {
+            x,
+            y: 0,
+            mods: KeyMods::default(),
+            buttons: MouseButtons::default(),
+        };
+        let mut q = super::EventQueue::default();
+        q.push(mv(1));
+        q.push(mv(2));
+        assert_eq!(q.pop(), Some(mv(2)));
+        assert_eq!(q.pop(), None);
+
+        let down = WindowEvent::MouseDown {
+            button: MouseButton::Left,
+            x: 3,
+            y: 0,
+            mods: KeyMods::default(),
+            clicks: 1,
+        };
+        q.push(mv(1));
+        q.push(down);
+        q.push(mv(4));
+        assert_eq!(q.pop(), Some(mv(1)));
+        assert_eq!(q.pop(), Some(down));
+        assert_eq!(q.pop(), Some(mv(4)));
         assert_eq!(q.pop(), None);
     }
 

@@ -2,12 +2,16 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+mod dialog;
 mod events;
+mod mouse;
 mod run;
 mod waker;
 mod window;
 
-pub use events::{Control, KeyInput, KeyMods, WindowEvent};
+pub use dialog::show_error;
+pub use events::{Control, KeyInput, KeyMods, MouseButton, MouseButtons, WindowEvent};
+pub use mouse::WheelLines;
 pub use run::{App, run};
 pub use waker::Waker;
-pub use window::{Window, WindowError, WindowOptions, show_error};
+pub use window::{Window, WindowError, WindowOptions, wheel_scroll_lines};

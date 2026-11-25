@@ -45,6 +45,22 @@
 //! - The registered marker (`"DolfTerm.MetricsMark"`): becomes an event, which the app ignores
 //!   unless metrics were requested on the command line (S3).
 //! - `WM_APP` wake: queues a `Wake` event; a spoof costs one extra delivery.
+//! - Mouse messages (S11): `WM_LBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_RBUTTONDOWN`/`UP`,
+//!   `WM_MOUSEMOVE` and `WM_MOUSEWHEEL` become events whose coordinates and modifiers are
+//!   whatever the sender chose (any signed 16-bit point). A spoofed right-click would paste;
+//!   S8 mitigates it, because a paste with a line break always asks for confirmation and one
+//!   without a line break is never executed by itself. A spoofed press also takes the mouse
+//!   capture until the matching release, the next capture or focus loss (denial of service).
+//!   Double-click messages are never produced (the class has no `CS_DBLCLKS`), so spoofed ones
+//!   go to `DefWindowProcW`.
+//! - `WM_CAPTURECHANGED`, `WM_KILLFOCUS`: with buttons held, cancel the press (`MouseCancel`)
+//!   and release the capture; a spoof only interrupts a drag.
+//! - `WM_TIMER` with the drag timer's id: repeats the last pointer move, and only while that
+//!   timer runs and a button is held; otherwise it is ignored.
+//! - `WM_SETCURSOR`: only sets the I-beam cursor (over the client area).
+//!
+//! The S5 bans stand: no `ChangeWindowMessageFilterEx` (the filter is never widened) and no
+//! `DragAcceptFiles` (files are never accepted).
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -53,35 +69,44 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, OnceLock};
 
-use windows::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH, ValidateRect};
+use windows::Win32::Graphics::Gdi::{
+    BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient, ValidateRect,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
     GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetActiveWindow, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VK_CONTROL, VK_F4, VK_LCONTROL,
-    VK_MENU, VK_RMENU, VK_SHIFT, VK_SPACE,
+    GetActiveWindow, GetCapture, GetDoubleClickTime, GetKeyState, GetKeyboardLayout,
+    ReleaseCapture, SetCapture, ToUnicodeEx, VK_CONTROL, VK_F4, VK_LCONTROL, VK_MENU, VK_RMENU,
+    VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetMenuState, GetSystemMenu, GetWindowLongPtrW, IDC_ARROW, InSendMessage, IsWindow, KillTimer,
-    LoadCursorW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED,
-    MessageBoxW, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SW_SHOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
-    WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SIZE,
-    WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    GetMenuState, GetMessageTime, GetSystemMenu, GetSystemMetrics, GetWindowLongPtrW, HCURSOR,
+    HTCLIENT, IDC_ARROW, IDC_IBEAM, InSendMessage, IsWindow, KillTimer, LoadCursorW, MF_BYCOMMAND,
+    MF_DISABLED, MF_GRAYED, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED,
+    SM_CXDOUBLECLK, SM_CYDOUBLECLK, SPI_GETWHEELSCROLLLINES, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCursor, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
+    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ENTERMENULOOP,
+    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
+    WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASS_STYLES,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::events::{EventQueue, KeyLparam, Utf16Decoder, low_word};
+use crate::mouse::{ClickCounter, ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::waker::{WM_WAKE, WakeShared};
-use crate::{KeyInput, KeyMods, Waker, WindowEvent};
+use crate::{KeyInput, KeyMods, MouseButton, MouseButtons, Waker, WindowEvent};
 
 const CLASS_NAME: PCWSTR = w!("DolfTerm.Window");
 const STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
@@ -93,6 +118,12 @@ const TO_UNICODE_KEEP_STATE: u32 = 1 << 2;
 /// Timer that paces the app while a modal size/move or menu loop runs (and only then).
 const MODAL_TIMER_ID: usize = 1;
 const MODAL_TIMER_MS: u32 = 16;
+/// Timer that repeats the last pointer move while a drag holds the pointer outside the client
+/// area (and only then).
+const DRAG_TIMER_ID: usize = 2;
+/// `MK_*` flags in the low word of a mouse message's wParam (winuser.h).
+const MK_SHIFT: u16 = 0x0004;
+const MK_CONTROL: u16 = 0x0008;
 
 /// Errors of window creation and of the run loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -133,6 +164,8 @@ pub struct WindowOptions {
 struct Globals {
     hinstance: isize,
     marker: u32,
+    /// The shared system I-beam cursor (`HCURSOR` bits; never freed).
+    ibeam: isize,
 }
 
 fn globals() -> Result<&'static Globals, WindowError> {
@@ -152,8 +185,13 @@ fn register() -> Result<Globals, WindowError> {
     // SAFETY: IDC_ARROW is a predefined system cursor; no instance is needed.
     let cursor = unsafe { LoadCursorW(None, IDC_ARROW) }
         .map_err(|e| WindowError::win32("LoadCursorW", &e))?;
+    // SAFETY: IDC_IBEAM is a predefined system cursor; no instance is needed.
+    let ibeam = unsafe { LoadCursorW(None, IDC_IBEAM) }
+        .map_err(|e| WindowError::win32("LoadCursorW", &e))?;
     let class = WNDCLASSEXW {
         cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(u32::MAX),
+        // No CS_DBLCLKS: every press arrives as WM_*BUTTONDOWN and `ClickCounter` counts them.
+        style: WNDCLASS_STYLES(0),
         lpfnWndProc: Some(wndproc),
         hInstance: hinstance,
         hCursor: cursor,
@@ -174,6 +212,7 @@ fn register() -> Result<Globals, WindowError> {
     Ok(Globals {
         hinstance: hinstance.0 as isize,
         marker,
+        ibeam: ibeam.0 as isize,
     })
 }
 
@@ -193,6 +232,24 @@ pub(crate) struct State {
     modal_depth: Cell<u32>,
     /// A panic caught in a modal tick, waiting for `run` to resume it.
     panic: RefCell<Option<Box<dyn Any + Send>>>,
+    /// The I-beam cursor shown over the client area (`HCURSOR` bits).
+    ibeam: isize,
+    /// Buttons pressed in this window and not yet released or cancelled; the window holds the
+    /// mouse capture while any is set.
+    buttons: Cell<MouseButtons>,
+    clicks: Cell<ClickCounter>,
+    drag: Cell<DragTimer>,
+    /// Client position and modifiers of the last mouse message (repeated by the drag timer).
+    pointer: Cell<Pointer>,
+    /// The last `MouseMove` queued; an identical one from `WM_MOUSEMOVE` is dropped.
+    last_move: Cell<Option<WindowEvent>>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Pointer {
+    x: i32,
+    y: i32,
+    mods: KeyMods,
 }
 
 thread_local! {
@@ -326,6 +383,12 @@ impl Window {
             delivering: Cell::new(false),
             modal_depth: Cell::new(0),
             panic: RefCell::new(None),
+            ibeam: globals.ibeam,
+            buttons: Cell::new(MouseButtons::default()),
+            clicks: Cell::new(ClickCounter::default()),
+            drag: Cell::new(DragTimer::default()),
+            pointer: Cell::new(Pointer::default()),
+            last_move: Cell::new(None),
         })));
 
         // SAFETY: plain query.
@@ -493,27 +556,11 @@ impl Drop for Window {
 }
 
 /// UTF-16 of `text` up to its first NUL, NUL-terminated.
-fn wide_until_nul(text: &str) -> Vec<u16> {
+pub(crate) fn wide_until_nul(text: &str) -> Vec<u16> {
     text.encode_utf16()
         .take_while(|&u| u != 0)
         .chain(Some(0))
         .collect()
-}
-
-/// Shows a modal error message box with no owner window (for failures before a window exists or
-/// after it is gone). Blocks until the user dismisses it. NULs end each string.
-pub fn show_error(caption: &str, text: &str) {
-    let caption = wide_until_nul(caption);
-    let text = wide_until_nul(text);
-    // SAFETY: both strings are NUL-terminated and outlive the call; no owner window.
-    let _ = unsafe {
-        MessageBoxW(
-            None,
-            PCWSTR(text.as_ptr()),
-            PCWSTR(caption.as_ptr()),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-        )
-    };
 }
 
 /// Outer window size for a client area of `client_dip` at `dpi`.
@@ -678,6 +725,231 @@ fn exit_modal(state: &State, hwnd: HWND) {
     }
 }
 
+/// How far one wheel notch scrolls, read from `SPI_GETWHEELSCROLLLINES` on every call (the user
+/// can change it at any time). `WHEEL_PAGESCROLL` gives [`WheelLines::Page`]; a failure gives
+/// three lines, the Windows default.
+#[must_use]
+pub fn wheel_scroll_lines() -> WheelLines {
+    let mut lines = 0u32;
+    // SAFETY: SPI_GETWHEELSCROLLLINES writes one UINT through the pointer, which points to
+    // `lines` and is valid for the whole call.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some((&raw mut lines).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    WheelLines::from_setting(read.is_ok().then_some(lines))
+}
+
+/// The signed point in a mouse message's lParam (`GET_X_LPARAM`, `GET_Y_LPARAM`): negative
+/// while the capture holds the pointer left of or above the client area.
+fn lparam_point(lparam: isize) -> (i32, i32) {
+    // Reinterpret the bits; the point is in the low 32.
+    #[allow(clippy::cast_sign_loss)]
+    let bits = lparam as usize;
+    (
+        i32::from(low_word(bits).cast_signed()),
+        i32::from(low_word(bits >> 16).cast_signed()),
+    )
+}
+
+/// Modifiers of a mouse message: Shift and Ctrl from its `MK_*` flags, Alt from the key state
+/// (mouse messages carry no Alt flag). `AltGr` is never reported for the mouse.
+fn mouse_mods(wp: usize) -> KeyMods {
+    let flags = low_word(wp);
+    KeyMods {
+        shift: flags & MK_SHIFT != 0,
+        ctrl: flags & MK_CONTROL != 0,
+        alt: key_down(VK_MENU.0),
+        alt_gr: false,
+    }
+}
+
+/// The button of a button message and whether it went down.
+fn button_message(msg: u32) -> Option<(MouseButton, bool)> {
+    Some(match msg {
+        WM_LBUTTONDOWN => (MouseButton::Left, true),
+        WM_LBUTTONUP => (MouseButton::Left, false),
+        WM_MBUTTONDOWN => (MouseButton::Middle, true),
+        WM_MBUTTONUP => (MouseButton::Middle, false),
+        WM_RBUTTONDOWN => (MouseButton::Right, true),
+        WM_RBUTTONUP => (MouseButton::Right, false),
+        _ => return None,
+    })
+}
+
+/// The current system double-click rules (read per press: the user can change them).
+fn click_rules() -> ClickRules {
+    // SAFETY: plain queries.
+    let (time_ms, dx, dy) = unsafe {
+        (
+            GetDoubleClickTime(),
+            GetSystemMetrics(SM_CXDOUBLECLK),
+            GetSystemMetrics(SM_CYDOUBLECLK),
+        )
+    };
+    ClickRules { time_ms, dx, dy }
+}
+
+fn has_capture(hwnd: HWND) -> bool {
+    // SAFETY: plain query of this thread's capture.
+    let capture = unsafe { GetCapture() };
+    capture == hwnd
+}
+
+fn release_capture(hwnd: HWND) {
+    if has_capture(hwnd) {
+        // SAFETY: releases this thread's capture, which `hwnd` holds. It sends
+        // WM_CAPTURECHANGED, which finds no button held by then. A failure leaves the capture
+        // until the next click or focus change.
+        let _ = unsafe { ReleaseCapture() };
+    }
+}
+
+fn client_contains(hwnd: HWND, x: i32, y: i32) -> bool {
+    let mut rect = RECT::default();
+    // SAFETY: valid out pointer; a failure counts as inside, so no timer is started.
+    if unsafe { GetClientRect(hwnd, &raw mut rect) }.is_err() {
+        return true;
+    }
+    (rect.left..rect.right).contains(&x) && (rect.top..rect.bottom).contains(&y)
+}
+
+/// Starts or stops the drag timer so that it runs exactly while a held button keeps the capture
+/// with the pointer outside the client area.
+fn update_drag_timer(state: &State, hwnd: HWND, captured: bool, inside: bool) {
+    let mut drag = state.drag.get();
+    let change = drag.update(captured, inside);
+    state.drag.set(drag);
+    match change {
+        TimerChange::Start => {
+            // SAFETY: a window owned by this thread; no callback (WM_TIMER is posted).
+            if unsafe { SetTimer(Some(hwnd), DRAG_TIMER_ID, DRAG_TIMER_MS, None) } == 0 {
+                // No timer: only the repeated moves (auto-scroll) are lost.
+                state.drag.set(DragTimer::default());
+            }
+        }
+        TimerChange::Stop => {
+            // SAFETY: a window owned by this thread; the timer may already be gone.
+            let _ = unsafe { KillTimer(Some(hwnd), DRAG_TIMER_ID) };
+        }
+        TimerChange::Keep => {}
+    }
+}
+
+/// Re-evaluates the drag timer for the pointer at (`x`, `y`).
+fn track_pointer(state: &State, hwnd: HWND, x: i32, y: i32) {
+    let captured = state.buttons.get().any() && has_capture(hwnd);
+    let inside = client_contains(hwnd, x, y);
+    update_drag_timer(state, hwnd, captured, inside);
+}
+
+fn mouse_button(state: &State, hwnd: HWND, button: MouseButton, down: bool, wp: usize, lp: isize) {
+    let (x, y) = lparam_point(lp);
+    let mods = mouse_mods(wp);
+    state.pointer.set(Pointer { x, y, mods });
+    let mut held = state.buttons.get();
+    if down {
+        if !held.any() {
+            // Taken before the button is recorded, so a WM_CAPTURECHANGED that SetCapture sends
+            // finds nothing to cancel. The result is the previous capture window.
+            // SAFETY: a window owned by this thread.
+            let _ = unsafe { SetCapture(hwnd) };
+        }
+        held.set(button, true);
+        state.buttons.set(held);
+        let mut counter = state.clicks.get();
+        // SAFETY: plain query of the current message's time.
+        let now_ms = unsafe { GetMessageTime() }.cast_unsigned();
+        let clicks = counter.on_down(button, x, y, now_ms, click_rules());
+        state.clicks.set(counter);
+        state.push(WindowEvent::MouseDown {
+            button,
+            x,
+            y,
+            mods,
+            clicks,
+        });
+    } else {
+        if !held.get(button) {
+            // Pressed elsewhere, or the press was cancelled: no release to report.
+            return;
+        }
+        held.set(button, false);
+        state.buttons.set(held);
+        state.push(WindowEvent::MouseUp { button, x, y, mods });
+        if !held.any() {
+            release_capture(hwnd);
+        }
+    }
+    track_pointer(state, hwnd, x, y);
+}
+
+fn mouse_move(state: &State, hwnd: HWND, wp: usize, lp: isize) {
+    let (x, y) = lparam_point(lp);
+    let mods = mouse_mods(wp);
+    state.pointer.set(Pointer { x, y, mods });
+    track_pointer(state, hwnd, x, y);
+    let event = WindowEvent::MouseMove {
+        x,
+        y,
+        mods,
+        buttons: state.buttons.get(),
+    };
+    // The system re-sends unchanged moves (e.g. when windows change above a still pointer).
+    if state.last_move.get() != Some(event) {
+        state.last_move.set(Some(event));
+        state.push(event);
+    }
+}
+
+/// A drag timer tick: repeats the last pointer move so the app can auto-scroll.
+fn drag_tick(state: &State) {
+    let buttons = state.buttons.get();
+    if !state.drag.get().running() || !buttons.any() {
+        return; // a stale or spoofed WM_TIMER
+    }
+    let Pointer { x, y, mods } = state.pointer.get();
+    let event = WindowEvent::MouseMove {
+        x,
+        y,
+        mods,
+        buttons,
+    };
+    state.last_move.set(Some(event));
+    state.push(event);
+}
+
+fn mouse_wheel(state: &State, hwnd: HWND, wp: usize, lp: isize) {
+    let (x, y) = lparam_point(lp);
+    let mut point = POINT { x, y };
+    // SAFETY: a window owned by this thread and a valid in/out pointer.
+    if !unsafe { ScreenToClient(hwnd, &raw mut point) }.as_bool() {
+        return;
+    }
+    state.push(WindowEvent::Wheel {
+        x: point.x,
+        y: point.y,
+        mods: mouse_mods(wp),
+        delta: low_word(wp >> 16).cast_signed(),
+    });
+}
+
+/// The capture or the focus was lost with buttons held: forget them, report the cancel, stop
+/// the drag timer and give the capture back if this window still holds it (a spoof).
+fn cancel_press(state: &State, hwnd: HWND) {
+    if !state.buttons.get().any() {
+        return;
+    }
+    state.buttons.set(MouseButtons::default());
+    state.push(WindowEvent::MouseCancel);
+    update_drag_timer(state, hwnd, false, true);
+    release_capture(hwnd);
+}
+
 /// Handles a message for `state`; `None` means "pass to `DefWindowProcW`".
 fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let wp = wparam.0;
@@ -724,7 +996,31 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
         }
         WM_SETFOCUS => state.push(WindowEvent::Focus(true)),
-        WM_KILLFOCUS => state.push(WindowEvent::Focus(false)),
+        WM_KILLFOCUS => {
+            cancel_press(state, hwnd);
+            state.push(WindowEvent::Focus(false));
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_RBUTTONDOWN
+        | WM_RBUTTONUP => {
+            if let Some((button, down)) = button_message(msg) {
+                mouse_button(state, hwnd, button, down, wp, lparam.0);
+            }
+        }
+        WM_MOUSEMOVE => mouse_move(state, hwnd, wp, lparam.0),
+        WM_MOUSEWHEEL => mouse_wheel(state, hwnd, wp, lparam.0),
+        WM_CAPTURECHANGED => cancel_press(state, hwnd),
+        WM_SETCURSOR => {
+            // The hit-test code is the low word of lParam; wParam is the window under the
+            // pointer (this one: it has no children).
+            #[allow(clippy::cast_sign_loss)]
+            let hit = u32::from(low_word(lparam.0 as usize));
+            if hit != HTCLIENT || wp != hwnd.0 as usize {
+                return None;
+            }
+            // SAFETY: a shared system cursor loaded once, never freed.
+            let _ = unsafe { SetCursor(Some(HCURSOR(state.ibeam as *mut c_void))) };
+            return Some(LRESULT(1));
+        }
         WM_SIZE => {
             if wp == SIZE_MINIMIZED as usize {
                 state.push(WindowEvent::Minimized);
@@ -750,6 +1046,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => enter_modal(state, hwnd),
         WM_EXITSIZEMOVE | WM_EXITMENULOOP => exit_modal(state, hwnd),
         WM_TIMER if wp == MODAL_TIMER_ID => state.drive_modal(),
+        WM_TIMER if wp == DRAG_TIMER_ID => drag_tick(state),
         WM_CLOSE => state.push(WindowEvent::CloseRequested),
         _ => return None,
     }

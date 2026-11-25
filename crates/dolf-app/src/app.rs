@@ -677,6 +677,12 @@ impl App for Terminal {
                 }
                 Control::Idle
             }
+            // Selection, paste and mouse reporting are not wired yet.
+            WindowEvent::MouseDown { .. }
+            | WindowEvent::MouseUp { .. }
+            | WindowEvent::MouseMove { .. }
+            | WindowEvent::Wheel { .. }
+            | WindowEvent::MouseCancel => Control::Idle,
         }
     }
 
