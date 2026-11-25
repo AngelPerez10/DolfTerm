@@ -42,14 +42,14 @@ pub trait RenderTarget {
 }
 
 /// `E_INVALIDARG` as a `RenderError`: bad sizes and targets used with a foreign `Gpu`.
-fn invalid_arg() -> RenderError {
+pub(crate) fn invalid_arg() -> RenderError {
     RenderError::Hresult(hresult_bits(E_INVALIDARG))
 }
 
 /// Fails unless `gpu` is the device that created a target. Mixing devices is undefined behaviour
 /// in D3D11 and happens easily during device-loss recovery, when an old and a new `Gpu` coexist;
 /// it is checked before any D3D call.
-fn ensure_same_device(owner: &ID3D11Device, gpu: &Gpu) -> Result<(), RenderError> {
+pub(crate) fn ensure_same_device(owner: &ID3D11Device, gpu: &Gpu) -> Result<(), RenderError> {
     if owner == gpu.device() {
         Ok(())
     } else {
@@ -155,46 +155,7 @@ impl Offscreen {
     /// the mapping fails.
     pub fn read_rgba(&self, gpu: &Gpu) -> Result<Vec<u8>, RenderError> {
         ensure_same_device(&self.device, gpu)?;
-        let desc = texture_desc(self.width, self.height, true);
-        let mut staging = None;
-        // SAFETY: `desc` describes a CPU-readable staging copy of this texture; the out-pointer
-        // refers to a live local.
-        unsafe {
-            gpu.device()
-                .CreateTexture2D(&raw const desc, None, Some(&raw mut staging))
-        }
-        .map_err(map_err)?;
-        let staging: ID3D11Texture2D =
-            staging.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))?;
-        let ctx = gpu.context();
-        // SAFETY: both textures belong to this device (checked above) and have the same size and format.
-        unsafe { ctx.CopyResource(&staging, &self.texture) };
-
-        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        // SAFETY: the staging texture was created with CPU read access; subresource 0 exists.
-        unsafe { ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)) }
-            .map_err(map_err)?;
-
-        let row_bytes = self.width as usize * 4;
-        let height = self.height as usize;
-        let pitch = mapped.RowPitch as usize;
-        let mut out = Vec::with_capacity(row_bytes * height);
-        for row in 0..height {
-            // SAFETY: while mapped, `pData` points to `height` rows spaced `RowPitch` bytes
-            // apart, each holding at least `width * 4` bytes of B8G8R8A8 pixels.
-            let src = unsafe {
-                std::slice::from_raw_parts(
-                    mapped.pData.cast::<u8>().cast_const().add(row * pitch),
-                    row_bytes,
-                )
-            };
-            for &[b, g, r, a] in src.as_chunks::<4>().0 {
-                out.extend_from_slice(&[r, g, b, a]);
-            }
-        }
-        // SAFETY: matches the successful `Map` above; `src` slices are no longer used.
-        unsafe { ctx.Unmap(&staging, 0) };
-        Ok(out)
+        read_texture_rgba(gpu, &self.texture, self.width, self.height)
     }
 
     /// The render target view (consumed by the grid renderer).
@@ -207,6 +168,55 @@ impl RenderTarget for Offscreen {
     fn size_px(&self) -> (u32, u32) {
         (self.width, self.height)
     }
+}
+
+/// Copies a `width` x `height` `B8G8R8A8` texture of `gpu` back to the CPU: row-major, top row
+/// first, each pixel in R, G, B, A order. The caller has checked that `texture` belongs to `gpu`.
+pub(crate) fn read_texture_rgba(
+    gpu: &Gpu,
+    texture: &ID3D11Texture2D,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, RenderError> {
+    let desc = texture_desc(width, height, true);
+    let mut staging = None;
+    // SAFETY: `desc` describes a CPU-readable staging copy of this texture; the out-pointer
+    // refers to a live local.
+    unsafe {
+        gpu.device()
+            .CreateTexture2D(&raw const desc, None, Some(&raw mut staging))
+    }
+    .map_err(map_err)?;
+    let staging: ID3D11Texture2D = staging.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))?;
+    let ctx = gpu.context();
+    // SAFETY: both textures belong to this device (checked by the caller) and have the same size
+    // and format.
+    unsafe { ctx.CopyResource(&staging, texture) };
+
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    // SAFETY: the staging texture was created with CPU read access; subresource 0 exists.
+    unsafe { ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped)) }.map_err(map_err)?;
+
+    let row_bytes = width as usize * 4;
+    let height = height as usize;
+    let pitch = mapped.RowPitch as usize;
+    let mut out = Vec::with_capacity(row_bytes * height);
+    for row in 0..height {
+        // SAFETY: while mapped, `pData` points to `height` rows spaced `RowPitch` bytes
+        // apart, each holding at least `width * 4` bytes of B8G8R8A8 pixels.
+        let src = unsafe {
+            std::slice::from_raw_parts(
+                mapped.pData.cast::<u8>().cast_const().add(row * pitch),
+                row_bytes,
+            )
+        };
+        for &[b, g, r, a] in src.as_chunks::<4>().0 {
+            out.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    // SAFETY: matches the successful `Map` above; `src` slices are no longer used.
+    unsafe { ctx.Unmap(&staging, 0) };
+    Ok(out)
 }
 
 fn texture_desc(width: u32, height: u32, staging: bool) -> D3D11_TEXTURE2D_DESC {

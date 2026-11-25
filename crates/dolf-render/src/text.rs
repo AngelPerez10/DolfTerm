@@ -1,0 +1,264 @@
+//! DirectWrite text system: font lookup with fallback and pixel-snapped cell metrics.
+
+use std::fmt;
+
+use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_METRICS, DWRITE_FONT_STRETCH_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_GLYPH_METRICS, DWriteCreateFactory,
+    IDWriteFactory, IDWriteFont, IDWriteFontCollection,
+};
+use windows::core::{BOOL, HSTRING};
+
+use crate::RenderError;
+use crate::gpu::{hresult_bits, map_err};
+
+/// Character whose advance defines the cell width (the grid fonts are monospaced).
+const WIDTH_REFERENCE: char = '0';
+
+/// A font request: a family, the family used when it is not installed, and the em size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FontSpec {
+    /// Preferred family name (for example "Cascadia Mono").
+    pub family: String,
+    /// Family used when `family` is not installed.
+    pub fallback: String,
+    /// Em size in physical pixels.
+    pub size_px: f32,
+}
+
+impl FontSpec {
+    /// The terminal font of the spec: Cascadia Mono 14 DIP, falling back to Consolas, at `dpi`.
+    #[must_use]
+    pub fn terminal(dpi: u32) -> FontSpec {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "DPI values are tiny compared with the 24-bit mantissa of f32"
+        )]
+        let dpi = dpi as f32;
+        FontSpec {
+            family: "Cascadia Mono".to_owned(),
+            fallback: "Consolas".to_owned(),
+            size_px: 14.0 * dpi / 96.0,
+        }
+    }
+}
+
+/// Size of a grid cell and the vertical positions inside it, in physical pixels.
+///
+/// Every field is a whole number of pixels: the grid shader requires pixel-snapped values
+/// (`shaders/grid.hlsl`, `GridConstants`). Positions are measured from the top of the cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellMetrics {
+    /// Cell width (advance of the font's digits).
+    pub width_px: f32,
+    /// Cell height (line height: ascent + descent + line gap).
+    pub height_px: f32,
+    /// Baseline, from the top of the cell.
+    pub baseline_px: f32,
+    /// First underline row, from the top of the cell.
+    pub underline_y_px: f32,
+    /// Underline thickness (at least 1); also used for strike-through and cursor bars.
+    pub underline_h_px: f32,
+    /// First strike-through row, from the top of the cell.
+    pub strike_y_px: f32,
+}
+
+/// The DirectWrite factory and the system font collection.
+pub struct TextSystem {
+    factory: IDWriteFactory,
+    fonts: IDWriteFontCollection,
+}
+
+impl fmt::Debug for TextSystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextSystem").finish_non_exhaustive()
+    }
+}
+
+impl TextSystem {
+    /// Creates the shared DirectWrite factory and loads the system font collection.
+    ///
+    /// # Errors
+    /// `RenderError::Hresult` if DirectWrite fails.
+    pub fn new() -> Result<TextSystem, RenderError> {
+        // SAFETY: creating the shared factory has no preconditions.
+        let factory: IDWriteFactory =
+            unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED) }.map_err(map_err)?;
+        let mut fonts = None;
+        // SAFETY: the out-pointer refers to a live local.
+        unsafe { factory.GetSystemFontCollection(&raw mut fonts, false) }.map_err(map_err)?;
+        let fonts = fonts.ok_or(RenderError::Hresult(hresult_bits(
+            windows::Win32::Foundation::E_POINTER,
+        )))?;
+        Ok(TextSystem { factory, fonts })
+    }
+
+    /// The pixel-snapped cell metrics of `font` (its `fallback` family if `family` is missing).
+    ///
+    /// # Errors
+    /// `RenderError::FontUnavailable` if neither family is installed;
+    /// `RenderError::Hresult(E_INVALIDARG)` if `size_px` is not a positive finite number;
+    /// `RenderError::Hresult` if DirectWrite fails.
+    pub fn cell_metrics(&self, font: &FontSpec) -> Result<CellMetrics, RenderError> {
+        let (_, dw_font) = self.resolve(font)?;
+        let mut fm = DWRITE_FONT_METRICS::default();
+        // SAFETY: the out-pointer refers to a live local.
+        unsafe { dw_font.GetMetrics(&raw mut fm) };
+        // SAFETY: plain factory call on a live font.
+        let face = unsafe { dw_font.CreateFontFace() }.map_err(map_err)?;
+        let code_point = u32::from(WIDTH_REFERENCE);
+        let mut glyph = 0u16;
+        // SAFETY: one code point in, one glyph index out; both point to live locals.
+        unsafe { face.GetGlyphIndices(&raw const code_point, 1, &raw mut glyph) }
+            .map_err(map_err)?;
+        let mut gm = DWRITE_GLYPH_METRICS::default();
+        // SAFETY: one glyph index in, one metrics record out; both point to live locals.
+        unsafe { face.GetDesignGlyphMetrics(&raw const glyph, 1, &raw mut gm, false) }
+            .map_err(map_err)?;
+        Ok(snap_metrics(&fm, gm.advanceWidth, font.size_px))
+    }
+
+    /// Finds the family to use for `font` (`family`, else `fallback`) and its regular face.
+    ///
+    /// Returns the resolved family name, which `IDWriteTextFormat` needs, and the font.
+    pub(crate) fn resolve(&self, font: &FontSpec) -> Result<(HSTRING, IDWriteFont), RenderError> {
+        if !(font.size_px.is_finite() && font.size_px > 0.0) {
+            return Err(RenderError::Hresult(hresult_bits(E_INVALIDARG)));
+        }
+        for name in [&font.family, &font.fallback] {
+            let name = HSTRING::from(name.as_str());
+            let mut index = 0u32;
+            let mut exists = BOOL(0);
+            // SAFETY: `name` is a NUL-terminated string that outlives the call; the
+            // out-pointers refer to live locals.
+            unsafe {
+                self.fonts
+                    .FindFamilyName(&name, &raw mut index, &raw mut exists)
+            }
+            .map_err(map_err)?;
+            if !exists.as_bool() {
+                continue;
+            }
+            // SAFETY: `index` was just returned by `FindFamilyName` on this collection.
+            let dw_font = unsafe {
+                self.fonts.GetFontFamily(index).and_then(|family| {
+                    family.GetFirstMatchingFont(
+                        DWRITE_FONT_WEIGHT_NORMAL,
+                        DWRITE_FONT_STRETCH_NORMAL,
+                        DWRITE_FONT_STYLE_NORMAL,
+                    )
+                })
+            }
+            .map_err(map_err)?;
+            return Ok((name, dw_font));
+        }
+        Err(RenderError::FontUnavailable)
+    }
+
+    pub(crate) fn factory(&self) -> &IDWriteFactory {
+        &self.factory
+    }
+
+    pub(crate) fn fonts(&self) -> &IDWriteFontCollection {
+        &self.fonts
+    }
+}
+
+/// Converts design-unit metrics to whole-pixel cell metrics at an em size of `size_px`.
+///
+/// Baseline and line height are rounded the way Windows Terminal does (baseline at
+/// `round(ascent + gap / 2)`, height at `round(baseline + descent + gap / 2)`), so glyphs keep
+/// their natural position; underline and strike-through are clamped inside the cell.
+fn snap_metrics(fm: &DWRITE_FONT_METRICS, advance: u32, size_px: f32) -> CellMetrics {
+    let scale = size_px / f32::from(fm.designUnitsPerEm.max(1));
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "glyph advances in design units are far below 2^24"
+    )]
+    let width = (advance as f32 * scale).round().max(1.0);
+    let ascent = f32::from(fm.ascent) * scale;
+    let descent = f32::from(fm.descent) * scale;
+    let half_gap = f32::from(fm.lineGap) * scale / 2.0;
+    let baseline = (ascent + half_gap).round().max(1.0);
+    let height = (baseline + descent + half_gap).round().max(baseline + 1.0);
+
+    let bar = (f32::from(fm.underlineThickness) * scale).round().max(1.0);
+    // Positions are offsets above the baseline of the top of each stroke (OpenType convention).
+    let underline_y = (baseline - f32::from(fm.underlinePosition) * scale)
+        .round()
+        .clamp(baseline, (height - bar).max(baseline));
+    let strike_y = (baseline - f32::from(fm.strikethroughPosition) * scale)
+        .round()
+        .clamp(0.0, baseline - 1.0);
+    // A cell too short for the bar below the baseline: shrink the bar to fit.
+    let bar = bar.min(height - underline_y).max(1.0);
+    CellMetrics {
+        width_px: width,
+        height_px: height,
+        baseline_px: baseline,
+        underline_y_px: underline_y,
+        underline_h_px: bar,
+        strike_y_px: strike_y,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::snap_metrics;
+    use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_METRICS;
+
+    fn cascadia_like() -> DWRITE_FONT_METRICS {
+        DWRITE_FONT_METRICS {
+            designUnitsPerEm: 2048,
+            ascent: 1900,
+            descent: 480,
+            lineGap: 0,
+            capHeight: 1420,
+            xHeight: 1060,
+            underlinePosition: -350,
+            underlineThickness: 100,
+            strikethroughPosition: 530,
+            strikethroughThickness: 100,
+        }
+    }
+
+    #[test]
+    fn metrics_are_snapped_to_whole_pixels() {
+        let m = snap_metrics(&cascadia_like(), 1200, 14.0);
+        // 1200 / 2048 * 14 = 8.2; ascent 12.99; descent 3.28.
+        assert_eq!(m.width_px, 8.0);
+        assert_eq!(m.baseline_px, 13.0);
+        assert_eq!(m.height_px, 16.0);
+        assert_eq!(m.underline_h_px, 1.0);
+        assert_eq!(m.underline_y_px, 15.0);
+        assert_eq!(m.strike_y_px, 9.0);
+    }
+
+    #[test]
+    fn underline_is_clamped_inside_the_cell() {
+        let fm = DWRITE_FONT_METRICS {
+            underlinePosition: -2000,
+            underlineThickness: 400,
+            strikethroughPosition: 5000,
+            ..cascadia_like()
+        };
+        let m = snap_metrics(&fm, 1200, 14.0);
+        assert!(m.underline_y_px + m.underline_h_px <= m.height_px, "{m:?}");
+        assert!(m.underline_y_px >= m.baseline_px, "{m:?}");
+        assert!(m.strike_y_px >= 0.0, "{m:?}");
+    }
+
+    #[test]
+    fn degenerate_fonts_still_give_a_usable_cell() {
+        let fm = DWRITE_FONT_METRICS {
+            designUnitsPerEm: 0,
+            ascent: 0,
+            descent: 0,
+            ..cascadia_like()
+        };
+        let m = snap_metrics(&fm, 0, 14.0);
+        assert!(m.width_px >= 1.0 && m.height_px > m.baseline_px, "{m:?}");
+        assert!(m.underline_y_px + m.underline_h_px <= m.height_px, "{m:?}");
+    }
+}

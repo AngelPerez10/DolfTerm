@@ -2,15 +2,22 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+mod atlas;
 mod error;
 mod gpu;
 mod target;
 #[cfg(feature = "test-support")]
 pub mod testing;
+mod text;
 
 pub use error::RenderError;
 pub use gpu::{Gpu, GpuPreference};
 pub use target::{Offscreen, RenderTarget, Surface};
+pub use text::{CellMetrics, FontSpec, TextSystem};
+
+/// The glyph atlas is crate-private; integration tests reach it through `test-support`.
+#[cfg(feature = "test-support")]
+pub use atlas::{AtlasSlot, GlyphAtlas, GlyphKey};
 
 /// Vertex shader of the grid (`shaders/grid.hlsl`, `vs_main`), compiled by `cargo xtask shaders`.
 #[cfg_attr(
