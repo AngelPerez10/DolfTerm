@@ -205,10 +205,10 @@ fn atlas_full_of_current_frame_glyphs_fails_without_evicting() {
     let (_gpu, mut a) = atlas(2).unwrap();
     let x = a.get_or_insert(key('x')).unwrap();
     let y = a.get_or_insert(key('y')).unwrap();
-    // E_OUTOFMEMORY: every slot holds a glyph used in this frame.
+    // Every slot holds a glyph used in this frame.
     assert!(matches!(
         a.get_or_insert(key('z')),
-        Err(RenderError::Hresult(0x8007_000E))
+        Err(RenderError::AtlasFull)
     ));
     assert_eq!(a.get_or_insert(key('x')).unwrap(), x);
     assert_eq!(a.get_or_insert(key('y')).unwrap(), y);

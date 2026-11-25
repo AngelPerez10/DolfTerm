@@ -10,6 +10,10 @@ pub enum RenderError {
     /// Neither the requested font family nor its fallback is installed.
     #[error("font not available")]
     FontUnavailable,
+    /// Every glyph atlas slot holds a glyph used in the current frame, so none can be evicted;
+    /// the atlas is unchanged and the cell is drawn without its glyph.
+    #[error("glyph atlas full")]
+    AtlasFull,
 }
 
 #[cfg(test)]
@@ -27,5 +31,6 @@ mod tests {
             RenderError::FontUnavailable.to_string(),
             "font not available"
         );
+        assert_eq!(RenderError::AtlasFull.to_string(), "glyph atlas full");
     }
 }

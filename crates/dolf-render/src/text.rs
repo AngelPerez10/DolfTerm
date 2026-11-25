@@ -97,7 +97,8 @@ impl TextSystem {
     /// The pixel-snapped cell metrics of `font` (its `fallback` family if `family` is missing).
     ///
     /// # Errors
-    /// `RenderError::FontUnavailable` if neither family is installed;
+    /// `RenderError::FontUnavailable` if neither family is installed, or if the resolved font has
+    /// no glyph for the width reference character (`0`);
     /// `RenderError::Hresult(E_INVALIDARG)` if `size_px` is not a positive finite number;
     /// `RenderError::Hresult` if DirectWrite fails.
     pub fn cell_metrics(&self, font: &FontSpec) -> Result<CellMetrics, RenderError> {
@@ -112,6 +113,7 @@ impl TextSystem {
         // SAFETY: one code point in, one glyph index out; both point to live locals.
         unsafe { face.GetGlyphIndices(&raw const code_point, 1, &raw mut glyph) }
             .map_err(map_err)?;
+        let glyph = reference_glyph(glyph)?;
         let mut gm = DWRITE_GLYPH_METRICS::default();
         // SAFETY: one glyph index in, one metrics record out; both point to live locals.
         unsafe { face.GetDesignGlyphMetrics(&raw const glyph, 1, &raw mut gm, false) }
@@ -165,6 +167,16 @@ impl TextSystem {
     }
 }
 
+/// The glyph index of `WIDTH_REFERENCE` in the resolved font. Index 0 is `.notdef`: the font
+/// lacks the character, so its advance cannot define the cell width.
+fn reference_glyph(index: u16) -> Result<u16, RenderError> {
+    if index == 0 {
+        Err(RenderError::FontUnavailable)
+    } else {
+        Ok(index)
+    }
+}
+
 /// Converts design-unit metrics to whole-pixel cell metrics at an em size of `size_px`.
 ///
 /// Baseline and line height are rounded the way Windows Terminal does (baseline at
@@ -205,7 +217,8 @@ fn snap_metrics(fm: &DWRITE_FONT_METRICS, advance: u32, size_px: f32) -> CellMet
 
 #[cfg(test)]
 mod tests {
-    use super::snap_metrics;
+    use super::{reference_glyph, snap_metrics};
+    use crate::RenderError;
     use windows::Win32::Graphics::DirectWrite::DWRITE_FONT_METRICS;
 
     fn cascadia_like() -> DWRITE_FONT_METRICS {
@@ -221,6 +234,16 @@ mod tests {
             strikethroughPosition: 530,
             strikethroughThickness: 100,
         }
+    }
+
+    #[test]
+    fn a_font_without_the_width_reference_glyph_is_unavailable() {
+        // Glyph index 0 is .notdef: the font has no '0', so its advance says nothing.
+        assert!(matches!(
+            reference_glyph(0),
+            Err(RenderError::FontUnavailable)
+        ));
+        assert!(matches!(reference_glyph(19), Ok(19)));
     }
 
     #[test]
