@@ -55,7 +55,7 @@ struct LocalDrag {
 pub struct PointerController {
     wheel: WheelLines,
     drag: Option<LocalDrag>,
-    reported: Option<MouseButton>,
+    reported: MouseButtons,
     wheel_acc: i32,
 }
 
@@ -65,7 +65,7 @@ impl PointerController {
         Self {
             wheel,
             drag: None,
-            reported: None,
+            reported: MouseButtons::default(),
             wheel_acc: 0,
         }
     }
@@ -77,7 +77,7 @@ impl PointerController {
     /// Forgets any drag and the wheel remainder (capture or focus lost).
     pub fn cancel(&mut self) {
         self.drag = None;
-        self.reported = None;
+        self.reported = MouseButtons::default();
         self.wheel_acc = 0;
     }
 
@@ -91,7 +91,7 @@ impl PointerController {
         ctx: &PointerContext,
     ) -> Vec<PointerAction> {
         if reporting(ctx, mods) {
-            self.reported = Some(b);
+            set_button(&mut self.reported, b, true);
             return vec![PointerAction::Report(report(
                 term_button(b),
                 MouseEventKind::Press,
@@ -165,7 +165,7 @@ impl PointerController {
         &mut self,
         at: CellHit,
         mods: KeyMods,
-        buttons: MouseButtons,
+        _buttons: MouseButtons,
         ctx: &PointerContext,
     ) -> Vec<PointerAction> {
         if let Some(drag) = self.drag.as_mut() {
@@ -188,16 +188,16 @@ impl PointerController {
             });
             return out;
         }
-        let held = self.reported.or(if buttons.left {
+        let held = if self.reported.left {
             Some(MouseButton::Left)
-        } else if buttons.middle {
+        } else if self.reported.middle {
             Some(MouseButton::Middle)
-        } else if buttons.right {
+        } else if self.reported.right {
             Some(MouseButton::Right)
         } else {
             None
-        });
-        let active = self.reported.is_some() || reporting(ctx, mods);
+        };
+        let active = held.is_some() || reporting(ctx, mods);
         if !active || (held.is_none() && ctx.modes.tracking != MouseTracking::Motion) {
             return Vec::new();
         }
@@ -228,8 +228,8 @@ impl PointerController {
                 Vec::new()
             };
         }
-        if self.reported == Some(b) {
-            self.reported = None;
+        if is_set(self.reported, b) {
+            set_button(&mut self.reported, b, false);
             return vec![PointerAction::Report(report(
                 term_button(b),
                 MouseEventKind::Release,
@@ -307,6 +307,22 @@ impl PointerController {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn reporting(ctx: &PointerContext, mods: KeyMods) -> bool {
     ctx.modes.tracking != MouseTracking::Off && !mods.shift
+}
+
+fn set_button(set: &mut MouseButtons, b: MouseButton, on: bool) {
+    match b {
+        MouseButton::Left => set.left = on,
+        MouseButton::Middle => set.middle = on,
+        MouseButton::Right => set.right = on,
+    }
+}
+
+fn is_set(set: MouseButtons, b: MouseButton) -> bool {
+    match b {
+        MouseButton::Left => set.left,
+        MouseButton::Middle => set.middle,
+        MouseButton::Right => set.right,
+    }
 }
 
 fn term_button(b: MouseButton) -> TermButton {
@@ -574,6 +590,60 @@ mod tests {
         };
         let out = p.on_down(MouseButton::Left, at(2, 3), shift, 1, &c);
         assert!(matches!(out[0], PointerAction::StartSelection { .. }));
+    }
+
+    #[test]
+    fn releasing_one_of_two_reported_buttons_reports_its_release() {
+        let mut p = controller();
+        let c = mouse_ctx(MouseTracking::Drag);
+        let rep = |button, kind| {
+            PointerAction::Report(MouseReport {
+                button,
+                kind,
+                col: 1,
+                row: 1,
+                mods: Modifiers::default(),
+            })
+        };
+        p.on_down(MouseButton::Left, at(1, 1), none(), 1, &c);
+        p.on_down(MouseButton::Right, at(1, 1), none(), 1, &c);
+        assert_eq!(
+            p.on_up(MouseButton::Left, at(1, 1), none(), &c),
+            vec![rep(TermButton::Left, MouseEventKind::Release)]
+        );
+        assert_eq!(
+            p.on_up(MouseButton::Right, at(1, 1), none(), &c),
+            vec![rep(TermButton::Right, MouseEventKind::Release)]
+        );
+    }
+
+    #[test]
+    fn locally_pressed_button_is_not_reported_in_motion() {
+        let mut p = controller();
+        let c = mouse_ctx(MouseTracking::Drag);
+        let shift = KeyMods {
+            shift: true,
+            ..none()
+        };
+        assert_eq!(
+            p.on_down(MouseButton::Right, at(1, 1), shift, 1, &c),
+            vec![PointerAction::CopyOrPaste]
+        );
+        let held = MouseButtons {
+            right: true,
+            ..MouseButtons::default()
+        };
+        let out = p.on_move(at(1, 2), none(), held, &c);
+        assert!(
+            !out.iter().any(|a| matches!(
+                a,
+                PointerAction::Report(MouseReport {
+                    button: TermButton::Right,
+                    ..
+                })
+            )),
+            "{out:?}"
+        );
     }
 
     #[test]
