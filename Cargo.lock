@@ -480,6 +480,7 @@ dependencies = [
  "dolf-render",
  "dolf-term",
  "dolf-window",
+ "unicode-width",
 ]
 
 [[package]]

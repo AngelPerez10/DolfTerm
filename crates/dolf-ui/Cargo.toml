@@ -12,3 +12,4 @@ workspace = true
 dolf-term = { path = "../dolf-term" }
 dolf-window = { path = "../dolf-window" }
 dolf-render = { path = "../dolf-render" }
+unicode-width = "0.2.3"
