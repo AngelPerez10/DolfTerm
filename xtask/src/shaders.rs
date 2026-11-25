@@ -37,10 +37,7 @@ pub(crate) fn compile(check: bool) -> anyhow::Result<()> {
         compile_into(&fxc, &source, fresh.path())?;
         let stale = stale_outputs(&shader_dir, fresh.path())?;
         if !stale.is_empty() {
-            bail!(
-                "shaders are out of date ({}); run `cargo xtask shaders` and commit the result",
-                stale.join(", ")
-            );
+            bail!(stale_message(&stale));
         }
         println!("shaders up to date");
     } else {
@@ -130,6 +127,14 @@ fn parse_version(name: &str) -> Option<Vec<u32>> {
     (parts.len() >= 2).then_some(parts)
 }
 
+/// Error text of a failed `--check`.
+fn stale_message(stale: &[&str]) -> String {
+    format!(
+        "shaders are out of date ({}); run `cargo xtask shaders` and commit the result.          If grid.hlsl did not change, a different Windows SDK fxc.exe version may be producing          different bytes; point {FXC_ENV} at the fxc.exe the .cso files were built with",
+        stale.join(", ")
+    )
+}
+
 /// Names of the outputs in `shader_dir` that are missing or differ from the ones in `fresh_dir`.
 fn stale_outputs(shader_dir: &Path, fresh_dir: &Path) -> anyhow::Result<Vec<&'static str>> {
     let mut stale = Vec::new();
@@ -208,6 +213,15 @@ mod tests {
         );
         let found = find_fxc_from(None, || Some(root.to_path_buf())).unwrap();
         assert_eq!(found, root.join(r"bin\10.0.22621.0\x64\fxc.exe"));
+    }
+
+    #[test]
+    fn stale_message_names_files_and_hints_at_the_sdk() {
+        let text = stale_message(&["grid_ps.cso"]);
+        assert!(text.contains("grid_ps.cso"), "{text}");
+        assert!(text.contains("cargo xtask shaders"), "{text}");
+        assert!(text.contains("Windows SDK"), "{text}");
+        assert!(text.contains(FXC_ENV), "{text}");
     }
 
     #[test]

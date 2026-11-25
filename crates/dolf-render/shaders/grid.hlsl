@@ -36,7 +36,9 @@
 //   - UNDERLINE/STRIKE from CellFlags::UNDERLINE / CellFlags::STRIKEOUT.
 //   - WIDE from CellFlags::WIDE (the slot is then a 2-cell slot). A CellFlags::WIDE_SPACER cell
 //     gets NO record: the wide quad of the previous column already covers it, and a spacer
-//     record drawn after it would erase its right half. Hence record_count <= cols * rows.
+//     record drawn after it would erase its right half. Hence there are at most cols * rows
+//     cell records, plus at most one cursor overlay record (below): the buffer capacity and
+//     record_count must allow cols * rows + 1.
 //   - NO_GLYPH for ' ', '\0' and CellFlags::HIDDEN; glyph_xy is then ignored (write 0).
 //
 // Cursor (CURSOR field):
@@ -46,20 +48,36 @@
 //     the cells with the cursor's col/row, CURSOR = 1/2/3, fg = cursor colour, WIDE if the
 //     cursor sits on a wide character, everything else 0. An overlay record outputs fg on the
 //     pixels of its shape and discards every other pixel, so the cell underneath shows through.
+//   - A cursor on a CellFlags::WIDE_SPACER cell (which has no record) is normalised to the left
+//     half of its wide character: col - 1, with WIDE set on the overlay or on the recoloured
+//     cell record.
 //   - bar = max(underline_h, 1) px: thickness of underline, strike and the cursor bars.
 //
-// b0: constant buffer GridConstants (48 bytes, all float, in physical pixels):
+// b0: constant buffer GridConstants (48 bytes, all float, in physical pixels). cell_px,
+// origin_px, underline_y, underline_h and strike_y MUST be integer-valued (pixel-snapped): the
+// pixel shader floors the in-quad position, so a fractional origin (e.g. a 12.5 px margin at
+// 125 % DPI) shifts every atlas read and line by a sub-pixel and misaligns them.
 //   cell_px      cell size (integer values; cells are pixel-aligned)
-//   origin_px    top-left of cell (0, 0) in the render target
-//   viewport_px  render target size
+//   origin_px    top-left of cell (0, 0) in the render target (integer values)
+//   viewport_px  render target size; the RS viewport must be exactly (0, 0, viewport_px)
 //   atlas_px     atlas texture size (atlas reads outside it give zero coverage)
 //   underline_y  first underline row, from the top of the cell
 //   underline_h  underline thickness (also strike and cursor bar thickness)
 //   strike_y     first strike-through row, from the top of the cell
 //   pad          unused, write 0
 //
-// t1: Texture2D atlas of white-on-black coverage (grayscale: r = g = b; ClearType: per
-//     channel). The pixel shader blends per channel: lerp(bg, fg, coverage.rgb).
+// t1: Texture2D atlas of white-on-black coverage, DXGI_FORMAT_B8G8R8A8_UNORM (the format
+//     Direct2D renders into; the SRV swizzles it, so .r/.g/.b are logical red/green/blue).
+//     Grayscale antialiasing writes r = g = b; ClearType writes per-channel coverage. Never an
+//     *_SRGB format: coverage must reach the shader unconverted. The pixel shader blends per
+//     channel: lerp(bg, fg, coverage.rgb), in gamma space.
+//
+// Pipeline state the shader relies on:
+//   - render target view: a non-sRGB *_UNORM format (e.g. B8G8R8A8_UNORM), so the gamma-space
+//     colours are written unconverted;
+//   - rasterizer: CULL_NONE recommended (the strip winding is not part of the contract);
+//     no blend state (opaque writes) and no depth/stencil;
+//   - viewport equal to viewport_px (see above).
 // ---------------------------------------------------------------------------------------------
 
 cbuffer GridConstants : register(b0)
