@@ -4,7 +4,9 @@
 
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, GetLastError, GlobalFree, HWND};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_INVALID_WINDOW_HANDLE, GetLastError, GlobalFree, HWND,
+};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     SetClipboardData,
@@ -83,7 +85,16 @@ impl Drop for ClipboardGuard {
     }
 }
 
-fn open_clipboard(owner: HWND) -> Result<ClipboardGuard, ClipboardError> {
+/// Opens the clipboard for `owner_hwnd`, which must be non-null: a NULL owner does not conflict
+/// with another NULL-owner session and could close it on drop.
+fn open_clipboard(owner_hwnd: isize) -> Result<ClipboardGuard, ClipboardError> {
+    if owner_hwnd == 0 {
+        return Err(ClipboardError::Win32 {
+            call: "OpenClipboard",
+            code: ERROR_INVALID_WINDOW_HANDLE,
+        });
+    }
+    let owner = owner_hwnd as HWND;
     let mut last = 0;
     for attempt in 0..OPEN_ATTEMPTS {
         // SAFETY: `owner` is NULL or a window handle supplied by the caller; the call stores no
@@ -107,15 +118,16 @@ fn open_clipboard(owner: HWND) -> Result<ClipboardGuard, ClipboardError> {
     }
 }
 
-/// Reads the clipboard as text.
+/// Reads the clipboard as text, opening it for `owner_hwnd` (a window of this process; NULL is
+/// rejected).
 ///
 /// Returns `Ok(None)` when there is no `CF_UNICODETEXT` data. The block size is checked before
 /// any copy: more than `max_bytes / 2` UTF-16 units fail with [`ClipboardError::TooLarge`].
 ///
 /// # Errors
 /// [`ClipboardError::Busy`], [`ClipboardError::TooLarge`] or [`ClipboardError::Win32`].
-pub fn read_text(max_bytes: usize) -> Result<Option<String>, ClipboardError> {
-    let _guard = open_clipboard(std::ptr::null_mut())?;
+pub fn read_text(owner_hwnd: isize, max_bytes: usize) -> Result<Option<String>, ClipboardError> {
+    let _guard = open_clipboard(owner_hwnd)?;
     // SAFETY: the clipboard is open on this thread; the call takes only a format id.
     if unsafe { IsClipboardFormatAvailable(u32::from(CF_UNICODETEXT)) } == 0 {
         return Ok(None);
@@ -151,11 +163,17 @@ pub fn read_text(max_bytes: usize) -> Result<Option<String>, ClipboardError> {
 
 /// Replaces the clipboard contents with `text` (LF becomes CRLF).
 ///
-/// `owner_hwnd` must be a valid window of this process; with NULL, `SetClipboardData` fails.
+/// `owner_hwnd` must be a valid window of this process; NULL is rejected before any clipboard call.
 ///
 /// # Errors
 /// [`ClipboardError::Busy`] or [`ClipboardError::Win32`].
 pub fn write_text(owner_hwnd: isize, text: &str) -> Result<(), ClipboardError> {
+    if owner_hwnd == 0 {
+        return Err(ClipboardError::Win32 {
+            call: "OpenClipboard",
+            code: ERROR_INVALID_WINDOW_HANDLE,
+        });
+    }
     let wide = to_clipboard_utf16(text);
     let bytes = wide.len() * 2;
     // SAFETY: plain allocation request; the result is checked for NULL.
@@ -178,7 +196,7 @@ pub fn write_text(owner_hwnd: isize, text: &str) -> Result<(), ClipboardError> {
         GlobalUnlock(mem);
     }
 
-    let guard = match open_clipboard(owner_hwnd as HWND) {
+    let guard = match open_clipboard(owner_hwnd) {
         Ok(g) => g,
         Err(e) => {
             // SAFETY: `mem` was never handed to the system.
@@ -244,7 +262,7 @@ mod tests {
         assert_eq!(units_in_global_size(8), 4);
     }
 
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_WINDOW_HANDLE, HWND};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, HWND_MESSAGE,
     };
@@ -274,18 +292,32 @@ mod tests {
     }
 
     #[test]
+    fn null_owner_is_rejected_without_touching_the_clipboard() {
+        let want = ClipboardError::Win32 {
+            call: "OpenClipboard",
+            code: ERROR_INVALID_WINDOW_HANDLE,
+        };
+        assert_eq!(read_text(0, 1 << 20), Err(want));
+        let want = ClipboardError::Win32 {
+            call: "OpenClipboard",
+            code: ERROR_INVALID_WINDOW_HANDLE,
+        };
+        assert_eq!(write_text(0, "x"), Err(want));
+    }
+
+    #[test]
     fn read_text_reports_busy_when_clipboard_is_held() {
         let (held_tx, held_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let holder = std::thread::spawn(move || {
-            // A NULL owner would not conflict with read_text's own NULL owner, so the holder
-            // opens the clipboard on behalf of a message-only window of its own.
             let hwnd = message_window();
             // SAFETY: `hwnd` is a live window of this thread; the clipboard is closed on this
             // same thread below. Nothing is emptied or written, so the user's clipboard
             // content is untouched.
             let opened = unsafe { OpenClipboard(hwnd) } != 0;
             held_tx.send(opened).unwrap();
-            std::thread::sleep(Duration::from_millis(200));
+            // Keep it open until the reader is done (or the sender is dropped).
+            let _ = release_rx.recv();
             if opened {
                 // SAFETY: paired with the successful OpenClipboard above on this thread.
                 unsafe { CloseClipboard() };
@@ -294,11 +326,20 @@ mod tests {
             unsafe { DestroyWindow(hwnd) };
         });
         let opened = held_rx.recv().unwrap();
-        assert!(opened, "the holder could not open the clipboard");
-        let start = Instant::now();
-        let r = read_text(1 << 20);
-        let elapsed = start.elapsed();
+        let (r, elapsed) = if opened {
+            let reader = message_window();
+            let start = Instant::now();
+            let r = read_text(reader as isize, 1 << 20);
+            let elapsed = start.elapsed();
+            // SAFETY: `reader` was created above on this thread and is destroyed once.
+            unsafe { DestroyWindow(reader) };
+            (r, elapsed)
+        } else {
+            (Ok(None), Duration::ZERO)
+        };
+        release_tx.send(()).unwrap();
         holder.join().unwrap();
+        assert!(opened, "the holder could not open the clipboard");
         assert_eq!(r, Err(ClipboardError::Busy));
         assert!(elapsed < Duration::from_millis(200), "took {elapsed:?}");
     }
@@ -308,8 +349,8 @@ mod tests {
     fn write_then_read_round_trip() {
         let hwnd = message_window();
         let wrote = write_text(hwnd as isize, "dolf\nterm");
-        let read = read_text(1 << 20);
-        let small = read_text(4);
+        let read = read_text(hwnd as isize, 1 << 20);
+        let small = read_text(hwnd as isize, 4);
         // SAFETY: hwnd was created above on this thread and is destroyed once.
         unsafe { DestroyWindow(hwnd) };
         wrote.unwrap();
