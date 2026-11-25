@@ -6,6 +6,7 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+pub mod clipboard;
 pub mod command;
 mod harden;
 pub mod metrics;
