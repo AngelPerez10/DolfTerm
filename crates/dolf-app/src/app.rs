@@ -38,7 +38,10 @@ use dolf_window::{
 use tracing::{debug, info, warn};
 
 use crate::Options;
-use crate::host::{ClipboardRead, Host, RealHost, osc52_accepted};
+use crate::host::{
+    ClipboardRead, Host, RealHost, clears_selection_after_copy, osc52_accepted,
+    right_click_accepted,
+};
 use crate::metrics::Recorder;
 use crate::shell::{self, ShellError};
 
@@ -553,7 +556,8 @@ impl Terminal {
     }
 
     /// Copies the selection to the clipboard. An explicit copy (a shortcut or a right-click)
-    /// also clears the selection; copy-on-select (`explicit == false`) keeps it highlighted.
+    /// that reached the clipboard also clears the selection; copy-on-select
+    /// (`explicit == false`) and a failed copy keep it highlighted.
     fn copy(&mut self, window: &Window, explicit: bool) -> Control {
         let text = self
             .with_terminal(|t| {
@@ -570,7 +574,7 @@ impl Terminal {
         };
         let copied = !text.is_empty() && self.host.write_clipboard(window, &text);
         debug!(len = text.len(), copied, "selection copied");
-        if explicit
+        if clears_selection_after_copy(explicit, copied)
             && self
                 .with_terminal(dolf_term::Terminal::clear_selection)
                 .is_some()
@@ -740,6 +744,11 @@ impl Terminal {
                     changed |= self
                         .with_terminal(dolf_term::Terminal::clear_selection)
                         .is_some();
+                }
+                // Security rule S11: a real click on an inactive window activates it first, so
+                // only a click posted to a background window arrives without the focus.
+                PointerAction::CopyOrPaste if !right_click_accepted(self.focused) => {
+                    debug!("right-click copy or paste ignored: window not focused");
                 }
                 PointerAction::CopyOrPaste => {
                     let selected = self.with_terminal(|t| t.has_selection()).unwrap_or(false);

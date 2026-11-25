@@ -192,8 +192,12 @@ impl Dolfterm {
         ui_probe::post_mouse(hwnd, self.pid, WM_LBUTTONUP, 0, at.0, at.1).unwrap();
     }
 
-    /// Posts a right click (press and release) at `at`.
+    /// Posts a right click (press and release) at `at`. The app copies or pastes on a right
+    /// click only while it believes it has the focus (security rule S11), so the click is
+    /// preceded by the `WM_SETFOCUS` a real activation delivers. The post does not take the
+    /// system focus from the user's window.
     pub(crate) fn right_click(&self, hwnd: isize, at: (i32, i32)) {
+        ui_probe::post_focus(hwnd, self.pid).unwrap();
         ui_probe::post_mouse(hwnd, self.pid, WM_RBUTTONDOWN, MK_RBUTTON, at.0, at.1).unwrap();
         ui_probe::post_mouse(hwnd, self.pid, WM_RBUTTONUP, 0, at.0, at.1).unwrap();
     }

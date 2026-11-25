@@ -44,6 +44,20 @@ pub(crate) fn osc52_accepted(focused: bool) -> bool {
     focused
 }
 
+/// Security rule S11: a right-click copies or pastes only while the window has the focus. A
+/// real click on an inactive window activates it before the press arrives, so this refuses
+/// only clicks that another process posts to a background window.
+pub(crate) fn right_click_accepted(focused: bool) -> bool {
+    focused
+}
+
+/// An explicit copy (a shortcut or a right-click) clears the selection only once the text is on
+/// the clipboard; a failed copy keeps it, so the user can try again. Copy-on-select always keeps
+/// it.
+pub(crate) fn clears_selection_after_copy(explicit: bool, copied: bool) -> bool {
+    explicit && copied
+}
+
 /// The Windows clipboard and message boxes owned by the window.
 #[derive(Debug, Default)]
 pub(crate) struct RealHost;
@@ -180,6 +194,20 @@ mod tests {
     fn osc52_store_needs_focus() {
         assert!(osc52_accepted(true));
         assert!(!osc52_accepted(false));
+    }
+
+    #[test]
+    fn right_click_needs_focus() {
+        assert!(right_click_accepted(true));
+        assert!(!right_click_accepted(false));
+    }
+
+    #[test]
+    fn only_a_successful_explicit_copy_clears_the_selection() {
+        assert!(clears_selection_after_copy(true, true));
+        assert!(!clears_selection_after_copy(true, false));
+        assert!(!clears_selection_after_copy(false, true));
+        assert!(!clears_selection_after_copy(false, false));
     }
 
     #[cfg(debug_assertions)]

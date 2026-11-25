@@ -38,6 +38,14 @@ fn ui_probe_refuses_foreign_window() {
         ));
     }
     assert!(ui_probe::post_close(hwnd, me).is_err());
+    assert!(matches!(
+        ui_probe::post_focus(hwnd, me),
+        Err(PlatformError::WindowNotOwned { .. })
+    ));
+    assert!(matches!(
+        ui_probe::post_focus(ui_probe::desktop_window(), app.pid),
+        Err(PlatformError::WindowNotOwned { .. })
+    ));
     // A window of another process, named with the app's pid.
     assert!(matches!(
         ui_probe::post_char(ui_probe::desktop_window(), app.pid, 'x'),

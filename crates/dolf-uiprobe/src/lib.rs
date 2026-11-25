@@ -38,7 +38,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GetDesktopWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
     IsWindowVisible, PostMessageW, RegisterWindowMessageW, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCOMMAND,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCOMMAND,
 };
 use windows_sys::core::BOOL;
 
@@ -239,6 +239,19 @@ pub fn post_mouse(
         wparam,
         isize::try_from(bits.cast_signed()).unwrap_or(0),
     )
+}
+
+/// Posts `WM_SETFOCUS` (with no previous focus window), which the window procedure turns into
+/// the focus event of a real activation.
+///
+/// Posting the message does not change the system's keyboard focus or the foreground window:
+/// only the window under test is told it has the focus, and the user's window keeps it.
+///
+/// # Errors
+/// As [`post_char`].
+pub fn post_focus(hwnd: isize, owner_pid: u32) -> Result<(), PlatformError> {
+    let hwnd = ensure_owned(hwnd, owner_pid)?;
+    post(hwnd, WM_SETFOCUS, 0, 0)
 }
 
 /// The DPI of `hwnd` (96 = 100 %), or 96 if it is not a window. Read-only, so no owner check.
