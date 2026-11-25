@@ -25,8 +25,8 @@ use dolf_session::{
     ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec,
 };
 use dolf_term::{
-    ClipboardPolicy, GridSize, KeyEvent, Modifiers, Scroll, Side, TerminalConfig, encode_focus,
-    encode_mouse,
+    ClipboardPolicy, GridSize, InputModes, KeyEvent, Modifiers, Scroll, Side, TerminalConfig,
+    encode_focus, encode_mouse, encode_paste,
 };
 use dolf_ui::{
     CellHit, Command, KeyTranslator, PastePlan, PointerAction, PointerContext, PointerController,
@@ -408,6 +408,18 @@ fn confirm_body(lines: usize, preview: &str) -> String {
     }
 }
 
+/// The plan for pasting `text` and the bytes the paste writes, both from the same `modes`
+/// (security rule S8): what is confirmed, or needs no confirmation because it is bracketed, is
+/// exactly what is sent. The bytes are empty unless the plan is `Send` or `Confirm`.
+fn prepare_paste(text: &str, modes: InputModes) -> (PastePlan, Vec<u8>) {
+    let plan = plan_paste(text, modes.bracketed_paste);
+    let bytes = match plan {
+        PastePlan::Send | PastePlan::Confirm { .. } => encode_paste(text, modes),
+        PastePlan::TooLarge { .. } | PastePlan::Nothing => Vec::new(),
+    };
+    (plan, bytes)
+}
+
 fn exit_kind(status: &ExitStatus) -> &'static str {
     match status {
         ExitStatus::Exited(_) => "exited",
@@ -592,15 +604,17 @@ impl Terminal {
                 return Control::Idle;
             }
         };
-        let bracketed = self
-            .with_terminal(|t| t.input_modes().bracketed_paste)
-            .unwrap_or(false);
-        match plan_paste(&text, bracketed) {
-            PastePlan::Send => self.send_paste(&text),
+        // One read of the modes: the plan (confirm or not) and the bytes come from it, so an
+        // application that turns bracketed paste off meanwhile cannot get an unconfirmed
+        // multi-line paste.
+        let modes = self.with_terminal(|t| t.input_modes()).unwrap_or_default();
+        let (plan, bytes) = prepare_paste(&text, modes);
+        match plan {
+            PastePlan::Send => self.send_paste(bytes),
             PastePlan::Confirm { lines, preview } => {
                 let body = confirm_body(lines, &preview);
                 if self.host.confirm(window, PASTE_TITLE, &body) {
-                    self.send_paste(&text)
+                    self.send_paste(bytes)
                 } else {
                     debug!(lines, "paste cancelled");
                     Control::Idle
@@ -618,11 +632,13 @@ impl Terminal {
         }
     }
 
-    fn send_paste(&mut self, text: &str) -> Control {
+    /// Writes an encoded paste (from [`prepare_paste`]) after returning to the live screen.
+    fn send_paste(&mut self, bytes: Vec<u8>) -> Control {
         self.snap_to_input();
-        match with_session(&self.shared, self.session, |s| s.paste(text)) {
-            Some(Ok(())) => debug!(len = text.len(), "pasted"),
-            Some(Err(err)) => debug!(error = %err, len = text.len(), "paste not sent"),
+        let len = bytes.len();
+        match with_session(&self.shared, self.session, |s| s.write(bytes)) {
+            Some(Ok(())) => debug!(len, "pasted"),
+            Some(Err(err)) => debug!(error = %err, len, "paste not sent"),
             None => {}
         }
         self.pending_frame()
@@ -1114,7 +1130,30 @@ impl App for Terminal {
 
 #[cfg(test)]
 mod paste_dialog_tests {
-    use super::confirm_body;
+    use super::{confirm_body, prepare_paste};
+    use dolf_term::InputModes;
+    use dolf_ui::PastePlan;
+
+    #[test]
+    fn the_paste_is_encoded_with_the_modes_it_was_planned_with() {
+        let bracketed = InputModes {
+            bracketed_paste: true,
+            ..InputModes::default()
+        };
+        let (plan, bytes) = prepare_paste("a\nb", bracketed);
+        assert_eq!(plan, PastePlan::Send);
+        assert_eq!(bytes, b"\x1b[200~a\rb\x1b[201~");
+        // Without bracketed paste the same text is confirmed, and sends exactly what was shown.
+        let (plan, bytes) = prepare_paste("a\nb", InputModes::default());
+        assert!(
+            matches!(plan, PastePlan::Confirm { lines: 2, .. }),
+            "{plan:?}"
+        );
+        assert_eq!(bytes, b"a\rb");
+        let (plan, bytes) = prepare_paste("\u{1b}", InputModes::default());
+        assert_eq!(plan, PastePlan::Nothing);
+        assert_eq!(bytes, b"");
+    }
 
     #[test]
     fn a_single_line_is_never_called_zero_lines() {
