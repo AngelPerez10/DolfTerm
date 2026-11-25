@@ -1,6 +1,7 @@
 //! Shell discovery, safe executable resolution, Windows argument quoting, user paths, process metrics and process hardening.
 //!
-//! With the `ui-probe` feature (tests and measurement tools only), also [`ui_probe`].
+//! The test-only helpers that drive another process's window live in the separate
+//! `dolf-uiprobe` crate (security rule S4).
 
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
@@ -12,12 +13,10 @@ pub mod os;
 pub mod paths;
 pub mod shells;
 pub mod system;
-#[cfg(feature = "ui-probe")]
-pub mod ui_probe;
 
 pub use command::{CommandError, build_command_line, quote_arg, resolve_executable};
 pub use harden::{harden_gui_process, harden_process};
-pub use metrics::{ProcessMetrics, current_process_metrics};
+pub use metrics::{ProcessMetrics, current_process_age, current_process_metrics, process_metrics};
 pub use shells::{ShellKind, ShellProfile, default_shell, discover_shells};
 pub use system::{Hive, RealSystem, SystemView};
 

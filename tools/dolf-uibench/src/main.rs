@@ -1,0 +1,544 @@
+//! `dolf-uibench`: measures the GUI budgets of `dolfterm.exe` and prints one flat JSON object of
+//! metrics on stdout (diagnostics go to stderr), like `dolf-bench`. Consumed by `cargo xtask bench`.
+//!
+//! It launches the release `dolfterm.exe` (next to this executable, or `--exe <path>`) with a
+//! temporary `--config` (Command Prompt), `--metrics-dir` and `--log-dir`, so neither the user's
+//! configuration nor their logs are touched. Input reaches the app only through `dolf-uiprobe`,
+//! which posts to the window of the launched process after checking that it owns it; no other
+//! window is ever touched and no global input is injected. Memory and CPU are those of the
+//! `dolfterm.exe` process alone (the shell and the console host are separate processes).
+//!
+//! Scenarios, in one run of the app:
+//! 1. idle: 5 s after `ready`, `Marker(0)`, private bytes and CPU, 10 s, again, `Marker(1)`;
+//! 2. typing: 200 `x` posted 40 ms apart, then Escape;
+//! 3. flood: `type "<8 MiB file>"`, and while it floods, 50 characters 40 ms apart; the peak of
+//!    private bytes is sampled throughout;
+//! 4. close (`WM_CLOSE`), exit within 6 s, then `metrics.json` is read.
+#![forbid(unsafe_code)]
+
+use std::collections::BTreeMap;
+use std::io::{BufWriter, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail, ensure};
+use dolf_platform::metrics::process_metrics;
+use dolf_platform::{ProcessMetrics, harden_process, os};
+use dolf_uiprobe as ui_probe;
+
+const EXIT_FAILURE: u8 = 1;
+const EXIT_USAGE: u8 = 2;
+const EXIT_UNSUPPORTED_OS: u8 = 3;
+const USAGE: &str = "usage: dolf-uibench [--exe <dolfterm.exe>]";
+
+const MARK: &str = "DolfTerm.MetricsMark";
+const MARK_IDLE_START: usize = 0;
+const MARK_IDLE_END: usize = 1;
+const VK_ESCAPE: u16 = 0x1B;
+const MIB: f64 = 1_048_576.0;
+
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
+const IDLE_SETTLE: Duration = Duration::from_secs(5);
+const IDLE_WINDOW: Duration = Duration::from_secs(10);
+const KEY_GAP: Duration = Duration::from_millis(40);
+const TYPED_KEYS: usize = 200;
+const FLOOD_KEYS: usize = 50;
+const FLOOD_BYTES: usize = 8 << 20;
+/// Time for the last keys of a phase to be echoed and presented.
+const SETTLE: Duration = Duration::from_millis(1500);
+/// The flood counts as started once the app burns this much CPU in [`SAMPLE`].
+const FLOOD_BUSY_CPU: Duration = Duration::from_millis(10);
+/// The flood counts as over after [`FLOOD_QUIET`] with less CPU than this per [`SAMPLE`].
+const FLOOD_IDLE_CPU: Duration = Duration::from_millis(3);
+const FLOOD_QUIET: Duration = Duration::from_secs(1);
+const FLOOD_START_TIMEOUT: Duration = Duration::from_secs(10);
+const FLOOD_TIMEOUT: Duration = Duration::from_secs(180);
+const SAMPLE: Duration = Duration::from_millis(100);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Metric name to value, serialised as a flat JSON object.
+type Report = BTreeMap<String, f64>;
+
+/// Nearest-rank 95th percentile; `None` for no samples.
+fn p95(samples: &[f64]) -> Option<f64> {
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let rank = (sorted.len() * 95).div_ceil(100).checked_sub(1)?;
+    sorted.get(rank).copied()
+}
+
+/// The window of the launched app. Every post goes through `dolf-uiprobe`, which refuses (and
+/// sends nothing) unless the window belongs to `pid`.
+#[derive(Debug, Clone, Copy)]
+struct Target {
+    hwnd: isize,
+    pid: u32,
+}
+
+impl Target {
+    fn char(self, ch: char) -> Result<()> {
+        Ok(ui_probe::post_char(self.hwnd, self.pid, ch)?)
+    }
+
+    fn key(self, vk: u16) -> Result<()> {
+        Ok(ui_probe::post_key(self.hwnd, self.pid, vk)?)
+    }
+
+    fn mark(self, mark: usize) -> Result<()> {
+        Ok(ui_probe::post_registered(self.hwnd, self.pid, MARK, mark)?)
+    }
+
+    fn close(self) -> Result<()> {
+        Ok(ui_probe::post_close(self.hwnd, self.pid)?)
+    }
+
+    fn text(self, text: &str) -> Result<()> {
+        text.chars().try_for_each(|ch| self.char(ch))
+    }
+}
+
+/// The launched `dolfterm.exe`, killed on drop if it is still running.
+#[derive(Debug)]
+struct App {
+    child: Child,
+    pid: u32,
+}
+
+impl App {
+    fn metrics(&self) -> Result<ProcessMetrics> {
+        process_metrics(self.pid).context("cannot read the metrics of dolfterm.exe")
+    }
+
+    fn private_mib(&self) -> Result<f64> {
+        Ok(mib(self.metrics()?.private_bytes))
+    }
+
+    /// Waits up to `timeout` for the process to end.
+    fn wait_exit(&mut self, timeout: Duration) -> Result<bool> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.child.try_wait()?.is_some() {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for App {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+#[allow(clippy::cast_precision_loss)] // sizes far below 2^52
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / MIB
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+/// Security rule S6: the paths of the work directory end up in a `cmd` command line, so they
+/// may only contain characters that `cmd` gives no meaning to (no spaces, quotes, `%`, `^`,
+/// `&`, ...).
+fn is_plain_path(path: &Path) -> bool {
+    path.to_str().is_some_and(|p| {
+        p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '\\' | ':' | '.' | '_' | '-'))
+    })
+}
+
+/// A new work directory under the system temporary directory, without spaces (S6).
+fn work_dir() -> Result<tempfile::TempDir> {
+    let dir = tempfile::Builder::new()
+        .prefix("dolf-uibench-")
+        .tempdir()
+        .context("cannot create the work directory")?;
+    ensure!(
+        is_plain_path(dir.path()),
+        "the temporary directory path contains characters unsafe in a cmd command line"
+    );
+    Ok(dir)
+}
+
+/// Writes `bytes` of printable ASCII lines (CRLF) to `path`.
+fn write_flood_file(path: &Path, bytes: usize) -> Result<()> {
+    let mut out = BufWriter::new(std::fs::File::create(path)?);
+    let mut written = 0;
+    let mut line_no = 0u64;
+    while written < bytes {
+        let line = format!(
+            "dolf-uibench flood line {line_no:08} abcdefghijklmnopqrstuvwxyz ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789\r\n"
+        );
+        let take = line.len().min(bytes - written);
+        out.write_all(&line.as_bytes()[..take])?;
+        written += take;
+        line_no += 1;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+/// Waits up to `timeout` for `path` to exist.
+fn wait_file(path: &Path, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    while !path.exists() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+/// The `dolfterm.exe` next to this executable (both are in `target/release`).
+fn default_exe() -> Result<PathBuf> {
+    let me = std::env::current_exe().context("cannot locate dolf-uibench.exe")?;
+    Ok(me.with_file_name("dolfterm.exe"))
+}
+
+fn launch(exe: &Path, work: &Path) -> Result<(App, PathBuf)> {
+    let metrics_dir = work.join("metrics");
+    let logs = work.join("logs");
+    std::fs::create_dir(&metrics_dir)?;
+    std::fs::create_dir(&logs)?;
+    let config = work.join("config.toml");
+    let start = work.to_str().context("non-Unicode work directory")?;
+    std::fs::write(
+        &config,
+        format!("default_shell = \"Command Prompt\"\nstarting_directory = '{start}'\n"),
+    )?;
+    let child = Command::new(exe)
+        .arg("--config")
+        .arg(&config)
+        .arg("--metrics-dir")
+        .arg(&metrics_dir)
+        .arg("--log-dir")
+        .arg(&logs)
+        .current_dir(work)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .with_context(|| format!("cannot launch {}", exe.display()))?;
+    let pid = child.id();
+    Ok((App { child, pid }, metrics_dir))
+}
+
+/// Idle scenario: private MiB at the end of the window and CPU ms used during it.
+fn idle(app: &App, target: Target) -> Result<(f64, f64)> {
+    thread::sleep(IDLE_SETTLE);
+    target.mark(MARK_IDLE_START)?;
+    let before = app.metrics()?;
+    thread::sleep(IDLE_WINDOW);
+    let after = app.metrics()?;
+    target.mark(MARK_IDLE_END)?;
+    let cpu = after.cpu_time.saturating_sub(before.cpu_time);
+    Ok((mib(after.private_bytes), ms(cpu)))
+}
+
+fn typing(target: Target) -> Result<()> {
+    for _ in 0..TYPED_KEYS {
+        target.char('x')?;
+        thread::sleep(KEY_GAP);
+    }
+    target.key(VK_ESCAPE)?;
+    thread::sleep(SETTLE);
+    Ok(())
+}
+
+/// The flood's measurements.
+#[derive(Debug)]
+struct Flood {
+    growth_mib: f64,
+    peak_mib: f64,
+    duration_ms: f64,
+    /// Characters of the `type` command line (each one is a measured key too).
+    command_keys: usize,
+}
+
+/// CPU used by the app during the next [`SAMPLE`], and the peak private MiB seen.
+fn sample(app: &App, peak: &mut f64) -> Result<Duration> {
+    let before = app.metrics()?;
+    thread::sleep(SAMPLE);
+    let after = app.metrics()?;
+    *peak = peak.max(mib(before.private_bytes).max(mib(after.private_bytes)));
+    Ok(after.cpu_time.saturating_sub(before.cpu_time))
+}
+
+fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
+    let baseline = app.private_mib()?;
+    let mut peak = baseline;
+    // S6: a path without spaces or cmd metacharacters, and quoted all the same.
+    let command = format!("type \"{}\"\r", file.display());
+    let start = Instant::now();
+    target.text(&command)?;
+    let busy_deadline = Instant::now() + FLOOD_START_TIMEOUT;
+    while sample(app, &mut peak)? < FLOOD_BUSY_CPU {
+        ensure!(
+            Instant::now() < busy_deadline,
+            "the flood did not start within {FLOOD_START_TIMEOUT:?}"
+        );
+    }
+    for _ in 0..FLOOD_KEYS {
+        target.char('x')?;
+        let m = app.metrics()?;
+        peak = peak.max(mib(m.private_bytes));
+        thread::sleep(KEY_GAP);
+    }
+    // The keys must have been typed while it was flooding, so the flood must still be running.
+    ensure!(
+        sample(app, &mut peak)? >= FLOOD_IDLE_CPU,
+        "the flood ended before its {FLOOD_KEYS} keys were sent; the file is too small"
+    );
+    let deadline = start + FLOOD_TIMEOUT;
+    let mut quiet_since: Option<Instant> = None;
+    loop {
+        let now = Instant::now();
+        ensure!(
+            now < deadline,
+            "the flood did not end within {FLOOD_TIMEOUT:?}"
+        );
+        if sample(app, &mut peak)? < FLOOD_IDLE_CPU {
+            let since = *quiet_since.get_or_insert(now);
+            if since.elapsed() >= FLOOD_QUIET {
+                break;
+            }
+        } else {
+            quiet_since = None;
+        }
+    }
+    let end = quiet_since.unwrap_or_else(Instant::now);
+    Ok(Flood {
+        growth_mib: (peak - baseline).max(0.0),
+        peak_mib: peak,
+        duration_ms: ms(end - start),
+        command_keys: command.chars().count(),
+    })
+}
+
+/// `metrics.json` of the app.
+#[derive(Debug)]
+struct AppMetrics {
+    first_frame_ms: f64,
+    key_latency_ms: Vec<f64>,
+    presents: u64,
+    idle_presents: u64,
+}
+
+fn read_metrics(path: &Path) -> Result<AppMetrics> {
+    let text = std::fs::read_to_string(path).context("dolfterm wrote no metrics.json")?;
+    let v: serde_json::Value = serde_json::from_str(&text).context("invalid metrics.json")?;
+    let number = |key: &str| v[key].as_f64().with_context(|| format!("no `{key}`"));
+    let count = |key: &str| v[key].as_u64().with_context(|| format!("no `{key}`"));
+    Ok(AppMetrics {
+        first_frame_ms: number("first_frame_ms")?,
+        key_latency_ms: v["key_latency_ms"]
+            .as_array()
+            .context("no `key_latency_ms`")?
+            .iter()
+            .map(|s| s.as_f64().context("non-numeric latency"))
+            .collect::<Result<_>>()?,
+        presents: count("presents")?,
+        idle_presents: count("idle_presents")?,
+    })
+}
+
+fn run(exe: &Path) -> Result<Report> {
+    ensure!(
+        exe.is_file(),
+        "{} not found; build it with `cargo build --release -p dolf-app`",
+        exe.display()
+    );
+    let work = work_dir()?;
+    let flood_file = work.path().join("flood.txt");
+    write_flood_file(&flood_file, FLOOD_BYTES)?;
+    let (mut app, metrics_dir) = launch(exe, work.path())?;
+    let hwnd = ui_probe::find_window_of_process(app.pid, READY_TIMEOUT)
+        .context("dolfterm showed no window")?;
+    let target = Target { hwnd, pid: app.pid };
+    ensure!(
+        wait_file(&metrics_dir.join("ready"), READY_TIMEOUT),
+        "dolfterm did not show the shell's output within {READY_TIMEOUT:?}"
+    );
+
+    eprintln!("dolf-uibench: idle");
+    let (idle_private_mib, idle_cpu_ms) = idle(&app, target)?;
+    eprintln!("dolf-uibench: typing");
+    typing(target)?;
+    eprintln!("dolf-uibench: flood");
+    let flood = flood(&app, target, &flood_file)?;
+    thread::sleep(SETTLE);
+
+    target.close()?;
+    ensure!(
+        app.wait_exit(EXIT_TIMEOUT)?,
+        "dolfterm did not exit within {EXIT_TIMEOUT:?} of WM_CLOSE"
+    );
+    let metrics = read_metrics(&metrics_dir.join("metrics.json"))?;
+    let samples = &metrics.key_latency_ms;
+    // In key order: the typing phase (200 x and Escape), the `type` command line, the flood keys.
+    let expected = TYPED_KEYS + 1 + flood.command_keys + FLOOD_KEYS;
+    eprintln!(
+        "dolf-uibench: {} key samples (expected {expected}), flood {:.0} ms, peak {:.1} MiB",
+        samples.len(),
+        flood.duration_ms,
+        flood.peak_mib
+    );
+    if samples.len() < TYPED_KEYS + 1 + FLOOD_KEYS {
+        bail!("only {} key latencies were measured", samples.len());
+    }
+    let typed = &samples[..=TYPED_KEYS];
+    let flooded = &samples[samples.len() - FLOOD_KEYS..];
+    let typed_p95 = p95(typed).context("no typing samples")?;
+    let flood_p95 = p95(flooded).context("no flood samples")?;
+
+    #[allow(clippy::cast_precision_loss)] // small counts
+    let counts = (
+        metrics.idle_presents as f64,
+        metrics.presents as f64,
+        samples.len() as f64,
+    );
+    Ok(Report::from([
+        ("gui_first_frame_ms".to_owned(), metrics.first_frame_ms),
+        ("gui_idle_private_mib".to_owned(), idle_private_mib),
+        ("gui_idle_cpu_ms_10s".to_owned(), idle_cpu_ms),
+        ("gui_idle_presents".to_owned(), counts.0),
+        ("gui_key_latency_p95_ms".to_owned(), typed_p95),
+        ("gui_flood_key_latency_p95_ms".to_owned(), flood_p95),
+        ("gui_flood_private_growth_mib".to_owned(), flood.growth_mib),
+        ("gui_flood_ms".to_owned(), flood.duration_ms),
+        ("gui_presents".to_owned(), counts.1),
+        ("gui_key_samples".to_owned(), counts.2),
+    ]))
+}
+
+fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Option<PathBuf>> {
+    match (args.next(), args.next(), args.next()) {
+        (None, _, _) => Ok(None),
+        (Some(flag), Some(exe), None) if flag == "--exe" => Ok(Some(PathBuf::from(exe))),
+        _ => bail!("{USAGE}"),
+    }
+}
+
+fn main() -> ExitCode {
+    if let Err(e) = harden_process() {
+        eprintln!("warning: process hardening failed: {e}");
+    }
+    if os::check_supported_os().is_err() {
+        eprintln!(
+            "DolfTerm requires Windows 11 22H2 (build 22621) or later; this system is build {}.",
+            os::windows_build()
+        );
+        return ExitCode::from(EXIT_UNSUPPORTED_OS);
+    }
+    let exe = match parse_args(std::env::args_os().skip(1)) {
+        Ok(Some(exe)) => exe,
+        Ok(None) => match default_exe() {
+            Ok(exe) => exe,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                return ExitCode::from(EXIT_FAILURE);
+            }
+        },
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(EXIT_USAGE);
+        }
+    };
+    match run(&exe).and_then(|r| serde_json::to_string(&r).map_err(Into::into)) {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::from(EXIT_FAILURE)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    #[test]
+    fn p95_of_known_samples() {
+        let samples: Vec<f64> = (1..=100).rev().map(f64::from).collect();
+        assert_eq!(p95(&samples), Some(95.0));
+        assert_eq!(p95(&[7.0]), Some(7.0));
+        // Nearest rank: ceil(0.95 * 20) = 19th of 20.
+        let twenty: Vec<f64> = (1..=20).map(f64::from).collect();
+        assert_eq!(p95(&twenty), Some(19.0));
+        assert_eq!(p95(&[]), None);
+    }
+
+    #[test]
+    fn refuses_to_post_when_window_not_owned() {
+        // The desktop window, named as if this process owned it: every post is refused.
+        let foreign = Target {
+            hwnd: ui_probe::desktop_window(),
+            pid: std::process::id(),
+        };
+        let refused = |r: Result<()>| {
+            r.unwrap_err()
+                .downcast_ref::<ui_probe::PlatformError>()
+                .is_some_and(|e| matches!(e, ui_probe::PlatformError::WindowNotOwned { .. }))
+        };
+        assert!(refused(foreign.char('x')));
+        assert!(refused(foreign.text("exit\r")));
+        assert!(refused(foreign.key(VK_ESCAPE)));
+        assert!(refused(foreign.mark(MARK_IDLE_START)));
+        assert!(refused(foreign.close()));
+    }
+
+    #[test]
+    fn flood_paths_are_plain() {
+        assert!(is_plain_path(Path::new(
+            r"C:\Users\x\AppData\Local\Temp\dolf-uibench-a1B2\flood.txt"
+        )));
+        for bad in [
+            r"C:\Users\John Smith\Temp\flood.txt",
+            r"C:\a&b\flood.txt",
+            r"C:\a%PATH%\flood.txt",
+            r#"C:\a"b\flood.txt"#,
+            r"C:\a^b\flood.txt",
+        ] {
+            assert!(!is_plain_path(Path::new(bad)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn flood_file_has_the_requested_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.txt");
+        write_flood_file(&path, 10_000).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len(), 10_000);
+        assert!(bytes.iter().all(u8::is_ascii));
+    }
+
+    #[test]
+    fn exe_flag_is_parsed() {
+        let p = |a: &[&str]| parse_args(a.iter().map(std::ffi::OsString::from));
+        assert_eq!(p(&[]).unwrap(), None);
+        assert_eq!(
+            p(&["--exe", r"C:\x\dolfterm.exe"]).unwrap(),
+            Some(PathBuf::from(r"C:\x\dolfterm.exe"))
+        );
+        assert!(p(&["--exe"]).is_err());
+        assert!(p(&["--bogus", "x"]).is_err());
+        assert!(p(&["--exe", "a", "b"]).is_err());
+    }
+}

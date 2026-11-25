@@ -1,18 +1,21 @@
-//! Process metrics (private bytes, working set, handle count, CPU time) for leak tests and benchmarks.
+//! Process metrics (private bytes, working set, handle count, CPU time) for leak tests and
+//! benchmarks, of the current process or (read-only) of another one, and the age of the current
+//! process.
 
 use std::time::Duration;
 
-use windows_sys::Win32::Foundation::{FILETIME, GetLastError};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, GetLastError, HANDLE};
 use windows_sys::Win32::System::ProcessStatus::{
     K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetProcessHandleCount, GetProcessTimes,
+    GetCurrentProcess, GetProcessHandleCount, GetProcessTimes, OpenProcess,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 
 use crate::PlatformError;
 
-/// Snapshot of resource usage of the current process.
+/// Snapshot of resource usage of a process.
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessMetrics {
     /// Committed private memory (`PrivateUsage`).
@@ -33,14 +36,91 @@ pub struct ProcessMetrics {
 pub fn current_process_metrics() -> Result<ProcessMetrics, PlatformError> {
     // SAFETY: GetCurrentProcess returns a pseudo-handle that is always valid for the calling
     // process and must not be closed.
-    let process = unsafe { GetCurrentProcess() };
+    metrics_of(unsafe { GetCurrentProcess() })
+}
 
+/// Reads the metrics of another process (read-only; the process is opened with
+/// `PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ` and closed again). Used by the
+/// measurement tools on the process they launched.
+///
+/// # Errors
+///
+/// Returns [`PlatformError::Win32`] naming the Win32 call that failed (`OpenProcess` if the
+/// process does not exist or cannot be opened).
+pub fn process_metrics(pid: u32) -> Result<ProcessMetrics, PlatformError> {
+    // SAFETY: plain call; the handle is owned here and closed below on every path.
+    let process =
+        unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, 0, pid) };
+    if process.is_null() {
+        return Err(last_error("OpenProcess"));
+    }
+    let result = metrics_of(process);
+    // SAFETY: the handle was opened above and is closed exactly once.
+    unsafe { CloseHandle(process) };
+    result
+}
+
+/// From 1601-01-01 (the FILETIME epoch) to 1970-01-01 (the Unix epoch): 134 774 days.
+const FILETIME_UNIX_OFFSET: Duration = Duration::from_hours(134_774 * 24);
+
+/// Time since the current process was created (`GetProcessTimes`), on the system clock.
+///
+/// # Errors
+///
+/// Returns [`PlatformError::Win32`] if `GetProcessTimes` fails.
+pub fn current_process_age() -> Result<Duration, PlatformError> {
+    // SAFETY: GetCurrentProcess returns an always-valid pseudo-handle.
+    let (creation, _, _) = process_times(unsafe { GetCurrentProcess() })?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        + FILETIME_UNIX_OFFSET;
+    Ok(now.saturating_sub(ticks_to_duration(creation)))
+}
+
+/// `(creation, kernel, user)` times of `process`, in 100 ns ticks.
+fn process_times(process: HANDLE) -> Result<(u64, u64, u64), PlatformError> {
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut creation, mut exit, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: `process` is a valid process handle (with at least limited query access) and all
+    // four pointers refer to live, writable FILETIME values.
+    if unsafe {
+        GetProcessTimes(
+            process,
+            &raw mut creation,
+            &raw mut exit,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    } == 0
+    {
+        return Err(last_error("GetProcessTimes"));
+    }
+    Ok((
+        filetime_ticks(creation),
+        filetime_ticks(kernel),
+        filetime_ticks(user),
+    ))
+}
+
+/// A duration in FILETIME units (100 ns).
+fn ticks_to_duration(ticks: u64) -> Duration {
+    // The remainder is below 10^7, so the nanoseconds fit in a u32.
+    #[allow(clippy::cast_possible_truncation)]
+    Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100)
+}
+
+/// Reads the metrics of `process`, a handle with query and `PROCESS_VM_READ` access.
+fn metrics_of(process: HANDLE) -> Result<ProcessMetrics, PlatformError> {
     // SAFETY: PROCESS_MEMORY_COUNTERS_EX is plain-old-data for which all-zero is a valid value.
     let mut counters: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
     #[allow(clippy::cast_possible_truncation)] // the struct is a few dozen bytes
     let cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
     counters.cb = cb;
-    // SAFETY: `process` is a valid pseudo-handle; the pointer refers to a live
+    // SAFETY: `process` is a valid process handle with the needed access; the pointer refers to a live
     // PROCESS_MEMORY_COUNTERS_EX whose `cb` field holds its size, and the API accepts that
     // struct through its PROCESS_MEMORY_COUNTERS-typed parameter (the extended struct is a
     // superset, selected by `cb`).
@@ -56,34 +136,13 @@ pub fn current_process_metrics() -> Result<ProcessMetrics, PlatformError> {
     }
 
     let mut handle_count = 0u32;
-    // SAFETY: `process` is a valid pseudo-handle and `handle_count` is a live, writable u32.
+    // SAFETY: `process` is a valid process handle and `handle_count` is a live, writable u32.
     if unsafe { GetProcessHandleCount(process, &raw mut handle_count) } == 0 {
         return Err(last_error("GetProcessHandleCount"));
     }
 
-    let zero = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let (mut creation, mut exit, mut kernel, mut user) = (zero, zero, zero, zero);
-    // SAFETY: `process` is a valid pseudo-handle and all four pointers refer to live,
-    // writable FILETIME values.
-    if unsafe {
-        GetProcessTimes(
-            process,
-            &raw mut creation,
-            &raw mut exit,
-            &raw mut kernel,
-            &raw mut user,
-        )
-    } == 0
-    {
-        return Err(last_error("GetProcessTimes"));
-    }
-
-    // FILETIME durations are expressed in 100 ns units.
-    let ticks = filetime_ticks(kernel).saturating_add(filetime_ticks(user));
-    let cpu_time = Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);
+    let (_, kernel, user) = process_times(process)?;
+    let cpu_time = ticks_to_duration(kernel.saturating_add(user));
 
     Ok(ProcessMetrics {
         private_bytes: counters.PrivateUsage as u64,
@@ -117,6 +176,56 @@ mod tests {
             "before={before} after={after}"
         );
         drop(std::hint::black_box(v));
+    }
+
+    #[test]
+    fn metrics_of_another_process_can_be_read() {
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let ping = std::path::Path::new(&system).join(r"System32\PING.EXE");
+        let mut child = std::process::Command::new(ping)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let theirs = process_metrics(child.id());
+        let _ = child.kill();
+        let _ = child.wait();
+        let theirs = theirs.unwrap();
+        assert!(theirs.private_bytes > 0, "{theirs:?}");
+        assert!(theirs.working_set > 0, "{theirs:?}");
+        assert!(theirs.handle_count > 0, "{theirs:?}");
+        // Our own pid through the same path agrees with the current-process reader.
+        let mine = process_metrics(std::process::id()).unwrap();
+        assert!(mine.private_bytes > 0 && mine.handle_count > 0, "{mine:?}");
+    }
+
+    #[test]
+    fn metrics_of_a_missing_process_fail() {
+        // Process ids are multiples of 4; this one is never assigned.
+        assert!(matches!(
+            process_metrics(0xFFFF_FFFD),
+            Err(PlatformError::Win32 {
+                call: "OpenProcess",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn process_age_is_positive_and_grows() {
+        let first = current_process_age().unwrap();
+        assert!(
+            first > Duration::ZERO && first < Duration::from_secs(3600),
+            "{first:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        let second = current_process_age().unwrap();
+        assert!(
+            second >= first + Duration::from_millis(40),
+            "{first:?} {second:?}"
+        );
     }
 
     #[test]

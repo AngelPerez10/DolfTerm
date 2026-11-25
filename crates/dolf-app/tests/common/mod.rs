@@ -2,7 +2,8 @@
 //!
 //! Every launch gets its own temporary directory with a `config.toml` passed through `--config`
 //! (the user's configuration is never read) that selects the Command Prompt, and the directory is
-//! also the working directory of the app and its shell. Input reaches the app only through
+//! also the working directory of the app and its shell. Logs go to its `logs` subdirectory
+//! (`--log-dir`), never to the user's log directory. Input reaches the app only through
 //! `ui_probe`, which posts to the app's own window after checking that it owns it. Every wait is
 //! bounded, and a launched app that is still running when the test ends is killed.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
@@ -12,7 +13,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dolf_platform::ui_probe;
+use dolf_uiprobe as ui_probe;
 use tempfile::TempDir;
 
 pub(crate) const WINDOW_TIMEOUT: Duration = Duration::from_secs(5);
@@ -52,9 +53,13 @@ impl Dolfterm {
         let config_text = format!("default_shell = \"Command Prompt\"\n{config}");
         let config = dir.path().join("config.toml");
         std::fs::write(&config, config_text).unwrap();
+        let logs = dir.path().join("logs");
+        std::fs::create_dir(&logs).unwrap();
         let child = Command::new(exe())
             .arg("--config")
             .arg(&config)
+            .arg("--log-dir")
+            .arg(&logs)
             .args(extra)
             .current_dir(dir.path())
             .stdin(Stdio::null())
@@ -64,6 +69,11 @@ impl Dolfterm {
             .unwrap();
         let pid = child.id();
         Dolfterm { child, pid, dir }
+    }
+
+    /// The directory given to the app with `--log-dir`.
+    pub(crate) fn log_dir(&self) -> PathBuf {
+        self.dir.path().join("logs")
     }
 
     /// The app's main window; panics (killing the app) if it does not appear in time.

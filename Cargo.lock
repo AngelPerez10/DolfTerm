@@ -365,7 +365,9 @@ dependencies = [
  "dolf-session",
  "dolf-term",
  "dolf-ui",
+ "dolf-uiprobe",
  "dolf-window",
+ "serde_json",
  "tempfile",
  "thiserror",
  "tracing",
@@ -419,7 +421,6 @@ dependencies = [
 name = "dolf-platform"
 version = "0.1.0"
 dependencies = [
- "dolf-platform",
  "proptest",
  "tempfile",
  "thiserror",
@@ -479,6 +480,25 @@ dependencies = [
  "dolf-render",
  "dolf-term",
  "dolf-window",
+]
+
+[[package]]
+name = "dolf-uibench"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dolf-platform",
+ "dolf-uiprobe",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "dolf-uiprobe"
+version = "0.1.0"
+dependencies = [
+ "dolf-platform",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -1,0 +1,16 @@
+[package]
+name = "dolf-uibench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+dolf-platform = { path = "../../crates/dolf-platform" }
+dolf-uiprobe = { path = "../../crates/dolf-uiprobe" }
+serde_json.workspace = true
+tempfile.workspace = true

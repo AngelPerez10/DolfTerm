@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 use dolf_config::{ClipboardSetting, Config};
 use dolf_render::{
@@ -29,6 +30,7 @@ use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowO
 use tracing::{debug, info, warn};
 
 use crate::Options;
+use crate::metrics::Recorder;
 use crate::shell::{self, ShellError};
 
 /// Window title until the shell sets one, and after it resets it.
@@ -200,8 +202,6 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     if let Some(after) = options.test_panic_after {
         arm_test_panic(shared, &waker, after)?;
     }
-    #[cfg(not(debug_assertions))]
-    let _ = options;
 
     let gfx = Gfx::new(window.hwnd(), client, &text, dpi).map_err(Fatal::Graphics)?;
     info!(
@@ -230,6 +230,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         recoveries: 0,
         frame_token: false,
         fatal: None,
+        metrics: options.metrics_dir.clone().map(Recorder::new),
     };
     app.relayout(client);
     // The first frame (the empty grid) is drawn without waiting for the session.
@@ -330,6 +331,8 @@ struct Terminal {
     /// `frame`); the next frame is drawn without waiting.
     frame_token: bool,
     fatal: Option<Fatal>,
+    /// `--metrics-dir` only: the measurement contract of `dolf-uibench` (see [`crate::metrics`]).
+    metrics: Option<Recorder>,
 }
 
 /// `Exit` wins over `Redraw`, which wins over `Idle`.
@@ -379,7 +382,9 @@ impl Terminal {
         }
     }
 
-    fn send_key(&mut self, key: KeyEvent) {
+    /// Sends `key` to the session (or keeps it until the session starts). A key typed at `typed`
+    /// and sent at once is timed for `--metrics-dir`.
+    fn send_key(&mut self, key: KeyEvent, typed: Option<Instant>) {
         if self.session.is_none() {
             if self.pending_keys.len() < MAX_PENDING_KEYS {
                 self.pending_keys.push(key);
@@ -393,7 +398,12 @@ impl Terminal {
                 debug!("input queue full; key dropped");
             }
             Some(Err(err @ SessionError::Spawn(_))) => debug!(error = %err, "key not sent"),
-            Some(Ok(()) | Err(SessionError::Closed)) | None => {}
+            Some(Ok(())) => {
+                if let (Some(metrics), Some(at)) = (self.metrics.as_mut(), typed) {
+                    metrics.on_key(at);
+                }
+            }
+            Some(Err(SessionError::Closed)) | None => {}
         }
     }
 
@@ -474,6 +484,11 @@ impl Terminal {
             return Control::Idle;
         }
         self.closing = true;
+        if let Some(metrics) = self.metrics.as_mut()
+            && let Err(err) = metrics.finish()
+        {
+            warn!(kind = ?err.kind(), "metrics not written");
+        }
         if self.session.is_none() {
             // Not started yet: `main` waits for the starter and closes what it started.
             return Control::Exit;
@@ -509,7 +524,7 @@ impl Terminal {
             self.resize_session(self.pane.grid());
         }
         for key in std::mem::take(&mut self.pending_keys) {
-            self.send_key(key);
+            self.send_key(key, None);
         }
     }
 
@@ -555,6 +570,9 @@ impl Terminal {
                 let _ = with_session(&self.shared, self.session, |s| {
                     s.with_terminal(|t| t.render_into(frame));
                 });
+                if let Some(metrics) = self.metrics.as_mut() {
+                    metrics.on_output(Instant::now());
+                }
                 self.redraw()
             }
             SessionEvent::TitleChanged(id, _) | SessionEvent::TitleReset(id) if ours(id) => {
@@ -600,14 +618,16 @@ impl App for Terminal {
     fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
         match event {
             WindowEvent::Key(key) => {
+                let typed = self.metrics.is_some().then(Instant::now);
                 if let Some(key) = self.keys.on_key(&key) {
-                    self.send_key(key);
+                    self.send_key(key, typed);
                 }
                 Control::Idle
             }
             WindowEvent::Text(ch) => {
+                let typed = self.metrics.is_some().then(Instant::now);
                 if let Some(key) = self.keys.on_text(ch) {
-                    self.send_key(key);
+                    self.send_key(key, typed);
                 }
                 Control::Idle
             }
@@ -630,7 +650,13 @@ impl App for Terminal {
             }
             WindowEvent::CloseRequested => self.on_close(),
             WindowEvent::Wake => self.on_wake(window),
-            WindowEvent::Marker(_) => Control::Idle,
+            WindowEvent::Marker(mark) => {
+                // Without `--metrics-dir` the message is ignored (security rule S3).
+                if let Some(metrics) = self.metrics.as_mut() {
+                    metrics.on_marker(mark);
+                }
+                Control::Idle
+            }
         }
     }
 
@@ -665,6 +691,12 @@ impl App for Terminal {
             Ok(()) => {
                 self.needs_frame = false;
                 self.recoveries = 0;
+                if let Some(metrics) = self.metrics.as_mut()
+                    && let Err(err) = metrics
+                        .on_present(Instant::now(), || dolf_platform::current_process_age().ok())
+                {
+                    warn!(kind = ?err.kind(), "metrics ready file not written");
+                }
                 Control::Idle
             }
             Err(err) => {

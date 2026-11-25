@@ -18,3 +18,12 @@ scrollback_10k_120_mib = { max = 35.0 }
 idle_cpu_ms_10s_4_sessions = { max = 10.0 }
 leak_private_delta_mib = { max = 2.0 }
 leak_handle_delta = { max = 10.0 }
+# GUI (spec §8), measured by tools/dolf-uibench on target/release/dolfterm.exe alone (the shell
+# and the console host are separate processes).
+gui_idle_private_mib = { max = 60.0 }
+gui_first_frame_ms = { max = 200.0 }
+gui_key_latency_p95_ms = { max = 20.7 }
+gui_idle_cpu_ms_10s = { max = 10.0 }
+gui_idle_presents = { max = 0.0 }
+gui_flood_key_latency_p95_ms = { max = 50.0 }
+gui_flood_private_growth_mib = { max = 20.0 }

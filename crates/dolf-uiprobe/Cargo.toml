@@ -1,0 +1,27 @@
+[package]
+name = "dolf-uiprobe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# Test-only helpers that post window messages to another process's window and inspect other
+# processes. A crate of its own (not a feature of dolf-platform) so that no feature unification
+# can ever link it into dolfterm.exe (security rule S4): dolf-app takes it only as a
+# dev-dependency, and the measurement tool `dolf-uibench` as a normal one.
+
+[lints]
+workspace = true
+
+[dependencies]
+dolf-platform = { path = "../dolf-platform" }
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+  "Win32_System_SystemServices",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_Graphics_Gdi",
+  "Win32_Storage_Xps",
+] }

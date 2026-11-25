@@ -8,26 +8,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
-[features]
-# Test-only helpers that post window messages to another process's window and inspect other
-# processes (`ui_probe`). Enabled only by dev-dependencies and measurement tools, never by the
-# production binary (security rule S4).
-ui-probe = [
-  "windows-sys/Win32_UI_WindowsAndMessaging",
-  "windows-sys/Win32_UI_Input_KeyboardAndMouse",
-  "windows-sys/Win32_System_Diagnostics_ToolHelp",
-  "windows-sys/Win32_Graphics_Gdi",
-  "windows-sys/Win32_Storage_Xps",
-]
-
 [dependencies]
 thiserror.workspace = true
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_UI_Shell", "Win32_System_Com", "Wdk_System_SystemServices", "Win32_System_SystemInformation", "Win32_System_ProcessStatus", "Win32_System_SystemServices", "Win32_System_Threading"] }
 winreg.workspace = true
 
 [dev-dependencies]
-# Self dev-dependency: the crate's own tests run with `ui-probe`, so a plain
-# `cargo test --workspace` builds and runs them.
-dolf-platform = { path = ".", features = ["ui-probe"] }
 proptest.workspace = true
 tempfile.workspace = true

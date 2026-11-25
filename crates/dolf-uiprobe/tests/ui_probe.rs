@@ -1,11 +1,10 @@
 //! `ui_probe` refuses to post to windows the caller does not name as their owner, and its process
 //! helpers see real child processes.
-#![cfg(feature = "ui-probe")]
 
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use dolf_platform::{PlatformError, ui_probe};
+use dolf_uiprobe::{self as ui_probe, PlatformError};
 
 #[test]
 fn posts_to_a_foreign_window_are_refused() {

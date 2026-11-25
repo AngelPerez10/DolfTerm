@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use common::{Dolfterm, SC_MINIMIZE, SC_RESTORE};
-use dolf_platform::{PlatformError, ui_probe};
+use dolf_uiprobe::{self as ui_probe, PlatformError};
 
 const SHELL_START: Duration = Duration::from_secs(10);
 
@@ -220,4 +220,85 @@ fn missing_starting_directory_falls_back_to_the_profile() {
     assert_eq!(Some(cwd.as_str()), home.to_str());
     app.type_text(hwnd, "exit\r");
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[test]
+fn logs_go_to_the_log_dir() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    let logs: Vec<_> = std::fs::read_dir(app.log_dir())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        logs.iter().any(|name| name.starts_with("dolfterm")),
+        "no log written to --log-dir: {logs:?}"
+    );
+}
+
+/// Waits up to `timeout` for `path` to exist.
+fn wait_file(path: &std::path::Path, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while !path.exists() {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[test]
+fn metrics_dir_records_ready_and_metrics() {
+    const MARK: &str = "DolfTerm.MetricsMark";
+    let metrics = tempfile::tempdir().unwrap();
+    let mut app = Dolfterm::launch(&["--metrics-dir", metrics.path().to_str().unwrap()]);
+    let hwnd = app.window();
+    assert!(
+        wait_file(&metrics.path().join("ready"), SHELL_START),
+        "no ready file"
+    );
+    ui_probe::post_registered(hwnd, app.pid, MARK, 0).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    ui_probe::post_registered(hwnd, app.pid, MARK, 1).unwrap();
+    for ch in "xyz".chars() {
+        ui_probe::post_char(hwnd, app.pid, ch).unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+    thread::sleep(Duration::from_millis(500));
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    let text = std::fs::read_to_string(metrics.path().join("metrics.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let first = v["first_frame_ms"].as_f64().unwrap();
+    assert!(first > 0.0 && first < 30_000.0, "{v}");
+    let samples = v["key_latency_ms"].as_array().unwrap();
+    assert_eq!(samples.len(), 3, "every echoed key is measured: {v}");
+    assert!(samples.iter().all(|s| s.as_f64().unwrap() > 0.0), "{v}");
+    assert!(v["presents"].as_u64().unwrap() >= 2, "{v}");
+    assert!(v["idle_presents"].as_u64().is_some(), "{v}");
+}
+
+#[test]
+fn metrics_mark_is_ignored_without_metrics_dir() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    for mark in [0, 1, 0, 1] {
+        ui_probe::post_registered(hwnd, app.pid, "DolfTerm.MetricsMark", mark).unwrap();
+    }
+    thread::sleep(Duration::from_millis(300));
+    assert!(app.is_running());
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    // Only the test's own files are in the app's directory: no metrics were written anywhere.
+    let mut names: Vec<_> = std::fs::read_dir(app.log_dir().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["config.toml", "logs"]);
 }

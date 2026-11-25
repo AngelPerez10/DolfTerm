@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod metrics;
 mod shell;
 
 use std::ffi::OsString;
@@ -29,7 +30,8 @@ const EXIT_FATAL: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 /// Exit code after a panic in the UI thread (the Rust convention).
 const EXIT_PANIC: u8 = 101;
-const USAGE: &str = "Usage: dolfterm [--config <file.toml>]";
+const USAGE: &str =
+    "Usage: dolfterm [--config <file.toml>] [--log-dir <dir>] [--metrics-dir <dir>]";
 
 /// Command-line options. Test and measurement modes are flags, never environment variables,
 /// which the shell would inherit (security rule S3).
@@ -37,6 +39,10 @@ const USAGE: &str = "Usage: dolfterm [--config <file.toml>]";
 pub(crate) struct Options {
     /// Configuration file to use instead of the user's.
     pub(crate) config: Option<PathBuf>,
+    /// Measurement mode (`--metrics-dir`): absolute path of an existing directory.
+    pub(crate) metrics_dir: Option<PathBuf>,
+    /// Log directory instead of the user's (`--log-dir`): absolute path of an existing directory.
+    pub(crate) log_dir: Option<PathBuf>,
     /// Debug builds only: make the UI thread panic after this long (test of S7).
     #[cfg(debug_assertions)]
     pub(crate) test_panic_after: Option<Duration>,
@@ -58,6 +64,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Option
                     .context("--config needs a file")?;
                 options.config = Some(PathBuf::from(value));
             }
+            "--metrics-dir" => set_dir(&mut options.metrics_dir, flag, it.next())?,
+            "--log-dir" => set_dir(&mut options.log_dir, flag, it.next())?,
             #[cfg(debug_assertions)]
             "--test-panic-after-ms" => {
                 let ms: u64 = it
@@ -72,6 +80,27 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Option
         }
     }
     Ok(options)
+}
+
+/// Sets a directory option (`--metrics-dir`, `--log-dir`): given once, an absolute path to an
+/// existing directory (security rule S3). The usage error never repeats the path.
+fn set_dir(slot: &mut Option<PathBuf>, flag: &str, value: Option<OsString>) -> anyhow::Result<()> {
+    if slot.is_some() {
+        bail!("{flag} given more than once");
+    }
+    let path = PathBuf::from(
+        value
+            .filter(|v| !v.is_empty())
+            .with_context(|| format!("{flag} needs a directory"))?,
+    );
+    if !path.is_absolute() {
+        bail!("{flag} needs an absolute path");
+    }
+    if !path.is_dir() {
+        bail!("{flag} needs an existing directory");
+    }
+    *slot = Some(path);
+    Ok(())
 }
 
 /// Content-free name of a configuration error, for the log (the `Display` of some variants
@@ -127,8 +156,12 @@ fn main() -> ExitCode {
         }
     };
     let filter = std::env::var("DOLFTERM_LOG").ok();
-    let _log =
-        paths::log_dir().and_then(|dir| dolf_diag::init(&dir, "info", filter.as_deref()).ok());
+    // `--log-dir` (tests and benchmarks) keeps the user's log directory untouched.
+    let _log = options
+        .log_dir
+        .clone()
+        .or_else(paths::log_dir)
+        .and_then(|dir| dolf_diag::init(&dir, "info", filter.as_deref()).ok());
     dolf_diag::install_panic_hook();
     for (what, result) in hardening {
         if let Err(err) = result {
@@ -198,6 +231,41 @@ mod tests {
         // A missing file named on the command line gives the defaults, never the user's file.
         let missing = load_config(Some(Path::new(&dir.path().join("none.toml"))));
         assert_eq!(missing, dolf_config::Config::default());
+    }
+
+    /// Both directory flags take an absolute path to an existing directory, once.
+    fn check_dir_flag(flag: &str, get: fn(&Options) -> Option<&Path>) {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().to_str().unwrap();
+        let ok = parse(&[flag, text]).unwrap();
+        assert_eq!(get(&ok), Some(dir.path()));
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, "x").unwrap();
+        let missing = dir.path().join("missing");
+        for bad in [
+            vec![flag],
+            vec![flag, ""],
+            // Relative, even when it exists.
+            vec![flag, "."],
+            vec![flag, "metrics"],
+            vec![flag, missing.to_str().unwrap()],
+            vec![flag, file.to_str().unwrap()],
+            vec![flag, text, flag, text],
+        ] {
+            assert!(parse(&bad).is_err(), "{bad:?} should be a usage error");
+        }
+    }
+
+    #[test]
+    fn metrics_dir_must_be_absolute_and_existing() {
+        assert_eq!(parse(&[]).unwrap().metrics_dir, None);
+        check_dir_flag("--metrics-dir", |o| o.metrics_dir.as_deref());
+    }
+
+    #[test]
+    fn log_dir_must_be_absolute_and_existing() {
+        assert_eq!(parse(&[]).unwrap().log_dir, None);
+        check_dir_flag("--log-dir", |o| o.log_dir.as_deref());
     }
 
     #[cfg(debug_assertions)]

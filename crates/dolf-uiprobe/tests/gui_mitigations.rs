@@ -1,8 +1,8 @@
 //! The GUI mitigations are process-wide and permanent, so they are tested in their own test
 //! binary: nothing else runs in this process with strict handle checks turned on.
-#![cfg(feature = "ui-probe")]
 
-use dolf_platform::{harden_gui_process, ui_probe};
+use dolf_platform::harden_gui_process;
+use dolf_uiprobe as ui_probe;
 
 #[test]
 fn harden_gui_process_enables_the_policies() {

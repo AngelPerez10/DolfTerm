@@ -128,6 +128,7 @@ fn bench() -> anyhow::Result<ExitCode> {
     let system: BTreeMap<String, f64> = serde_json::from_slice(&output.stdout)
         .context("dolf-bench did not print a flat JSON object of numbers")?;
     report.extend(system);
+    report.extend(gui_bench()?);
 
     std::fs::create_dir_all("target/bench")?;
     std::fs::write(
@@ -162,6 +163,23 @@ fn bench() -> anyhow::Result<ExitCode> {
     } else {
         ExitCode::from(1)
     })
+}
+
+/// The GUI budgets: `dolfterm.exe` is built on its own (`-p dolf-app`, never a workspace build,
+/// so no feature or dependency of another package can end up in it) and measured by
+/// `dolf-uibench`, which launches `target/release/dolfterm.exe`.
+fn gui_bench() -> anyhow::Result<BTreeMap<String, f64>> {
+    run_step(&["cargo", "build", "--release", "--locked", "-p", "dolf-app"])?;
+    let output = Command::new("cargo")
+        .args(["run", "--release", "--locked", "-p", "dolf-uibench"])
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .context("failed to launch dolf-uibench")?;
+    if !output.status.success() {
+        bail!("dolf-uibench failed with {}", output.status);
+    }
+    serde_json::from_slice(&output.stdout)
+        .context("dolf-uibench did not print a flat JSON object of numbers")
 }
 
 fn run_step(step: &[&str]) -> anyhow::Result<()> {

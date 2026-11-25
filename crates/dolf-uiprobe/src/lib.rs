@@ -1,15 +1,18 @@
 //! Test-only helpers that drive and inspect *another* process: find its window, post input and
 //! close messages to it, list its child processes and read its mitigation policies.
 //!
-//! Only built with the `ui-probe` feature, which the production binary never enables (security
-//! rule S4); integration tests and the measurement tool use it. Nothing here injects global input:
-//! every message goes with `PostMessageW` to one window, and each `post_*` function first checks
-//! that the window belongs to `owner_pid`, returning [`PlatformError::WindowNotOwned`] without
-//! sending anything otherwise.
+//! A crate of its own that the production binary never depends on (security rule S4): only
+//! dev-dependencies (the integration tests of `dolf-app`) and the measurement tool `dolf-uibench`
+//! use it. Nothing here injects global input: every message goes with `PostMessageW` to one
+//! window, and each `post_*` function first checks that the window belongs to `owner_pid`,
+//! returning [`PlatformError::WindowNotOwned`] without sending anything otherwise.
 //!
 //! The ownership check has a theoretical race: the window can be destroyed and its handle reused
 //! by another process between the check and the post. That is acceptable for a test tool (the
 //! window under test is alive for the whole test) and cannot be closed from user mode.
+
+// unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
+#![allow(unsafe_code)]
 
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
@@ -37,7 +40,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::BOOL;
 
-use crate::PlatformError;
+pub use dolf_platform::PlatformError;
+
+/// `PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY` bits set by
+/// `dolf_platform::harden_gui_process`: `RaiseExceptionOnInvalidHandleReference` and
+/// `HandleExceptionsPermanentlyEnabled`.
+const STRICT_HANDLE_FLAGS: u32 = 0b11;
 
 /// How often [`find_window_of_process`] looks again.
 const POLL: Duration = Duration::from_millis(20);
@@ -299,7 +307,7 @@ impl Drop for WatchedProcess {
     }
 }
 
-/// The GUI mitigations (see [`crate::harden_gui_process`]) in effect for a process.
+/// The GUI mitigations (see `dolf_platform::harden_gui_process`) in effect for a process.
 // One flag per policy bit, as reported by the system.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -355,8 +363,7 @@ pub fn process_mitigations(pid: u32) -> Result<GuiMitigations, PlatformError> {
         no_remote_images: image & 0b001 != 0,
         no_low_mandatory_label_images: image & 0b010 != 0,
         prefer_system32_images: image & 0b100 != 0,
-        strict_handle_checks: handles & crate::harden::STRICT_HANDLE_FLAGS
-            == crate::harden::STRICT_HANDLE_FLAGS,
+        strict_handle_checks: handles & STRICT_HANDLE_FLAGS == STRICT_HANDLE_FLAGS,
     })
 }
 
