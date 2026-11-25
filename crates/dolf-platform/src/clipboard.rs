@@ -97,8 +97,8 @@ fn open_clipboard(owner_hwnd: isize) -> Result<ClipboardGuard, ClipboardError> {
     let owner = owner_hwnd as HWND;
     let mut last = 0;
     for attempt in 0..OPEN_ATTEMPTS {
-        // SAFETY: `owner` is NULL or a window handle supplied by the caller; the call stores no
-        // pointers.
+        // SAFETY: `owner` is a non-null window handle supplied by the caller (NULL was rejected
+        // above); a stale handle only makes the call fail, and the call stores no pointers.
         if unsafe { OpenClipboard(owner) } != 0 {
             return Ok(ClipboardGuard);
         }

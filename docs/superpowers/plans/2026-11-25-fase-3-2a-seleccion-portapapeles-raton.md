@@ -100,8 +100,15 @@ Arquitectura: `docs/architecture/ARCHITECTURE.md`. Pendientes del hito anterior:
     opción no exista en release (`#[cfg(not(debug_assertions))]`).
 - **S11 — Mensajes de ratón ajenos** (Task 5):
   - como S5, cualquier proceso del mismo usuario e integridad puede enviar `WM_LBUTTONDOWN` o
-    `WM_RBUTTONDOWN` a la ventana, y un clic derecho falsificado pegaría. Lo mitiga S8: un
-    pegado con salto de línea siempre pregunta y uno sin salto no se ejecuta solo;
+    `WM_RBUTTONDOWN` a la ventana, y un clic derecho falsificado pegaría. UIPI sigue bloqueando a
+    los procesos de menor integridad;
+  - el clic derecho sólo copia o pega con la ventana enfocada: un clic real sobre una ventana
+    inactiva la activa antes de la pulsación, así que sólo se rechazan los clics enviados a una
+    ventana en segundo plano (no es una barrera completa: `WM_SETFOCUS` también se falsifica);
+  - lo mitiga S8 sólo sin *bracketed paste*: entonces un pegado con salto de línea pregunta y uno
+    sin salto no se ejecuta solo. Con *bracketed paste* activo, un clic derecho falsificado pega
+    texto multilínea sin preguntar, pero la aplicación lo recibe como datos entre marcas y
+    `encode_paste` quita ESC, así que no puede cerrar la marca antes de tiempo;
   - se mantiene la prohibición de `ChangeWindowMessageFilterEx` y de `DragAcceptFiles`.
   - Queda documentado en la sección de mensajes falsificables de `dolf-window`.
 

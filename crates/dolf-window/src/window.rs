@@ -47,14 +47,21 @@
 //! - `WM_APP` wake: queues a `Wake` event; a spoof costs one extra delivery.
 //! - Mouse messages (S11): `WM_LBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_RBUTTONDOWN`/`UP`,
 //!   `WM_MOUSEMOVE` and `WM_MOUSEWHEEL` become events whose coordinates and modifiers are
-//!   whatever the sender chose (any signed 16-bit point). A spoofed right-click would paste;
-//!   S8 mitigates it, because a paste with a line break always asks for confirmation and one
-//!   without a line break is never executed by itself. A spoofed press also takes the mouse
-//!   capture until the matching release, the next capture or focus loss (denial of service).
+//!   whatever the sender chose (any signed 16-bit point). A spoofed right-click would paste.
+//!   The app copies or pastes on a right-click only while it has the focus; a real click on an
+//!   inactive window activates it first, so this refuses clicks posted to a background window
+//!   (a sender that also spoofs `WM_SETFOCUS` gets past it). S8 then mitigates it only without
+//!   bracketed paste, where a paste with a line break asks for confirmation and one without a
+//!   line break is never executed by itself. With bracketed paste on, a spoofed right-click
+//!   pastes multi-line text without asking, as bracketed data with ESC stripped, so it cannot
+//!   close the bracket early. UIPI still blocks lower integrity levels. A spoofed press also
+//!   takes the mouse capture until the matching release, the next capture or focus loss
+//!   (denial of service).
 //!   Double-click messages are never produced (the class has no `CS_DBLCLKS`), so spoofed ones
 //!   go to `DefWindowProcW`.
 //! - `WM_CAPTURECHANGED`, `WM_KILLFOCUS`: with buttons held, cancel the press (`MouseCancel`)
-//!   and release the capture; a spoof only interrupts a drag.
+//!   and release the capture (the app then reports the release of every button the
+//!   application saw pressed); a spoof only interrupts a drag.
 //! - `WM_TIMER` with the drag timer's id: repeats the last pointer move, and only while that
 //!   timer runs and a button is held; otherwise it is ignored.
 //! - `WM_SETCURSOR`: only sets the I-beam cursor (over the client area).

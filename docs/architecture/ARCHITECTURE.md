@@ -487,12 +487,19 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     lleva `#[ignore]`.
   - **S11 — Mensajes de ratón ajenos**: como S5, cualquier proceso del mismo usuario e
     integridad puede enviar `WM_LBUTTONDOWN` o `WM_RBUTTONDOWN` a la ventana, y un clic derecho
-    falsificado pegaría. UIPI sigue bloqueando a los procesos de menor integridad. Lo mitiga S8
-    sólo sin *bracketed paste*: entonces un pegado con salto de línea pregunta. **Excepción**: con
-    *bracketed paste* activo, un clic derecho falsificado pega texto multilínea sin preguntar; la
-    aplicación lo recibe como pegado (datos entre marcas, no como comandos) y `encode_paste` quita
-    ESC, de modo que el texto no puede cerrar la marca antes de tiempo. Se mantiene la prohibición de `ChangeWindowMessageFilterEx` y de
-    `DragAcceptFiles`.
+    falsificado pegaría. UIPI sigue bloqueando a los procesos de menor integridad. Primera
+    defensa: el clic derecho sólo copia o pega con la ventana enfocada (`right_click_accepted`);
+    un clic real sobre una ventana inactiva la activa antes de que llegue la pulsación, así que
+    sólo se rechazan (con un `debug!` sin contenido) los clics enviados a una ventana en segundo
+    plano. No es una barrera completa: el mismo proceso puede falsificar también `WM_SETFOCUS`,
+    igual que con S9. Después lo mitiga S8, sólo sin *bracketed paste*: entonces un pegado con
+    salto de línea pregunta. **Excepción**: con *bracketed paste* activo, un clic derecho
+    falsificado pega texto multilínea sin preguntar; la aplicación lo recibe como pegado (datos
+    entre marcas, no como comandos) y `encode_paste` quita ESC, de modo que el texto no puede
+    cerrar la marca antes de tiempo. Se mantiene la prohibición de `ChangeWindowMessageFilterEx`
+    y de `DragAcceptFiles`. Los tests e2e envían `WM_SETFOCUS` (`ui_probe::post_focus`) a la
+    ventana de la app antes de cada clic derecho; enviar el mensaje no cambia el foco real del
+    sistema.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
