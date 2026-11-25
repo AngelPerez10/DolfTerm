@@ -1,0 +1,853 @@
+//! Integration tests of `dolf-window`.
+//!
+//! Every test creates its own hidden window and runs `run()` on its own thread (windows have
+//! thread affinity). Input is simulated only with `PostMessageW`/`SendMessageW` to a window this
+//! process owns (checked before every send); nothing injects global input. Every test is bounded
+//! by a watchdog that posts a timeout marker, so a broken loop fails instead of hanging.
+#![allow(unsafe_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use dolf_window::{App, Control, KeyInput, KeyMods, Window, WindowEvent, WindowOptions, run};
+use windows::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowRect, GetWindowThreadProcessId, IsWindow, PostMessageW, RegisterWindowMessageW,
+    SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SendMessageTimeoutW, SendMessageW, WM_CHAR,
+    WM_CLOSE, WM_COPYDATA, WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE,
+    WM_SYSCHAR, WM_SYSKEYDOWN,
+};
+use windows::core::w;
+
+/// Marker value that ends a test run once everything posted before it was handled.
+const SENTINEL: u32 = 1;
+/// Marker value posted by the watchdog when a test overruns its deadline.
+const TIMEOUT: u32 = 0xDEAD;
+const DEADLINE: Duration = Duration::from_secs(5);
+
+const VK_LEFT: u16 = 0x25;
+const VK_F4: u16 = 0x73;
+/// Bit 29 of a key message's lParam: the Alt key was down (context code).
+const ALT_CONTEXT: isize = 1 << 29;
+/// Bit 30 of a key message's lParam: the key was already down (auto-repeat).
+const PREVIOUS_STATE: isize = 1 << 30;
+
+fn hidden_window() -> Window {
+    Window::create(&WindowOptions {
+        title: "dolf-window test".into(),
+        client_dip: (400, 300),
+        visible: false,
+    })
+    .expect("create window")
+}
+
+fn marker_message() -> u32 {
+    // SAFETY: the argument is a valid NUL-terminated wide string literal.
+    let id = unsafe { RegisterWindowMessageW(w!("DolfTerm.MetricsMark")) };
+    assert_ne!(id, 0);
+    id
+}
+
+fn is_window(hwnd: isize) -> bool {
+    // SAFETY: plain query on a window handle; an invalid one returns FALSE.
+    unsafe { IsWindow(Some(HWND(hwnd as *mut _))) }.as_bool()
+}
+
+/// Panics unless `hwnd` is a live window owned by this process.
+fn assert_owned(hwnd: isize) {
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: plain queries on a window handle; an invalid handle only makes them fail.
+    unsafe {
+        assert!(IsWindow(Some(hwnd)).as_bool(), "window is gone");
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&raw mut pid));
+        assert_eq!(
+            pid,
+            GetCurrentProcessId(),
+            "refusing to post to a foreign window"
+        );
+    }
+}
+
+fn post(hwnd: isize, msg: u32, wparam: usize, lparam: isize) {
+    assert_owned(hwnd);
+    // SAFETY: the window belongs to this process; the message carries no pointers it outlives.
+    unsafe {
+        PostMessageW(
+            Some(HWND(hwnd as *mut _)),
+            msg,
+            WPARAM(wparam),
+            LPARAM(lparam),
+        )
+    }
+    .expect("PostMessageW");
+}
+
+fn post_marker(hwnd: isize, value: u32) {
+    post(hwnd, marker_message(), value as usize, 0);
+}
+
+/// Posts `TIMEOUT` to the window unless dropped (i.e. the test finished) before the deadline.
+struct Watchdog {
+    done: Option<mpsc::Sender<()>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Watchdog {
+    fn new(hwnd: isize) -> Self {
+        let (done, rx) = mpsc::channel::<()>();
+        let thread = thread::spawn(move || {
+            if rx.recv_timeout(DEADLINE) == Err(mpsc::RecvTimeoutError::Timeout) {
+                post_marker(hwnd, TIMEOUT);
+            }
+        });
+        Self {
+            done: Some(done),
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        drop(self.done.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Records every event until the sentinel (or the timeout) marker arrives.
+#[derive(Default)]
+struct Recorder {
+    events: Vec<WindowEvent>,
+    timed_out: bool,
+}
+
+impl App for Recorder {
+    fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+        match event {
+            WindowEvent::Marker(SENTINEL) => Control::Exit,
+            WindowEvent::Marker(TIMEOUT) => {
+                self.timed_out = true;
+                Control::Exit
+            }
+            e => {
+                self.events.push(e);
+                Control::Idle
+            }
+        }
+    }
+
+    fn frame(&mut self, _window: &Window) -> Control {
+        Control::Idle
+    }
+
+    fn frame_waitable(&self) -> Option<isize> {
+        None
+    }
+}
+
+/// Lets `send` post messages to a fresh window, appends the sentinel and pumps until it arrives.
+fn record(send: impl FnOnce(&Window)) -> Vec<WindowEvent> {
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    send(&window);
+    post_marker(hwnd, SENTINEL);
+    let mut app = Recorder::default();
+    run(&window, &mut app).expect("run");
+    drop(watchdog);
+    assert!(!app.timed_out, "test overran its deadline");
+    app.events
+}
+
+fn keys(events: &[WindowEvent]) -> Vec<KeyInput> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            WindowEvent::Key(k) => Some(*k),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn posted_char_becomes_text() {
+    let events = record(|w| post(w.hwnd(), WM_CHAR, 0xF1, 1));
+    assert_eq!(events, [WindowEvent::Text('ñ')]);
+}
+
+#[test]
+fn surrogate_pair_becomes_one_char() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_CHAR, 0xD83D, 1);
+        post(w.hwnd(), WM_CHAR, 0xDE00, 1);
+    });
+    assert_eq!(events, [WindowEvent::Text('😀')]);
+}
+
+#[test]
+fn lone_surrogates_are_dropped() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_CHAR, 0xDE00, 1); // low without high
+        post(w.hwnd(), WM_CHAR, 0xD83D, 1); // high followed by a non-surrogate
+        post(w.hwnd(), WM_CHAR, usize::from(b'a'), 1);
+    });
+    assert_eq!(events, [WindowEvent::Text('a')]);
+}
+
+#[test]
+fn syschar_becomes_text() {
+    let events = record(|w| post(w.hwnd(), WM_SYSCHAR, usize::from(b'x'), 1 | ALT_CONTEXT));
+    assert_eq!(events, [WindowEvent::Text('x')]);
+}
+
+#[test]
+fn keydown_reports_vk_scan_and_mods() {
+    let events = record(|w| post(w.hwnd(), WM_KEYDOWN, usize::from(VK_LEFT), 1 | (0x4B << 16)));
+    assert_eq!(
+        keys(&events),
+        [KeyInput {
+            vk: 0x25,
+            scan: 0x4B,
+            mods: KeyMods::default(),
+            repeat: false,
+            base_char: None,
+        }]
+    );
+}
+
+#[test]
+fn keydown_reports_repeat_and_base_char() {
+    // 'A' (scan 0x1E) gives 'a' with no modifiers on every Latin layout.
+    let events = record(|w| {
+        post(
+            w.hwnd(),
+            WM_KEYDOWN,
+            0x41,
+            1 | (0x1E << 16) | PREVIOUS_STATE,
+        );
+    });
+    assert_eq!(
+        keys(&events),
+        [KeyInput {
+            vk: 0x41,
+            scan: 0x1E,
+            mods: KeyMods::default(),
+            repeat: true,
+            base_char: Some('a'),
+        }]
+    );
+}
+
+#[test]
+fn syskeydown_reports_alt() {
+    let events = record(|w| {
+        post(
+            w.hwnd(),
+            WM_SYSKEYDOWN,
+            0x58,
+            1 | (0x2D << 16) | ALT_CONTEXT,
+        );
+    });
+    let keys = keys(&events);
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].vk, 0x58);
+    assert_eq!(
+        keys[0].mods,
+        KeyMods {
+            alt: true,
+            ..KeyMods::default()
+        }
+    );
+    assert_eq!(keys[0].base_char, Some('x'));
+}
+
+#[test]
+fn alt_f4_still_closes() {
+    // DefWindowProcW turns Alt+F4 into WM_SYSCOMMAND/SC_CLOSE and then WM_CLOSE, possibly
+    // through the queue, so this app waits for CloseRequested itself instead of a sentinel.
+    #[derive(Default)]
+    struct UntilClose {
+        events: Vec<WindowEvent>,
+        closed: bool,
+        timed_out: bool,
+    }
+    impl App for UntilClose {
+        fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::CloseRequested => {
+                    self.closed = true;
+                    Control::Exit
+                }
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                e => {
+                    self.events.push(e);
+                    Control::Idle
+                }
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    post(
+        hwnd,
+        WM_SYSKEYDOWN,
+        usize::from(VK_F4),
+        1 | (0x3E << 16) | ALT_CONTEXT,
+    );
+    let mut app = UntilClose::default();
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    assert!(!app.timed_out, "no CloseRequested; got {:?}", app.events);
+    assert!(app.closed);
+    assert!(
+        keys(&app.events).is_empty(),
+        "Alt+F4 is not reported as a key"
+    );
+}
+
+#[test]
+fn wakes_from_another_thread_coalesce() {
+    let events = record(|w| {
+        let waker = w.waker();
+        thread::spawn(move || {
+            for _ in 0..100 {
+                waker.wake();
+            }
+        })
+        .join()
+        .unwrap();
+    });
+    let wakes = events.iter().filter(|e| **e == WindowEvent::Wake).count();
+    assert!((1..=2).contains(&wakes), "got {wakes} wakes");
+    assert_eq!(wakes, events.len(), "only wakes expected: {events:?}");
+}
+
+#[test]
+fn wake_after_delivery_is_delivered_again() {
+    struct TwoWakes {
+        wakes: u32,
+        timed_out: bool,
+    }
+    impl App for TwoWakes {
+        fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::Wake => {
+                    self.wakes += 1;
+                    if self.wakes == 1 {
+                        window.waker().wake();
+                        Control::Idle
+                    } else {
+                        Control::Exit
+                    }
+                }
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let watchdog = Watchdog::new(window.hwnd());
+    window.waker().wake();
+    let mut app = TwoWakes {
+        wakes: 0,
+        timed_out: false,
+    };
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    assert!(!app.timed_out);
+    assert_eq!(app.wakes, 2);
+}
+
+#[test]
+fn waker_is_a_no_op_after_the_window_is_gone() {
+    let window = hidden_window();
+    let waker = window.waker();
+    drop(window);
+    waker.wake();
+    thread::spawn(move || waker.wake()).join().unwrap();
+}
+
+#[test]
+fn marker_carries_wparam() {
+    let events = record(|w| post_marker(w.hwnd(), 42));
+    assert_eq!(events, [WindowEvent::Marker(42)]);
+}
+
+#[test]
+fn focus_changes_are_reported() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_SETFOCUS, 0, 0);
+        post(w.hwnd(), WM_KILLFOCUS, 0, 0);
+    });
+    assert_eq!(
+        events,
+        [WindowEvent::Focus(true), WindowEvent::Focus(false)]
+    );
+}
+
+#[test]
+fn minimize_is_not_a_resize() {
+    let events = record(|w| {
+        post(w.hwnd(), WM_SIZE, SIZE_MINIMIZED as usize, 0);
+        post(
+            w.hwnd(),
+            WM_SIZE,
+            SIZE_RESTORED as usize,
+            0x12C | (0xC8 << 16),
+        );
+    });
+    assert_eq!(
+        events,
+        [
+            WindowEvent::Minimized,
+            WindowEvent::Resized {
+                width_px: 300,
+                height_px: 200
+            }
+        ]
+    );
+}
+
+#[test]
+fn dpi_change_applies_the_suggested_rect() {
+    let suggested = RECT {
+        left: 10,
+        top: 20,
+        right: 10 + 640,
+        bottom: 20 + 480,
+    };
+    let events = record(|w| {
+        assert_owned(w.hwnd());
+        // Sent on this thread (as the system does), so the RECT outlives the call.
+        // SAFETY: the window belongs to this thread; lParam points to a live RECT.
+        unsafe {
+            SendMessageW(
+                HWND(w.hwnd() as *mut _),
+                WM_DPICHANGED,
+                Some(WPARAM(0x90 | (0x90 << 16))),
+                Some(LPARAM(std::ptr::from_ref(&suggested) as isize)),
+            );
+        }
+        let mut rect = RECT::default();
+        // SAFETY: valid window owned by this thread and a valid out pointer.
+        unsafe { GetWindowRect(HWND(w.hwnd() as *mut _), &raw mut rect) }.unwrap();
+        assert_eq!(rect, suggested);
+    });
+    assert_eq!(events.first(), Some(&WindowEvent::DpiChanged { dpi: 144 }));
+}
+
+#[test]
+fn posted_dpi_change_is_refused() {
+    // WM_DPICHANGED carries a pointer; the system refuses to queue it, so its lParam always
+    // comes from a synchronous send.
+    let events = record(|w| {
+        assert_owned(w.hwnd());
+        // SAFETY: the window belongs to this process; the bogus pointer is never queued.
+        let posted = unsafe {
+            PostMessageW(
+                Some(HWND(w.hwnd() as *mut _)),
+                WM_DPICHANGED,
+                WPARAM(0x90 | (0x90 << 16)),
+                LPARAM(0x10),
+            )
+        };
+        assert!(posted.is_err());
+    });
+    assert_eq!(events, []);
+}
+
+fn send_copydata_same_thread(hwnd: isize, payload: &[u8]) {
+    assert_owned(hwnd);
+    let data = COPYDATASTRUCT {
+        dwData: 7,
+        cbData: u32::try_from(payload.len()).unwrap(),
+        lpData: payload.as_ptr() as *mut _,
+    };
+    // SAFETY: the window belongs to this thread, so the window procedure runs synchronously
+    // and lParam points to a COPYDATASTRUCT that outlives the call.
+    let handled = unsafe {
+        SendMessageW(
+            HWND(hwnd as *mut _),
+            WM_COPYDATA,
+            Some(WPARAM(0)),
+            Some(LPARAM(std::ptr::from_ref(&data) as isize)),
+        )
+    };
+    assert_eq!(handled.0, 0, "WM_COPYDATA must not be handled");
+}
+
+#[test]
+fn copydata_is_ignored() {
+    let payload = *b"not for us";
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    send_copydata_same_thread(hwnd, &payload);
+    // Posting WM_COPYDATA is refused by the system; it must not get through either way.
+    assert_owned(hwnd);
+    // SAFETY: the window belongs to this process; the message carries no pointer.
+    let _ = unsafe {
+        PostMessageW(
+            Some(HWND(hwnd as *mut _)),
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    };
+    // Cross-thread send (marshalled by the system) while the loop pumps; the sender posts the
+    // sentinel only after the window procedure returned.
+    let sender = thread::spawn(move || {
+        assert_owned(hwnd);
+        let data = COPYDATASTRUCT {
+            dwData: 8,
+            cbData: u32::try_from(payload.len()).unwrap(),
+            lpData: payload.as_ptr() as *mut _,
+        };
+        let mut result = usize::MAX;
+        // SAFETY: the window belongs to this process; the struct lives across the call.
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                HWND(hwnd as *mut _),
+                WM_COPYDATA,
+                WPARAM(0),
+                LPARAM(std::ptr::from_ref(&data) as isize),
+                SMTO_BLOCK,
+                3000,
+                Some(&raw mut result),
+            )
+        };
+        assert_ne!(sent.0, 0, "the window did not process the message");
+        post_marker(hwnd, SENTINEL);
+        result
+    });
+    let mut app = Recorder::default();
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    assert_eq!(sender.join().unwrap(), 0, "WM_COPYDATA must not be handled");
+    assert!(!app.timed_out);
+    assert_eq!(app.events, []);
+}
+
+#[test]
+fn close_request_does_not_destroy_until_exit() {
+    struct Closer {
+        hwnd: isize,
+        close_requests: u32,
+        alive_after_idle: bool,
+        timed_out: bool,
+    }
+    impl App for Closer {
+        fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::CloseRequested => {
+                    self.close_requests += 1;
+                    post_marker(window.hwnd(), SENTINEL);
+                    Control::Idle
+                }
+                WindowEvent::Marker(SENTINEL) => {
+                    self.alive_after_idle = is_window(self.hwnd);
+                    Control::Exit
+                }
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    post(hwnd, WM_CLOSE, 0, 0);
+    let mut app = Closer {
+        hwnd,
+        close_requests: 0,
+        alive_after_idle: false,
+        timed_out: false,
+    };
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    assert!(!app.timed_out);
+    assert_eq!(app.close_requests, 1);
+    assert!(app.alive_after_idle, "WM_CLOSE alone must not destroy");
+    assert!(!is_window(hwnd), "Exit destroys the window");
+}
+
+#[test]
+fn close_from_the_app_ends_the_loop() {
+    struct CloseNow;
+    impl App for CloseNow {
+        fn event(&mut self, window: &Window, _event: WindowEvent) -> Control {
+            window.close();
+            Control::Idle
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    post_marker(hwnd, 5);
+    run(&window, &mut CloseNow).unwrap();
+    drop(watchdog);
+    assert!(!is_window(hwnd));
+}
+
+fn thread_cpu() -> Duration {
+    let (mut c, mut e, mut k, mut u) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    // SAFETY: the pseudo handle of the current thread and four valid out pointers.
+    unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &raw mut c,
+            &raw mut e,
+            &raw mut k,
+            &raw mut u,
+        )
+    }
+    .unwrap();
+    let ticks = |f: FILETIME| (u64::from(f.dwHighDateTime) << 32) | u64::from(f.dwLowDateTime);
+    Duration::from_nanos((ticks(k) + ticks(u)) * 100)
+}
+
+#[test]
+fn idle_loop_does_not_spin() {
+    struct Idle {
+        frames: u32,
+        cpu_at_wake: Option<Duration>,
+        timed_out: bool,
+    }
+    impl App for Idle {
+        fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::Wake => {
+                    self.cpu_at_wake = Some(thread_cpu());
+                    Control::Exit
+                }
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            self.frames += 1;
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let watchdog = Watchdog::new(window.hwnd());
+    let waker = window.waker();
+    let waking = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(300));
+        waker.wake();
+    });
+    let mut app = Idle {
+        frames: 0,
+        cpu_at_wake: None,
+        timed_out: false,
+    };
+    let start = Instant::now();
+    let cpu_before = thread_cpu();
+    run(&window, &mut app).unwrap();
+    let elapsed = start.elapsed();
+    drop(watchdog);
+    waking.join().unwrap();
+    assert!(!app.timed_out);
+    assert!(
+        elapsed >= Duration::from_millis(290),
+        "woke early: {elapsed:?}"
+    );
+    assert_eq!(app.frames, 0);
+    let cpu = app.cpu_at_wake.unwrap().saturating_sub(cpu_before);
+    assert!(cpu < Duration::from_millis(20), "idle loop used {cpu:?}");
+}
+
+#[test]
+fn redraw_without_waitable_calls_frame() {
+    struct OneFrame {
+        frames: u32,
+        timed_out: bool,
+    }
+    impl App for OneFrame {
+        fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::Marker(SENTINEL) => Control::Redraw,
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            self.frames += 1;
+            Control::Exit
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let watchdog = Watchdog::new(window.hwnd());
+    post_marker(window.hwnd(), SENTINEL);
+    let mut app = OneFrame {
+        frames: 0,
+        timed_out: false,
+    };
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    assert!(!app.timed_out);
+    assert_eq!(app.frames, 1);
+}
+
+#[test]
+fn redraw_waits_for_the_waitable() {
+    struct Waits {
+        waitable: isize,
+        redraw_at: Option<Instant>,
+        frame_at: Option<Instant>,
+        frames: u32,
+        events_while_waiting: u32,
+        timed_out: bool,
+    }
+    impl App for Waits {
+        fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::Marker(SENTINEL) => {
+                    self.redraw_at = Some(Instant::now());
+                    Control::Redraw
+                }
+                WindowEvent::Marker(2) => {
+                    // Input still flows while a frame is pending on the waitable.
+                    self.events_while_waiting += 1;
+                    Control::Idle
+                }
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            self.frames += 1;
+            self.frame_at = Some(Instant::now());
+            Control::Exit
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            Some(self.waitable)
+        }
+    }
+    // SAFETY: creates an unnamed auto-reset event, initially non-signalled.
+    let event = unsafe { CreateEventW(None, false, false, None) }.unwrap();
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    post_marker(hwnd, SENTINEL);
+    let raw = event.0 as isize;
+    let signaller = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        post_marker(hwnd, 2);
+        thread::sleep(Duration::from_millis(100));
+        // SAFETY: the event handle stays open until after this thread is joined.
+        unsafe { SetEvent(HANDLE(raw as *mut _)) }.unwrap();
+    });
+    let mut app = Waits {
+        waitable: raw,
+        redraw_at: None,
+        frame_at: None,
+        frames: 0,
+        events_while_waiting: 0,
+        timed_out: false,
+    };
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    signaller.join().unwrap();
+    // SAFETY: the handle was created above and is no longer used.
+    unsafe { windows::Win32::Foundation::CloseHandle(event) }.unwrap();
+    assert!(!app.timed_out);
+    assert_eq!(app.frames, 1);
+    assert_eq!(app.events_while_waiting, 1);
+    let waited = app.frame_at.unwrap() - app.redraw_at.unwrap();
+    assert!(
+        waited >= Duration::from_millis(150),
+        "frame before the waitable: {waited:?}"
+    );
+}
+
+#[test]
+fn client_size_follows_dpi_and_windows_coexist() {
+    let a = hidden_window();
+    let b = hidden_window();
+    assert_ne!(a.hwnd(), b.hwnd());
+    let dpi = a.dpi();
+    assert!(dpi >= 96);
+    let expect = |dip: u32| (dip * dpi + 48) / 96;
+    assert_eq!(a.client_size_px(), (expect(400), expect(300)));
+    assert_eq!(b.client_size_px(), a.client_size_px());
+}
+
+#[test]
+fn invalid_options_are_rejected() {
+    let zero = WindowOptions {
+        title: String::new(),
+        client_dip: (0, 300),
+        visible: false,
+    };
+    assert!(Window::create(&zero).is_err());
+    let nul = WindowOptions {
+        title: "a\0b".into(),
+        client_dip: (400, 300),
+        visible: false,
+    };
+    assert!(Window::create(&nul).is_err());
+}
