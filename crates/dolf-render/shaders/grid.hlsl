@@ -1,4 +1,5 @@
-// DolfTerm terminal grid: one instanced quad per cell record, glyphs from a coverage atlas.
+// DolfTerm terminal grid: one instanced quad per cell record, glyphs from a coverage atlas or
+// from a colour atlas.
 //
 // Compiled by `cargo xtask shaders` (fxc, vs_5_0 / ps_5_0) into grid_vs.cso and grid_ps.cso,
 // which are versioned; `cargo xtask shaders --check` fails if they are stale.
@@ -16,6 +17,8 @@
 //
 //   glyph_xy   bits  0..15  atlas slot x, in CELLS (atlas pixel x = slot_x * cell_px.x)
 //              bits 16..31  atlas slot y, in CELLS (atlas pixel y = slot_y * cell_px.y)
+//              (a slot of the colour atlas t2 when COLOR is set, of the coverage atlas t1
+//              otherwise)
 //   fg_rgba    bits  0..7 R, 8..15 G, 16..23 B, 24..31 A   (A ignored, write 0xFF)
 //   bg_rgba    bits  0..7 R, 8..15 G, 16..23 B, 24..31 A   (A ignored, write 0xFF)
 //   pos_flags  bits  0..11  column (0..4095), zero-based
@@ -28,7 +31,10 @@
 //                                      1 = OUTLINE overlay (1 px border of the cell)
 //                                      2 = UNDERLINE bar overlay (bottom bar rows)
 //                                      3 = BEAM bar overlay (leftmost bar columns)
-//              bits 30..31  reserved, must be 0
+//              bit  30      COLOR      the glyph is a colour glyph: sample the colour atlas t2
+//                                      and composite it over bg, ignoring fg (underline and
+//                                      strike still use fg)
+//              bit  31      reserved, must be 0
 //
 // Filling a record from a dolf_term::RenderCell plus an atlas slot:
 //   - fg/bg come from the cell (INVERSE is already applied by dolf-term; DIM/BOLD are resolved
@@ -40,6 +46,8 @@
 //     cell records, plus at most one cursor overlay record (below): the buffer capacity and
 //     record_count must allow cols * rows + 1.
 //   - NO_GLYPH for ' ', '\0' and CellFlags::HIDDEN; glyph_xy is then ignored (write 0).
+//   - COLOR when the glyph's slot is in the colour atlas (colour emoji); a colour glyph in a
+//     WIDE cell has a two-cell slot, like any wide glyph.
 //
 // Cursor (CURSOR field):
 //   - Focused block cursor: no overlay. The CPU writes the cursor cell's own record with
@@ -53,7 +61,7 @@
 //     cell record.
 //   - bar = max(underline_h, 1) px: thickness of underline, strike and the cursor bars.
 //
-// b0: constant buffer GridConstants (48 bytes, all float, in physical pixels). cell_px,
+// b0: constant buffer GridConstants (64 bytes, all float, in physical pixels). cell_px,
 // origin_px, underline_y, underline_h and strike_y MUST be integer-valued (pixel-snapped): the
 // pixel shader floors the in-quad position, so a fractional origin (e.g. a 12.5 px margin at
 // 125 % DPI) shifts every atlas read and line by a sub-pixel and misaligns them.
@@ -65,12 +73,18 @@
 //   underline_h  underline thickness (also strike and cursor bar thickness)
 //   strike_y     first strike-through row, from the top of the cell
 //   pad          unused, write 0
+//   color_atlas_px  colour atlas texture size; (0, 0) while there is no colour atlas (no read)
+//   pad2         unused, write 0
 //
 // t1: Texture2D atlas of white-on-black coverage, DXGI_FORMAT_B8G8R8A8_UNORM (the format
 //     Direct2D renders into; the SRV swizzles it, so .r/.g/.b are logical red/green/blue).
 //     Grayscale antialiasing writes r = g = b; ClearType writes per-channel coverage. Never an
 //     *_SRGB format: coverage must reach the shader unconverted. The pixel shader blends per
 //     channel: lerp(bg, fg, coverage.rgb), in gamma space.
+//
+// t2: Texture2D colour atlas, DXGI_FORMAT_B8G8R8A8_UNORM with PREMULTIPLIED alpha (never
+//     *_SRGB). Composited in gamma space: rgb + bg * (1 - a). Unbound (reads give 0) while the
+//     renderer has no colour atlas.
 //
 // Pipeline state the shader relies on:
 //   - render target view: a non-sRGB *_UNORM format (e.g. B8G8R8A8_UNORM), so the gamma-space
@@ -90,6 +104,8 @@ cbuffer GridConstants : register(b0)
     float underline_h;
     float strike_y;
     float pad;
+    float2 color_atlas_px;
+    float2 pad2;
 };
 
 struct CellRecord
@@ -102,11 +118,13 @@ struct CellRecord
 
 StructuredBuffer<CellRecord> cells : register(t0);
 Texture2D<float4> atlas : register(t1);
+Texture2D<float4> color_atlas : register(t2);
 
 static const uint F_UNDERLINE = 1u << 24;
 static const uint F_STRIKE = 1u << 25;
 static const uint F_WIDE = 1u << 26;
 static const uint F_NO_GLYPH = 1u << 27;
+static const uint F_COLOR = 1u << 30;
 static const uint CURSOR_SHIFT = 28;
 static const uint CURSOR_MASK = 3u;
 static const uint CURSOR_NONE = 0;
@@ -178,22 +196,31 @@ float4 ps_main(VsOut i) : SV_Target
         return float4(fg, 1.0);
     }
 
-    float3 coverage = 0.0;
+    float3 bg = unpack_rgb(i.bg_rgba);
+    float3 rgb = bg;
     if (!(i.pos_flags & F_NO_GLYPH))
     {
         float2 a = float2(i.glyph_xy & 0xffffu, i.glyph_xy >> 16) * cell_px + lp;
-        if (all(a < atlas_px))
+        if (i.pos_flags & F_COLOR)
         {
-            coverage = atlas.Load(int3(int2(a), 0)).rgb;
+            if (all(a < color_atlas_px))
+            {
+                float4 c = color_atlas.Load(int3(int2(a), 0));
+                rgb = c.rgb + bg * (1.0 - c.a);
+            }
+        }
+        else if (all(a < atlas_px))
+        {
+            rgb = lerp(bg, fg, atlas.Load(int3(int2(a), 0)).rgb);
         }
     }
     if ((i.pos_flags & F_UNDERLINE) && lp.y >= underline_y && lp.y < underline_y + bar)
     {
-        coverage = 1.0;
+        rgb = fg;
     }
     if ((i.pos_flags & F_STRIKE) && lp.y >= strike_y && lp.y < strike_y + bar)
     {
-        coverage = 1.0;
+        rgb = fg;
     }
-    return float4(lerp(unpack_rgb(i.bg_rgba), fg, coverage), 1.0);
+    return float4(rgb, 1.0);
 }

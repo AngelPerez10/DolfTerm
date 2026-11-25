@@ -1,5 +1,8 @@
 //! The terminal grid renderer: one instanced quad per cell, glyphs sampled from the atlas.
 //!
+//! Colour glyphs (emoji) come from a second, colour atlas that is created only when the first
+//! colour glyph is drawn (`color_atlas.rs`).
+//!
 //! Implements the CPU side of the contract in `shaders/grid.hlsl` (cell records, constants,
 //! cursor overlay, pipeline state). Each `draw` clears the target to `#000000`, rebuilds the cell
 //! records of the frame, rasterises the glyphs it has not seen yet into the atlas, uploads the
@@ -21,7 +24,8 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11RasterizerState, ID3D11ShaderResourceView, ID3D11VertexShader,
 };
 
-use crate::atlas::{GlyphAtlas, GlyphKey};
+use crate::atlas::{AtlasSlot, GlyphAtlas, GlyphKey};
+use crate::color_atlas::{ColorAtlas, ColorClassifier};
 use crate::gpu::{Gpu, hresult_bits, map_err};
 use crate::target::{RenderTarget, clear_color, ensure_same_device, flag_bits, invalid_arg};
 use crate::text::{CellMetrics, FontSpec, TextSystem};
@@ -44,8 +48,8 @@ const BACKGROUND: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
 /// Bytes per cell record (`shaders/grid.hlsl`, `CellRecord`).
 const RECORD_BYTES: u32 = 16;
-/// Size of the `GridConstants` buffer (`shaders/grid.hlsl`): three `float4`.
-const CONSTANTS_BYTES: u32 = 48;
+/// Size of the `GridConstants` buffer (`shaders/grid.hlsl`): four `float4`.
+const CONSTANTS_BYTES: u32 = 64;
 /// Largest column / row the 12-bit fields of a record can hold, plus one.
 const MAX_GRID_DIM: u16 = 4096;
 /// Smallest cell buffer allocated, in records.
@@ -57,6 +61,7 @@ const F_STRIKE: u32 = 1 << 25;
 const F_WIDE: u32 = 1 << 26;
 const F_NO_GLYPH: u32 = 1 << 27;
 const CURSOR_SHIFT: u32 = 28;
+const F_COLOR: u32 = 1 << 30;
 const CURSOR_OUTLINE: u32 = 1;
 const CURSOR_UNDERLINE: u32 = 2;
 const CURSOR_BEAM: u32 = 3;
@@ -88,6 +93,12 @@ pub struct GridRenderer {
     constants: ID3D11Buffer,
     cells: Option<CellBuffer>,
     atlas: GlyphAtlas,
+    /// The colour atlas, created with the first colour glyph.
+    color: Option<ColorAtlas>,
+    /// Which glyphs go to the colour atlas.
+    classifier: ColorClassifier,
+    /// The text system the atlases were built with.
+    text: TextSystem,
     /// Atlas capacity in cells; `None` is the atlas default.
     atlas_cells: Option<usize>,
     /// The font the atlas was built for.
@@ -100,6 +111,7 @@ impl fmt::Debug for GridRenderer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GridRenderer")
             .field("atlas", &self.atlas)
+            .field("color", &self.color)
             .field("cell_capacity", &self.cells.as_ref().map(|c| c.capacity))
             .finish_non_exhaustive()
     }
@@ -118,7 +130,7 @@ impl GridRenderer {
     /// As `new`, with an atlas of `cells` cells (tests of the full-atlas path).
     ///
     /// # Errors
-    /// As `new`; `RenderError::Hresult(E_INVALIDARG)` if `cells` is below 2.
+    /// As `new`; `RenderError::Hresult(E_INVALIDARG)` if `cells` is 0.
     #[cfg(feature = "test-support")]
     pub fn with_atlas_capacity(
         gpu: &Gpu,
@@ -180,10 +192,20 @@ impl GridRenderer {
             constants: constants.ok_or_else(missing)?,
             cells: None,
             atlas,
+            color: None,
+            classifier: ColorClassifier::default(),
+            text: text.clone(),
             atlas_cells,
             font,
             records: Vec::new(),
         })
+    }
+
+    /// Whether the colour atlas exists (it is created with the first colour glyph).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn has_color_atlas(&self) -> bool {
+        self.color.is_some()
     }
 
     /// The current font.
@@ -213,6 +235,9 @@ impl GridRenderer {
         gpu.check_device()?;
         ensure_same_device(&self.device, gpu)?;
         self.atlas = new_atlas(gpu, text, &font, self.atlas_cells)?;
+        self.color = None;
+        self.classifier = ColorClassifier::default();
+        self.text = text.clone();
         self.font = font;
         Ok(())
     }
@@ -251,11 +276,14 @@ impl GridRenderer {
         // SAFETY: the view belongs to this device (checked above); the colour outlives the call.
         unsafe { ctx.ClearRenderTargetView(rtv, &clear_color(BACKGROUND)) };
 
-        self.build_records(frame, focused)?;
+        self.build_records(gpu, frame, focused)?;
         if self.records.is_empty() {
             return Ok(());
         }
         self.atlas.flush(gpu)?;
+        if let Some(color) = &mut self.color {
+            color.flush(gpu)?;
+        }
         let capacity = usize::from(frame.cols) * usize::from(frame.rows) + 1;
         let cells_view = self.upload_records(gpu, capacity)?;
 
@@ -269,6 +297,10 @@ impl GridRenderer {
         )?;
 
         let atlas_view = self.atlas.shader_view(gpu)?.clone();
+        let color_view = match &self.color {
+            Some(color) => Some(color.shader_view(gpu)?.clone()),
+            None => None,
+        };
         #[expect(
             clippy::cast_precision_loss,
             reason = "render target sizes are far below 2^24"
@@ -300,17 +332,22 @@ impl GridRenderer {
             ctx.VSSetShaderResources(0, Some(&[Some(cells_view.clone())]));
             ctx.PSSetShader(&self.ps, None);
             ctx.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
-            ctx.PSSetShaderResources(0, Some(&[Some(cells_view), Some(atlas_view)]));
+            ctx.PSSetShaderResources(0, Some(&[Some(cells_view), Some(atlas_view), color_view]));
             ctx.DrawInstanced(4, count, 0, 0);
             ctx.VSSetShaderResources(0, Some(&[None]));
-            ctx.PSSetShaderResources(0, Some(&[None, None]));
+            ctx.PSSetShaderResources(0, Some(&[None, None, None]));
             ctx.OMSetRenderTargets(None, None);
         }
         Ok(())
     }
 
     /// Fills `self.records` for `frame` (and assigns atlas slots to its glyphs).
-    fn build_records(&mut self, frame: &RenderFrame, focused: bool) -> Result<(), RenderError> {
+    fn build_records(
+        &mut self,
+        gpu: &Gpu,
+        frame: &RenderFrame,
+        focused: bool,
+    ) -> Result<(), RenderError> {
         self.records.clear();
         let cols = usize::from(frame.cols);
         if cols == 0 || frame.rows == 0 {
@@ -323,6 +360,9 @@ impl GridRenderer {
             .and_then(|c| normalise_cursor(frame, c.row, c.col, c.shape));
 
         self.atlas.begin_frame();
+        if let Some(color) = &mut self.color {
+            color.begin_frame();
+        }
         self.records.reserve(total + 1);
         for (i, cell) in cells.iter().enumerate() {
             if cell.flags.contains(CellFlags::WIDE_SPACER) {
@@ -330,7 +370,7 @@ impl GridRenderer {
             }
             // `i < total <= 4096 * 4096`, so both fit in 12 bits.
             let (row, col) = (index_u32(i / cols), index_u32(i % cols));
-            let mut record = self.cell_record(cell, row, col)?;
+            let mut record = self.cell_record(gpu, cell, row, col)?;
             if let Some(c) = cursor
                 && focused
                 && c.shape == CursorShape::Block
@@ -364,6 +404,7 @@ impl GridRenderer {
     /// The record of one (non-spacer) cell.
     fn cell_record(
         &mut self,
+        gpu: &Gpu,
         cell: &RenderCell,
         row: u32,
         col: u32,
@@ -390,8 +431,13 @@ impl GridRenderer {
                 italic: f.contains(CellFlags::ITALIC),
                 wide,
             };
-            match self.atlas.get_or_insert(key) {
-                Ok(slot) => glyph_xy = u32::from(slot.x) | (u32::from(slot.y) << 16),
+            match self.glyph_slot(gpu, key) {
+                Ok((slot, colour)) => {
+                    glyph_xy = u32::from(slot.x) | (u32::from(slot.y) << 16);
+                    if colour {
+                        pos |= F_COLOR;
+                    }
+                }
                 // No slot this frame: draw the cell without its glyph.
                 Err(RenderError::AtlasFull) => pos |= F_NO_GLYPH,
                 Err(err) => return Err(err),
@@ -409,6 +455,28 @@ impl GridRenderer {
             cell.bg
         };
         Ok([glyph_xy, pack(fg), pack(bg), pos])
+    }
+
+    /// The atlas slot of `key` and whether it is in the colour atlas. Glyphs already in either
+    /// atlas keep their place; a new glyph is classified once and inserted into the colour atlas
+    /// (created here on first use) or the grayscale one.
+    fn glyph_slot(&mut self, gpu: &Gpu, key: GlyphKey) -> Result<(AtlasSlot, bool), RenderError> {
+        if let Some(slot) = self.color.as_mut().and_then(|c| c.lookup(key)) {
+            return Ok((slot, true));
+        }
+        if let Some(slot) = self.atlas.lookup(key) {
+            return Ok((slot, false));
+        }
+        if self.classifier.is_colour(&self.text, &self.font, key) {
+            let color = match &mut self.color {
+                Some(color) => color,
+                None => self
+                    .color
+                    .insert(ColorAtlas::new(&self.text, gpu, &self.font)?),
+            };
+            return color.get_or_insert(key).map(|slot| (slot, true));
+        }
+        self.atlas.get_or_insert(key).map(|slot| (slot, false))
     }
 
     /// Uploads `self.records` into a buffer of at least `capacity` records (grown as needed).
@@ -436,9 +504,10 @@ impl GridRenderer {
     }
 
     /// `GridConstants` (`shaders/grid.hlsl`); every position is a whole number of pixels.
-    fn constants(&self, origin_px: (f32, f32), (width, height): (u32, u32)) -> [[f32; 4]; 3] {
+    fn constants(&self, origin_px: (f32, f32), (width, height): (u32, u32)) -> [[f32; 4]; 4] {
         let m = self.metrics();
         let (atlas_w, atlas_h) = self.atlas.size_px();
+        let (color_w, color_h) = self.color.as_ref().map_or((0, 0), ColorAtlas::size_px);
         #[expect(
             clippy::cast_precision_loss,
             reason = "target and atlas sizes are far below 2^24"
@@ -457,6 +526,7 @@ impl GridRenderer {
                 m.strike_y_px.round(),
                 0.0,
             ],
+            [color_w as f32, color_h as f32, 0.0, 0.0],
         ]
     }
 }

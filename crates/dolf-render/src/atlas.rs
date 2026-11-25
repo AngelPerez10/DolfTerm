@@ -123,11 +123,12 @@ impl GlyphAtlas {
         Self::with_capacity_cells(text, gpu, font, DEFAULT_CAPACITY_CELLS)
     }
 
-    /// Creates an atlas holding `cells` cells for `font`.
+    /// Creates an atlas holding `cells` cells for `font`. A one-cell atlas grows to two cells
+    /// (two columns), the least a wide glyph needs.
     ///
     /// # Errors
-    /// `RenderError::Hresult(E_INVALIDARG)` if `cells` is below 2 (a wide glyph needs two) or
-    /// the texture would exceed the Direct3D 11 size limit; `RenderError::FontUnavailable` if
+    /// `RenderError::Hresult(E_INVALIDARG)` if `cells` is 0 or the texture would exceed the
+    /// Direct3D 11 size limit; `RenderError::FontUnavailable` if
     /// neither family of `font` is installed; `RenderError::DeviceLost` or
     /// `RenderError::Hresult` if a Direct3D, Direct2D or DirectWrite call fails.
     pub fn with_capacity_cells(
@@ -138,28 +139,16 @@ impl GlyphAtlas {
     ) -> Result<GlyphAtlas, RenderError> {
         let metrics = text.cell_metrics(font)?;
         let (cell_w, cell_h) = (whole_px(metrics.width_px), whole_px(metrics.height_px));
-        let capacity = u32::try_from(cells).map_err(|_| invalid_arg())?;
+        if cells == 0 {
+            return Err(invalid_arg());
+        }
+        let capacity = u32::try_from(cells.max(2)).map_err(|_| invalid_arg())?;
         let (cols, rows) = layout(capacity, cell_w, cell_h).ok_or_else(invalid_arg)?;
         let (width_px, height_px) = (cols * cell_w, rows * cell_h);
 
         let texture = create_texture(gpu, width_px, height_px)?;
-        let mut srv = None;
-        // SAFETY: `texture` is a live texture of this device bound as a shader resource; a null
-        // descriptor creates a view of mip 0 in the texture's own (UNORM) format.
-        unsafe {
-            gpu.device()
-                .CreateShaderResourceView(&texture, None, Some(&raw mut srv))
-        }
-        .map_err(map_err)?;
-        let srv = srv.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))?;
-
-        // SAFETY: plain factory creation and COM queries on live objects of this device.
-        let d2d = unsafe {
-            let factory: ID2D1Factory1 =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).map_err(map_err)?;
-            let dxgi_device: IDXGIDevice = gpu.device().cast().map_err(map_err)?;
-            factory.CreateDevice(&dxgi_device).map_err(map_err)?
-        };
+        let srv = create_view(gpu, &texture)?;
+        let d2d = create_d2d(gpu)?;
 
         let formats = [
             text_format(text, font, &metrics, 0)?,
@@ -197,12 +186,20 @@ impl GlyphAtlas {
     /// # Errors
     /// `RenderError::AtlasFull` if every candidate slot holds a glyph used in the current frame; the atlas is unchanged and the caller draws the cell without a glyph.
     pub fn get_or_insert(&mut self, key: GlyphKey) -> Result<AtlasSlot, RenderError> {
-        if let Some(cell) = self.packer.touch(key) {
-            return Ok(self.packer.slot(cell, key.wide));
+        if let Some(slot) = self.lookup(key) {
+            return Ok(slot);
         }
         let cell = self.packer.insert(key).ok_or(RenderError::AtlasFull)?;
         self.pending.push((key, cell));
         Ok(self.packer.slot(cell, key.wide))
+    }
+
+    /// The slot of `key` if it is already in the atlas, marking it as used in the current
+    /// frame; never inserts.
+    pub(crate) fn lookup(&mut self, key: GlyphKey) -> Option<AtlasSlot> {
+        self.packer
+            .touch(key)
+            .map(|cell| self.packer.slot(cell, key.wide))
     }
 
     /// Starts a new frame: glyphs used from now on are more recent than every earlier one.
@@ -258,15 +255,7 @@ impl GlyphAtlas {
         let result = self.rasterise_pending();
         // SAFETY: releases Direct2D's cached resources; no drawing is in progress.
         unsafe { self.d2d.ClearResources(0) };
-        result.map_err(|err| {
-            let hr = err.code();
-            tracing::warn!(hresult = hresult_bits(hr), "glyph rasterisation failed");
-            if hr == D2DERR_RECREATE_TARGET {
-                RenderError::DeviceLost
-            } else {
-                map_hresult(hr)
-            }
-        })?;
+        result.map_err(|err| map_d2d_error(&err))?;
         self.pending.clear();
         Ok(())
     }
@@ -364,13 +353,51 @@ impl GlyphAtlas {
     }
 }
 
+/// Maps a failed Direct2D rasterisation to a `RenderError` (logging its code).
+pub(crate) fn map_d2d_error(err: &windows::core::Error) -> RenderError {
+    let hr = err.code();
+    tracing::warn!(hresult = hresult_bits(hr), "glyph rasterisation failed");
+    if hr == D2DERR_RECREATE_TARGET {
+        RenderError::DeviceLost
+    } else {
+        map_hresult(hr)
+    }
+}
+
+/// A view of mip 0 of `texture` in its own format.
+pub(crate) fn create_view(
+    gpu: &Gpu,
+    texture: &ID3D11Texture2D,
+) -> Result<ID3D11ShaderResourceView, RenderError> {
+    let mut srv = None;
+    // SAFETY: `texture` is a live texture of this device bound as a shader resource; a null
+    // descriptor creates a view of mip 0 in the texture's own (UNORM) format.
+    unsafe {
+        gpu.device()
+            .CreateShaderResourceView(texture, None, Some(&raw mut srv))
+    }
+    .map_err(map_err)?;
+    srv.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))
+}
+
+/// A Direct2D device on the Direct3D device of `gpu`.
+pub(crate) fn create_d2d(gpu: &Gpu) -> Result<ID2D1Device, RenderError> {
+    // SAFETY: plain factory creation and COM queries on live objects of this device.
+    unsafe {
+        let factory: ID2D1Factory1 =
+            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).map_err(map_err)?;
+        let dxgi_device: IDXGIDevice = gpu.device().cast().map_err(map_err)?;
+        factory.CreateDevice(&dxgi_device).map_err(map_err)
+    }
+}
+
 /// Index into `GlyphAtlas::formats`.
 fn style_index(bold: bool, italic: bool) -> usize {
     usize::from(bold) | usize::from(italic) << 1
 }
 
 /// A whole-pixel metric as an integer (metrics are whole, positive pixel values).
-fn whole_px(v: f32) -> u32 {
+pub(crate) fn whole_px(v: f32) -> u32 {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -382,7 +409,7 @@ fn whole_px(v: f32) -> u32 {
 
 /// Columns and rows of the cell grid: as close to a square texture as possible, at least two
 /// columns (for wide glyphs). `None` if `capacity < 2` or the texture would be too large.
-fn layout(capacity: u32, cell_w: u32, cell_h: u32) -> Option<(u32, u32)> {
+pub(crate) fn layout(capacity: u32, cell_w: u32, cell_h: u32) -> Option<(u32, u32)> {
     if capacity < 2 || cell_w == 0 || cell_h == 0 {
         return None;
     }
@@ -399,7 +426,11 @@ fn layout(capacity: u32, cell_w: u32, cell_h: u32) -> Option<(u32, u32)> {
     fits.then_some((cols, rows))
 }
 
-fn create_texture(gpu: &Gpu, width: u32, height: u32) -> Result<ID3D11Texture2D, RenderError> {
+pub(crate) fn create_texture(
+    gpu: &Gpu,
+    width: u32,
+    height: u32,
+) -> Result<ID3D11Texture2D, RenderError> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: width,
         Height: height,
@@ -482,11 +513,11 @@ fn text_format(
 /// Cells are numbered row-major (`cell = row * cols + col`), `0..capacity`. Each cell records
 /// the glyph occupying it and the last frame that glyph was used (0 = empty; frames start at 1).
 #[derive(Debug)]
-struct Packer {
-    capacity: u32,
+pub(crate) struct Packer {
+    pub(crate) capacity: u32,
     cols: u32,
-    /// Current frame; incremented by `GlyphAtlas::begin_frame`.
-    frame: u64,
+    /// Current frame; incremented by `begin_frame` of the atlas.
+    pub(crate) frame: u64,
     entries: HashMap<GlyphKey, Entry>,
     cell_key: Vec<Option<GlyphKey>>,
     cell_frame: Vec<u64>,
@@ -502,7 +533,7 @@ struct Entry {
 }
 
 impl Packer {
-    fn new(capacity: u32, cols: u32) -> Packer {
+    pub(crate) fn new(capacity: u32, cols: u32) -> Packer {
         Packer {
             capacity,
             cols,
@@ -514,7 +545,12 @@ impl Packer {
         }
     }
 
-    fn slot(&self, cell: u32, wide: bool) -> AtlasSlot {
+    /// Number of glyphs placed.
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub(crate) fn slot(&self, cell: u32, wide: bool) -> AtlasSlot {
         // `layout` keeps cols and rows within the 16384 texture limit, so both fit in u16.
         let to_u16 = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
         AtlasSlot {
@@ -528,12 +564,12 @@ impl Packer {
         cell..cell + if wide { 2 } else { 1 }
     }
 
-    fn cell_of(&self, key: GlyphKey) -> Option<u32> {
+    pub(crate) fn cell_of(&self, key: GlyphKey) -> Option<u32> {
         self.entries.get(&key).map(|e| e.cell)
     }
 
     /// Marks `key` as used in the current frame; its first cell if present.
-    fn touch(&mut self, key: GlyphKey) -> Option<u32> {
+    pub(crate) fn touch(&mut self, key: GlyphKey) -> Option<u32> {
         let frame = self.frame;
         let entry = self.entries.get_mut(&key)?;
         if entry.last_frame != frame {
@@ -547,7 +583,7 @@ impl Packer {
 
     /// Places a new glyph, evicting least recently used ones if needed. `None` if every
     /// candidate position holds a glyph used in the current frame.
-    fn insert(&mut self, key: GlyphKey) -> Option<u32> {
+    pub(crate) fn insert(&mut self, key: GlyphKey) -> Option<u32> {
         debug_assert!(!self.entries.contains_key(&key));
         let cell = self
             .take_fresh(key.wide)

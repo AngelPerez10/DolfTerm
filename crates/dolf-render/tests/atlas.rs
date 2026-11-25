@@ -1,7 +1,8 @@
 //! DirectWrite cell metrics and the LRU glyph atlas (runs on WARP, no real GPU needed).
 
 use dolf_render::{
-    AtlasSlot, FontSpec, GlyphAtlas, GlyphKey, Gpu, GpuPreference, RenderError, TextSystem,
+    AtlasSlot, COLOR_ATLAS_CELLS, ColorAtlas, FontSpec, GlyphAtlas, GlyphKey, Gpu, GpuPreference,
+    RenderError, TextSystem,
 };
 
 fn key(ch: char) -> GlyphKey {
@@ -319,7 +320,7 @@ fn atlas_rejects_a_foreign_gpu() {
 fn invalid_capacity_is_rejected() {
     let gpu = Gpu::new(GpuPreference::Warp).unwrap();
     let ts = TextSystem::new().unwrap();
-    for cells in [0, 1, 100_000_000] {
+    for cells in [0, 100_000_000] {
         assert!(
             matches!(
                 GlyphAtlas::with_capacity_cells(&ts, &gpu, &FontSpec::terminal(96), cells),
@@ -337,4 +338,122 @@ fn default_atlas_has_room_for_a_screen_of_glyphs() {
     let a = GlyphAtlas::new(&ts, &gpu, &FontSpec::terminal(96)).unwrap();
     assert_eq!(a.capacity(), 4096);
     assert!(a.is_empty());
+}
+
+/// Total coverage (red channel) of `slot` in an atlas image of width `w`.
+fn ink(px: &[u8], w: u32, cell: (u32, u32), slot: AtlasSlot) -> u32 {
+    let (cw, ch) = cell;
+    let mut sum = 0;
+    for y in u32::from(slot.y) * ch..(u32::from(slot.y) + 1) * ch {
+        for x in u32::from(slot.x) * cw..(u32::from(slot.x) + u32::from(slot.width_cells)) * cw {
+            sum += u32::from(px[((y * w + x) * 4) as usize]);
+        }
+    }
+    sum
+}
+
+#[test]
+fn wide_glyph_in_single_column_atlas() {
+    // A one-cell atlas grows to two cells (two columns) instead of failing.
+    let (gpu, mut a) = atlas(1).unwrap();
+    assert_eq!(a.capacity(), 2);
+    let slot = a
+        .get_or_insert(GlyphKey {
+            wide: true,
+            ..key('漢')
+        })
+        .unwrap();
+    assert_eq!(slot.width_cells, 2);
+    assert_eq!((slot.x, slot.y), (0, 0));
+    a.flush(&gpu).unwrap();
+}
+
+#[test]
+fn fallback_glyph_comes_from_another_family() {
+    let ts = TextSystem::new().unwrap();
+    let font = FontSpec::terminal(96);
+    // Cascadia Mono really lacks the character, and has the reference digit.
+    assert!(!ts.has_glyph(&font, '漢').unwrap());
+    assert!(ts.has_glyph(&font, '0').unwrap());
+    let (gpu, mut a) = atlas(16).unwrap();
+    let m = a.cell_metrics();
+    let slot = a
+        .get_or_insert(GlyphKey {
+            wide: true,
+            ..key('漢')
+        })
+        .unwrap();
+    a.flush(&gpu).unwrap();
+    let (w, _) = a.size_px();
+    let px = a.read_rgba(&gpu).unwrap();
+    let cell = (whole(m.width_px), whole(m.height_px));
+    assert!(
+        ink(&px, w, cell, slot) > 255 * 10,
+        "'漢' drawn by a fallback family"
+    );
+}
+
+/// The colour atlas for the 96 DPI terminal font.
+fn color_atlas() -> Result<(Gpu, ColorAtlas), RenderError> {
+    let gpu = Gpu::new(GpuPreference::Warp)?;
+    let a = ColorAtlas::new(&TextSystem::new()?, &gpu, &FontSpec::terminal(96))?;
+    Ok((gpu, a))
+}
+
+fn emoji(i: u32) -> GlyphKey {
+    GlyphKey {
+        wide: true,
+        // U+1F300..U+1F409: pictographs that Segoe UI Emoji draws in colour.
+        ..key(char::from_u32(0x1f300 + i).unwrap_or('😀'))
+    }
+}
+
+#[test]
+fn color_atlas_evicts_when_full() {
+    let (gpu, mut a) = color_atlas().unwrap();
+    assert_eq!(a.capacity(), COLOR_ATLAS_CELLS);
+    let n = u32::try_from(COLOR_ATLAS_CELLS).unwrap() + 10;
+    let mut keys = std::collections::HashSet::new();
+    for i in 0..n {
+        a.begin_frame();
+        let k = emoji(i);
+        keys.insert(k.ch);
+        let slot = a.get_or_insert(k).unwrap();
+        assert_eq!(slot.width_cells, 2);
+        assert!(a.len() <= a.capacity(), "{} > {}", a.len(), a.capacity());
+    }
+    assert_eq!(keys.len(), n as usize, "distinct emoji");
+    assert_eq!(a.len(), COLOR_ATLAS_CELLS);
+    a.flush(&gpu).unwrap();
+}
+
+#[test]
+fn color_atlas_draws_premultiplied_colour() {
+    let (gpu, mut a) = color_atlas().unwrap();
+    let slot = a
+        .get_or_insert(GlyphKey {
+            wide: true,
+            ..key('😀')
+        })
+        .unwrap();
+    a.flush(&gpu).unwrap();
+    let (w, _) = a.size_px();
+    let (cw, ch) = a.cell_px();
+    let px = a.read_rgba(&gpu).unwrap();
+    let mut coloured = 0;
+    for y in u32::from(slot.y) * ch..(u32::from(slot.y) + 1) * ch {
+        for x in u32::from(slot.x) * cw..(u32::from(slot.x) + 2) * cw {
+            let p = &px[((y * w + x) * 4) as usize..][..4];
+            // Premultiplied: no channel exceeds alpha.
+            assert!(
+                p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3],
+                "{p:?} at {x},{y}"
+            );
+            let (max, min) = (p[..3].iter().max().unwrap(), p[..3].iter().min().unwrap());
+            if max - min > 60 {
+                coloured += 1;
+            }
+        }
+    }
+    assert!(coloured > 20, "only {coloured} saturated pixels");
 }

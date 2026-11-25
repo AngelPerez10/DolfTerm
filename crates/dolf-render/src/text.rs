@@ -64,7 +64,8 @@ pub struct CellMetrics {
     pub strike_y_px: f32,
 }
 
-/// The DirectWrite factory and the system font collection.
+/// The DirectWrite factory and the system font collection. Cloning shares both.
+#[derive(Clone)]
 pub struct TextSystem {
     factory: IDWriteFactory,
     fonts: IDWriteFontCollection,
@@ -119,6 +120,18 @@ impl TextSystem {
         unsafe { face.GetDesignGlyphMetrics(&raw const glyph, 1, &raw mut gm, false) }
             .map_err(map_err)?;
         Ok(snap_metrics(&fm, gm.advanceWidth, font.size_px))
+    }
+
+    /// Whether the family resolved for `font` (`family`, else `fallback`) has a glyph for `ch`
+    /// itself, without system font fallback.
+    ///
+    /// # Errors
+    /// As `cell_metrics`.
+    pub fn has_glyph(&self, font: &FontSpec, ch: char) -> Result<bool, RenderError> {
+        let (_, dw_font) = self.resolve(font)?;
+        // SAFETY: plain query on a live font.
+        let has = unsafe { dw_font.HasCharacter(u32::from(ch)) }.map_err(map_err)?;
+        Ok(has.as_bool())
     }
 
     /// Finds the family to use for `font` (`family`, else `fallback`) and its regular face.

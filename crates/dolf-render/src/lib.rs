@@ -3,6 +3,7 @@
 #![allow(unsafe_code)]
 
 mod atlas;
+mod color_atlas;
 mod error;
 mod gpu;
 mod grid;
@@ -20,6 +21,9 @@ pub use text::{CellMetrics, FontSpec, TextSystem};
 /// The glyph atlas is crate-private; integration tests reach it through `test-support`.
 #[cfg(feature = "test-support")]
 pub use atlas::{AtlasSlot, GlyphAtlas, GlyphKey};
+/// The colour atlas is crate-private; integration tests reach it through `test-support`.
+#[cfg(feature = "test-support")]
+pub use color_atlas::{COLOR_ATLAS_CELLS, ColorAtlas};
 
 /// Vertex shader of the grid (`shaders/grid.hlsl`, `vs_main`), compiled by `cargo xtask shaders`.
 pub(crate) static GRID_VS: &[u8] = include_bytes!("../shaders/grid_vs.cso");

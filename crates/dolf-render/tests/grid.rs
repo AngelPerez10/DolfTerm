@@ -520,3 +520,48 @@ fn cursor_draws_over_the_selection() {
     let (x0, y0, cw) = (MARGIN as u32, MARGIN as u32, m.width_px as u32);
     assert_eq!(pixel(&img, x0 + cw, y0), [0xed, 0xed, 0xed, 255]);
 }
+
+#[test]
+fn color_atlas_is_not_created_without_emoji() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    // ASCII and CJK (a fallback family, but no colour glyph): no colour atlas.
+    draw(&gpu, &mut r, &frame_of(40, 3, PLAIN_TEXT), true);
+    draw(&gpu, &mut r, &frame_of(10, 1, "漢字".as_bytes()), true);
+    assert!(!r.has_color_atlas());
+    draw(&gpu, &mut r, &frame_of(10, 1, "😀".as_bytes()), true);
+    assert!(r.has_color_atlas());
+}
+
+#[test]
+fn emoji_is_drawn_in_colour() {
+    let mut frame = frame_of(4, 1, "😀".as_bytes());
+    frame.cursor = None;
+    assert!(frame.cells[0].flags.contains(CellFlags::WIDE));
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &frame, true);
+    check_golden("emoji", &img);
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (cx, cy) = (
+        (MARGIN + m.width_px) as u32,
+        (MARGIN + m.height_px / 2.0) as u32,
+    );
+    // Somewhere around the centre of the two cells the face is yellow, not grey.
+    let saturation = (cx - 3..cx + 3)
+        .flat_map(|x| (cy - 3..cy + 3).map(move |y| (x, y)))
+        .map(|(x, y)| {
+            let p = pixel(&img, x, y);
+            p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap()
+        })
+        .max()
+        .unwrap();
+    assert!(saturation > 60, "centre saturation {saturation}");
+    // The right half of the emoji is drawn too.
+    assert!(cell_max(&r, &img, 1, 0) > 100);
+}
