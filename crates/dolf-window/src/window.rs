@@ -15,11 +15,36 @@
 //!
 //! Security (S5): messages the window does not know, `WM_COPYDATA` included, go to
 //! `DefWindowProcW`. The message filter is never widened and files are never accepted.
+//!
+//! # Spoofable messages
+//!
+//! Any process of the same user and integrity level can post or send any message to the
+//! window (UIPI only blocks lower integrity levels). The window procedure therefore never lets
+//! the identity of a message decide memory safety; a spoofed message can at worst cause a
+//! same-user denial of service. The messages whose meaning is trusted, and what each relies on:
+//!
+//! - `WM_NCCREATE`: adopts a state only if `GWLP_USERDATA` is still 0, the message does not
+//!   come from another thread (`InSendMessage`) and `Window::create` on this thread is inside
+//!   `CreateWindowExW` (the thread-local creating pointer). The pointer comes from that
+//!   thread-local, never from `lParam`. A spoof is answered with 0 without reading `lParam`.
+//! - `WM_DESTROY`: carries no meaning here (not even "being destroyed"); a spoof does nothing.
+//! - `WM_NCDESTROY`: detaches the state from the window and marks it destroyed. A spoof ends
+//!   `run` and detaches the waker (denial of service); dropping the `Window` still destroys the
+//!   window (asking `IsWindow`, not the flag) and only then frees the state, which nothing
+//!   references any more.
+//! - `WM_DPICHANGED`: the `RECT` is read only from a synchronous send (the system refuses to
+//!   post it). A spoof can resize the window and change the DPI the app renders at.
+//! - `WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE`, `WM_ENTERMENULOOP`/`WM_EXITMENULOOP`: only change
+//!   the (saturating) modal depth and the pacing timer. A spoof makes the app tick from the
+//!   window procedure (still under the delivery guard) or keeps a 16 ms timer alive.
+//! - The registered marker (`"DolfTerm.MetricsMark"`): becomes an event, which the app ignores
+//!   unless metrics were requested on the command line (S3).
+//! - `WM_APP` wake: queues a `Wake` event; a spoof costs one extra delivery.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::fmt;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::sync::{Arc, OnceLock};
 
 use windows::Win32::Foundation::{GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -35,8 +60,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_MENU, VK_RMENU, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-    GetClientRect, GetMenuState, GetSystemMenu, GetWindowLongPtrW, IDC_ARROW, IsWindow, KillTimer,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
+    GetMenuState, GetSystemMenu, GetWindowLongPtrW, IDC_ARROW, InSendMessage, IsWindow, KillTimer,
     LoadCursorW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED,
     MessageBoxW, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowLongPtrW,
@@ -162,6 +187,12 @@ pub(crate) struct State {
     modal_depth: Cell<u32>,
 }
 
+thread_local! {
+    /// The state that `Window::create` on this thread hands to the window it is creating; set
+    /// only for the duration of `CreateWindowExW` and taken by that window's `WM_NCCREATE`.
+    static CREATING: Cell<*const State> = const { Cell::new(ptr::null()) };
+}
+
 /// A type-erased pointer to `run`'s driver plus the monomorphised function that ticks it.
 #[derive(Clone, Copy)]
 pub(crate) struct Driver {
@@ -282,10 +313,11 @@ impl Window {
         // SAFETY: plain query.
         let system_dpi = unsafe { GetDpiForSystem() };
         let created = outer_size(opts.client_dip, system_dpi).and_then(|(ow, oh)| {
-            // SAFETY: the class is registered, `title` is NUL-terminated and outlives the call,
-            // and the create parameter is the live `State` the window procedure adopts in
-            // WM_NCCREATE.
-            unsafe {
+            // The window procedure adopts the state from CREATING in WM_NCCREATE, never from the
+            // create parameter (see "Spoofable messages").
+            CREATING.with(|c| c.set(state.as_ptr().cast_const()));
+            // SAFETY: the class is registered and `title` is NUL-terminated and outlives the call.
+            let created = unsafe {
                 CreateWindowExW(
                     EX_STYLE,
                     CLASS_NAME,
@@ -298,10 +330,12 @@ impl Window {
                     None,
                     None,
                     Some(HINSTANCE(globals.hinstance as *mut c_void)),
-                    Some(state.as_ptr().cast_const().cast()),
+                    None,
                 )
-            }
-            .map_err(|e| WindowError::win32("CreateWindowExW", &e))
+            };
+            // Still set if creation failed before WM_NCCREATE.
+            CREATING.with(|c| c.set(ptr::null()));
+            created.map_err(|e| WindowError::win32("CreateWindowExW", &e))
         });
         let hwnd = match created {
             Ok(hwnd) => hwnd,
@@ -434,8 +468,8 @@ impl Drop for Window {
         }
         self.wake.detach();
         // SAFETY: allocated in `create` with Box; the window procedure no longer references it
-        // (the window is gone, or WM_NCDESTROY or the line above cleared GWLP_USERDATA) and
-        // this is the only owner.
+        // (the window is gone, or WM_NCDESTROY or the line above cleared GWLP_USERDATA, and
+        // WM_NCCREATE never adopts it again) and this is the only owner.
         drop(unsafe { Box::from_raw(self.state.as_ptr()) });
     }
 }
@@ -706,13 +740,24 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_NCCREATE {
-        // SAFETY: for WM_NCCREATE, lParam points to the CREATESTRUCTW of CreateWindowExW, whose
-        // create parameter is the `State` allocated in `Window::create`.
-        unsafe {
-            let create = &*(lparam.0 as *const CREATESTRUCTW);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize);
+        // SAFETY: plain query; no pointers.
+        let detached = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } == 0;
+        // SAFETY: plain query of this thread's message state.
+        let fresh = detached && !unsafe { InSendMessage() }.as_bool();
+        let creating = if fresh {
+            CREATING.with(|c| c.replace(ptr::null()))
+        } else {
+            ptr::null()
+        };
+        if creating.is_null() {
+            // A spoof (see "Spoofable messages"): lParam may point anywhere, so it is not
+            // handed to DefWindowProcW either. The result is ignored for a live window.
+            return LRESULT(0);
         }
-        // SAFETY: forwarding the original arguments.
+        // SAFETY: a window of this thread; `creating` is the live `State` of the
+        // `Window::create` that is waiting in CreateWindowExW for this window.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, creating as isize) };
+        // SAFETY: forwarding the original arguments of the system's own WM_NCCREATE.
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     }
     // SAFETY: GWLP_USERDATA holds either 0 or the `State` stored in WM_NCCREATE, which lives
@@ -723,7 +768,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
     if msg == WM_NCDESTROY {
-        // Possibly spoofed (posted by any same-user process): detaching is safe either way.
+        // Possibly spoofed (see "Spoofable messages"): detaching is safe either way.
         state.destroyed.set(true);
         state.wake.detach();
         // SAFETY: a window of this thread; after this the state is unreachable from here.

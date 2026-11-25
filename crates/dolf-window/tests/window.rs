@@ -19,12 +19,13 @@ use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, EnableMenuItem, GWLP_USERDATA, GetSystemMenu, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND, MF_GRAYED, PostMessageW,
-    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
-    WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    CREATESTRUCTW, DestroyWindow, EnableMenuItem, GWLP_USERDATA, GetSystemMenu, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND, MF_GRAYED,
+    PostMessageW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW,
+    SetWindowPos, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE,
+    WM_SYSCHAR, WM_SYSKEYDOWN,
 };
 use windows::core::w;
 
@@ -1134,4 +1135,52 @@ fn spoofed_ncdestroy_ends_the_loop_and_drop_destroys_the_window() {
         .recv_timeout(DEADLINE)
         .expect("run did not return after a spoofed WM_NCDESTROY");
     assert!(!alive, "Drop left the window alive");
+}
+
+#[test]
+fn a_second_nccreate_does_not_replace_the_state() {
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let before = user_data(hwnd);
+    assert_ne!(before, 0);
+    let bogus = CREATESTRUCTW {
+        lpCreateParams: std::ptr::dangling_mut(),
+        ..Default::default()
+    };
+    assert_owned(hwnd);
+    // SAFETY: a window of this thread; `bogus` outlives the synchronous send.
+    unsafe {
+        SendMessageW(
+            HWND(hwnd as *mut _),
+            WM_NCCREATE,
+            Some(WPARAM(0)),
+            Some(LPARAM(std::ptr::from_ref(&bogus) as isize)),
+        );
+    }
+    let after = user_data(hwnd);
+    if after != before {
+        // Put the real state back before failing, so Drop frees it and nothing dangles.
+        // SAFETY: a window of this thread; `before` is its live state.
+        unsafe { SetWindowLongPtrW(HWND(hwnd as *mut _), GWLP_USERDATA, before) };
+    }
+    assert_eq!(after, before, "WM_NCCREATE replaced the window state");
+    // A spoofed WM_NCCREATE may carry any lParam; it must not be dereferenced.
+    // SAFETY: a window of this thread; no pointers are passed.
+    unsafe {
+        SendMessageW(
+            HWND(hwnd as *mut _),
+            WM_NCCREATE,
+            Some(WPARAM(0)),
+            Some(LPARAM(0)),
+        )
+    };
+    assert_eq!(user_data(hwnd), before);
+    let watchdog = Watchdog::new(hwnd);
+    post(hwnd, WM_CHAR, usize::from(b'z'), 0);
+    post_marker(hwnd, SENTINEL);
+    let mut app = Recorder::default();
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    assert!(!app.timed_out);
+    assert_eq!(app.events, [WindowEvent::Text('z')]);
 }
