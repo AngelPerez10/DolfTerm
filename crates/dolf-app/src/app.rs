@@ -556,8 +556,8 @@ impl Terminal {
     }
 
     /// Copies the selection to the clipboard. An explicit copy (a shortcut or a right-click)
-    /// that reached the clipboard also clears the selection; copy-on-select
-    /// (`explicit == false`) and a failed copy keep it highlighted.
+    /// that reached the clipboard, or whose selection holds no text, also clears the selection;
+    /// copy-on-select (`explicit == false`) and a failed copy keep it highlighted.
     fn copy(&mut self, window: &Window, explicit: bool) -> Control {
         let text = self
             .with_terminal(|t| {
@@ -574,7 +574,7 @@ impl Terminal {
         };
         let copied = !text.is_empty() && self.host.write_clipboard(window, &text);
         debug!(len = text.len(), copied, "selection copied");
-        if clears_selection_after_copy(explicit, copied)
+        if clears_selection_after_copy(explicit, text.is_empty(), copied)
             && self
                 .with_terminal(dolf_term::Terminal::clear_selection)
                 .is_some()

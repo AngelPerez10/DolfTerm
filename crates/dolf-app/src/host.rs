@@ -51,11 +51,13 @@ pub(crate) fn right_click_accepted(focused: bool) -> bool {
     focused
 }
 
-/// An explicit copy (a shortcut or a right-click) clears the selection only once the text is on
-/// the clipboard; a failed copy keeps it, so the user can try again. Copy-on-select always keeps
-/// it.
-pub(crate) fn clears_selection_after_copy(explicit: bool, copied: bool) -> bool {
-    explicit && copied
+/// Whether an explicit copy (a shortcut or a right-click) clears the selection: yes once the
+/// text is on the clipboard, and also when the selected text is empty (blank cells are trimmed),
+/// since nothing can be copied and a kept selection would turn every right-click and `Ctrl+C`
+/// into another copy. Only a failed write of non-empty text keeps it, so the user can try again.
+/// Copy-on-select always keeps it.
+pub(crate) fn clears_selection_after_copy(explicit: bool, empty: bool, copied: bool) -> bool {
+    explicit && (copied || empty)
 }
 
 /// The Windows clipboard and message boxes owned by the window.
@@ -203,11 +205,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_successful_explicit_copy_clears_the_selection() {
-        assert!(clears_selection_after_copy(true, true));
-        assert!(!clears_selection_after_copy(true, false));
-        assert!(!clears_selection_after_copy(false, true));
-        assert!(!clears_selection_after_copy(false, false));
+    fn only_a_failed_explicit_copy_of_text_keeps_the_selection() {
+        // (explicit, empty, copied): an empty selection is never written.
+        assert!(clears_selection_after_copy(true, true, false));
+        assert!(!clears_selection_after_copy(true, false, false));
+        assert!(clears_selection_after_copy(true, false, true));
+        // Copy-on-select never clears.
+        assert!(!clears_selection_after_copy(false, true, false));
+        assert!(!clears_selection_after_copy(false, false, false));
+        assert!(!clears_selection_after_copy(false, false, true));
     }
 
     #[cfg(debug_assertions)]
