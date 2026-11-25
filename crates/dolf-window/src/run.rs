@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::panic::AssertUnwindSafe;
 use std::ptr::NonNull;
 
 use windows::Win32::Foundation::{HANDLE, WAIT_EVENT, WAIT_OBJECT_0};
@@ -36,7 +37,8 @@ pub trait App {
 /// At idle the thread blocks in `MsgWaitForMultipleObjectsEx(QS_ALLINPUT)`, which also wakes
 /// for messages sent from other threads; with a frame pending it waits on the app's waitable
 /// and the queue together. It never blocks while events are queued. During modal size/move and
-/// menu loops the window procedure drives the app synchronously (see `window.rs`). Must be
+/// menu loops the window procedure drives the app synchronously (see `window.rs`); a panic of
+/// the app there unwinds out of `run` like any other panic of the app. Must be
 /// called on the thread that created `window` (guaranteed: `Window` is not `Send`).
 ///
 /// # Errors
@@ -60,12 +62,17 @@ fn drive<A: App>(window: &Window, reg: &Registration<'_, A>) -> Result<(), Windo
         //    dispatches pending sent messages before it reports an empty queue, so deliver once
         //    more after the last call.
         loop {
+            // Also after DispatchMessageW, which is where modal loops run.
+            resume_modal_panic(window);
             if reg.with(Loop::deliver) {
                 return Ok(());
             }
             let mut msg = MSG::default();
             // SAFETY: valid out pointer; a null window filter takes every message of the thread.
-            if !unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            let got = unsafe { PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE) }.as_bool();
+            // PeekMessageW itself dispatches the messages sent from other threads.
+            resume_modal_panic(window);
+            if !got {
                 if reg.with(Loop::deliver) {
                     return Ok(());
                 }
@@ -98,6 +105,13 @@ fn drive<A: App>(window: &Window, reg: &Registration<'_, A>) -> Result<(), Windo
         if ready && reg.with(Loop::frame) {
             return Ok(());
         }
+    }
+}
+
+/// Resumes a panic that a modal tick caught inside the window procedure (see `window.rs`).
+fn resume_modal_panic(window: &Window) {
+    if let Some(payload) = window.state().take_panic() {
+        std::panic::resume_unwind(payload);
     }
 }
 
@@ -185,15 +199,18 @@ impl<A: App> Loop<'_, A> {
     }
 }
 
-/// Monomorphised entry point stored in [`Driver::tick`].
+/// Monomorphised entry point stored in [`Driver::tick`]. A panic of the app is caught and
+/// returned, because it must not unwind through the window procedure. Neither the loop nor the
+/// app is called again after that (the window procedure stops ticking and `run` resumes the
+/// panic), so their half-updated state is never observed.
 ///
 /// # Safety
 /// `data` must point to a live `Loop<'_, A>` and the caller must hold the delivery guard, so
 /// this is the only `&mut` to it.
-unsafe fn tick<A: App>(data: NonNull<()>) {
+unsafe fn tick<A: App>(data: NonNull<()>) -> std::thread::Result<()> {
     // SAFETY: guaranteed by the caller (see above).
     let l = unsafe { data.cast::<Loop<'_, A>>().as_mut() };
-    l.modal_tick();
+    std::panic::catch_unwind(AssertUnwindSafe(|| l.modal_tick()))
 }
 
 /// Registers a `Loop` with the window for the duration of `run`. After registration the loop

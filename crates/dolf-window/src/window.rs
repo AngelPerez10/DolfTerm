@@ -13,6 +13,11 @@
 //! the only one that dereferences the driver until it clears it, and a nested attempt only
 //! queues.
 //!
+//! A panic in the app during such a tick cannot unwind through the window procedure (an
+//! `extern "system"` function aborts instead). The tick catches it, stores the payload in the
+//! [`State`] and stops ticking; `run` resumes the unwind as soon as the call that dispatched
+//! the message returns, so the app's `catch_unwind` sees an ordinary panic out of `run`.
+//!
 //! Security (S5): messages the window does not know, `WM_COPYDATA` included, go to
 //! `DefWindowProcW`. The message filter is never widened and files are never accepted.
 //!
@@ -41,6 +46,7 @@
 //!   unless metrics were requested on the command line (S3).
 //! - `WM_APP` wake: queues a `Wake` event; a spoof costs one extra delivery.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::fmt;
@@ -185,6 +191,8 @@ pub(crate) struct State {
     delivering: Cell<bool>,
     /// Nesting depth of modal size/move and menu loops.
     modal_depth: Cell<u32>,
+    /// A panic caught in a modal tick, waiting for `run` to resume it.
+    panic: RefCell<Option<Box<dyn Any + Send>>>,
 }
 
 thread_local! {
@@ -197,12 +205,13 @@ thread_local! {
 #[derive(Clone, Copy)]
 pub(crate) struct Driver {
     pub(crate) data: NonNull<()>,
-    /// Delivers queued events and draws a pending frame.
+    /// Delivers queued events and draws a pending frame; `Err` carries a panic of the app,
+    /// caught so that it does not unwind through the window procedure.
     ///
     /// # Safety
     /// `data` must be the live driver this function was instantiated for, and the caller must
     /// hold the `delivering` guard.
-    pub(crate) tick: unsafe fn(NonNull<()>),
+    pub(crate) tick: unsafe fn(NonNull<()>) -> std::thread::Result<()>,
 }
 
 impl State {
@@ -236,10 +245,16 @@ impl State {
         }
     }
 
-    /// Ticks the app from inside a modal loop, unless no loop is running, `run` is not active
-    /// or the driver is already in use (then the events stay queued).
+    /// The panic caught in a modal tick, if any; `run` resumes it.
+    pub(crate) fn take_panic(&self) -> Option<Box<dyn Any + Send>> {
+        self.panic.borrow_mut().take()
+    }
+
+    /// Ticks the app from inside a modal loop, unless no loop is running, `run` is not active,
+    /// the driver is already in use (then the events stay queued) or an earlier tick panicked
+    /// (the app is not called again before `run` resumes that panic).
     fn drive_modal(&self) {
-        if self.modal_depth.get() == 0 || self.destroyed() {
+        if self.modal_depth.get() == 0 || self.destroyed() || self.panic.borrow().is_some() {
             return;
         }
         let Some(driver) = self.driver.get() else {
@@ -250,7 +265,9 @@ impl State {
         };
         // SAFETY: `run` registered `driver` and clears the registration before the driver goes
         // out of scope; `_guard` makes this the only live `&mut` to it.
-        unsafe { (driver.tick)(driver.data) };
+        if let Err(payload) = unsafe { (driver.tick)(driver.data) } {
+            *self.panic.borrow_mut() = Some(payload);
+        }
     }
 }
 
@@ -308,6 +325,7 @@ impl Window {
             driver: Cell::new(None),
             delivering: Cell::new(false),
             modal_depth: Cell::new(0),
+            panic: RefCell::new(None),
         })));
 
         // SAFETY: plain query.

@@ -7,6 +7,7 @@
 #![allow(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -1183,4 +1184,46 @@ fn a_second_nccreate_does_not_replace_the_state() {
     drop(watchdog);
     assert!(!app.timed_out);
     assert_eq!(app.events, [WindowEvent::Text('z')]);
+}
+
+#[test]
+fn panic_in_a_modal_tick_unwinds_out_of_run() {
+    struct Boom {
+        timed_out: bool,
+    }
+    impl App for Boom {
+        fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::Resized { .. } => panic!("modal boom"),
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    // Plays the modal size/move loop from another thread (see `live_resize_renders_...`): the
+    // WM_SIZE is handled inside the modal interval, so the app is ticked from the window
+    // procedure and panics there.
+    let mover = thread::spawn(move || {
+        send_from_other_thread(hwnd, WM_ENTERSIZEMOVE, 0);
+        send_from_other_thread(hwnd, WM_SIZE, SIZE_RESTORED as usize);
+    });
+    let mut app = Boom { timed_out: false };
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| run(&window, &mut app)));
+    drop(watchdog);
+    mover.join().unwrap();
+    assert!(!app.timed_out);
+    let payload = outcome.expect_err("run returned instead of unwinding");
+    assert_eq!(payload.downcast_ref::<&str>(), Some(&"modal boom"));
 }
