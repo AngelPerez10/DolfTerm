@@ -4,6 +4,7 @@
 mod history;
 mod input;
 mod listener;
+mod mouse;
 mod osc_guard;
 mod palette;
 mod paste;
@@ -16,6 +17,10 @@ pub use history::{
     TextRange,
 };
 pub use input::{InputModes, Key, KeyEvent, Modifiers, encode_key};
+pub use mouse::{
+    MouseButton, MouseEncoding, MouseEventKind, MouseModes, MouseReport, MouseTracking,
+    encode_focus, encode_mouse,
+};
 pub use osc_guard::MAX_OSC_BYTES;
 pub use paste::encode_paste;
 pub use render::{CellFlags, CursorShape, RenderCell, RenderCursor, RenderFrame, Rgb};

@@ -4,6 +4,7 @@ use crate::history::{
 };
 use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
+use crate::mouse::{MouseEncoding, MouseModes, MouseTracking};
 use crate::osc_guard::OscGuard;
 use crate::palette;
 use alacritty_terminal::event::WindowSize;
@@ -356,6 +357,35 @@ impl Terminal {
             app_keypad: mode.contains(TermMode::APP_KEYPAD),
             bracketed_paste: mode.contains(TermMode::BRACKETED_PASTE),
             newline_mode: mode.contains(TermMode::LINE_FEED_NEW_LINE),
+        }
+    }
+
+    /// Mouse and focus reporting modes as currently set by the application.
+    #[must_use]
+    pub fn mouse_modes(&self) -> MouseModes {
+        let mode = self.term.mode();
+        let tracking = if mode.contains(TermMode::MOUSE_MOTION) {
+            MouseTracking::Motion
+        } else if mode.contains(TermMode::MOUSE_DRAG) {
+            MouseTracking::Drag
+        } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+            MouseTracking::Click
+        } else {
+            MouseTracking::Off
+        };
+        let encoding = if mode.contains(TermMode::SGR_MOUSE) {
+            MouseEncoding::Sgr
+        } else if mode.contains(TermMode::UTF8_MOUSE) {
+            MouseEncoding::Utf8
+        } else {
+            MouseEncoding::Default
+        };
+        MouseModes {
+            tracking,
+            encoding,
+            alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
+            alt_screen: mode.contains(TermMode::ALT_SCREEN),
+            focus_events: mode.contains(TermMode::FOCUS_IN_OUT),
         }
     }
 
