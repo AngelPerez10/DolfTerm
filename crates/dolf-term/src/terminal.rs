@@ -204,6 +204,11 @@ impl Terminal {
         lock(&self.outbox).window = window_size(size);
     }
 
+    /// Engine access for the sibling `render` module.
+    pub(crate) fn engine(&self) -> &Term<EventProxy> {
+        &self.term
+    }
+
     #[must_use]
     pub fn size(&self) -> GridSize {
         self.size
