@@ -91,6 +91,42 @@ pub enum Control {
     Exit,
 }
 
+/// Events queued by the window procedure until the app takes them.
+#[derive(Debug, Default)]
+pub(crate) struct EventQueue {
+    events: std::collections::VecDeque<WindowEvent>,
+}
+
+impl EventQueue {
+    /// Queues `event`. Several undelivered wakes reach the app as one, and a `Resized` that
+    /// follows another replaces it (only the latest size matters).
+    pub(crate) fn push(&mut self, event: WindowEvent) {
+        match event {
+            WindowEvent::Wake if self.events.contains(&WindowEvent::Wake) => {}
+            WindowEvent::Resized { .. }
+                if matches!(self.events.back(), Some(WindowEvent::Resized { .. })) =>
+            {
+                if let Some(last) = self.events.back_mut() {
+                    *last = event;
+                }
+            }
+            _ => self.events.push_back(event),
+        }
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<WindowEvent> {
+        self.events.pop_front()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.events.clear();
+    }
+}
+
 /// Combines UTF-16 code units from consecutive `WM_CHAR` messages into characters.
 #[derive(Debug, Default)]
 pub(crate) struct Utf16Decoder {
@@ -148,7 +184,7 @@ impl KeyLparam {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyLparam, KeyMods, Utf16Decoder};
+    use super::{KeyLparam, KeyMods, Utf16Decoder, WindowEvent};
 
     #[test]
     fn decoder_combines_pairs_and_drops_lone_surrogates() {
@@ -163,6 +199,39 @@ mod tests {
         assert_eq!(d.push(0xD83D), None);
         assert_eq!(d.push(0xD83D), None, "a second high replaces the first");
         assert_eq!(d.push(0xDE00), Some('😀'));
+    }
+
+    #[test]
+    fn consecutive_resizes_coalesce_and_wakes_dedupe() {
+        let mut q = super::EventQueue::default();
+        for i in 1..=5 {
+            q.push(WindowEvent::Resized {
+                width_px: i,
+                height_px: i,
+            });
+        }
+        q.push(WindowEvent::Wake);
+        q.push(WindowEvent::Resized {
+            width_px: 9,
+            height_px: 9,
+        });
+        q.push(WindowEvent::Wake);
+        assert_eq!(
+            q.pop(),
+            Some(WindowEvent::Resized {
+                width_px: 5,
+                height_px: 5
+            })
+        );
+        assert_eq!(q.pop(), Some(WindowEvent::Wake));
+        assert_eq!(
+            q.pop(),
+            Some(WindowEvent::Resized {
+                width_px: 9,
+                height_px: 9
+            })
+        );
+        assert_eq!(q.pop(), None);
     }
 
     #[test]

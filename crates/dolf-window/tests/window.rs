@@ -7,7 +7,8 @@
 #![allow(unsafe_code)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,10 +19,11 @@ use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, GetWindowThreadProcessId, IsWindow, PostMessageW, RegisterWindowMessageW,
-    SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SendMessageTimeoutW, SendMessageW, WM_CHAR,
-    WM_CLOSE, WM_COPYDATA, WM_DPICHANGED, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE,
-    WM_SYSCHAR, WM_SYSKEYDOWN,
+    EnableMenuItem, GetSystemMenu, GetWindowRect, GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND,
+    MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED,
+    SMTO_BLOCK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW,
+    SetWindowPos, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
 };
 use windows::core::w;
 
@@ -850,4 +852,207 @@ fn invalid_options_are_rejected() {
         visible: false,
     };
     assert!(Window::create(&nul).is_err());
+}
+
+/// Exits on the first event that `done` accepts (or on the timeout marker) and records the rest.
+struct Until {
+    done: fn(&WindowEvent) -> bool,
+    events: Vec<WindowEvent>,
+    finished: bool,
+    timed_out: bool,
+}
+
+impl Until {
+    fn new(done: fn(&WindowEvent) -> bool) -> Self {
+        Self {
+            done,
+            events: Vec::new(),
+            finished: false,
+            timed_out: false,
+        }
+    }
+}
+
+impl App for Until {
+    fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+        if event == WindowEvent::Marker(TIMEOUT) {
+            self.timed_out = true;
+            return Control::Exit;
+        }
+        if (self.done)(&event) {
+            self.finished = true;
+            return Control::Exit;
+        }
+        self.events.push(event);
+        Control::Idle
+    }
+    fn frame(&mut self, _window: &Window) -> Control {
+        Control::Idle
+    }
+    fn frame_waitable(&self) -> Option<isize> {
+        None
+    }
+}
+
+fn send_from_other_thread(hwnd: isize, msg: u32, wparam: usize) {
+    assert_owned(hwnd);
+    let mut result = 0;
+    // SAFETY: the window belongs to this process; the message carries no pointers.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            HWND(hwnd as *mut _),
+            msg,
+            WPARAM(wparam),
+            LPARAM(0),
+            SMTO_BLOCK,
+            3000,
+            Some(&raw mut result),
+        )
+    };
+    assert_ne!(sent.0, 0, "the window did not process message 0x{msg:x}");
+}
+
+#[test]
+fn sent_message_reaches_the_idle_loop() {
+    // Nothing is posted: only a cross-thread SendMessage, which the loop must not leave queued.
+    for _ in 0..20 {
+        let window = hidden_window();
+        let hwnd = window.hwnd();
+        let watchdog = Watchdog::new(hwnd);
+        let marker = marker_message();
+        let sender = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            let sent_at = Instant::now();
+            send_from_other_thread(hwnd, marker, 42);
+            sent_at
+        });
+        let mut app = Until::new(|e| *e == WindowEvent::Marker(42));
+        run(&window, &mut app).unwrap();
+        let seen_at = Instant::now();
+        drop(watchdog);
+        let sent_at = sender.join().unwrap();
+        assert!(!app.timed_out, "the sent marker never reached the app");
+        assert!(app.finished);
+        let latency = seen_at.saturating_duration_since(sent_at);
+        assert!(latency < Duration::from_millis(500), "took {latency:?}");
+    }
+}
+
+#[test]
+fn live_resize_renders_synchronously() {
+    struct Live {
+        frames: Arc<AtomicU32>,
+        timed_out: bool,
+    }
+    impl App for Live {
+        fn event(&mut self, _window: &Window, event: WindowEvent) -> Control {
+            match event {
+                WindowEvent::Resized { .. } => Control::Redraw,
+                WindowEvent::Marker(SENTINEL) => Control::Exit,
+                WindowEvent::Marker(TIMEOUT) => {
+                    self.timed_out = true;
+                    Control::Exit
+                }
+                _ => Control::Idle,
+            }
+        }
+        fn frame(&mut self, _window: &Window) -> Control {
+            self.frames.fetch_add(1, Ordering::SeqCst);
+            Control::Idle
+        }
+        fn frame_waitable(&self) -> Option<isize> {
+            None
+        }
+    }
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    let frames = Arc::new(AtomicU32::new(0));
+    let seen = Arc::clone(&frames);
+    // Plays the part of the modal size/move loop from another thread: the window's thread
+    // handles each message synchronously, so the frame count read before WM_EXITSIZEMOVE shows
+    // whether the app drew inside the loop.
+    let mover = thread::spawn(move || {
+        send_from_other_thread(hwnd, WM_ENTERSIZEMOVE, 0);
+        let mut during = Vec::new();
+        for (w, h) in [(500, 400), (520, 410), (540, 420)] {
+            assert_owned(hwnd);
+            // SAFETY: a window of this process; no pointers. Without SWP_ASYNCWINDOWPOS the
+            // call returns after the owning thread handled the resulting messages.
+            unsafe {
+                SetWindowPos(
+                    HWND(hwnd as *mut _),
+                    None,
+                    0,
+                    0,
+                    w,
+                    h,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            }
+            .unwrap();
+            during.push(seen.load(Ordering::SeqCst));
+        }
+        send_from_other_thread(hwnd, WM_EXITSIZEMOVE, 0);
+        post_marker(hwnd, SENTINEL);
+        during
+    });
+    let mut app = Live {
+        frames: Arc::clone(&frames),
+        timed_out: false,
+    };
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    let during = mover.join().unwrap();
+    assert!(!app.timed_out);
+    assert_eq!(during, [1, 2, 3], "one synchronous frame per size step");
+}
+
+#[test]
+fn dpi_change_without_rect_is_safe() {
+    let events = record(|w| {
+        assert_owned(w.hwnd());
+        // SAFETY: the window belongs to this thread; a null lParam must be tolerated.
+        unsafe {
+            SendMessageW(
+                HWND(w.hwnd() as *mut _),
+                WM_DPICHANGED,
+                Some(WPARAM(0x90 | (0x90 << 16))),
+                Some(LPARAM(0)),
+            );
+        }
+    });
+    assert_eq!(events, [WindowEvent::DpiChanged { dpi: 144 }]);
+}
+
+#[test]
+fn alt_f4_auto_repeat_does_not_close() {
+    let events = record(|w| {
+        post(
+            w.hwnd(),
+            WM_SYSKEYDOWN,
+            usize::from(VK_F4),
+            1 | (0x3E << 16) | ALT_CONTEXT | PREVIOUS_STATE,
+        );
+    });
+    assert_eq!(events, []);
+}
+
+#[test]
+fn alt_f4_respects_a_disabled_close_item() {
+    let events = record(|w| {
+        let hwnd = HWND(w.hwnd() as *mut _);
+        // SAFETY: a window of this thread; the system menu belongs to it.
+        unsafe {
+            let menu = GetSystemMenu(hwnd, false);
+            let _ = EnableMenuItem(menu, SC_CLOSE, MF_BYCOMMAND | MF_GRAYED);
+        }
+        post(
+            w.hwnd(),
+            WM_SYSKEYDOWN,
+            usize::from(VK_F4),
+            1 | (0x3E << 16) | ALT_CONTEXT,
+        );
+    });
+    assert_eq!(events, []);
 }

@@ -1,15 +1,22 @@
 //! The Win32 window and its window procedure.
 //!
-//! The window procedure never calls into the app: it translates messages into
-//! [`WindowEvent`]s and queues them in the window's [`State`]; [`crate::run`] delivers them.
-//! That keeps the app free of re-entrancy (a window call made by the app that sends messages
-//! back, such as `SetWindowPos` or `DestroyWindow`, only queues events).
+//! The window procedure translates messages into [`WindowEvent`]s and queues them in the
+//! window's [`State`]; [`crate::run`] delivers them between messages. A window call made by the
+//! app that sends messages back (`SetWindowPos`, `DestroyWindow`) therefore only queues events.
+//!
+//! The one exception is the modal size/move and menu loops, which run inside
+//! `DispatchMessageW` and starve `run`. Between `WM_ENTERSIZEMOVE`/`WM_ENTERMENULOOP` and the
+//! matching exit message, the window procedure drives the app synchronously from `WM_SIZE`,
+//! `WM_WAKE`, `WM_PAINT` and a timer that exists only during that interval. It reaches the app
+//! through the type-erased [`Driver`] that `run` registers. The `delivering` flag guarantees at
+//! most one `&mut` to the driver at a time: whoever sets it (run, or the window procedure) is
+//! the only one that dereferences the driver until it clears it, and a nested attempt only
+//! queues.
 //!
 //! Security (S5): messages the window does not know, `WM_COPYDATA` included, go to
 //! `DefWindowProcW`. The message filter is never widened and files are never accepted.
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::NonNull;
@@ -24,21 +31,23 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, GetKeyboardLayout, ToUnicodeEx, VK_CONTROL, VK_F4, VK_LCONTROL, VK_MENU, VK_RMENU,
-    VK_SHIFT, VK_SPACE,
+    GetActiveWindow, GetKeyState, GetKeyboardLayout, ToUnicodeEx, VK_CONTROL, VK_F4, VK_LCONTROL,
+    VK_MENU, VK_RMENU, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
-    GetClientRect, GetWindowLongPtrW, IDC_ARROW, IsWindow, LoadCursorW, RegisterClassExW,
-    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    GetClientRect, GetMenuState, GetSystemMenu, GetWindowLongPtrW, IDC_ARROW, IsWindow, KillTimer,
+    LoadCursorW, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, RegisterClassExW, RegisterWindowMessageW,
+    SC_CLOSE, SIZE_MINIMIZED, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE,
+    WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
+    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
+    WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
-use crate::events::{KeyLparam, Utf16Decoder, low_word};
+use crate::events::{EventQueue, KeyLparam, Utf16Decoder, low_word};
 use crate::waker::{WM_WAKE, WakeShared};
 use crate::{KeyInput, KeyMods, Waker, WindowEvent};
 
@@ -49,6 +58,9 @@ const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 const MAX_CLIENT_DIP: u32 = 16_384;
 /// `ToUnicodeEx` flag: do not change the keyboard state (dead keys); Windows 10 1607+.
 const TO_UNICODE_KEEP_STATE: u32 = 1 << 2;
+/// Timer that paces the app while a modal size/move or menu loop runs (and only then).
+const MODAL_TIMER_ID: usize = 1;
+const MODAL_TIMER_MS: u32 = 16;
 
 /// Errors of window creation and of the run loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -136,29 +148,88 @@ fn register() -> Result<Globals, WindowError> {
 /// Per-window state, shared by the [`Window`] and its window procedure (through
 /// `GWLP_USERDATA`). Only touched on the window's thread.
 pub(crate) struct State {
-    events: RefCell<VecDeque<WindowEvent>>,
+    events: RefCell<EventQueue>,
     utf16: RefCell<Utf16Decoder>,
     destroyed: Cell<bool>,
     wake: Arc<WakeShared>,
     marker: u32,
+    /// The app's driver while `run` is active (see the module docs).
+    driver: Cell<Option<Driver>>,
+    /// Someone holds the only `&mut` to the driver; nested delivery is refused (events queue).
+    delivering: Cell<bool>,
+    /// Nesting depth of modal size/move and menu loops.
+    modal_depth: Cell<u32>,
+}
+
+/// A type-erased pointer to `run`'s driver plus the monomorphised function that ticks it.
+#[derive(Clone, Copy)]
+pub(crate) struct Driver {
+    pub(crate) data: NonNull<()>,
+    /// Delivers queued events and draws a pending frame.
+    ///
+    /// # Safety
+    /// `data` must be the live driver this function was instantiated for, and the caller must
+    /// hold the `delivering` guard.
+    pub(crate) tick: unsafe fn(NonNull<()>),
 }
 
 impl State {
     fn push(&self, event: WindowEvent) {
-        let mut events = self.events.borrow_mut();
-        // Several pending wakes reach the app as one.
-        if event == WindowEvent::Wake && events.contains(&WindowEvent::Wake) {
-            return;
-        }
-        events.push_back(event);
+        self.events.borrow_mut().push(event);
     }
 
     pub(crate) fn pop(&self) -> Option<WindowEvent> {
-        self.events.borrow_mut().pop_front()
+        self.events.borrow_mut().pop()
+    }
+
+    pub(crate) fn has_events(&self) -> bool {
+        !self.events.borrow().is_empty()
     }
 
     pub(crate) fn destroyed(&self) -> bool {
         self.destroyed.get()
+    }
+
+    /// Registers `driver`, returning the previous registration (for nested `run`s).
+    pub(crate) fn set_driver(&self, driver: Option<Driver>) -> Option<Driver> {
+        self.driver.replace(driver)
+    }
+
+    /// Takes the delivery guard; `None` if someone already holds it.
+    pub(crate) fn begin_delivery(&self) -> Option<DeliveryGuard<'_>> {
+        if self.delivering.replace(true) {
+            None
+        } else {
+            Some(DeliveryGuard { state: self })
+        }
+    }
+
+    /// Ticks the app from inside a modal loop, unless no loop is running, `run` is not active
+    /// or the driver is already in use (then the events stay queued).
+    fn drive_modal(&self) {
+        if self.modal_depth.get() == 0 || self.destroyed() {
+            return;
+        }
+        let Some(driver) = self.driver.get() else {
+            return;
+        };
+        let Some(_guard) = self.begin_delivery() else {
+            return;
+        };
+        // SAFETY: `run` registered `driver` and clears the registration before the driver goes
+        // out of scope; `_guard` makes this the only live `&mut` to it.
+        unsafe { (driver.tick)(driver.data) };
+    }
+}
+
+/// Holds `State::delivering`; released on drop (also on unwind).
+pub(crate) struct DeliveryGuard<'a> {
+    state: &'a State,
+}
+
+impl Drop for DeliveryGuard<'_> {
+    fn drop(&mut self) {
+        self.state.delivering.set(false);
     }
 }
 
@@ -197,11 +268,14 @@ impl Window {
         let title: Vec<u16> = opts.title.encode_utf16().chain(Some(0)).collect();
         let wake = Arc::new(WakeShared::default());
         let state = NonNull::from(Box::leak(Box::new(State {
-            events: RefCell::new(VecDeque::new()),
+            events: RefCell::new(EventQueue::default()),
             utf16: RefCell::new(Utf16Decoder::default()),
             destroyed: Cell::new(false),
             wake: Arc::clone(&wake),
             marker: globals.marker,
+            driver: Cell::new(None),
+            delivering: Cell::new(false),
+            modal_depth: Cell::new(0),
         })));
 
         // SAFETY: plain query.
@@ -424,9 +498,90 @@ fn hiword(v: usize) -> u32 {
     u32::from(low_word(v >> 16))
 }
 
+/// Alt+F4: auto-repeat is ignored. For the active window `DefWindowProcW` produces the close
+/// (`SC_CLOSE` -> `WM_CLOSE`, honouring a disabled Close item). It ignores Alt+F4 for an
+/// inactive window, which only synthetic messages can reach, so there we send `SC_CLOSE`
+/// ourselves after the same Close-item check.
+fn alt_f4(hwnd: HWND, lparam: isize) -> Option<LRESULT> {
+    if KeyLparam::parse(lparam).repeat {
+        return Some(LRESULT(0));
+    }
+    // SAFETY: plain query of this thread's active window.
+    if unsafe { GetActiveWindow() } == hwnd {
+        return None;
+    }
+    if close_item_enabled(hwnd) {
+        // SAFETY: a window owned by this thread; no pointers.
+        unsafe {
+            SendMessageW(
+                hwnd,
+                WM_SYSCOMMAND,
+                Some(WPARAM(SC_CLOSE as usize)),
+                Some(LPARAM(0)),
+            )
+        };
+    }
+    Some(LRESULT(0))
+}
+
+fn close_item_enabled(hwnd: HWND) -> bool {
+    // SAFETY: a window owned by this thread; `false` returns its (possibly new) system menu.
+    let menu = unsafe { GetSystemMenu(hwnd, false) };
+    if menu.is_invalid() {
+        return true;
+    }
+    // SAFETY: a valid menu handle; SC_CLOSE is looked up by command.
+    let state = unsafe { GetMenuState(menu, SC_CLOSE, MF_BYCOMMAND) };
+    state == u32::MAX || state & (MF_GRAYED.0 | MF_DISABLED.0) == 0
+}
+
 /// Alt+F4 (close) and Alt+Space (system menu) stay with `DefWindowProcW`.
 fn is_system_shortcut(vk: u16, lparam: isize) -> bool {
     (vk == VK_F4.0 || vk == VK_SPACE.0) && KeyLparam::parse(lparam).alt_context
+}
+
+fn dpi_changed(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) {
+    // Pushed before applying the rectangle so the app sees the new DPI before the
+    // Resized that SetWindowPos produces.
+    state.push(WindowEvent::DpiChanged { dpi: loword(wp) });
+    let suggested = lparam.0 as *const RECT;
+    if !suggested.is_null() {
+        // SAFETY: WM_DPICHANGED always arrives through a synchronous send (the system
+        // refuses to post it, see the test `posted_dpi_change_is_refused`) whose
+        // non-null lParam points to the suggested RECT, alive for the whole send.
+        // Unaligned read: nothing guarantees a sender's alignment.
+        let rect = unsafe { suggested.read_unaligned() };
+        // SAFETY: a window owned by this thread; no pointers.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+}
+
+fn enter_modal(state: &State, hwnd: HWND) {
+    let depth = state.modal_depth.get();
+    state.modal_depth.set(depth.saturating_add(1));
+    if depth == 0 {
+        // SAFETY: a window owned by this thread; no callback (WM_TIMER is posted).
+        let _ = unsafe { SetTimer(Some(hwnd), MODAL_TIMER_ID, MODAL_TIMER_MS, None) };
+    }
+}
+
+fn exit_modal(state: &State, hwnd: HWND) {
+    let depth = state.modal_depth.get().saturating_sub(1);
+    state.modal_depth.set(depth);
+    if depth == 0 {
+        // SAFETY: a window owned by this thread; the timer may already be gone.
+        let _ = unsafe { KillTimer(Some(hwnd), MODAL_TIMER_ID) };
+    }
 }
 
 /// Handles a message for `state`; `None` means "pass to `DefWindowProcW`".
@@ -436,6 +591,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_WAKE => {
             state.wake.clear_pending();
             state.push(WindowEvent::Wake);
+            state.drive_modal();
         }
         m if m == state.marker => {
             // The marker's payload is the low 32 bits of wParam.
@@ -446,19 +602,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             let vk = low_word(wp);
             if msg == WM_SYSKEYDOWN && is_system_shortcut(vk, lparam.0) {
                 if vk == VK_F4.0 {
-                    // DefWindowProcW only turns Alt+F4 into SC_CLOSE for the active window;
-                    // sending SC_CLOSE here takes the same DefWindowProcW path (SC_CLOSE ->
-                    // WM_CLOSE) and does not depend on activation.
-                    // SAFETY: a window owned by this thread; no pointers.
-                    unsafe {
-                        SendMessageW(
-                            hwnd,
-                            WM_SYSCOMMAND,
-                            Some(WPARAM(SC_CLOSE as usize)),
-                            Some(LPARAM(0)),
-                        )
-                    };
-                    return Some(LRESULT(0));
+                    return alt_f4(hwnd, lparam.0);
                 }
                 return None;
             }
@@ -499,34 +643,19 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
                     height_px: hiword(size),
                 });
             }
+            state.drive_modal();
         }
-        WM_DPICHANGED => {
-            // Pushed before applying the rectangle so the app sees the new DPI before the
-            // Resized that SetWindowPos produces.
-            state.push(WindowEvent::DpiChanged { dpi: loword(wp) });
-            // SAFETY: WM_DPICHANGED always arrives through a synchronous send with lParam
-            // pointing to the suggested RECT (the system refuses to post it, see the test
-            // `posted_dpi_change_is_refused`), and the sender's RECT outlives the send.
-            let rect = unsafe { *(lparam.0 as *const RECT) };
-            // SAFETY: a window owned by this thread; no pointers.
-            let _ = unsafe {
-                SetWindowPos(
-                    hwnd,
-                    None,
-                    rect.left,
-                    rect.top,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                )
-            };
-        }
+        WM_DPICHANGED => dpi_changed(state, hwnd, wp, lparam),
         WM_ERASEBKGND => return Some(LRESULT(1)),
         WM_PAINT => {
             // Nothing is drawn with GDI; validating stops WM_PAINT from repeating.
             // SAFETY: a window owned by this thread; a null rect validates the client area.
             let _ = unsafe { ValidateRect(Some(hwnd), None) };
+            state.drive_modal();
         }
+        WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => enter_modal(state, hwnd),
+        WM_EXITSIZEMOVE | WM_EXITMENULOOP => exit_modal(state, hwnd),
+        WM_TIMER if wp == MODAL_TIMER_ID => state.drive_modal(),
         WM_CLOSE => state.push(WindowEvent::CloseRequested),
         WM_DESTROY => {
             state.destroyed.set(true);
