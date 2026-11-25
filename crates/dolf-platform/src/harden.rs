@@ -68,8 +68,37 @@ pub fn harden_process() -> Result<(), PlatformError> {
 /// drivers generate code; IMEs are extension points). Idempotent.
 ///
 /// # Errors
-/// Returns [`PlatformError::Win32`] naming the policy whose `SetProcessMitigationPolicy` failed.
+/// Returns [`PlatformError::Win32`] naming the first policy whose `SetProcessMitigationPolicy`
+/// failed; the other policy is applied anyway.
 pub fn harden_gui_process() -> Result<(), PlatformError> {
+    apply_gui_policies(set_gui_policy)
+}
+
+/// A mitigation policy that [`harden_gui_process`] applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuiPolicy {
+    ImageLoad,
+    StrictHandleCheck,
+}
+
+/// Applies every GUI policy through `set`, also after one fails (each is independent), and
+/// returns the first error.
+fn apply_gui_policies(
+    mut set: impl FnMut(GuiPolicy) -> Result<(), PlatformError>,
+) -> Result<(), PlatformError> {
+    let image = set(GuiPolicy::ImageLoad);
+    let handles = set(GuiPolicy::StrictHandleCheck);
+    image.and(handles)
+}
+
+fn set_gui_policy(policy: GuiPolicy) -> Result<(), PlatformError> {
+    match policy {
+        GuiPolicy::ImageLoad => set_image_load_policy(),
+        GuiPolicy::StrictHandleCheck => set_strict_handle_policy(),
+    }
+}
+
+fn set_image_load_policy() -> Result<(), PlatformError> {
     let image = PROCESS_MITIGATION_IMAGE_LOAD_POLICY {
         Anonymous:
             windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_IMAGE_LOAD_POLICY_0 {
@@ -80,7 +109,10 @@ pub fn harden_gui_process() -> Result<(), PlatformError> {
         ProcessImageLoadPolicy,
         &image,
         "SetProcessMitigationPolicy(ImageLoad)",
-    )?;
+    )
+}
+
+fn set_strict_handle_policy() -> Result<(), PlatformError> {
     let handles = PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY {
         Anonymous:
             windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY_0 {
@@ -120,5 +152,48 @@ mod tests {
     fn harden_process_succeeds_twice() {
         harden_process().unwrap();
         harden_process().unwrap();
+    }
+
+    #[test]
+    fn gui_policies_are_all_applied_and_the_first_error_is_returned() {
+        let fail = |call| PlatformError::Win32 { call, code: 5 };
+        let mut applied = Vec::new();
+        let result = apply_gui_policies(|policy| {
+            applied.push(policy);
+            match policy {
+                GuiPolicy::ImageLoad => Err(fail("image")),
+                GuiPolicy::StrictHandleCheck => Err(fail("handles")),
+            }
+        });
+        assert_eq!(
+            applied,
+            [GuiPolicy::ImageLoad, GuiPolicy::StrictHandleCheck],
+            "a failed policy must not keep the next one from being applied"
+        );
+        assert!(
+            matches!(result, Err(PlatformError::Win32 { call: "image", .. })),
+            "{result:?}"
+        );
+
+        let mut applied = Vec::new();
+        let result = apply_gui_policies(|policy| {
+            applied.push(policy);
+            match policy {
+                GuiPolicy::ImageLoad => Ok(()),
+                GuiPolicy::StrictHandleCheck => Err(fail("handles")),
+            }
+        });
+        assert_eq!(applied.len(), 2);
+        assert!(
+            matches!(
+                result,
+                Err(PlatformError::Win32 {
+                    call: "handles",
+                    ..
+                })
+            ),
+            "{result:?}"
+        );
+        assert!(apply_gui_policies(|_| Ok(())).is_ok());
     }
 }
