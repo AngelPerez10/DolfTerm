@@ -143,8 +143,15 @@ otra.
 ### 6.1 Terminal
 - Teclado: el texto llega por `WM_CHAR`; las teclas especiales y los modificadores se traducen a
   `dolf_term::KeyEvent`. Se respeta la codificación xterm existente.
-- Selección con ratón: arrastrar selecciona; doble clic selecciona palabra y triple clic, línea.
-  - Copiar: `Ctrl+Shift+C`; pegar: `Ctrl+Shift+V`, clic derecho o `Shift+Insert`.
+- Selección con ratón: arrastrar selecciona; doble clic selecciona palabra y triple clic, línea;
+  `Alt` + arrastrar selecciona un bloque y `Shift` + clic amplía la selección.
+  - **Copiar al seleccionar** (decisión del usuario, 2026-11-25): al soltar el botón, la
+    selección ya está en el portapapeles.
+  - Copiar: `Ctrl+C` **con** selección (sin selección, `Ctrl+C` sigue enviando la interrupción),
+    `Ctrl+Shift+C` o `Ctrl+Insert`.
+  - Pegar: `Ctrl+V`, `Ctrl+Shift+V` o `Shift+Insert`.
+  - Clic derecho: si hay selección, la copia y la quita; si no, pega (como la consola clásica y
+    Windows Terminal).
   - El pegado es siempre seguro (`encode_paste`). Un pegado multilínea en una shell sin
     *bracketed paste* pide confirmación.
 - Rueda del ratón: desplaza el historial. Si la aplicación activó el ratón (modos 1000/1002/1003
@@ -375,8 +382,11 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
 1. **3.1 Terminal en ventana:** `dolf-render`, `dolf-window`, `dolf-ui` mínimos; grid con atlas;
    teclado; resize; DPI; arnés de presupuestos; API de render de `dolf-term`. **Al terminar ya se
    puede usar DolfTerm como terminal de una pestaña.**
-2. **3.2 Terminal completa:** selección, portapapeles, scroll, ratón para TUIs, búsqueda,
-   *fallback* y anchos, IME (TSF).
+2. **3.2 Terminal completa**, en dos planes:
+   - **3.2a:** selección, portapapeles, scroll y ratón para TUIs (lo primero, por petición del
+     usuario);
+   - **3.2b:** búsqueda, *fallback* y anchos, IME (TSF), `win32-input-mode` y los pendientes de
+     teclado, fuentes y ventana de la auditoría del 3.1.
 3. **3.3 Chrome:** barra de título con Snap Layouts, pestañas multi-sesión, **paneles
    divididos**, sidebar con las sesiones por proyecto, atajos y pipeline de logos.
 4. **3.4 Vistas:** New session y Agent usage (estado vacío + *fixture* de desarrollo).
