@@ -216,10 +216,20 @@ impl Terminal {
                 } else {
                     cell.c
                 };
-                if selected
-                    .as_ref()
-                    .is_some_and(|range| range.contains(Point::new(Line(r), Column(col))))
-                {
+                // A wide character and its spacer are one glyph: they share the flag.
+                let partner = if f.contains(Flags::WIDE_CHAR) {
+                    Some(Point::new(Line(r), Column(col + 1)))
+                } else if f.contains(Flags::WIDE_CHAR_SPACER) && col > 0 {
+                    Some(Point::new(Line(r), Column(col - 1)))
+                } else if f.contains(Flags::LEADING_WIDE_CHAR_SPACER) {
+                    Some(Point::new(Line(r + 1), Column(0)))
+                } else {
+                    None
+                };
+                if selected.as_ref().is_some_and(|range| {
+                    range.contains(Point::new(Line(r), Column(col)))
+                        || partner.is_some_and(|p| range.contains(p))
+                }) {
                     flags = flags | CellFlags::SELECTED;
                 }
                 out.cells.push(RenderCell { ch, fg, bg, flags });

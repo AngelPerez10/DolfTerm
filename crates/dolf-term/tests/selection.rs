@@ -169,3 +169,26 @@ fn clear_selection_removes_it() {
             .all(|c| !c.flags.contains(CellFlags::SELECTED))
     );
 }
+
+fn selected_cols(t: &Terminal, n: usize) -> Vec<bool> {
+    frame(t).row(0)[..n]
+        .iter()
+        .map(|c| c.flags.contains(CellFlags::SELECTED))
+        .collect()
+}
+
+#[test]
+fn selecting_the_spacer_marks_the_wide_cell() {
+    let mut t = term(80, 24, "a漢b");
+    t.start_selection(pt(0, 2), Side::Left, SelectionKind::Simple);
+    t.update_selection(pt(0, 2), Side::Right);
+    assert_eq!(selected_cols(&t, 4), [false, true, true, false]);
+}
+
+#[test]
+fn selecting_the_wide_cell_marks_its_spacer() {
+    let mut t = term(80, 24, "a漢b");
+    t.start_selection(pt(0, 1), Side::Left, SelectionKind::Simple);
+    t.update_selection(pt(0, 1), Side::Right);
+    assert_eq!(selected_cols(&t, 4), [false, true, true, false]);
+}
