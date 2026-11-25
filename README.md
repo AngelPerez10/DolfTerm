@@ -4,9 +4,10 @@ Terminal nativo de alto rendimiento para **Windows 11** (22H2+), escrito en Rust
 trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode)
 y con analítica de uso local.
 
-> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hito 3.1 de la
-> Fase 3 completado**: ya hay una ventana con un terminal de una pestaña. Selección y
-> copiar/pegar llegan en el 3.2, y las pestañas en el 3.3. Ver el [roadmap](docs/roadmap.md).
+> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hito 3.2a de la
+> Fase 3 completado**: ventana con un terminal de una pestaña, selección con ratón, portapapeles,
+> scrollback y ratón para TUIs. Siguen búsqueda, IME y más en el 3.2b, y las pestañas en el 3.3.
+> Ver el [roadmap](docs/roadmap.md).
 
 ## Requisitos
 
@@ -33,6 +34,25 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 - **Smart App Control**: Windows 11 puede bloquear binarios sin firmar compilados localmente
   (SAC). Los binarios de release se firmarán en la Fase 6; mientras tanto hay que tener SAC
   desactivado para ejecutar DolfTerm.
+
+## Atajos y ratón
+
+| Acción | Cómo |
+|---|---|
+| Copiar | `Ctrl+C` **con** selección; `Ctrl+Shift+C`; `Ctrl+Insert` |
+| Interrumpir (`^C`) | `Ctrl+C` **sin** selección |
+| Pegar | `Ctrl+V`; `Ctrl+Shift+V`; `Shift+Insert` |
+| Clic derecho | Con selección, la copia y la quita; sin selección, pega |
+| Copiar al seleccionar | Activado: al soltar el botón la selección ya está en el portapapeles |
+| Seleccionar | Arrastrar; doble clic = palabra; triple clic = línea; `Alt`+arrastrar = bloque |
+| Ampliar selección | `Shift`+clic |
+| Aplicación con ratón (TUI) | El ratón va a la aplicación; `Shift` fuerza la selección local |
+| Rueda | Desplaza el historial; con el ratón activado por la aplicación se le reporta a ella; en pantalla alternativa sin ratón (`less`, `vim`) se envían flechas |
+| Historial con teclado | `Shift+PageUp` / `Shift+PageDown`; `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (una línea); `Ctrl+Shift+Home` / `Ctrl+Shift+End` (inicio / final) |
+
+**Pegado seguro**: un texto con saltos de línea (incluido uno final) pide confirmación, con una
+vista previa de hasta 5 líneas, salvo que la aplicación haya activado *bracketed paste*. El botón
+por defecto es Cancelar. Un pegado de más de 4 MiB se rechaza con un aviso.
 
 ## Comandos
 

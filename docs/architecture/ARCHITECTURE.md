@@ -67,16 +67,16 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 
 | Crate | Responsabilidad | `unsafe` | Fase |
 |---|---|---|---|
-| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. | Sí | 1-2 |
+| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. | Sí | 1-2, 3.2a |
 | `dolf-conpty` | Wrapper seguro de ConPTY: crear pseudoconsola, lanzar proceso, pipes, resize, espera de salida, cierre ordenado. | Sí | 2 |
-| `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. | No | 2 |
+| `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). | No | 2, 3.2a |
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. | No | 2 |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. | No | 1 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
 | `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. | Sí | 3.1 |
-| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. | Sí | 3.1 |
-| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Sólo habla con eventos y con la API segura de `dolf-render`. | No | 3.1 |
-| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. | No | 3.1 |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. | Sí | 3.1, 3.2a |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). | No | 3.1, 3.2a |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. | No | 3.1, 3.2a |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. | No | 3.1 |
 | `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
@@ -325,7 +325,8 @@ Máquina de referencia: el equipo de desarrollo del usuario. `cargo xtask bench`
 Medido en build `release`. Los valores de los presupuestos vienen de `benches/budgets.toml`;
 la tabla recoge la medición de la auditoría de las Fases 1-2 (`docs/audits/2026-fase-1-2.md`) y,
 para las filas de GUI del hito 3.1, la de `cargo xtask bench` del 2026-11-25 (máquina en reposo;
-todas las filas en OK en la primera ejecución).
+todas las filas en OK en la primera ejecución). Las filas de Fase 2 y de GUI se vuelven a medir al
+cerrar el 3.2a (más abajo).
 
 | Métrica | Presupuesto | Fase | Medido por | Medido |
 |---|---|---|---|---|
@@ -349,6 +350,33 @@ todas las filas en OK en la primera ejecución).
 | Muestras perdidas (`gui_key_samples_missing`) | = 0 | 3.1 | `dolf-uibench` | 0 |
 | Memoria por pestaña de terminal adicional | ≤ 8 MiB (spec §8) | 3.3 | por definir en el hito 3.3 | por medir |
 | Sobrecoste de recolección de agentes | ≤ 1 % CPU, ≤ 5 MiB | 4-5 | por definir | — |
+
+**Medición al cierre del 3.2a** (`cargo xtask bench`, 2026-11-25, todas las filas en OK en la
+primera ejecución). El hito no añade presupuestos nuevos: el ratón y el portapapeles no deben
+costar nada en reposo.
+
+| Métrica | Medido en 3.2a |
+|---|---|
+| `gui_first_frame_ms` | 114,75 ms (114,7 / 116,8 / 114,5) |
+| `gui_key_latency_p95_ms` | 1,28 ms (343 teclas) |
+| `gui_idle_private_mib` | 48,82 MiB |
+| `gui_idle_cpu_ms_10s` | 0,00 ms |
+| `gui_idle_presents` | 0 (el ratón no añade trabajo en reposo) |
+| `gui_flood_ui_latency_p95_ms` | 0,17 ms (50 de 50 sondas) |
+| `gui_flood_private_growth_mib` | 0,00 MiB |
+| `gui_key_samples_missing` | 0 |
+| `parse_ascii_mb_s` / `parse_sgr_mb_s` | 62,22 / 122,47 MB/s |
+| `spawn_first_byte_p95_ms` | 29,50 ms |
+| `session_overhead_pct` | 0,37 % |
+| `idle_one_session_private_mib` / `per_session_private_mib` | 7,27 / 5,18 MiB |
+| `scrollback_10k_120_mib` | 30,03 MiB |
+| `idle_cpu_ms_10s_4_sessions` | 0,00 ms |
+| `leak_private_delta_mib` / `leak_handle_delta` | 0,34 MiB / 0 |
+
+Informativas del 3.2a: primer lanzamiento tras enlazar (`gui_first_launch_after_build_ms`)
+300,63 ms (mayor que los 147,4 ms del 3.1, atribuido como allí al antivirus y al disco frío sin
+verificar; el primer frame medido tras el calentamiento no cambia), pico de memoria privada en la
+inundación 83,75 MiB, 1529 presents, inundación de 3925 ms y 2,13 MB/s de throughput de PTY.
 
 Informativas del hito 3.1 (sin límite): primer lanzamiento tras enlazar el binario
 (`gui_first_launch_after_build_ms`) 147,4 ms; pico de memoria privada durante la inundación con
@@ -440,6 +468,28 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     de `dolf-uibench`, y un test sobre `cargo tree` lo verifica.
   - Los binarios de release se firmarán en la Fase 6. Mientras tanto, Smart App Control (que
     bloquea binarios sin firmar) está desactivado en el equipo de desarrollo.
+- **Pegado, portapapeles y ratón (hito 3.2a)**:
+  - **S8 — Pegado**: todo pegado pasa por `dolf_term::encode_paste`. Sin *bracketed paste*, un
+    texto con algún salto de línea (incluido uno final, que ejecutaría el comando) pide
+    confirmación con una vista previa saneada (sin controles ni bidi) de hasta 5 líneas de 80
+    caracteres, y el botón por defecto es **Cancelar**. Un texto codificado de más de
+    `MAX_PASTE_BYTES` = 4 MiB no se pega y se avisa al usuario. No existe camino que pegue sin
+    una acción explícita del usuario. El plan y los bytes salen de una sola lectura de los
+    modos (`prepare_paste`).
+  - **S9 — Portapapeles**: se lee sólo como respuesta a un atajo o clic de pegar; OSC 52 nunca
+    lee. Una escritura OSC 52 se aplica sólo si la ventana tiene el foco; si no, se descarta y se
+    registra sólo su longitud. Abrir el portapapeles exige ventana propietaria y se reintenta
+    como mucho 10 veces con 5 ms de espera, nunca indefinidamente.
+  - **S10 — Host de pruebas sólo en debug**: `--test-host-dir <dir>` sólo existe con
+    `debug_assertions`, exige una ruta absoluta a un directorio existente y sustituye
+    portapapeles y diálogos por archivos de ese directorio, nunca los reales. Ningún test
+    automático toca el portapapeles real; el único que lo hace (`write_then_read_round_trip`)
+    lleva `#[ignore]`.
+  - **S11 — Mensajes de ratón ajenos**: como S5, cualquier proceso del mismo usuario e
+    integridad puede enviar `WM_LBUTTONDOWN` o `WM_RBUTTONDOWN` a la ventana, y un clic derecho
+    falsificado pegaría. Lo mitiga S8: un pegado con salto de línea siempre pregunta y uno sin
+    salto no se ejecuta solo. Se mantiene la prohibición de `ChangeWindowMessageFilterEx` y de
+    `DragAcceptFiles`.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -501,3 +551,11 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D29 | 2026-11-25 | `dolf-uiprobe`: crate propio sólo de pruebas y medición | `unsafe` de pruebas (envío de mensajes a ventanas propias, métricas de proceso) fuera de `dolf-platform` y sin posibilidad de enlazarse en `dolfterm`, aunque la unificación de *features* del workspace lo activara (S4) |
 | D30 | 2026-11-25 | Definiciones de medida de los presupuestos de GUI (§6): primer frame = mediana de 3 lanzamientos tras uno de calentamiento; crecimiento de la inundación medido en una segunda inundación con el scrollback ya saturado; latencia de UI bajo inundación con sondas de mensaje registrado (QPC); muestras de tecla perdidas = 0 | El primer lanzamiento tras enlazar un binario nuevo sin firmar se atribuye al antivirus y al disco frío (entorno, no código; sin verificar); el scrollback de 10 000 líneas es memoria diseñada y ya está acotada por `scrollback_10k_120_mib`; la latencia "tecla" bajo inundación sólo medía la cadencia de presentación. Sin relajar ningún presupuesto |
 | D31 | 2026-11-25 | Smart App Control desactivado en el equipo de desarrollo; los binarios de release se firmarán en la Fase 6 | SAC bloquea binarios sin firmar. Se revisará el arranque en frío con un binario firmado e instalado (el primer lanzamiento sin firmar se mide aparte como `gui_first_launch_after_build_ms`) |
+| D32 | 2026-11-25 | La selección vive en el motor (`dolf-term`), no en la UI | Sigue al texto marcado y no a la posición de pantalla cuando llega salida, se prueba sin ventana y las dos mitades de un carácter ancho comparten `CellFlags::SELECTED` |
+| D33 | 2026-11-25 | `MessageBoxW` como diálogo provisional (`Window::confirm`/`notify`) hasta que el 3.3 tenga diálogos propios | Confirmar un pegado multilínea es de seguridad (S8) y no puede esperar al chrome; el diálogo del sistema es accesible y no añade superficie de dibujo |
+| D34 | 2026-11-25 | OSC 52 sólo con foco (S9) | Un proceso en segundo plano no debe cambiar en silencio lo que el usuario va a pegar; la lectura sigue prohibida |
+| D35 | 2026-11-25 | Límite de pegado de 4 MiB (`MAX_PASTE_BYTES`) | Acota memoria y el tiempo de escritura al PTY ante un portapapeles enorme; se avisa en vez de truncar |
+| D36 | 2026-11-25 | Copiar al seleccionar, activado | Decisión del usuario |
+| D37 | 2026-11-25 | `Ctrl+C` copia sólo con selección; `Ctrl+C`/`Ctrl+V` como Windows Terminal; clic derecho copia (y quita la selección) o pega | Decisión del usuario; sin selección `Ctrl+C` sigue enviando `^C` |
+| D38 | 2026-11-25 | El 3.2 se divide en 3.2a (selección, portapapeles, scrollback con ratón y teclado, ratón para TUIs) y 3.2b (búsqueda, IME/TSF, `win32-input-mode`, emoji y respaldo de fuentes, pendientes de la auditoría 3.1) | Entregar primero la prioridad del usuario con un hito revisable |
+| D39 | 2026-11-25 | El portapapeles exige ventana propietaria (`owner_hwnd`) | Abrirlo con propietario NULL podría secuestrar la sesión de portapapeles de otra aplicación (resolución del controlador durante el 3.2a) |
