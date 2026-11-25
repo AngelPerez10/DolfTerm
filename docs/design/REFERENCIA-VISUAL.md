@@ -24,8 +24,8 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
   proporciones), con cifras tabulares (`tnum`) en tablas y KPIs. Alternativa: Geist (OFL).
 - Jerarquía observada: KPI ~32 px semibold; título de vista ("Agent usage") ~15 px semibold;
   cuerpo ~14 px regular; etiquetas de sección ~12 px en mayúsculas; subtítulos ~12 px gris.
-- Fuente monoespaciada del terminal: no aparece en las capturas → por decidir (propuesta:
-  Cascadia Mono, OFL, incluida en Windows 11).
+- Fuente monoespaciada del terminal: no aparece en las capturas. **Decidida:** Cascadia Mono
+  14 DIP (OFL, incluida en Windows 11), con Consolas como respaldo.
 
 ## 3. Estructura de la ventana
 

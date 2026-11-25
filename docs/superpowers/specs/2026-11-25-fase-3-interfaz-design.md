@@ -272,8 +272,8 @@ otra.
 - El directorio actual llega por OSC 7 o OSC 9;9, que `dolf-term` gana como evento saneado (ruta
   acotada y validada). El fin de comando llega por OSC 133 (marcas de prompt y comando).
 - **Integración de shell automática (decisión del usuario, 2026-11-25).** DolfTerm activa un
-  pequeño *hook* de prompt al lanzar cada shell, como hacen VS Code y Windows Terminal. Ese *hook*
-  sólo emite la carpeta actual y las marcas de prompt/fin de comando. Por shell:
+  pequeño *hook* de prompt al lanzar cada shell. Ese *hook* sólo emite la carpeta actual y las
+  marcas de prompt/fin de comando. Por shell:
   - **PowerShell:** argumentos de lanzamiento que cargan un script de integración embebido en el
     ejecutable. El script envuelve la función `prompt` existente sin sustituirla y luego carga el
     perfil del usuario.
