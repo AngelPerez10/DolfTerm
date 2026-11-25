@@ -454,6 +454,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolf-ui"
+version = "0.1.0"
+dependencies = [
+ "dolf-render",
+ "dolf-term",
+ "dolf-window",
+]
+
+[[package]]
 name = "dolf-window"
 version = "0.1.0"
 dependencies = [
