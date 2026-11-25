@@ -5,6 +5,7 @@
 //! library only to share this would pull the window and GPU crates into the probe.
 
 use std::ffi::OsString;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use dolf_config::Config;
@@ -27,25 +28,35 @@ pub(crate) fn resolve(config: &Config) -> Result<(PathBuf, Vec<OsString>), Shell
     Ok((profile.program.clone(), profile.args.clone()))
 }
 
+/// `MAX_PATH`: `CreateProcessW` refuses a current directory of `MAX_PATH - 1` UTF-16 units or
+/// more (room for the trailing backslash and the NUL), even with the `\\?\` prefix.
+const MAX_PATH: usize = 260;
+
 /// Working directory for a new session: `config.starting_directory` if it is an existing
-/// directory now, else the user's profile folder, else `None` (inherit `DolfTerm`'s).
+/// directory now that `CreateProcessW` accepts, else the user's profile folder (same rules),
+/// else `None` (inherit `DolfTerm`'s).
 pub(crate) fn starting_directory(config: &Config) -> Option<PathBuf> {
     choose_cwd(config.starting_directory.as_deref(), paths::home_dir())
 }
 
 fn choose_cwd(configured: Option<&Path>, home: Option<PathBuf>) -> Option<PathBuf> {
-    let usable = |p: &Path| p.is_absolute() && p.is_dir();
+    let usable = |p: &Path| fits_create_process(p) && p.is_absolute() && p.is_dir();
     if let Some(dir) = configured {
         if usable(dir) {
             return Some(dir.to_path_buf());
         }
         // The path is user data: only its length is logged (D24).
         tracing::warn!(
-            path_len = dir.as_os_str().len(),
-            "starting_directory is not an existing directory; using the profile folder"
+            path_len = dir.as_os_str().encode_wide().count(),
+            "starting_directory is not an existing directory short enough for CreateProcessW; \
+             using the profile folder"
         );
     }
     home.filter(|h| usable(h))
+}
+
+fn fits_create_process(dir: &Path) -> bool {
+    dir.as_os_str().encode_wide().count() < MAX_PATH - 1
 }
 
 #[cfg(test)]
@@ -99,6 +110,33 @@ mod cwd_tests {
                 "{configured:?}"
             );
         }
+    }
+
+    #[test]
+    fn directory_too_long_for_create_process_falls_back_to_home() {
+        // CreateProcessW rejects a current directory of MAX_PATH - 1 UTF-16 units or more, even
+        // with the \\?\ prefix; such a directory must fall back like a missing one.
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let long = dir
+            .path()
+            .join("a".repeat(120))
+            .join("b".repeat(120))
+            .join("c".repeat(40));
+        let verbatim = PathBuf::from(format!(r"\\?\{}", long.display()));
+        std::fs::create_dir_all(&verbatim).unwrap();
+        assert!(long.as_os_str().encode_wide().count() >= 260);
+        for configured in [&long, &verbatim] {
+            assert!(configured.is_dir(), "{}", configured.display());
+            assert_eq!(
+                choose_cwd(Some(configured), Some(home.path().to_path_buf())),
+                Some(home.path().to_path_buf()),
+                "length {}",
+                configured.as_os_str().len()
+            );
+        }
+        // The same limit applies to the profile folder.
+        assert_eq!(choose_cwd(None, Some(long.clone())), None);
     }
 
     #[test]
