@@ -1,4 +1,5 @@
-//! Terminal pane state: grid size, dirty flag and the last frame.
+//! Terminal pane state: grid size and the last frame. Whether a frame is due is the app's
+//! concern (`dolf-app` tracks it together with focus, DPI and graphics recovery).
 
 use crate::layout::{grid_for, padding_px};
 use dolf_render::CellMetrics;
@@ -8,7 +9,6 @@ use dolf_term::{GridSize, RenderFrame};
 #[derive(Debug)]
 pub struct TerminalPane {
     grid: GridSize,
-    dirty: bool,
     frame: RenderFrame,
 }
 
@@ -17,7 +17,6 @@ impl TerminalPane {
     pub fn new(grid: GridSize) -> Self {
         Self {
             grid,
-            dirty: true,
             frame: RenderFrame::default(),
         }
     }
@@ -40,17 +39,7 @@ impl TerminalPane {
             return None;
         }
         self.grid = new;
-        self.dirty = true;
         Some(new)
-    }
-
-    pub fn mark_dirty(&mut self) {
-        self.dirty = true;
-    }
-
-    /// Returns whether a redraw is pending and clears the flag.
-    pub fn take_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.dirty)
     }
 
     pub fn frame_mut(&mut self) -> &mut RenderFrame {
@@ -85,14 +74,5 @@ mod tests {
         assert!(first.is_some());
         assert_eq!(pane.grid(), first.expect("some"));
         assert_eq!(pane.on_layout((1000, 600), cell(), 96), None);
-    }
-
-    #[test]
-    fn dirty_flag_is_taken_once() {
-        let mut pane = TerminalPane::new(GridSize::new(80, 24));
-        pane.take_dirty();
-        pane.mark_dirty();
-        assert!(pane.take_dirty());
-        assert!(!pane.take_dirty());
     }
 }
