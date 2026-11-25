@@ -19,8 +19,9 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
    concreto (p. ej. fin de actualización sincronizada).
 4. **Memoria proporcional al uso.** El scrollback crece bajo demanda y tiene tope duro.
    Todos los buffers y canales hacia el exterior están acotados.
-5. **`unsafe` confinado.** Sólo `dolf-platform` y `dolf-conpty` pueden contener `unsafe`,
-   cada bloque con comentario `// SAFETY:`. El resto del workspace lo prohíbe por lint.
+5. **`unsafe` confinado.** Sólo `dolf-platform`, `dolf-conpty`, `dolf-render`, `dolf-window` y
+   `dolf-uiprobe` (de pruebas) pueden contener `unsafe`, cada bloque con comentario `// SAFETY:`.
+   El resto del workspace lo prohíbe por lint.
 6. **Nunca ejecutar nada sin intención explícita del usuario.** DolfTerm no reescribe
    comandos, no inyecta texto en shells y no ejecuta automáticamente.
 7. **Medir, no suponer.** Cada presupuesto de rendimiento tiene un benchmark que lo verifica.
@@ -72,16 +73,22 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. | No | 2 |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. | No | 1 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
-| `dolf-render` | Renderizado GPU del grid (atlas de glifos). | No* | 3 |
-| `dolf-ui` / `apps/dolfterm` | Ventana, pestañas, paneles, vistas según referencias visuales. | No* | 3 |
+| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. | Sí | 3.1 |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. | Sí | 3.1 |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Sólo habla con eventos y con la API segura de `dolf-render`. | No | 3.1 |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. | No | 3.1 |
+| `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
+| `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. | No | 3.1 |
 | `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
 | `dolf-analytics`, `dolf-store` | Normalización, agregación, SQLite. | No | 5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
 | `xtask` | Automatización: `ci`, `bench`. | No | 1 |
 
-\* Si la integración D3D/DirectWrite requiere FFI propia, se aísla en un crate `dolf-gpu-sys`
-con las mismas reglas que `dolf-platform`.
+Los crates con `unsafe` son `dolf-platform`, `dolf-conpty`, `dolf-render`, `dolf-window` y
+`dolf-uiprobe` (éste, sólo de pruebas). Las mismas reglas que `dolf-platform` se aplican a todos
+(§9). El diagrama de arriba es el de las Fases 1-2; en la Fase 3 `dolf-app` compone
+`dolf-ui`, `dolf-window`, `dolf-render` y `dolf-session`.
 
 ## 4. Selección de tecnología
 
@@ -138,6 +145,13 @@ Archivo `%APPDATA%\DolfTerm\config.toml`. `deny_unknown_fields`, tamaño máx. 1
 validación de rangos con errores claros. Configuración inválida ⇒ se usan los defaults y se
 informa del error (nunca se cae la app).
 
+`starting_directory` (opcional): carpeta de trabajo de las sesiones nuevas. Debe ser una ruta
+absoluta de como máximo 4096 caracteres, sin controles ni caracteres bidi de anulación; se
+valida al cargar la configuración, y si existe se comprueba al lanzar la sesión. Si no está
+definida, o la carpeta no existe, se usa la carpeta del perfil del usuario; nunca hay una ruta
+fija en el código. La ruta no se escribe en los logs (§4.5). En TOML conviene una cadena
+literal: `starting_directory = 'C:\ruta'`.
+
 ### 4.5 Diagnóstico: `tracing` + `tracing-subscriber` + `tracing-appender`
 
 Logs en `%LOCALAPPDATA%\DolfTerm\logs\`, rotación diaria, máx. 7 archivos.
@@ -160,36 +174,40 @@ códigos de error y tiempos.
 - `tools/dolf-bench`: benchmarks de sistema con salida JSON, comparados contra
   `benches/budgets.toml` por `cargo xtask bench`.
 
-### 4.8 Interfaz gráfica (Fase 3) — **decisión pendiente del spike**
+### 4.8 Interfaz gráfica (Fase 3) — **decisión tomada: UI nativa D3D11 + DirectWrite + Direct2D; GPUI descartado**
 
-Referencia visual recibida: [`docs/design/REFERENCIA-VISUAL.md`](../design/REFERENCIA-VISUAL.md)
+Referencia visual: [`docs/design/REFERENCIA-VISUAL.md`](../design/REFERENCIA-VISUAL.md)
 (sidebar de agentes, pestañas, vista "New session" con prompt, dashboard "Agent usage" con
 KPIs, barras divergentes, heatmap, tablas y tooltips; tipografía Inter en lugar de SF Pro).
-La Fase 3 empieza con un spike medido de los dos primeros candidatos que reproduzca la vista
-"Agent usage" y un grid de terminal. Criterios en orden: memoria en reposo, latencia de entrada,
-calidad de texto en Windows (ClearType/DirectWrite), capacidad de reproducir fielmente la
-referencia, madurez, licencia.
+El spike de la Fase 3 midió los dos primeros candidatos sobre el mismo grid de terminal.
+Criterios en orden: memoria en reposo, latencia de entrada, calidad de texto en Windows,
+capacidad de reproducir la referencia, madurez, licencia.
 
-Candidatos:
-1. **GPUI** (Zed, Apache-2.0): UI declarativa con layout flexbox; en Windows renderiza con
-   Direct3D 11 + DirectWrite. La referencia (dashboards, tooltips, campo de prompt) encaja con
-   sus capacidades. Riesgos: dependencia grande, API que cambia, memoria base por medir.
-   **Preferencia actual tras ver la referencia.**
-2. **Renderer propio Direct3D 11 + DirectWrite** (atlas de glifos, como el AtlasEngine de
-   Windows Terminal) con UI dibujada sobre la misma base. Mínima memoria y máxima fidelidad
-   de texto; mucho más trabajo para dashboards, tooltips y campos de texto.
-3. **wgpu + UI propia/iced**: portable, pero D3D12/Vulkan vía wgpu sube la memoria base y
-   el texto no usa DirectWrite.
+| Medida (spike) | Nativo (D3D11 + DirectWrite + Direct2D) | GPUI |
+|---|---|---|
+| Memoria privada en reposo | ~49 MiB | ~56 MiB |
+| Primer frame | ~140 ms | 221-480 ms |
+| CPU en reposo | ~0 | ~170 ms por 10 s |
+| Tecla → Present, p50 / p95 | 1,5 / 2,2 ms | 4,5 / 7,0 ms |
+| Ejecutable | — | 10,9 MiB |
+| Licencias nuevas | ninguna | 3 dependencias MPL-2.0 (prohibidas por D22) |
 
-Descartados: Electron/WebView2 (requisito), egui (estética genérica, difícil ser fiel a una
-referencia), Slint (licencia condicionada).
+**Elegido el renderer nativo.** Gana en todos los criterios medidos, cumple la regla "cero
+trabajo en reposo" (GPUI no la cumple: ~170 ms de CPU por 10 s sin hacer nada) y evita las tres
+dependencias MPL-2.0. El coste es construir a mano los dashboards, tooltips y campos de texto
+de la referencia; se asume en los hitos 3.3-3.4. Candidato descartado: wgpu + UI propia/iced
+(D3D12/Vulkan vía wgpu sube la memoria base y el texto no usa DirectWrite).
+Descartados antes: Electron/WebView2 (requisito), egui (estética genérica), Slint (licencia).
 
-La frontera que la Fase 2 deja preparada: `Session::with_terminal(|t| ...)` da acceso al
-`Terminal` bajo el mutex de la sesión; el renderer nunca toca `alacritty_terminal`. La API de
-lectura para el renderer (`damage()` / `renderable()`, con su forma exacta) **se aplaza al
-spike de la Fase 3** (D23): diseñarla sin un renderer real que la consuma fijaría una forma
-equivocada. Queda pendiente también cómo accede el renderer a sesiones que el
-`SessionManager` posee por valor (ámbito prestado o `Arc`).
+Implementación (hito 3.1): `dolf-render` (§3.1) dibuja el grid con instancias y un atlas de
+glifos, y la UI con Direct2D/DirectWrite sobre la misma swap chain *flip-model*;
+`dolf-window` aporta el bucle de mensajes y `dolf-ui` la lógica segura.
+
+La frontera con el núcleo: `Session::with_terminal(|t| ...)` da acceso al `Terminal` bajo el
+mutex de la sesión; el renderer nunca toca `alacritty_terminal`. **D23 queda cerrada** con la
+API de lectura `Terminal::render_into(&self, &mut RenderFrame)`, que copia las celdas visibles
+con los colores ya resueltos (16 B por celda) y marca las filas sucias; el renderer sube sólo
+lo que cambió.
 
 ### 4.9 Persistencia (Fase 5): `rusqlite` con feature `bundled` (MIT; SQLite dominio público)
 
@@ -305,7 +323,9 @@ Perfil por defecto: PowerShell 7 si existe; si no, Windows PowerShell.
 
 Máquina de referencia: el equipo de desarrollo del usuario. `cargo xtask bench` falla si se supera un presupuesto.
 Medido en build `release`. Los valores de los presupuestos vienen de `benches/budgets.toml`;
-la tabla recoge la medición de la auditoría de las Fases 1-2 (`docs/audits/2026-fase-1-2.md`).
+la tabla recoge la medición de la auditoría de las Fases 1-2 (`docs/audits/2026-fase-1-2.md`) y,
+para las filas de GUI del hito 3.1, la de `cargo xtask bench` del 2026-11-25 (máquina en reposo;
+todas las filas en OK en la primera ejecución).
 
 | Métrica | Presupuesto | Fase | Medido por | Medido (`fase-2`, 2026-11-24) |
 |---|---|---|---|---|
@@ -319,10 +339,42 @@ la tabla recoge la medición de la auditoría de las Fases 1-2 (`docs/audits/202
 | Sesión con 10 000 líneas × 120 columnas de scrollback | ≤ 35 MiB | 2 | `dolf-bench memory` | 30,12 MiB |
 | CPU en reposo, 10 s, 4 sesiones | ≤ 10 ms totales | 2 | `dolf-bench idle` | 0,00 ms |
 | Fugas: 200 ciclos de spawn+close | memoria ≤ base + 2 MiB; handles ≤ base + 10 | 2 | `dolf-bench leak` | +0,39 MiB; +0 handles |
-| Arranque en frío → primer frame | ≤ 200 ms | 3 | por definir en Fase 3 | — |
-| Latencia tecla → píxel | ≤ 1 frame + 4 ms | 3 | por definir en Fase 3 | — |
-| Memoria app GUI en reposo, 1 pestaña | ≤ 60 MiB | 3 | por definir en Fase 3 | — |
+| Arranque → primer frame (`gui_first_frame_ms`) | ≤ 200 ms | 3.1 | `dolf-uibench` | 111,4 ms (mediana de 111,2 / 111,4 / 175,6) |
+| Latencia tecla → Present, p95 (`gui_key_latency_p95_ms`) | ≤ 20,7 ms (1 frame + 4 ms a 60 Hz) | 3.1 | `dolf-uibench` | 1,33 ms (343 teclas) |
+| Memoria privada de la GUI en reposo, 1 pestaña (`gui_idle_private_mib`) | ≤ 60 MiB (D27; antes meta de 40) | 3.1 | `dolf-uibench` | 50,30 MiB |
+| CPU de la GUI en reposo, 10 s (`gui_idle_cpu_ms_10s`) | ≤ 10 ms | 3.1 | `dolf-uibench` | 0,00 ms (< 1 tick de `GetProcessTimes`, ~15,6 ms) |
+| Presents en reposo (`gui_idle_presents`) | 0 | 3.1 | `dolf-uibench` | 0 |
+| Latencia de UI bajo inundación, p95 (`gui_flood_ui_latency_p95_ms`) | ≤ 50 ms | 3.1 | `dolf-uibench` | 0,35 ms (50 de 50 sondas entregadas) |
+| Crecimiento de memoria en la segunda inundación (`gui_flood_private_growth_mib`) | ≤ 20 MiB | 3.1 | `dolf-uibench` | 0,00 MiB |
+| Muestras perdidas (`gui_key_samples_missing`) | = 0 | 3.1 | `dolf-uibench` | 0 |
+| Memoria por pestaña de terminal adicional | ≤ 8 MiB (spec §8) | 3.3 | por definir en el hito 3.3 | por medir |
 | Sobrecoste de recolección de agentes | ≤ 1 % CPU, ≤ 5 MiB | 4-5 | por definir | — |
+
+Informativas del hito 3.1 (sin límite): primer lanzamiento tras enlazar el binario
+(`gui_first_launch_after_build_ms`) 147,4 ms; pico de memoria privada durante la inundación con
+el scrollback lleno (`gui_flood_peak_private_mib`) 85,4 MiB; 1518 presents y una inundación de
+3826 ms (`gui_presents`, `gui_flood_ms`).
+
+**Definiciones de medida de la GUI** (D30; las mide `tools/dolf-uibench` sobre
+`target/release/dolfterm.exe` en release):
+
+- La memoria y el CPU son del proceso `dolfterm` solo: **excluyen al shell hijo y a conhost**.
+- **Primer frame**: mediana de 3 lanzamientos tras uno de calentamiento descartado. El
+  lanzamiento de calentamiento (el primero tras enlazar un binario nuevo y sin firmar, dominado
+  por antivirus y disco frío) se informa como `gui_first_launch_after_build_ms` y no tiene límite;
+  se revisará con un binario firmado e instalado en la Fase 6.
+- **Crecimiento en inundación**: se mide en una **segunda** inundación, cuando la primera ya ha
+  saturado el scrollback de 10 000 líneas. Esa memoria (~84 MiB de pico con el scrollback lleno,
+  informativo) es memoria diseñada y su coste está acotado por `scrollback_10k_120_mib` ≤ 35 MiB;
+  el presupuesto de 20 MiB vigila el crecimiento inesperado.
+- **Latencia de UI bajo inundación**: dolf-uibench envía 50 mensajes registrados con `PostMessage`
+  durante la segunda inundación y toma el QPC al enviarlos; `dolfterm` toma el QPC al entregarlos
+  al hilo de UI. La latencia es la diferencia (el QPC es común al sistema). Mide si la UI atiende
+  mensajes mientras entra salida a raudales, no el tiempo de render.
+- **Muestras perdidas** (`gui_key_samples_missing`): teclas sin salida visible en 1 s más sondas
+  no entregadas. Debe ser 0: una muestra perdida es la más lenta y no se ignora.
+- El CPU en reposo se lee con `GetProcessTimes` (resolución ~15,6 ms): "0,00" significa menos de
+  un tick.
 
 ## 7. Integración de agentes (Fase 4) — diseño preliminar
 
@@ -362,10 +414,29 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
   enlazado con `/CETCOMPAT` y `/DEPENDENTLOADFLAG:0x800`. ASLR, DEP y HighEntropyVA vienen
   por defecto en MSVC.
 - **Lints**: `unsafe_code = deny` en todo el workspace (permitido explícitamente sólo en
-  `dolf-platform` y `dolf-conpty`), `clippy::undocumented_unsafe_blocks = deny`,
+  `dolf-platform`, `dolf-conpty`, `dolf-render`, `dolf-window` y `dolf-uiprobe`), `clippy::undocumented_unsafe_blocks = deny`,
   `unsafe_op_in_unsafe_fn = deny`, `clippy::unwrap_used = deny`.
 - **Cadena de suministro**: `cargo-deny` (licencias, avisos RustSec, crates duplicados/yanked,
   sólo el registro crates.io). `Cargo.lock` versionado.
+- **Proceso de la interfaz (`dolfterm`, Fase 3.1)**:
+  - Mitigaciones de proceso añadidas tras `harden_process` (`harden_gui_process`):
+    `ProcessImageLoadPolicy` con `NoRemoteImages`, `NoLowMandatoryLabelImages` y
+    `PreferSystem32Images`, y `StrictHandleCheck`. **No** se activan todavía ACG ni
+    `ExtensionPointDisable` (a evaluar antes de la Fase 6). Un test comprueba con `GetProcessMitigationPolicy` que están activas.
+  - Manifiesto embebido: `requestedExecutionLevel` `asInvoker` (sin elevación) y DPI
+    `PerMonitorV2`.
+  - Sin modos de prueba por variables de entorno: el binario sólo acepta los flags `--config
+    <ruta>` y `--log-dir <carpeta>` (rutas absolutas, validadas), de modo que ninguna prueba
+    escribe en la configuración ni en los logs reales del usuario.
+  - Sin inyección global de entrada en las pruebas (nada de `SendInput`, `keybd_event` ni
+    `SetCursorPos`): sólo `PostMessageW` a una ventana del propio proceso bajo prueba, tras
+    comprobar que el dueño de la HWND es ese pid (`dolf-uiprobe`).
+  - `WM_COPYDATA` se ignora, y no se usan `ChangeWindowMessageFilterEx` ni `DragAcceptFiles`:
+    ninguna otra aplicación puede inyectar datos en la ventana.
+  - `dolf-uiprobe` nunca se enlaza en `dolfterm`; es dependencia de desarrollo de `dolf-app` y
+    de `dolf-uibench`, y un test sobre `cargo tree` lo verifica.
+  - Los binarios de release se firmarán en la Fase 6. Mientras tanto, Smart App Control (que
+    bloquea binarios sin firmar) está desactivado en el equipo de desarrollo.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -403,7 +474,7 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D4 | 2026-11-24 | `windows-sys` + `winreg` para FFI | §4.2 |
 | D5 | 2026-11-24 | Sin Job Object con kill-on-close | §5.2 |
 | D6 | 2026-11-24 | `OscGuard` propio (64 KiB) | `vte` std no acota OSC (verificado en el código fuente) |
-| D7 | 2026-11-24 | Framework UI: spike GPUI vs D3D11 propio al inicio de la Fase 3 (preferencia GPUI) | §4.8 y referencia visual |
+| D7 | 2026-11-24 | Framework UI: spike GPUI vs D3D11 propio al inicio de la Fase 3 (preferencia GPUI) — **sustituida por D25** | §4.8 y referencia visual |
 | D10 | 2026-11-24 | Tipografía UI: Inter (OFL) en lugar de SF Pro | Licencia de SF Pro limitada a plataformas Apple |
 | D11 | 2026-11-24 | Barra de título propia con botones nativos de Windows a la derecha (no semáforo de macOS) | Convención de la plataforma y Snap Layouts |
 | D8 | 2026-11-24 | Sólo dependencias permisivas | Licencia del proyecto sin decidir |
@@ -420,3 +491,10 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D22 | 2026-11-24 | MPL-2.0 retirada de las licencias permitidas en `cargo-deny` | Sólo licencias permisivas (D8) |
 | D23 | 2026-11-24 | La API de lectura para el renderer (`damage()` / `renderable()`) se aplaza al spike de la Fase 3 | Prometida en §4.8 pero sin consumidor real todavía; diseñarla antes fijaría una forma equivocada |
 | D24 | 2026-11-24 | Los logs nunca contienen contenido del terminal (sólo ids, longitudes, estados y códigos); sin puente `tracing-log`; sólo objetivos `dolf*`; el hook de pánico registra sólo la longitud del mensaje | El contenido del terminal puede incluir secretos |
+| D25 | 2026-11-25 | UI nativa Direct3D 11 + DirectWrite + Direct2D; GPUI descartado. `Terminal::render_into` cierra D23 | Spike medido (§4.8): ~49 vs ~56 MiB, primer frame ~140 vs 221-480 ms, CPU en reposo ~0 vs ~170 ms por 10 s, tecla → Present p95 2,2 vs 7,0 ms, y GPUI arrastra 3 dependencias MPL-2.0 (D22) |
+| D26 | 2026-11-25 | Integración de shell automática y desactivable | Decisión del usuario: un *hook* de prompt mínimo (carpeta actual y marcas de prompt) al lanzar cada shell, como VS Code y Windows Terminal; se podrá desactivar en la configuración. Se implementa en el hito 3.5 (spec §6.7) |
+| D27 | 2026-11-25 | Meta de 40 MiB de memoria GUI retirada; presupuesto ≤ 60 MiB | La base la domina el driver de GPU (~45 MiB de línea base), no el código de DolfTerm; el spike midió ~49 MiB con 1 pestaña |
+| D28 | 2026-11-25 | Opción de configuración `starting_directory` (§4.4) | Requisito del usuario de arrancar en una carpeta concreta sin fijarla en el código: ruta absoluta validada, con respaldo en la carpeta del perfil; nunca se registra en logs |
+| D29 | 2026-11-25 | `dolf-uiprobe`: crate propio sólo de pruebas y medición | `unsafe` de pruebas (envío de mensajes a ventanas propias, métricas de proceso) fuera de `dolf-platform` y sin posibilidad de enlazarse en `dolfterm`, aunque la unificación de *features* del workspace lo activara (S4) |
+| D30 | 2026-11-25 | Definiciones de medida de los presupuestos de GUI (§6): primer frame = mediana de 3 lanzamientos tras uno de calentamiento; crecimiento de la inundación medido en una segunda inundación con el scrollback ya saturado; latencia de UI bajo inundación con sondas de mensaje registrado (QPC); muestras de tecla perdidas = 0 | El primer lanzamiento tras enlazar un binario nuevo sin firmar lo domina el antivirus y el disco frío (entorno, no código); el scrollback de 10 000 líneas es memoria diseñada y ya está acotada por `scrollback_10k_120_mib`; la latencia "tecla" bajo inundación sólo medía la cadencia de presentación. Sin relajar ningún presupuesto |
+| D31 | 2026-11-25 | Smart App Control desactivado en el equipo de desarrollo; los binarios de release se firmarán en la Fase 6 | SAC bloquea binarios sin firmar. Se revisará el arranque en frío con un binario firmado e instalado (el primer lanzamiento sin firmar se mide aparte como `gui_first_launch_after_build_ms`) |

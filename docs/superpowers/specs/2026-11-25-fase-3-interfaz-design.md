@@ -177,7 +177,8 @@ otra.
   con la detección de la Fase 4; en la Fase 3 se muestra un icono de terminal.
 - Cada pestaña es una o varias sesiones del `SessionManager`, o una vista: New session o Agent
   usage.
-  - Al abrir la app, aparece una pestaña de terminal con la shell por defecto.
+  - Al abrir la app, aparece una pestaña de terminal con la shell por defecto, en la carpeta
+    `starting_directory` si está configurada (§6.4).
   - El botón `+` o `Ctrl+Shift+T` abre una pestaña New session.
   - El icono de barras abre o activa **la** pestaña Agent usage y queda resaltado mientras está
     activa (comportamiento validado en el prototipo).
@@ -206,6 +207,10 @@ otra.
 - Línea superior: carpeta del proyecto, rama git y la acción **Open terminal**.
   - La carpeta es el directorio actual del panel enfocado, si se conoce (§6.7); si no, la carpeta
     del usuario.
+  - Desde el hito 3.1, la opción `starting_directory` de la configuración (ruta absoluta
+    validada, ≤ 4096 caracteres; ARCHITECTURE §4.4) fija la carpeta de las sesiones nuevas. Si
+    falta o no existe, se usa la carpeta del perfil. Nunca hay una ruta fija en el código y la
+    ruta no se registra en logs.
   - El botón de carpeta abre el selector nativo de Windows (`IFileOpenDialog` en modo carpeta).
 - El último agente usado y las carpetas recientes se guardan en
   `%LOCALAPPDATA%\DolfTerm\state.toml`: tamaño acotado, validado al leer como la configuración y
@@ -322,9 +327,32 @@ otra.
 | Memoria privada en reposo, 1 pestaña de terminal | ≤ 60 MiB (se retira la meta de 40 MiB) | ~49-51 MiB |
 | Memoria por pestaña de terminal adicional | ≤ 8 MiB | por medir |
 | Arranque → primer frame | ≤ 200 ms | ~140-160 ms |
-| Tecla → Present, p95 | ≤ 1 frame + 4 ms | 2,2 ms |
+| Tecla → Present, p95 | ≤ 1 frame + 4 ms (20,7 ms) | 2,2 ms |
 | CPU en reposo, 10 s, 4 pestañas | ≤ 10 ms | ~0 ms |
 | Frames en reposo | 0 | 0 |
+| Latencia de UI bajo inundación, p95 (`gui_flood_ui_latency_p95_ms`) | ≤ 50 ms | — |
+| Muestras perdidas (`gui_key_samples_missing`) | = 0 | — |
+| Crecimiento de memoria en inundación (`gui_flood_private_growth_mib`) | ≤ 20 MiB | — |
+
+Valores medidos del hito 3.1 (2026-11-25): primer frame 111,4 ms, tecla p95 1,33 ms, reposo
+50,30 MiB, CPU en reposo 0 ms, 0 presents en reposo, latencia de UI bajo inundación 0,35 ms,
+crecimiento 0,00 MiB y 0 muestras perdidas. Detalle en ARCHITECTURE §6.
+
+Definiciones de medida (decididas al construir el arnés, D30; ningún presupuesto se relajó):
+
+- **Primer frame**: mediana de 3 lanzamientos tras un lanzamiento de calentamiento descartado.
+  El primer lanzamiento tras enlazar un binario nuevo y sin firmar (antivirus, disco frío) se
+  informa aparte como `gui_first_launch_after_build_ms`, sin límite.
+- **Crecimiento en inundación**: se mide en una segunda inundación, con el scrollback de 10 000
+  líneas ya saturado por una primera (esa memoria está diseñada y acotada por
+  `scrollback_10k_120_mib`). El pico con el scrollback lleno es informativo
+  (`gui_flood_peak_private_mib`).
+- **Latencia de UI bajo inundación** (`gui_flood_ui_latency_p95_ms`, p95 ≤ 50 ms): sondas de
+  mensaje registrado enviadas con `PostMessage`; latencia = entrega en `dolfterm` − envío, ambos
+  tiempos con QPC (reloj común del sistema).
+- **Muestras perdidas** (`gui_key_samples_missing`, = 0): teclas sin salida en 1 s más sondas no
+  entregadas; si faltan muestras el bench falla.
+- La memoria excluye al proceso hijo del shell y a conhost.
 
 El arnés es la evolución de `spikes/measure.ps1`, con envío de mensajes a la propia ventana, en
 `xtask` con un binario de medición en Rust. Los presupuestos quedan en `benches/budgets.toml`.
@@ -364,6 +392,10 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
 - Elementos sin comportamiento en la Fase 3: icono de actividad, globo, Archived, segmentado
   Waiting/Working y selectores de modelo y de permisos. Se dibujan como en la referencia, pero
   deshabilitados y con el tooltip "Disponible en la Fase N" (el globo: "Por definir").
+- Peticiones del usuario (2026-11-25): **copiar y pegar** (comandos y salida) pasa a ser lo
+  primero del hito 3.2; las **pestañas** (abrir y cerrar) se eligen frente a ventanas separadas
+  (3.3); el **icono de la aplicación** (barra de tareas, ventana, `.exe`, Inicio) y los iconos
+  de la interfaz (Segoe Fluent Icons) entran en el 3.3.
 - Cursor sin parpadeo por defecto, para tener cero CPU en reposo.
 - Sin Mica: la referencia es negro puro.
 - Shaders e iconos especiales precompilados y versionados, para no exigir el SDK de Windows en

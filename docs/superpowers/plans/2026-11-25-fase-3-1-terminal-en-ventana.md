@@ -92,10 +92,14 @@ Estas reglas son vinculantes; cada una indica la tarea que la implementa y cómo
   - Sin el argumento, el mensaje `"DolfTerm.MetricsMark"` se ignora.
 
   Tests: `metrics_dir_must_be_absolute_and_existing` y `metrics_files_are_never_overwritten`.
-- **S4 — `ui_probe` fuera del binario de producción** (Task 8). Va detrás de la feature
-  `ui-probe` de `dolf-platform`, que sólo activan `dolf-uibench` y las dev-dependencies de
-  `dolf-app`. Test: en `dolf-app` no se compila `ui_probe` sin la feature (`cargo tree -e
-  features -p dolf-app --edges normal` no la muestra; queda documentado en el informe).
+- **S4 — `ui_probe` fuera del binario de producción** (Task 8). **Enmienda (Task 9, decisión
+  del controlador):** en lugar de una feature de `dolf-platform`, `ui_probe` vive en el crate
+  propio `crates/dolf-uiprobe` (sólo pruebas y medición, `unsafe` permitido), que sólo usan
+  `dolf-uibench` y las dev-dependencies de `dolf-app`; así `dolfterm.exe` no puede enlazarlo ni
+  por unificación de *features* del workspace. Test: un test sobre `cargo tree` comprueba que
+  `dolf-uiprobe` no está en las dependencias normales de `dolf-app`. *(Texto original: feature
+  `ui-probe` de `dolf-platform`, comprobada con `cargo tree -e features -p dolf-app --edges
+  normal`.)*
   - La comprobación de dueño de la HWND tiene una carrera teórica (la HWND se destruye y se
     reutiliza entre la comprobación y el envío). Es aceptable en una herramienta de pruebas y
     queda anotada en la doc del módulo.
@@ -429,7 +433,7 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
 #[test] fn golden_colors_and_inverse() { /* "\x1b[31mred \x1b[42mgreen-bg \x1b[7minverse\x1b[0m" */ }
 #[test] fn golden_bold_underline_strike() { /* "\x1b[1mB\x1b[0m \x1b[4mU\x1b[0m \x1b[9mS" */ }
 #[test] fn golden_cursor_focused_and_unfocused() { /* mismo frame con focused=true y false */ }
-#[test] fn fallback_and_wide_glyphs() { /* "日本語 😀 x" en 20x1: no pánico, golden coincide; 'x' en la columna 9 */ }
+#[test] fn fallback_and_wide_glyphs() { /* "日本語 😀 x" en 20x1: no pánico, golden coincide; 'x' en la columna 10 (corregido: 日本語 ocupa 6 columnas + espacio + 😀 (2) + espacio; el "9" del plan era un error) */ }
 #[test] fn set_font_rebuilds_metrics_at_new_size() {
     // metrics() a 96 dpi vs tras set_font(FontSpec::terminal(144)) → width ≈ 1.5× (±1 px)
 }
@@ -660,8 +664,13 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
 - `benches/budgets.toml` (nuevas claves):
   `gui_idle_private_mib = { max = 60.0 }`, `gui_first_frame_ms = { max = 200.0 }`,
   `gui_key_latency_p95_ms = { max = 20.7 }`, `gui_idle_cpu_ms_10s = { max = 10.0 }`,
-  `gui_idle_presents = { max = 0.0 }`, `gui_flood_key_latency_p95_ms = { max = 50.0 }`,
-  `gui_flood_private_growth_mib = { max = 20.0 }`.
+  `gui_idle_presents = { max = 0.0 }`, `gui_flood_ui_latency_p95_ms = { max = 50.0 }`
+  (**enmienda**: sustituye a `gui_flood_key_latency_p95_ms`; sondas de mensaje registrado con
+  QPC, post → entrega), `gui_key_samples_missing = { max = 0.0 }` (**nueva**),
+  `gui_flood_private_growth_mib = { max = 20.0 }` (medida en una segunda inundación con el
+  scrollback saturado). Claves informativas sin límite: `gui_first_launch_after_build_ms` y
+  `gui_flood_peak_private_mib`. `gui_first_frame_ms` es la mediana de 3 lanzamientos tras uno de
+  calentamiento descartado.
 
 - [ ] **Step 1: Tests que fallan** — en `dolf-app` (unitarios de `metrics.rs`):
   `latency_is_recorded_after_output_and_present` (secuencia sintética key → output → present →
