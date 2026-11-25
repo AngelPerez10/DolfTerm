@@ -1,6 +1,6 @@
 //! `Terminal`: the engine-agnostic facade over `alacritty_terminal`.
 use crate::history::{
-    self, GridPoint, Scroll, SearchDirection, SearchError, SelectionKind, TextRange,
+    self, GridPoint, Scroll, SearchDirection, SearchError, SelectionKind, Side, TextRange,
 };
 use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
@@ -301,6 +301,34 @@ impl Terminal {
     /// on column resize and on clear.
     pub fn set_selection(&mut self, r: Option<TextRange>, kind: SelectionKind) {
         self.term.selection = r.map(|r| history::selection(&self.term, r, kind));
+    }
+
+    /// Visible cell `(row, col)` as a grid point, accounting for the scrollback offset
+    /// (`line = row - display_offset`); both coordinates are clamped to the screen.
+    #[must_use]
+    pub fn viewport_point(&self, row: u16, col: u16) -> GridPoint {
+        history::viewport_point(&self.term, row, col)
+    }
+
+    /// Start a new selection at `at` (clamped to the grid), replacing any previous one.
+    pub fn start_selection(&mut self, at: GridPoint, side: Side, kind: SelectionKind) {
+        self.term.selection = Some(history::new_selection(&self.term, at, side, kind));
+    }
+
+    /// Extend the selection to `to`; does nothing without a selection.
+    pub fn update_selection(&mut self, to: GridPoint, side: Side) {
+        history::update_selection(&mut self.term, to, side);
+    }
+
+    /// Remove the selection.
+    pub fn clear_selection(&mut self) {
+        self.term.selection = None;
+    }
+
+    /// True only when the selection covers at least one cell.
+    #[must_use]
+    pub fn has_selection(&self) -> bool {
+        history::has_selection(&self.term)
     }
 
     /// Selected text, if any. Tab-skipped cells copy as one tab character (U+0009), as the engine does; a `Line`

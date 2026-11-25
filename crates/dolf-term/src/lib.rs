@@ -12,7 +12,7 @@ mod sanitize;
 mod terminal;
 
 pub use history::{
-    GridPoint, MAX_SEARCH_PATTERN_BYTES, Scroll, SearchDirection, SearchError, SelectionKind,
+    GridPoint, MAX_SEARCH_PATTERN_BYTES, Scroll, SearchDirection, SearchError, SelectionKind, Side,
     TextRange,
 };
 pub use input::{InputModes, Key, KeyEvent, Modifiers, encode_key};

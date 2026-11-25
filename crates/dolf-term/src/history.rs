@@ -35,6 +35,15 @@ pub enum SelectionKind {
     Simple,
     Block,
     Line,
+    /// Expands to the word under the pointer (engine default separators).
+    Word,
+}
+
+/// Which half of a cell a pointer position falls in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -52,7 +61,7 @@ pub const MAX_SEARCH_PATTERN_BYTES: usize = 1_024;
 
 use crate::listener::EventProxy;
 use alacritty_terminal::grid::{Dimensions, Scroll as EngineScroll};
-use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
+use alacritty_terminal::index::{Column, Direction, Line, Point, Side as EngineSide};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::search::RegexSearch;
@@ -113,8 +122,8 @@ pub(crate) fn search(
         SearchError::InvalidPattern("malformed or unsupported regular expression".into())
     })?;
     let (direction, side) = match dir {
-        SearchDirection::Forward => (Direction::Right, Side::Left),
-        SearchDirection::Backward => (Direction::Left, Side::Right),
+        SearchDirection::Forward => (Direction::Right, EngineSide::Left),
+        SearchDirection::Backward => (Direction::Left, EngineSide::Right),
     };
     Ok(term
         .search_next(&mut regex, to_point(term, origin), direction, side, None)
@@ -129,15 +138,66 @@ pub(crate) fn text_in_range(term: &Engine, r: TextRange) -> String {
     term.bounds_to_string(start, end)
 }
 
-pub(crate) fn selection(term: &Engine, r: TextRange, kind: SelectionKind) -> Selection {
-    let (start, end) = ordered(term, r);
-    let ty = match kind {
+fn to_engine_side(side: Side) -> EngineSide {
+    match side {
+        Side::Left => EngineSide::Left,
+        Side::Right => EngineSide::Right,
+    }
+}
+
+fn to_selection_type(kind: SelectionKind) -> SelectionType {
+    match kind {
         SelectionKind::Simple => SelectionType::Simple,
         SelectionKind::Block => SelectionType::Block,
         SelectionKind::Line => SelectionType::Lines,
-    };
-    let mut sel = Selection::new(ty, start, Side::Left);
-    sel.update(end, Side::Right);
+        SelectionKind::Word => SelectionType::Semantic,
+    }
+}
+
+/// Visible cell `(row, col)` as a grid point, clamped to the screen and shifted by `display_offset`.
+pub(crate) fn viewport_point(term: &Engine, row: u16, col: u16) -> GridPoint {
+    let grid = term.grid();
+    let row = usize::from(row).min(grid.screen_lines().saturating_sub(1));
+    let col = usize::from(col).min(grid.columns().saturating_sub(1));
+    let line = i32::try_from(row).unwrap_or(i32::MAX)
+        - i32::try_from(grid.display_offset()).unwrap_or(i32::MAX);
+    GridPoint {
+        line,
+        col: u16::try_from(col).unwrap_or(u16::MAX),
+    }
+}
+
+pub(crate) fn new_selection(
+    term: &Engine,
+    at: GridPoint,
+    side: Side,
+    kind: SelectionKind,
+) -> Selection {
+    Selection::new(
+        to_selection_type(kind),
+        to_point(term, at),
+        to_engine_side(side),
+    )
+}
+
+pub(crate) fn update_selection(term: &mut Engine, to: GridPoint, side: Side) {
+    let point = to_point(term, to);
+    if let Some(sel) = term.selection.as_mut() {
+        sel.update(point, to_engine_side(side));
+    }
+}
+
+/// True when the selection covers at least one cell.
+pub(crate) fn has_selection(term: &Engine) -> bool {
+    term.selection
+        .as_ref()
+        .is_some_and(|s| s.to_range(term).is_some())
+}
+
+pub(crate) fn selection(term: &Engine, r: TextRange, kind: SelectionKind) -> Selection {
+    let (start, end) = ordered(term, r);
+    let mut sel = Selection::new(to_selection_type(kind), start, EngineSide::Left);
+    sel.update(end, EngineSide::Right);
     sel
 }
 

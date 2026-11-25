@@ -3,7 +3,7 @@
 use crate::palette;
 use crate::terminal::Terminal;
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::{COUNT as COLOR_COUNT, Colors};
@@ -49,6 +49,8 @@ impl CellFlags {
     pub const WIDE: CellFlags = CellFlags(1 << 7);
     /// Second cell of a double-width character (`ch` is a space).
     pub const WIDE_SPACER: CellFlags = CellFlags(1 << 8);
+    /// The cell is part of the selection; colours are left untouched.
+    pub const SELECTED: CellFlags = CellFlags(1 << 9);
 
     /// True when every bit of `f` is set.
     #[must_use]
@@ -171,6 +173,7 @@ impl Terminal {
         let rows = grid.screen_lines();
         let cols = grid.columns();
         let offset = grid.display_offset();
+        let selected = term.selection.as_ref().and_then(|s| s.to_range(term));
         out.cells.clear();
         out.cells.reserve(rows * cols);
         out.cols = u16::try_from(cols).unwrap_or(u16::MAX);
@@ -213,6 +216,12 @@ impl Terminal {
                 } else {
                     cell.c
                 };
+                if selected
+                    .as_ref()
+                    .is_some_and(|range| range.contains(Point::new(Line(r), Column(col))))
+                {
+                    flags = flags | CellFlags::SELECTED;
+                }
                 out.cells.push(RenderCell { ch, fg, bg, flags });
             }
         }
