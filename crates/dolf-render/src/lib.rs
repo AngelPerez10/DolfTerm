@@ -13,7 +13,7 @@ mod text;
 
 pub use error::RenderError;
 pub use gpu::{Gpu, GpuPreference};
-pub use grid::GridRenderer;
+pub use grid::{GridRenderer, SELECTION_BG};
 pub use target::{Offscreen, RenderTarget, Surface};
 pub use text::{CellMetrics, FontSpec, TextSystem};
 

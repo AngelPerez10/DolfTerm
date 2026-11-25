@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use dolf_render::testing::{images_match, read_png, write_png};
 use dolf_render::{FontSpec, Gpu, GpuPreference, GridRenderer, Offscreen, RenderError, TextSystem};
-use dolf_term::{GridSize, RenderFrame, Rgb, Terminal, TerminalConfig};
+use dolf_term::{CellFlags, GridSize, RenderFrame, Rgb, Terminal, TerminalConfig};
 
 /// Inner margin of the terminal: 10 DIP, which is 10 px at 96 DPI.
 const MARGIN: f32 = 10.0;
@@ -442,4 +442,81 @@ fn draw_rejects_a_foreign_gpu() {
         r.draw(&other, &target, &frame, (0.0, 0.0), true),
         Err(RenderError::Hresult(0x8007_0057))
     ));
+}
+
+/// Frame of 10x2 ("hello" / "漢字") with columns 1..=3 of row 0 and all of row 1 selected.
+fn selection_frame() -> RenderFrame {
+    let mut f = frame_of(10, 2, "hello\r\n漢字".as_bytes());
+    for cell in &mut f.cells[1..=3] {
+        cell.flags = cell.flags | CellFlags::SELECTED;
+    }
+    for cell in &mut f.cells[10..20] {
+        cell.flags = cell.flags | CellFlags::SELECTED;
+    }
+    f.cursor = None;
+    f
+}
+
+#[test]
+fn selection_highlight() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &selection_frame(), true);
+    check_golden("selection", &img);
+}
+
+#[test]
+fn selected_cell_uses_selection_background() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &selection_frame(), true);
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (x0, y0, cw, ch) = (
+        MARGIN as u32,
+        MARGIN as u32,
+        m.width_px as u32,
+        m.height_px as u32,
+    );
+    let sel = [0x26, 0x4f, 0x78, 255];
+    let black = [0, 0, 0, 255];
+    // Top-left corners carry no glyph coverage.
+    assert_eq!(pixel(&img, x0 + cw, y0), sel, "selected");
+    assert_eq!(pixel(&img, x0 + 3 * cw, y0), sel, "last selected");
+    assert_eq!(pixel(&img, x0, y0), black, "before the selection");
+    assert_eq!(pixel(&img, x0 + 4 * cw, y0), black, "after the selection");
+    // Both halves of the wide character on row 1.
+    assert_eq!(pixel(&img, x0, y0 + ch), sel, "wide left half");
+    assert_eq!(pixel(&img, x0 + cw, y0 + ch), sel, "wide right half");
+    assert_eq!(pixel(&img, x0 + 3 * cw, y0 + ch), sel, "second wide char");
+    // The text keeps its colour on the selection.
+    assert!(
+        cell_max(&r, &img, 1, 0) > 0x78,
+        "glyph is drawn over the selection"
+    );
+}
+
+#[test]
+fn cursor_draws_over_the_selection() {
+    let mut f = selection_frame();
+    f.cursor = Some(dolf_term::RenderCursor {
+        row: 0,
+        col: 1,
+        shape: dolf_term::CursorShape::Block,
+    });
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &f, true);
+    let m = r.metrics();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "cell metrics are small whole positive pixel values"
+    )]
+    let (x0, y0, cw) = (MARGIN as u32, MARGIN as u32, m.width_px as u32);
+    assert_eq!(pixel(&img, x0 + cw, y0), [0xed, 0xed, 0xed, 255]);
 }

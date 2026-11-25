@@ -33,6 +33,12 @@ const CURSOR_COLOR: Rgb = Rgb {
     g: 0xed,
     b: 0xed,
 };
+/// Background of a selected cell; its text keeps its own colour.
+pub const SELECTION_BG: Rgb = Rgb {
+    r: 0x26,
+    g: 0x4f,
+    b: 0x78,
+};
 /// Background the target is cleared to.
 const BACKGROUND: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
@@ -396,7 +402,13 @@ impl GridRenderer {
         } else {
             cell.fg
         };
-        Ok([glyph_xy, pack(fg), pack(cell.bg), pos])
+        // A selected wide cell is drawn from its left half, which spans both columns.
+        let bg = if f.contains(CellFlags::SELECTED) {
+            SELECTION_BG
+        } else {
+            cell.bg
+        };
+        Ok([glyph_xy, pack(fg), pack(bg), pos])
     }
 
     /// Uploads `self.records` into a buffer of at least `capacity` records (grown as needed).
