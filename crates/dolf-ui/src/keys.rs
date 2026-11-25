@@ -10,7 +10,18 @@ use dolf_window::KeyInput;
 /// and dead-key compositions come from the text events.
 #[derive(Debug, Default)]
 pub struct KeyTranslator {
-    swallow_next_text: bool,
+    pending: Swallow,
+}
+
+/// Which character the next text event may be dropped for.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Swallow {
+    #[default]
+    Nothing,
+    /// After a special key: only its own control character (a pending dead-key accent is kept).
+    ControlOnly,
+    /// After a Ctrl/Alt chord: exactly one character, whatever it is.
+    Any,
 }
 
 impl KeyTranslator {
@@ -18,15 +29,15 @@ impl KeyTranslator {
     /// is dropped; `None` means the text event carries the input.
     pub fn on_key(&mut self, k: &KeyInput) -> Option<KeyEvent> {
         // A new key-down supersedes any pending swallow (keys like arrows produce no char).
-        self.swallow_next_text = false;
-        let key = if let Some(special) = special_key(k.vk) {
-            special
+        self.pending = Swallow::Nothing;
+        let (key, pending) = if let Some(special) = special_key(k.vk) {
+            (special, Swallow::ControlOnly)
         } else if (k.mods.ctrl || k.mods.alt) && !k.mods.alt_gr {
-            Key::Char(k.base_char?)
+            (Key::Char(k.base_char?), Swallow::Any)
         } else {
             return None;
         };
-        self.swallow_next_text = true;
+        self.pending = pending;
         Some(KeyEvent {
             key,
             mods: Modifiers {
@@ -39,10 +50,23 @@ impl KeyTranslator {
         })
     }
 
+    /// Clears any pending swallow (call on focus loss).
+    pub fn reset(&mut self) {
+        self.pending = Swallow::Nothing;
+    }
+
     /// Handles a character from `WM_CHAR`; `None` when it belongs to a key already handled.
     pub fn on_text(&mut self, ch: char) -> Option<KeyEvent> {
-        if std::mem::take(&mut self.swallow_next_text) {
-            return None;
+        match self.pending {
+            Swallow::Any => {
+                self.pending = Swallow::Nothing;
+                return None;
+            }
+            Swallow::ControlOnly if ch.is_control() => {
+                self.pending = Swallow::Nothing;
+                return None;
+            }
+            Swallow::ControlOnly | Swallow::Nothing => {}
         }
         Some(KeyEvent {
             key: Key::Char(ch),
@@ -139,7 +163,11 @@ mod tests {
             .on_key(&input(0x26, KeyMods::default(), None))
             .expect("up");
         assert_eq!(up.key, Key::Up);
-        assert_eq!(t.on_text('x'), None);
+        assert_eq!(t.on_text('\u{1b}'), None);
+        assert!(
+            t.on_text('x').is_some(),
+            "printable text is never swallowed after a special key"
+        );
         let f5 = t
             .on_key(&input(0x74, KeyMods::default(), None))
             .expect("f5");
@@ -201,5 +229,70 @@ mod tests {
         let ev = t.on_key(&k).expect("key");
         assert!(ev.mods.alt && !ev.mods.ctrl);
         assert_eq!(t.on_text('b'), None);
+    }
+
+    #[test]
+    fn dead_key_then_special_key_keeps_accent_and_drops_control_char() {
+        for (vk, ctrl_char) in [
+            (0x0D, '\r'),
+            (0x08, '\u{8}'),
+            (0x09, '\t'),
+            (0x1B, '\u{1b}'),
+        ] {
+            let mut t = KeyTranslator::default();
+            assert_eq!(t.on_key(&input(0xDE, KeyMods::default(), None)), None);
+            assert!(t.on_key(&input(vk, KeyMods::default(), None)).is_some());
+            let accent = t.on_text('´').expect("accent is kept");
+            assert_eq!(accent.key, Key::Char('´'));
+            assert_eq!(t.on_text(ctrl_char), None, "own control char swallowed");
+            assert!(t.on_text('a').is_some());
+        }
+    }
+
+    #[test]
+    fn reset_clears_pending_swallow() {
+        let mut t = KeyTranslator::default();
+        let ctrl = KeyMods {
+            ctrl: true,
+            ..KeyMods::default()
+        };
+        assert!(t.on_key(&input(u16::from(b'C'), ctrl, Some('c'))).is_some());
+        t.reset();
+        assert!(t.on_text('é').is_some());
+    }
+
+    #[test]
+    fn ctrl_shift_letter_keeps_both_modifiers() {
+        let mut t = KeyTranslator::default();
+        let mods = KeyMods {
+            ctrl: true,
+            shift: true,
+            ..KeyMods::default()
+        };
+        let ev = t
+            .on_key(&input(u16::from(b'C'), mods, Some('C')))
+            .expect("key");
+        assert_eq!(ev.key, Key::Char('C'));
+        assert!(ev.mods.ctrl && ev.mods.shift && !ev.mods.alt);
+    }
+
+    #[test]
+    fn shift_tab_maps_to_tab_with_shift() {
+        let mut t = KeyTranslator::default();
+        let mods = KeyMods {
+            shift: true,
+            ..KeyMods::default()
+        };
+        let ev = t.on_key(&input(0x09, mods, None)).expect("key");
+        assert_eq!(ev.key, Key::Tab);
+        assert!(ev.mods.shift);
+    }
+
+    #[test]
+    fn numpad_digit_comes_from_text() {
+        let mut t = KeyTranslator::default();
+        assert_eq!(t.on_key(&input(0x67, KeyMods::default(), None)), None);
+        let ev = t.on_text('7').expect("text");
+        assert_eq!(ev.key, Key::Char('7'));
     }
 }
