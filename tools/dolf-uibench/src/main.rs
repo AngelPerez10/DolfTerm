@@ -14,7 +14,9 @@
 //! 1. idle: 5 s after `ready`, `Marker(0)`, private bytes and CPU, 10 s, again, `Marker(1)`;
 //! 2. typing: 200 `x` posted 40 ms apart, then Escape;
 //! 3. flood: `type "<8 MiB file>"` once to fill the 10k-line scrollback, settle, baseline; then
-//!    again, and while it floods, 50 characters 40 ms apart; growth is the peak of private bytes
+//!    again, and while it floods, 50 UI-latency probes 40 ms apart: `"DolfTerm.MetricsMark"` with
+//!    wParam 2..=51, timed from the post (`QueryPerformanceCounter` here) to the delivery to the
+//!    app (the same system-wide counter, read by the app); growth is the peak of private bytes
 //!    during the second flood minus the baseline;
 //! 4. close (`WM_CLOSE`), exit within 6 s, then `metrics.json` is read.
 #![forbid(unsafe_code)]
@@ -27,7 +29,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use dolf_platform::metrics::process_metrics;
+use dolf_platform::metrics::{process_metrics, qpc_frequency, qpc_ticks};
 use dolf_platform::{ProcessMetrics, harden_process, os};
 use dolf_uiprobe as ui_probe;
 
@@ -47,7 +49,9 @@ const IDLE_SETTLE: Duration = Duration::from_secs(5);
 const IDLE_WINDOW: Duration = Duration::from_secs(10);
 const KEY_GAP: Duration = Duration::from_millis(40);
 const TYPED_KEYS: usize = 200;
-const FLOOD_KEYS: usize = 50;
+/// UI-latency probes posted during the second flood, with marker values from [`FIRST_PROBE`].
+const FLOOD_PROBES: usize = 50;
+const FIRST_PROBE: usize = 2;
 const FLOOD_BYTES: usize = 8 << 20;
 /// `dolf_config`'s default `scrollback_lines`, kept by the bench's configuration.
 const SCROLLBACK_LINES: usize = 10_000;
@@ -88,6 +92,47 @@ fn median(samples: &[f64]) -> Option<f64> {
         _ if n % 2 == 1 => Some(sorted[n / 2]),
         _ => Some(f64::midpoint(sorted[n / 2 - 1], sorted[n / 2])),
     }
+}
+
+/// Typing-phase p95 and the number of keys not measured. `latencies` holds one entry per key
+/// sent, in order (`None`: no output within 1 s); the first `typed` are the typing phase.
+///
+/// # Errors
+/// The app recorded a different number of keys than `expected` were posted.
+fn key_summary(latencies: &[Option<f64>], typed: usize, expected: usize) -> Result<(f64, usize)> {
+    ensure!(
+        latencies.len() == expected,
+        "dolfterm recorded {} keys, but {expected} were posted",
+        latencies.len()
+    );
+    let missing = latencies.iter().filter(|l| l.is_none()).count();
+    let measured: Vec<f64> = latencies[..typed.min(expected)]
+        .iter()
+        .flatten()
+        .copied()
+        .collect();
+    let p95 = p95(&measured).context("no typing key was measured")?;
+    Ok((p95, missing))
+}
+
+/// Latencies in ms of the probes `posted` (value, QPC at the post), paired by value with their
+/// first delivery in `delivered`, and the number of probes never delivered.
+fn probe_latencies(
+    posted: &[(u32, u64)],
+    delivered: &[(u32, u64)],
+    freq: u64,
+) -> (Vec<f64>, usize) {
+    #[allow(clippy::cast_precision_loss)] // tick differences far below 2^52
+    let to_ms = |ticks: u64| ticks as f64 * 1e3 / freq.max(1) as f64;
+    let mut latencies = Vec::with_capacity(posted.len());
+    let mut missing = 0;
+    for &(n, at) in posted {
+        match delivered.iter().find(|(m, _)| *m == n) {
+            Some(&(_, got)) => latencies.push(to_ms(got.saturating_sub(at))),
+            None => missing += 1,
+        }
+    }
+    (latencies, missing)
 }
 
 /// The window of the launched app. Every post goes through `dolf-uiprobe`, which refuses (and
@@ -334,8 +379,10 @@ struct Flood {
     growth_mib: f64,
     peak_mib: f64,
     duration_ms: f64,
-    /// Characters of the `type` command line (each one is a measured key too).
+    /// Characters of the `type` command lines (each one is a measured key too).
     command_keys: usize,
+    /// `(marker value, QPC at the post)` of each probe.
+    probes: Vec<(u32, u64)>,
 }
 
 /// CPU used by the app during the next [`SAMPLE`], and the peak private MiB seen.
@@ -349,13 +396,13 @@ fn sample(app: &App, peak: &mut f64) -> Result<Duration> {
 
 /// The flood scenario. A first flood (≥ [`SCROLLBACK_LINES`] lines) fills the scrollback, whose
 /// memory is designed and bounded by `scrollback_10k_120_mib`; once the output settles the
-/// baseline is taken, and the second flood, with [`FLOOD_KEYS`] keys typed during it, measures
-/// the growth beyond that.
+/// baseline is taken, and the second flood, with [`FLOOD_PROBES`] probes posted during it,
+/// measures the growth beyond that.
 fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
     let saturate = flood_once(app, target, file, 0)?;
     thread::sleep(SETTLE);
     let baseline = app.private_mib()?;
-    let measured = flood_once(app, target, file, FLOOD_KEYS)?;
+    let measured = flood_once(app, target, file, FLOOD_PROBES)?;
     eprintln!(
         "dolf-uibench: saturating flood {:.0} ms (peak {:.1} MiB), baseline {baseline:.1} MiB",
         saturate.duration_ms, saturate.peak_mib
@@ -365,12 +412,13 @@ fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
         peak_mib: measured.peak_mib,
         duration_ms: measured.duration_ms,
         command_keys: saturate.command_keys + measured.command_keys,
+        probes: measured.probes,
     })
 }
 
-/// Types `type "<file>"`, then `keys` characters while it floods, and waits for the output to
-/// settle. `growth_mib` is left at 0; `peak_mib` is the peak during this flood.
-fn flood_once(app: &App, target: Target, file: &Path, keys: usize) -> Result<Flood> {
+/// Types `type "<file>"`, then posts `probes` UI-latency probes while it floods, and waits for the
+/// output to settle. `growth_mib` is left at 0; `peak_mib` is the peak during this flood.
+fn flood_once(app: &App, target: Target, file: &Path, probes: usize) -> Result<Flood> {
     let mut peak = app.private_mib()?;
     // S6: a path without spaces or cmd metacharacters, and quoted all the same.
     let command = format!("type \"{}\"\r", file.display());
@@ -383,16 +431,19 @@ fn flood_once(app: &App, target: Target, file: &Path, keys: usize) -> Result<Flo
             "the flood did not start within {FLOOD_START_TIMEOUT:?}"
         );
     }
-    for _ in 0..keys {
-        target.char('x')?;
+    let mut posted = Vec::with_capacity(probes);
+    for mark in FIRST_PROBE..FIRST_PROBE + probes {
+        let at = qpc_ticks();
+        target.mark(mark)?;
+        posted.push((u32::try_from(mark)?, at));
         let m = app.metrics()?;
         peak = peak.max(mib(m.private_bytes));
         thread::sleep(KEY_GAP);
     }
-    // The keys must have been typed while it was flooding, so the flood must still be running.
+    // The probes must have been posted while it was flooding, so it must still be running.
     ensure!(
-        keys == 0 || sample(app, &mut peak)? >= FLOOD_IDLE_CPU,
-        "the flood ended before its {keys} keys were sent; the file is too small"
+        probes == 0 || sample(app, &mut peak)? >= FLOOD_IDLE_CPU,
+        "the flood ended before its {probes} probes were posted; the file is too small"
     );
     let deadline = start + FLOOD_TIMEOUT;
     let mut quiet_since: Option<Instant> = None;
@@ -417,6 +468,7 @@ fn flood_once(app: &App, target: Target, file: &Path, keys: usize) -> Result<Flo
         peak_mib: peak,
         duration_ms: ms(end - start),
         command_keys: command.chars().count(),
+        probes: posted,
     })
 }
 
@@ -424,9 +476,12 @@ fn flood_once(app: &App, target: Target, file: &Path, keys: usize) -> Result<Flo
 #[derive(Debug)]
 struct AppMetrics {
     first_frame_ms: f64,
-    key_latency_ms: Vec<f64>,
+    /// One entry per key sent, in order; `None` for a key not measured.
+    key_latency_ms: Vec<Option<f64>>,
     presents: u64,
     idle_presents: u64,
+    /// `(marker value, QPC at delivery)` of each probe the app received.
+    marker_delivered_qpc: Vec<(u32, u64)>,
 }
 
 fn read_metrics(path: &Path) -> Result<AppMetrics> {
@@ -440,10 +495,22 @@ fn read_metrics(path: &Path) -> Result<AppMetrics> {
             .as_array()
             .context("no `key_latency_ms`")?
             .iter()
-            .map(|s| s.as_f64().context("non-numeric latency"))
+            .map(|s| match s {
+                serde_json::Value::Null => Ok(None),
+                s => s.as_f64().map(Some).context("non-numeric latency"),
+            })
             .collect::<Result<_>>()?,
         presents: count("presents")?,
         idle_presents: count("idle_presents")?,
+        marker_delivered_qpc: v["marker_delivered_qpc"]
+            .as_array()
+            .context("no `marker_delivered_qpc`")?
+            .iter()
+            .map(|pair| {
+                let n = pair[0].as_u64().and_then(|n| u32::try_from(n).ok());
+                n.zip(pair[1].as_u64()).context("invalid probe delivery")
+            })
+            .collect::<Result<_>>()?,
     })
 }
 
@@ -494,28 +561,33 @@ fn run(exe: &Path) -> Result<Report> {
     );
     let first_frame_ms = median(&first_frames).context("no first-frame samples")?;
     let samples = &metrics.key_latency_ms;
-    // In key order: the typing phase (200 x and Escape), the two `type` command lines, the keys
-    // of the second flood.
-    let expected = TYPED_KEYS + 1 + flood.command_keys + FLOOD_KEYS;
+    // One entry per key, in key order: the typing phase (200 x and Escape), then the two `type`
+    // command lines. The typing phase is the first ordinals, never a guessed slice.
+    let typed = TYPED_KEYS + 1;
+    let expected = typed + flood.command_keys;
+    let (typed_p95, keys_missing) = key_summary(samples, typed, expected)?;
+    let (probe_ms, probes_missing) = probe_latencies(
+        &flood.probes,
+        &metrics.marker_delivered_qpc,
+        qpc_frequency(),
+    );
     eprintln!(
-        "dolf-uibench: {} key samples (expected {expected}), flood {:.0} ms, peak {:.1} MiB",
+        "dolf-uibench: {} keys ({keys_missing} not measured), {} of {} probes delivered, \
+         flood {:.0} ms, peak {:.1} MiB",
         samples.len(),
+        probe_ms.len(),
+        flood.probes.len(),
         flood.duration_ms,
         flood.peak_mib
     );
-    if samples.len() < TYPED_KEYS + 1 + FLOOD_KEYS {
-        bail!("only {} key latencies were measured", samples.len());
-    }
-    let typed = &samples[..=TYPED_KEYS];
-    let flooded = &samples[samples.len() - FLOOD_KEYS..];
-    let typed_p95 = p95(typed).context("no typing samples")?;
-    let flood_p95 = p95(flooded).context("no flood samples")?;
+    let flood_ui_p95 = p95(&probe_ms).context("no UI-latency probe was delivered")?;
 
     #[allow(clippy::cast_precision_loss)] // small counts
     let counts = (
         metrics.idle_presents as f64,
         metrics.presents as f64,
         samples.len() as f64,
+        (keys_missing + probes_missing) as f64,
     );
     Ok(Report::from([
         ("gui_first_frame_ms".to_owned(), first_frame_ms),
@@ -527,8 +599,10 @@ fn run(exe: &Path) -> Result<Report> {
         ("gui_idle_cpu_ms_10s".to_owned(), idle_cpu_ms),
         ("gui_idle_presents".to_owned(), counts.0),
         ("gui_key_latency_p95_ms".to_owned(), typed_p95),
-        ("gui_flood_key_latency_p95_ms".to_owned(), flood_p95),
+        ("gui_key_samples_missing".to_owned(), counts.3),
+        ("gui_flood_ui_latency_p95_ms".to_owned(), flood_ui_p95),
         ("gui_flood_private_growth_mib".to_owned(), flood.growth_mib),
+        ("gui_flood_peak_private_mib".to_owned(), flood.peak_mib),
         ("gui_flood_ms".to_owned(), flood.duration_ms),
         ("gui_presents".to_owned(), counts.1),
         ("gui_key_samples".to_owned(), counts.2),
@@ -594,6 +668,34 @@ mod tests {
         let twenty: Vec<f64> = (1..=20).map(f64::from).collect();
         assert_eq!(p95(&twenty), Some(19.0));
         assert_eq!(p95(&[]), None);
+    }
+
+    #[test]
+    fn key_summary_slices_by_ordinal_and_counts_missing() {
+        // Two typing keys (one missing), then a command-line key.
+        let (p95, missing) = key_summary(&[Some(1.0), None, Some(3.0), Some(100.0)], 3, 4).unwrap();
+        assert_eq!(p95, 3.0);
+        assert_eq!(missing, 1);
+        let (_, none) = key_summary(&[Some(1.0), Some(2.0)], 2, 2).unwrap();
+        assert_eq!(none, 0);
+        // A key the app never recorded at all is an error, not a shifted slice.
+        assert!(key_summary(&[Some(1.0)], 1, 2).is_err());
+        // Every typing key missing: no p95.
+        assert!(key_summary(&[None, None], 2, 2).is_err());
+    }
+
+    #[test]
+    fn probe_latencies_pair_by_value() {
+        // 10 000 ticks per second: 1 tick = 0.1 ms.
+        let posted = [(2, 1_000), (3, 2_000), (4, 3_000)];
+        let delivered = [(3, 2_500), (2, 1_100), (2, 9_000)];
+        let (ms, missing) = probe_latencies(&posted, &delivered, 10_000);
+        assert_eq!(ms.len(), 2);
+        assert!(
+            (ms[0] - 10.0).abs() < 1e-9 && (ms[1] - 50.0).abs() < 1e-9,
+            "{ms:?}"
+        );
+        assert_eq!(missing, 1);
     }
 
     #[test]

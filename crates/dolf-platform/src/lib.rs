@@ -16,7 +16,10 @@ pub mod system;
 
 pub use command::{CommandError, build_command_line, quote_arg, resolve_executable};
 pub use harden::{harden_gui_process, harden_process};
-pub use metrics::{ProcessMetrics, current_process_age, current_process_metrics, process_metrics};
+pub use metrics::{
+    ProcessMetrics, current_process_age, current_process_metrics, process_metrics, qpc_frequency,
+    qpc_ticks,
+};
 pub use shells::{ShellKind, ShellProfile, default_shell, discover_shells};
 pub use system::{Hive, RealSystem, SystemView};
 

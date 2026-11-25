@@ -6,12 +6,16 @@
 //! - `<dir>/ready` is created when a `Present` first shows output of the shell;
 //! - for each key sent to the session, the latency is the time from the event handler to the end
 //!   of the first `Present` whose frame includes output that arrived after the key; a key with no
-//!   output within [`KEY_TIMEOUT`] is dropped;
+//!   output within [`KEY_TIMEOUT`] is not measured;
 //! - `Present`s are counted, and those between `Marker(0)` and `Marker(1)` (the idle window) too;
+//! - `Marker(n)` with `n >= 2` is a UI-latency probe: the `QueryPerformanceCounter` value at its
+//!   delivery to the app is recorded (the counter is system-wide, so the tool that posted it can
+//!   subtract its own reading at the post);
 //! - on `CloseRequested`, `<dir>/metrics.json` is written:
-//!   `{ "first_frame_ms": f64, "key_latency_ms": [f64], "presents": u64, "idle_presents": u64 }`,
-//!   where `first_frame_ms` is the time from the creation of the process to the end of the first
-//!   `Present`.
+//!   `{ "first_frame_ms": f64, "key_latency_ms": [f64 | null], "presents": u64,
+//!   "idle_presents": u64, "marker_delivered_qpc": [[n, qpc]] }`, where `first_frame_ms` is the
+//!   time from the creation of the process to the end of the first `Present`, and
+//!   `key_latency_ms` has one entry per key sent, in order, `null` for a key not measured.
 //!
 //! Both files are created with `create_new`: an existing file (or link) is never overwritten or
 //! followed. Timestamps are [`Instant`]s, which Windows takes from `QueryPerformanceCounter`.
@@ -34,8 +38,10 @@ pub(crate) const MARK_IDLE_START: u32 = 0;
 pub(crate) const MARK_IDLE_END: u32 = 1;
 /// Keys waiting for output or for a present, at most (older ones are dropped first).
 const MAX_PENDING_KEYS: usize = 4096;
-/// Latency samples kept, at most.
+/// Keys recorded, at most (later keys are not recorded at all).
 const MAX_SAMPLES: usize = 100_000;
+/// Probe deliveries recorded, at most.
+const MAX_PROBES: usize = 4096;
 
 /// Records the metrics of one `--metrics-dir` run.
 // The flags are independent one-way latches, not a hidden enum.
@@ -43,11 +49,14 @@ const MAX_SAMPLES: usize = 100_000;
 #[derive(Debug)]
 pub(crate) struct Recorder {
     dir: PathBuf,
-    /// Keys sent to the session whose output has not arrived yet, oldest first.
-    waiting_output: VecDeque<Instant>,
+    /// Keys sent to the session whose output has not arrived yet, oldest first: (ordinal, time).
+    waiting_output: VecDeque<(usize, Instant)>,
     /// Keys whose output arrived, waiting for the present that shows it.
-    waiting_present: Vec<Instant>,
-    latencies_ms: Vec<f64>,
+    waiting_present: Vec<(usize, Instant)>,
+    /// One entry per key sent, in order; `None` until (or unless) it is measured.
+    latencies_ms: Vec<Option<f64>>,
+    /// `(n, QPC)` for each delivered `Marker(n >= 2)`.
+    probes: Vec<(u32, u64)>,
     presents: u64,
     idle_presents: u64,
     idle: bool,
@@ -68,6 +77,7 @@ impl Recorder {
             waiting_output: VecDeque::new(),
             waiting_present: Vec::new(),
             latencies_ms: Vec::new(),
+            probes: Vec::new(),
             presents: 0,
             idle_presents: 0,
             idle: false,
@@ -80,10 +90,15 @@ impl Recorder {
 
     /// A key was sent to the session at `at`.
     pub(crate) fn on_key(&mut self, at: Instant) {
+        if self.latencies_ms.len() >= MAX_SAMPLES {
+            return;
+        }
+        let ordinal = self.latencies_ms.len();
+        self.latencies_ms.push(None);
         if self.waiting_output.len() >= MAX_PENDING_KEYS {
             self.waiting_output.pop_front();
         }
-        self.waiting_output.push_back(at);
+        self.waiting_output.push_back((ordinal, at));
     }
 
     /// Output of the shell reached the frame at `at`.
@@ -91,7 +106,7 @@ impl Recorder {
         self.output_seen = true;
         // Every key sent before this output is answered by it, unless it waited too long.
         while let Some(key) = self.waiting_output.pop_front() {
-            if at.saturating_duration_since(key) <= KEY_TIMEOUT
+            if at.saturating_duration_since(key.1) <= KEY_TIMEOUT
                 && self.waiting_present.len() < MAX_PENDING_KEYS
             {
                 self.waiting_present.push(key);
@@ -116,17 +131,16 @@ impl Recorder {
         if self.presents == 1 {
             self.first_frame_ms = process_age().map(|age| age.as_secs_f64() * 1e3);
         }
-        for key in self.waiting_present.drain(..) {
-            if self.latencies_ms.len() < MAX_SAMPLES {
-                self.latencies_ms
-                    .push(at.saturating_duration_since(key).as_secs_f64() * 1e3);
+        for (ordinal, key) in self.waiting_present.drain(..) {
+            if let Some(slot) = self.latencies_ms.get_mut(ordinal) {
+                *slot = Some(at.saturating_duration_since(key).as_secs_f64() * 1e3);
             }
         }
         // Keys still without output after the timeout will never be measured.
         while self
             .waiting_output
             .front()
-            .is_some_and(|key| at.saturating_duration_since(*key) > KEY_TIMEOUT)
+            .is_some_and(|key| at.saturating_duration_since(key.1) > KEY_TIMEOUT)
         {
             self.waiting_output.pop_front();
         }
@@ -137,12 +151,16 @@ impl Recorder {
         Ok(())
     }
 
-    /// A `"DolfTerm.MetricsMark"` message with `mark`.
-    pub(crate) fn on_marker(&mut self, mark: u32) {
+    /// A `"DolfTerm.MetricsMark"` message with `mark`, delivered when the QPC read `qpc`.
+    pub(crate) fn on_marker(&mut self, mark: u32, qpc: u64) {
         match mark {
             MARK_IDLE_START => self.idle = true,
             MARK_IDLE_END => self.idle = false,
-            _ => {}
+            probe => {
+                if self.probes.len() < MAX_PROBES {
+                    self.probes.push((probe, qpc));
+                }
+            }
         }
     }
 
@@ -173,13 +191,25 @@ impl Recorder {
             if i > 0 {
                 out.push(',');
             }
-            let _ = write!(out, "{ms}");
+            match ms {
+                Some(ms) => {
+                    let _ = write!(out, "{ms}");
+                }
+                None => out.push_str("null"),
+            }
         }
         let _ = write!(
             out,
-            "],\"presents\":{},\"idle_presents\":{}}}",
+            "],\"presents\":{},\"idle_presents\":{},\"marker_delivered_qpc\":[",
             self.presents, self.idle_presents
         );
+        for (i, (n, qpc)) in self.probes.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(out, "[{n},{qpc}]");
+        }
+        out.push_str("]}");
         out
     }
 }
@@ -216,6 +246,20 @@ mod tests {
         rec.on_present(at, || Some(ms(150))).unwrap();
     }
 
+    /// `key_latency_ms` as one entry per key sent, `None` for a key that was not measured.
+    fn keys(rec: &Recorder) -> Vec<Option<f64>> {
+        json(rec)["key_latency_ms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(serde_json::Value::as_f64)
+            .collect()
+    }
+
+    fn close_to(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-6)
+    }
+
     #[test]
     fn latency_is_recorded_after_output_and_present() {
         let (_dir, mut rec) = recorder();
@@ -228,11 +272,10 @@ mod tests {
         present(&mut rec, t0 + ms(18));
         // Later presents do not measure the same key again.
         present(&mut rec, t0 + ms(40));
-        let v = json(&rec);
-        let samples = v["key_latency_ms"].as_array().unwrap();
-        assert_eq!(samples.len(), 1, "{v}");
-        assert!((samples[0].as_f64().unwrap() - 8.0).abs() < 1e-6, "{v}");
-        assert_eq!(v["presents"], 3);
+        let samples = keys(&rec);
+        assert_eq!(samples.len(), 1, "{samples:?}");
+        assert!(close_to(samples[0], 8.0), "{samples:?}");
+        assert_eq!(json(&rec)["presents"], 3);
     }
 
     #[test]
@@ -243,13 +286,13 @@ mod tests {
         rec.on_output(t0);
         rec.on_key(t0 + ms(5));
         present(&mut rec, t0 + ms(8));
-        assert_eq!(json(&rec)["key_latency_ms"].as_array().unwrap().len(), 0);
+        // Sent but not measured yet.
+        assert_eq!(keys(&rec), [None]);
         rec.on_output(t0 + ms(20));
         present(&mut rec, t0 + ms(25));
-        let v = json(&rec);
-        let samples = v["key_latency_ms"].as_array().unwrap();
-        assert_eq!(samples.len(), 1, "{v}");
-        assert!((samples[0].as_f64().unwrap() - 20.0).abs() < 1e-6, "{v}");
+        let samples = keys(&rec);
+        assert_eq!(samples.len(), 1, "{samples:?}");
+        assert!(close_to(samples[0], 20.0), "{samples:?}");
     }
 
     #[test]
@@ -261,16 +304,19 @@ mod tests {
         // Output 1.2 s after the first key: too late for it, in time for the second.
         rec.on_output(t0 + ms(1200));
         present(&mut rec, t0 + ms(1210));
-        let v = json(&rec);
-        let samples = v["key_latency_ms"].as_array().unwrap();
-        assert_eq!(samples.len(), 1, "{v}");
-        assert!((samples[0].as_f64().unwrap() - 310.0).abs() < 1e-6, "{v}");
+        // In key order; the dropped key stays as `null`, so it can be counted as missing.
+        let samples = keys(&rec);
+        assert_eq!(samples.len(), 2, "{samples:?}");
+        assert_eq!(samples[0], None);
+        assert!(close_to(samples[1], 310.0), "{samples:?}");
         // A key never answered is dropped at a present more than a second later.
         rec.on_key(t0 + ms(2000));
         present(&mut rec, t0 + ms(3500));
         rec.on_output(t0 + ms(3600));
         present(&mut rec, t0 + ms(3610));
-        assert_eq!(json(&rec)["key_latency_ms"].as_array().unwrap().len(), 1);
+        let samples = keys(&rec);
+        assert_eq!(samples.len(), 3, "{samples:?}");
+        assert_eq!(samples[2], None);
     }
 
     #[test]
@@ -278,17 +324,32 @@ mod tests {
         let (_dir, mut rec) = recorder();
         let t0 = Instant::now();
         present(&mut rec, t0);
-        rec.on_marker(MARK_IDLE_START);
+        rec.on_marker(MARK_IDLE_START, 1);
         present(&mut rec, t0 + ms(1));
         present(&mut rec, t0 + ms(2));
-        rec.on_marker(MARK_IDLE_END);
+        rec.on_marker(MARK_IDLE_END, 2);
         present(&mut rec, t0 + ms(3));
-        // Unknown marks change nothing.
-        rec.on_marker(7);
+        // Probes do not open or close the idle window.
+        rec.on_marker(7, 3);
         present(&mut rec, t0 + ms(4));
         let v = json(&rec);
         assert_eq!(v["presents"], 5);
         assert_eq!(v["idle_presents"], 2);
+    }
+
+    #[test]
+    fn marker_probes_record_their_delivery_qpc() {
+        let (_dir, mut rec) = recorder();
+        rec.on_marker(MARK_IDLE_START, 10);
+        rec.on_marker(2, 1_000);
+        rec.on_marker(51, 2_500);
+        rec.on_marker(MARK_IDLE_END, 3_000);
+        let v = json(&rec);
+        assert_eq!(
+            v["marker_delivered_qpc"],
+            serde_json::json!([[2, 1_000], [51, 2_500]]),
+            "{v}"
+        );
     }
 
     #[test]
@@ -309,6 +370,7 @@ mod tests {
                 "first_frame_ms",
                 "idle_presents",
                 "key_latency_ms",
+                "marker_delivered_qpc",
                 "presents"
             ]
         );
@@ -316,6 +378,7 @@ mod tests {
         assert_eq!(v["key_latency_ms"].as_array().unwrap().len(), 0);
         assert_eq!(v["presents"].as_u64(), Some(1));
         assert_eq!(v["idle_presents"].as_u64(), Some(0));
+        assert_eq!(v["marker_delivered_qpc"].as_array().unwrap().len(), 0);
     }
 
     #[test]

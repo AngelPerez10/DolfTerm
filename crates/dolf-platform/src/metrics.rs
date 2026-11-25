@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, GetLastError, HANDLE};
+use windows_sys::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows_sys::Win32::System::ProcessStatus::{
     K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
@@ -152,6 +153,25 @@ fn metrics_of(process: HANDLE) -> Result<ProcessMetrics, PlatformError> {
     })
 }
 
+/// The current `QueryPerformanceCounter` value. The counter is system-wide, so values read by
+/// different processes can be compared (the measurement tools time window messages with it).
+#[must_use]
+pub fn qpc_ticks() -> u64 {
+    let mut ticks = 0i64;
+    // SAFETY: valid out pointer to a live i64. The call cannot fail on Windows XP and later.
+    unsafe { QueryPerformanceCounter(&raw mut ticks) };
+    ticks.cast_unsigned()
+}
+
+/// Ticks per second of [`qpc_ticks`] (`QueryPerformanceFrequency`, fixed at boot).
+#[must_use]
+pub fn qpc_frequency() -> u64 {
+    let mut freq = 0i64;
+    // SAFETY: valid out pointer to a live i64. The call cannot fail on Windows XP and later.
+    unsafe { QueryPerformanceFrequency(&raw mut freq) };
+    freq.cast_unsigned()
+}
+
 fn filetime_ticks(ft: FILETIME) -> u64 {
     (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime)
 }
@@ -226,6 +246,20 @@ mod tests {
             second >= first + Duration::from_millis(40),
             "{first:?} {second:?}"
         );
+    }
+
+    #[test]
+    fn qpc_is_monotonic_and_has_a_frequency() {
+        let freq = qpc_frequency();
+        assert!(freq >= 1_000_000, "{freq}");
+        let a = qpc_ticks();
+        std::thread::sleep(Duration::from_millis(20));
+        let b = qpc_ticks();
+        assert!(a > 0 && b > a, "{a} {b}");
+        // About 20 ms elapsed between the two reads.
+        #[allow(clippy::cast_precision_loss)]
+        let ms = (b - a) as f64 * 1e3 / freq as f64;
+        assert!((15.0..1000.0).contains(&ms), "{ms}");
     }
 
     #[test]

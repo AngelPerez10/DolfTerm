@@ -653,7 +653,7 @@ impl App for Terminal {
             WindowEvent::Marker(mark) => {
                 // Without `--metrics-dir` the message is ignored (security rule S3).
                 if let Some(metrics) = self.metrics.as_mut() {
-                    metrics.on_marker(mark);
+                    metrics.on_marker(mark, dolf_platform::metrics::qpc_ticks());
                 }
                 Control::Idle
             }

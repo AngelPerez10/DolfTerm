@@ -30,5 +30,9 @@ gui_first_frame_ms = { max = 200.0 }
 gui_key_latency_p95_ms = { max = 20.7 }
 gui_idle_cpu_ms_10s = { max = 10.0 }
 gui_idle_presents = { max = 0.0 }
-gui_flood_key_latency_p95_ms = { max = 50.0 }
+# UI latency during the second flood: a registered-message probe from its post (QPC in
+# dolf-uibench) to its delivery to the app (QPC in dolfterm).
+gui_flood_ui_latency_p95_ms = { max = 50.0 }
+# Keys not measured (no output within 1 s) plus probes never delivered.
+gui_key_samples_missing = { max = 0.0 }
 gui_flood_private_growth_mib = { max = 20.0 }
