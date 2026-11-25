@@ -20,6 +20,7 @@ fn posts_to_a_foreign_window_are_refused() {
     assert!(ui_probe::post_close(desktop, me).is_err());
     assert!(ui_probe::post_syscommand(desktop, me, 0xF020).is_err());
     assert!(ui_probe::post_registered(desktop, me, "DolfTerm.MetricsMark", 0).is_err());
+    assert!(ui_probe::capture_client(desktop, me).is_err());
     // A handle that is not a window at all.
     assert!(ui_probe::post_char(0, me, 'x').is_err());
     assert!(ui_probe::post_char(0x1234_5670, me, 'x').is_err());

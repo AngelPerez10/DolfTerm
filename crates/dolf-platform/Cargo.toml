@@ -16,6 +16,8 @@ ui-probe = [
   "windows-sys/Win32_UI_WindowsAndMessaging",
   "windows-sys/Win32_UI_Input_KeyboardAndMouse",
   "windows-sys/Win32_System_Diagnostics_ToolHelp",
+  "windows-sys/Win32_Graphics_Gdi",
+  "windows-sys/Win32_Storage_Xps",
 ]
 
 [dependencies]

@@ -354,6 +354,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
 
 [[package]]
+name = "dolf-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dolf-config",
+ "dolf-diag",
+ "dolf-platform",
+ "dolf-render",
+ "dolf-session",
+ "dolf-term",
+ "dolf-ui",
+ "dolf-window",
+ "tempfile",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
 name = "dolf-bench"
 version = "0.1.0"
 dependencies = [
