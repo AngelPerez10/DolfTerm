@@ -56,6 +56,9 @@ pub struct PointerController {
     wheel: WheelLines,
     drag: Option<LocalDrag>,
     reported: MouseButtons,
+    /// Cell and modifiers of the last report sent, where [`PointerController::cancel`] releases
+    /// the buttons still reported as held.
+    last_report: Option<(u16, u16, Modifiers)>,
     wheel_acc: i32,
 }
 
@@ -66,6 +69,7 @@ impl PointerController {
             wheel,
             drag: None,
             reported: MouseButtons::default(),
+            last_report: None,
             wheel_acc: 0,
         }
     }
@@ -74,11 +78,41 @@ impl PointerController {
         self.wheel = wheel;
     }
 
-    /// Forgets any drag and the wheel remainder (capture or focus lost).
-    pub fn cancel(&mut self) {
+    /// Forgets any drag and the wheel remainder (capture or focus lost), and releases every
+    /// button the application saw pressed: the window drops the real release of a cancelled
+    /// press, so without these reports the application would keep the button held.
+    ///
+    /// The releases (left, middle, right) are at the cell and with the modifiers of the last
+    /// report.
+    #[must_use = "the releases must be sent to the application"]
+    pub fn cancel(&mut self) -> Vec<PointerAction> {
         self.drag = None;
-        self.reported = MouseButtons::default();
         self.wheel_acc = 0;
+        let held = std::mem::take(&mut self.reported);
+        let (col, row, mods) = self.last_report.unwrap_or_default();
+        [
+            (held.left, TermButton::Left),
+            (held.middle, TermButton::Middle),
+            (held.right, TermButton::Right),
+        ]
+        .into_iter()
+        .filter(|&(on, _)| on)
+        .map(|(_, button)| {
+            PointerAction::Report(MouseReport {
+                button,
+                kind: MouseEventKind::Release,
+                col,
+                row,
+                mods,
+            })
+        })
+        .collect()
+    }
+
+    /// Remembers where `r` was reported, for [`PointerController::cancel`].
+    fn sent(&mut self, r: MouseReport) -> PointerAction {
+        self.last_report = Some((r.col, r.row, r.mods));
+        PointerAction::Report(r)
     }
 
     #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -92,13 +126,8 @@ impl PointerController {
     ) -> Vec<PointerAction> {
         if reporting(ctx, mods) {
             set_button(&mut self.reported, b, true);
-            return vec![PointerAction::Report(report(
-                term_button(b),
-                MouseEventKind::Press,
-                at,
-                mods,
-                ctx,
-            ))];
+            let r = report(term_button(b), MouseEventKind::Press, at, mods, ctx);
+            return vec![self.sent(r)];
         }
         match b {
             MouseButton::Left => self.left_down(at, mods, clicks, ctx),
@@ -202,13 +231,8 @@ impl PointerController {
             return Vec::new();
         }
         let button = held.map_or(TermButton::None, term_button);
-        vec![PointerAction::Report(report(
-            button,
-            MouseEventKind::Motion,
-            at,
-            mods,
-            ctx,
-        ))]
+        let r = report(button, MouseEventKind::Motion, at, mods, ctx);
+        vec![self.sent(r)]
     }
 
     #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -230,13 +254,8 @@ impl PointerController {
         }
         if is_set(self.reported, b) {
             set_button(&mut self.reported, b, false);
-            return vec![PointerAction::Report(report(
-                term_button(b),
-                MouseEventKind::Release,
-                at,
-                mods,
-                ctx,
-            ))];
+            let r = report(term_button(b), MouseEventKind::Release, at, mods, ctx);
+            return vec![self.sent(r)];
         }
         Vec::new()
     }
@@ -267,7 +286,7 @@ impl PointerController {
                 TermButton::WheelDown
             };
             let r = report(button, MouseEventKind::Press, at, mods, ctx);
-            return (0..count).map(|_| PointerAction::Report(r)).collect();
+            return (0..count).map(|_| self.sent(r)).collect();
         }
         let alt_arrows = ctx.modes.alt_screen && ctx.modes.alternate_scroll;
         match self.wheel {
@@ -720,8 +739,73 @@ mod tests {
         let mut p = controller();
         let c = ctx();
         p.on_down(MouseButton::Left, at(0, 0), none(), 1, &c);
-        p.cancel();
+        assert_eq!(p.cancel(), Vec::new());
         assert_eq!(p.on_move(at(0, 5), none(), left(), &c), Vec::new());
         assert_eq!(p.on_up(MouseButton::Left, at(0, 5), none(), &c), Vec::new());
+    }
+
+    #[test]
+    fn cancel_releases_reported_buttons() {
+        let mut p = controller();
+        let c = mouse_ctx(MouseTracking::Drag);
+        // Column 2, row 3.
+        p.on_down(MouseButton::Left, at(3, 2), none(), 1, &c);
+        assert_eq!(
+            p.cancel(),
+            vec![PointerAction::Report(MouseReport {
+                button: TermButton::Left,
+                kind: MouseEventKind::Release,
+                col: 2,
+                row: 3,
+                mods: Modifiers::default(),
+            })]
+        );
+        assert_eq!(p.cancel(), Vec::new());
+        // The real release that follows is no longer reported.
+        assert_eq!(p.on_up(MouseButton::Left, at(3, 2), none(), &c), Vec::new());
+    }
+
+    #[test]
+    fn cancel_releases_every_held_button_at_the_last_report() {
+        let mut p = controller();
+        let c = mouse_ctx(MouseTracking::Drag);
+        let ctrl = KeyMods {
+            ctrl: true,
+            ..none()
+        };
+        p.on_down(MouseButton::Right, at(1, 1), none(), 1, &c);
+        p.on_down(MouseButton::Left, at(1, 1), none(), 1, &c);
+        p.on_move(at(4, 7), ctrl, left(), &c);
+        let release = |button| {
+            PointerAction::Report(MouseReport {
+                button,
+                kind: MouseEventKind::Release,
+                col: 7,
+                row: 4,
+                mods: Modifiers {
+                    ctrl: true,
+                    ..Modifiers::default()
+                },
+            })
+        };
+        assert_eq!(
+            p.cancel(),
+            vec![release(TermButton::Left), release(TermButton::Right)]
+        );
+    }
+
+    #[test]
+    fn cancel_without_reported_buttons_reports_nothing() {
+        let mut p = controller();
+        let c = mouse_ctx(MouseTracking::Motion);
+        assert_eq!(p.cancel(), Vec::new());
+        // Motion and wheel reports hold no button.
+        p.on_move(at(1, 1), none(), MouseButtons::default(), &c);
+        p.on_wheel(120, at(1, 1), none(), &c);
+        assert_eq!(p.cancel(), Vec::new());
+        // A press whose release was already reported is not released again.
+        p.on_down(MouseButton::Middle, at(1, 1), none(), 1, &c);
+        p.on_up(MouseButton::Middle, at(1, 1), none(), &c);
+        assert_eq!(p.cancel(), Vec::new());
     }
 }

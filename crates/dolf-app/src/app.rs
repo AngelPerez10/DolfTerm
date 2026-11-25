@@ -782,11 +782,14 @@ impl Terminal {
         merge(control, self.pending_frame())
     }
 
-    fn on_focus(&mut self, focused: bool) -> Control {
+    fn on_focus(&mut self, window: &Window, focused: bool) -> Control {
         self.focused = focused;
+        let mut control = Control::Idle;
         if !focused {
             self.keys.reset();
-            self.pointer.cancel();
+            // The buttons the application saw pressed are released before the focus-out report.
+            let releases = self.pointer.cancel();
+            control = self.apply_pointer(window, releases);
         }
         let report = self
             .with_terminal(|t| encode_focus(focused, t.mouse_modes()))
@@ -794,7 +797,7 @@ impl Terminal {
         if let Some(bytes) = report {
             self.write_report(bytes.to_vec());
         }
-        self.redraw()
+        merge(control, self.redraw())
     }
 
     /// Handles a [`render`](RenderError) failure of the current graphics objects.
@@ -1047,7 +1050,7 @@ impl App for Terminal {
                 Control::Idle
             }
             WindowEvent::DpiChanged { dpi } => self.on_dpi(window, dpi),
-            WindowEvent::Focus(focused) => self.on_focus(focused),
+            WindowEvent::Focus(focused) => self.on_focus(window, focused),
             WindowEvent::CloseRequested => self.on_close(),
             WindowEvent::Wake => self.on_wake(window),
             WindowEvent::Marker(mark) => {
@@ -1062,10 +1065,11 @@ impl App for Terminal {
             | WindowEvent::MouseMove { .. }
             | WindowEvent::Wheel { .. } => self.on_pointer(window, event),
             // Capture or focus lost with buttons held (also when a paste dialog opens from a
-            // press): forget the press, whose release never comes.
+            // press): forget the press, whose release the window drops, and release the buttons
+            // the application saw pressed.
             WindowEvent::MouseCancel => {
-                self.pointer.cancel();
-                Control::Idle
+                let releases = self.pointer.cancel();
+                self.apply_pointer(window, releases)
             }
         }
     }
