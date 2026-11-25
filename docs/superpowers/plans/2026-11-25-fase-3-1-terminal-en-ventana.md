@@ -615,8 +615,8 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
 #[test] fn shell_resolution_follows_config() { /* unit: shell::resolve con default_shell "Command Prompt" → cmd.exe */ }
 ```
   (Añadir a `ui_probe` `post_syscommand(hwnd, owner_pid, cmd: usize)` para el test de minimizar.)
-  `--config` se resuelve en `dolf-app` (no en `paths::config_file()`)
-  en tests, se añade ahí con prueba propia; nunca se toca la config real del usuario en tests.
+  `--config` se resuelve en `dolf-app` (no en `paths::config_file()`), con su propia prueba;
+  los tests nunca tocan la config real del usuario.
 
 - [ ] **Step 2: Verificar que fallan** — Run: `cargo test -p dolf-app` · Expected: FAIL.
 - [ ] **Step 3: Implementar.**
