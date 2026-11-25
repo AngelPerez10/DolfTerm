@@ -55,6 +55,12 @@ impl KeyTranslator {
         self.pending = Swallow::Nothing;
     }
 
+    /// Marks the current key-down as consumed by a shortcut: the next text event is dropped
+    /// only if it is a control character, so a key that produces no character swallows nothing.
+    pub fn consumed(&mut self) {
+        self.pending = Swallow::ControlOnly;
+    }
+
     /// Handles a character from `WM_CHAR`; `None` when it belongs to a key already handled.
     pub fn on_text(&mut self, ch: char) -> Option<KeyEvent> {
         match self.pending {
@@ -112,6 +118,15 @@ mod tests {
             repeat: false,
             base_char: base,
         }
+    }
+
+    #[test]
+    fn consumed_key_swallows_only_its_control_char() {
+        let mut t = KeyTranslator::default();
+        t.consumed();
+        assert_eq!(t.on_text('\u{16}'), None);
+        t.consumed();
+        assert!(t.on_text('a').is_some());
     }
 
     #[test]

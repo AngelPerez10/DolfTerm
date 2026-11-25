@@ -1,7 +1,7 @@
 //! Grid layout: how many cells fit in the client area.
 
 use dolf_render::CellMetrics;
-use dolf_term::{GridSize, MAX_COLS, MAX_ROWS};
+use dolf_term::{GridSize, MAX_COLS, MAX_ROWS, Side};
 
 /// Terminal padding in physical pixels: 10 DIP at `dpi`.
 #[must_use]
@@ -27,6 +27,51 @@ pub fn grid_for(client_px: (u32, u32), cell: CellMetrics, padding_px: f32) -> Op
         cell_width_px: px_u16(cell.width_px),
         cell_height_px: px_u16(cell.height_px),
     })
+}
+
+/// The cell under a pointer position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellHit {
+    /// May be negative or `>= rows` when the pointer is outside the grid (captured drag).
+    pub row: i32,
+    /// Clamped to `0..cols`.
+    pub col: u16,
+    /// Which half of the cell the point is in.
+    pub side: Side,
+}
+
+/// Maps a client-area pixel position to the cell under it.
+#[must_use]
+pub fn cell_at(pos_px: (i32, i32), cell: CellMetrics, padding_px: f32, grid: GridSize) -> CellHit {
+    let cw = cell.width_px.max(1.0);
+    let ch = cell.height_px.max(1.0);
+    #[allow(clippy::cast_precision_loss)]
+    let (x, y) = (
+        (pos_px.0 as f32 - padding_px) / cw,
+        (pos_px.1 as f32 - padding_px) / ch,
+    );
+    let cols = grid.cols.max(1);
+    let (col, side) = if x.is_nan() || x < 0.0 {
+        (0, Side::Left)
+    } else if x >= f32::from(cols) {
+        (cols - 1, Side::Right)
+    } else {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let col = (x.floor() as u16).min(cols - 1);
+        let side = if x.fract() > 0.5 {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        (col, side)
+    };
+    #[allow(clippy::cast_possible_truncation)]
+    let row = if y.is_nan() {
+        0
+    } else {
+        y.floor().clamp(-1.0e9, 1.0e9) as i32
+    };
+    CellHit { row, col, side }
 }
 
 /// `floor((dim - 2 * padding) / cell)` clamped to `1..=max`.
@@ -62,6 +107,48 @@ mod tests {
             underline_h_px: 1.0,
             strike_y_px: h / 2.0,
         }
+    }
+
+    #[test]
+    fn cell_at_maps_pixels_to_cells() {
+        let g = GridSize::new(80, 24);
+        let c = cell(10.0, 20.0);
+        let hit = |x, y| cell_at((x, y), c, 10.0, g);
+        assert_eq!(
+            hit(15, 15),
+            CellHit {
+                row: 0,
+                col: 0,
+                side: Side::Left
+            }
+        );
+        assert_eq!(
+            hit(24, 15),
+            CellHit {
+                row: 0,
+                col: 1,
+                side: Side::Left
+            }
+        );
+        assert_eq!(
+            hit(29, 15),
+            CellHit {
+                row: 0,
+                col: 1,
+                side: Side::Right
+            }
+        );
+    }
+
+    #[test]
+    fn cell_at_outside_the_grid() {
+        let g = GridSize::new(80, 24);
+        let c = cell(10.0, 20.0);
+        assert!(cell_at((15, -30), c, 10.0, g).row < 0);
+        assert_eq!(cell_at((15, 5000), c, 10.0, g).row, 249);
+        let far = cell_at((100_000, 15), c, 10.0, g);
+        assert_eq!((far.col, far.side), (79, Side::Right));
+        assert_eq!(cell_at((-50, 15), c, 10.0, g).col, 0);
     }
 
     #[test]

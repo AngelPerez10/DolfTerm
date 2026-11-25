@@ -5,7 +5,13 @@
 mod keys;
 mod layout;
 mod pane;
+mod paste;
+mod pointer;
+mod shortcuts;
 
 pub use keys::KeyTranslator;
-pub use layout::{grid_for, padding_px};
+pub use layout::{CellHit, cell_at, grid_for, padding_px};
 pub use pane::TerminalPane;
+pub use paste::{MAX_PASTE_BYTES, PREVIEW_CHARS, PREVIEW_LINES, PastePlan, plan_paste};
+pub use pointer::{PointerAction, PointerContext, PointerController};
+pub use shortcuts::{Command, shortcut};
