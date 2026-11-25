@@ -24,6 +24,13 @@ pub(crate) fn exe() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_dolfterm"))
 }
 
+/// `path` as a TOML literal string (no escapes; temporary paths contain no `'`).
+pub(crate) fn toml_literal(path: &std::path::Path) -> String {
+    let text = path.to_str().unwrap();
+    assert!(!text.contains('\''), "{text}");
+    format!("'{text}'")
+}
+
 /// A running `dolfterm.exe`, killed on drop if it has not exited.
 pub(crate) struct Dolfterm {
     child: Child,
@@ -32,11 +39,19 @@ pub(crate) struct Dolfterm {
 }
 
 impl Dolfterm {
-    /// Launches the app with the test configuration plus `extra` arguments.
+    /// Launches the app with the test configuration (Command Prompt, starting in the temporary
+    /// directory) plus `extra` arguments.
     pub(crate) fn launch(extra: &[&str]) -> Dolfterm {
         let dir = tempfile::tempdir().unwrap();
+        let start = toml_literal(dir.path());
+        Self::launch_in(dir, &format!("starting_directory = {start}\n"), extra)
+    }
+
+    /// Launches the app in `dir` with the Command Prompt plus `config` (more TOML lines).
+    pub(crate) fn launch_in(dir: TempDir, config: &str, extra: &[&str]) -> Dolfterm {
+        let config_text = format!("default_shell = \"Command Prompt\"\n{config}");
         let config = dir.path().join("config.toml");
-        std::fs::write(&config, "default_shell = \"Command Prompt\"\n").unwrap();
+        std::fs::write(&config, config_text).unwrap();
         let child = Command::new(exe())
             .arg("--config")
             .arg(&config)

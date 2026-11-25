@@ -170,3 +170,54 @@ fn panic_in_ui_closes_sessions() {
         );
     }
 }
+
+/// Reads `file` once it holds a complete line (the shell writes it asynchronously).
+fn wait_line(file: &std::path::Path, timeout: Duration) -> Option<String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(file)
+            && text.ends_with('\n')
+        {
+            return Some(text.trim_end().to_owned());
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn shell_starts_in_the_configured_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = dir.path().join("start here");
+    std::fs::create_dir(&start).unwrap();
+    let config = format!("starting_directory = {}\n", common::toml_literal(&start));
+    let mut app = Dolfterm::launch_in(dir, &config, &[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    // `cd` with no argument prints the current directory; written relative to it.
+    app.type_text(hwnd, "cd> cwd.txt\r");
+    let cwd = wait_line(&start.join("cwd.txt"), Duration::from_secs(5));
+    assert_eq!(cwd.as_deref(), start.to_str());
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[test]
+fn missing_starting_directory_falls_back_to_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("does-not-exist");
+    let out = dir.path().join("cwd.txt");
+    let config = format!("starting_directory = {}\n", common::toml_literal(&missing));
+    let mut app = Dolfterm::launch_in(dir, &config, &[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    // Written to an absolute path in the temporary directory, never into the profile.
+    app.type_text(hwnd, &format!("cd> \"{}\"\r", out.display()));
+    let cwd = wait_line(&out, Duration::from_secs(5)).expect("the shell did not run the command");
+    let home = dolf_platform::paths::home_dir().unwrap();
+    assert_eq!(Some(cwd.as_str()), home.to_str());
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}

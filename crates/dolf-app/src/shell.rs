@@ -5,10 +5,10 @@
 //! library only to share this would pull the window and GPU crates into the probe.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use dolf_config::Config;
-use dolf_platform::{RealSystem, default_shell, discover_shells};
+use dolf_platform::{RealSystem, default_shell, discover_shells, paths};
 
 /// Why no shell could be chosen.
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +25,27 @@ pub(crate) fn resolve(config: &Config) -> Result<(PathBuf, Vec<OsString>), Shell
     let profile =
         default_shell(&shells, config.default_shell.as_deref()).ok_or(ShellError::NoShell)?;
     Ok((profile.program.clone(), profile.args.clone()))
+}
+
+/// Working directory for a new session: `config.starting_directory` if it is an existing
+/// directory now, else the user's profile folder, else `None` (inherit `DolfTerm`'s).
+pub(crate) fn starting_directory(config: &Config) -> Option<PathBuf> {
+    choose_cwd(config.starting_directory.as_deref(), paths::home_dir())
+}
+
+fn choose_cwd(configured: Option<&Path>, home: Option<PathBuf>) -> Option<PathBuf> {
+    let usable = |p: &Path| p.is_absolute() && p.is_dir();
+    if let Some(dir) = configured {
+        if usable(dir) {
+            return Some(dir.to_path_buf());
+        }
+        // The path is user data: only its length is logged (D24).
+        tracing::warn!(
+            path_len = dir.as_os_str().len(),
+            "starting_directory is not an existing directory; using the profile folder"
+        );
+    }
+    home.filter(|h| usable(h))
 }
 
 #[cfg(test)]
@@ -47,5 +68,45 @@ mod tests {
             "{program:?}"
         );
         assert_eq!(args, Vec::<OsString>::new());
+    }
+}
+
+#[cfg(test)]
+mod cwd_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn configured_directory_is_used_when_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(
+            choose_cwd(Some(dir.path()), Some(home.path().to_path_buf())),
+            Some(dir.path().to_path_buf())
+        );
+    }
+
+    #[test]
+    fn missing_or_non_directory_falls_back_to_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, "x").unwrap();
+        for configured in [Some(dir.path().join("missing")), Some(file), None] {
+            assert_eq!(
+                choose_cwd(configured.as_deref(), Some(home.path().to_path_buf())),
+                Some(home.path().to_path_buf()),
+                "{configured:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_usable_directory_inherits() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert_eq!(choose_cwd(Some(&missing), Some(missing.clone())), None);
+        assert_eq!(choose_cwd(None, None), None);
+        assert_eq!(choose_cwd(Some(Path::new("relative")), None), None);
     }
 }

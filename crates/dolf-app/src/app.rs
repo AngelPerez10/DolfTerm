@@ -249,7 +249,7 @@ fn start_session(
     let id = manager.spawn(SessionSpec {
         program,
         args,
-        cwd: None,
+        cwd: shell::starting_directory(config),
         size: grid,
         terminal,
     })?;

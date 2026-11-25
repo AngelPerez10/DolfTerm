@@ -12,6 +12,8 @@ pub const DEFAULT_SCROLLBACK: u32 = 10_000;
 /// Largest accepted `scrollback_lines` value. Must equal `dolf_term::MAX_SCROLLBACK_LINES` (the
 /// terminal's own cap); a const assertion in `dolf-probe` enforces it.
 pub const MAX_SCROLLBACK: u32 = 100_000;
+/// Longest accepted `starting_directory`, in characters.
+pub const MAX_STARTING_DIRECTORY_CHARS: usize = 4096;
 /// Largest configuration file that is read; bigger files are rejected unread.
 pub const MAX_CONFIG_BYTES: u64 = 1_048_576;
 
@@ -35,6 +37,10 @@ pub struct Config {
     pub clipboard: ClipboardSetting,
     /// Name of the shell to launch by default, if set.
     pub default_shell: Option<String>,
+    /// Working directory of new sessions, if set: an absolute path without control or
+    /// bidirectional-override characters, at most [`MAX_STARTING_DIRECTORY_CHARS`] long. Whether
+    /// it exists is checked when a session starts, not here.
+    pub starting_directory: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -43,6 +49,7 @@ impl Default for Config {
             scrollback_lines: DEFAULT_SCROLLBACK,
             clipboard: ClipboardSetting::CopyOnly,
             default_shell: None,
+            starting_directory: None,
         }
     }
 }
@@ -195,8 +202,36 @@ impl Config {
                 "default_shell must not be blank".to_owned(),
             ));
         }
+        if let Some(dir) = &self.starting_directory {
+            validate_starting_directory(dir)?;
+        }
         Ok(())
     }
+}
+
+/// Characters that reorder text and could disguise a path (bidirectional overrides/isolates).
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The messages never contain the path (it is user data).
+fn validate_starting_directory(dir: &Path) -> Result<(), ConfigError> {
+    let invalid = |why: &str| Err(ConfigError::Invalid(format!("starting_directory {why}")));
+    let Some(text) = dir.to_str() else {
+        return invalid("must be valid Unicode");
+    };
+    if text.chars().count() > MAX_STARTING_DIRECTORY_CHARS {
+        return invalid(&format!(
+            "exceeds {MAX_STARTING_DIRECTORY_CHARS} characters"
+        ));
+    }
+    if text.chars().any(|c| c.is_control() || is_bidi_control(c)) {
+        return invalid("contains control characters");
+    }
+    if !dir.is_absolute() {
+        return invalid("must be an absolute path");
+    }
+    Ok(())
 }
 
 /// Loads the configuration at `path`, falling back to defaults on any failure.
@@ -286,6 +321,44 @@ mod tests {
             Config::from_toml_str("default_shell = \"  \""),
             Err(ConfigError::Invalid(_))
         ));
+    }
+    #[test]
+    fn starting_directory_accepts_an_absolute_path() {
+        let c = Config::from_toml_str(r"starting_directory = 'C:\Work\projects'").unwrap();
+        assert_eq!(
+            c.starting_directory.as_deref(),
+            Some(Path::new(r"C:\Work\projects"))
+        );
+        assert_eq!(Config::default().starting_directory, None);
+    }
+    #[test]
+    fn starting_directory_must_be_absolute() {
+        for bad in ["projects", r"..\x", r"\no-drive", "C:relative"] {
+            let err = Config::from_toml_str(&format!("starting_directory = '{bad}'")).unwrap_err();
+            assert!(matches!(err, ConfigError::Invalid(_)), "{bad}: {err:?}");
+        }
+    }
+    #[test]
+    fn starting_directory_rejects_controls_and_empty() {
+        // TOML basic strings: `\\` is one backslash, `\u0007` a BEL and `\n` a newline.
+        for bad in [
+            r#""C:\\a\u0007b""#,
+            r#""C:\\a\nb""#,
+            r#""C:\\a\u202eb""#,
+            "''",
+        ] {
+            let err = Config::from_toml_str(&format!("starting_directory = {bad}")).unwrap_err();
+            assert!(matches!(err, ConfigError::Invalid(_)), "{bad}: {err:?}");
+        }
+    }
+    #[test]
+    fn starting_directory_length_is_limited() {
+        let ok = format!(r"C:\{}", "a".repeat(MAX_STARTING_DIRECTORY_CHARS - 3));
+        assert!(Config::from_toml_str(&format!("starting_directory = '{ok}'")).is_ok());
+        let long = format!(r"C:\{}", "a".repeat(MAX_STARTING_DIRECTORY_CHARS - 2));
+        let err = Config::from_toml_str(&format!("starting_directory = '{long}'")).unwrap_err();
+        assert!(matches!(err, ConfigError::Invalid(_)), "{err:?}");
+        assert!(!err.to_string().contains("aaaa"), "{err}");
     }
     #[test]
     fn oversized_file_is_rejected_without_reading_it_all() {

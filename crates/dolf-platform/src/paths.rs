@@ -5,7 +5,7 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, SHGetKnownFolderPath,
+    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData, SHGetKnownFolderPath,
 };
 use windows_sys::core::GUID;
 
@@ -41,6 +41,12 @@ pub fn config_file() -> Option<PathBuf> {
     known_folder(&FOLDERID_RoamingAppData).map(|p| p.join("DolfTerm").join("config.toml"))
 }
 
+/// The user's profile folder (`%USERPROFILE%`) resolved via `FOLDERID_Profile`.
+#[must_use]
+pub fn home_dir() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Profile)
+}
+
 /// `%LOCALAPPDATA%\DolfTerm\logs` resolved via `FOLDERID_LocalAppData`.
 #[must_use]
 pub fn log_dir() -> Option<PathBuf> {
@@ -56,6 +62,13 @@ mod tests {
         let p = config_file().unwrap();
         assert!(p.is_absolute());
         assert!(p.ends_with(r"DolfTerm\config.toml"));
+    }
+
+    #[test]
+    fn home_dir_is_an_existing_absolute_directory() {
+        let p = home_dir().unwrap();
+        assert!(p.is_absolute());
+        assert!(p.is_dir());
     }
 
     #[test]
