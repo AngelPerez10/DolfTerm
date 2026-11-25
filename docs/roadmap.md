@@ -32,5 +32,5 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 ## Entradas pendientes del usuario
 
 - **Referencia visual**: recibida e inventariada en [`design/REFERENCIA-VISUAL.md`](design/REFERENCIA-VISUAL.md). Falta copiar las capturas originales a `design/` en la raíz del repo.
-- Por aclarar en la Fase 3: qué hace el icono de globo de la barra superior; fuente monoespaciada del terminal.
+- Por aclarar en la Fase 3: qué hace el icono de globo de la barra superior.
 - **Licencia** del proyecto (de momento proyecto personal, sólo dependencias permisivas).

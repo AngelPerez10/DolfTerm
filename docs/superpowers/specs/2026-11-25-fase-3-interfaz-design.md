@@ -341,7 +341,7 @@ crecimiento 0,00 MiB y 0 muestras perdidas. Detalle en ARCHITECTURE §6.
 Definiciones de medida (decididas al construir el arnés, D30; ningún presupuesto se relajó):
 
 - **Primer frame**: mediana de 3 lanzamientos tras un lanzamiento de calentamiento descartado.
-  El primer lanzamiento tras enlazar un binario nuevo y sin firmar (antivirus, disco frío) se
+  El primer lanzamiento tras enlazar un binario nuevo y sin firmar (atribuido a antivirus y disco frío, sin verificar) se
   informa aparte como `gui_first_launch_after_build_ms`, sin límite.
 - **Crecimiento en inundación**: se mide en una segunda inundación, con el scrollback de 10 000
   líneas ya saturado por una primera (esa memoria está diseñada y acotada por

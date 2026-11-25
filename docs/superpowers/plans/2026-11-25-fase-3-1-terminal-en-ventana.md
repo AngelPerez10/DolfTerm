@@ -656,7 +656,9 @@ fn frame(t: &Terminal) -> RenderFrame { let mut f = RenderFrame::default(); t.re
   1. espera 5 s, `Marker(0)`, mide memoria privada y CPU, espera 10 s, mide de nuevo, `Marker(1)`;
   2. envía 200 caracteres `x` con `post_char` cada 40 ms y luego Escape;
   3. escenario `flood`: escribe `type <archivo temporal de 8 MiB>\r`, y mientras inunda envía 50
-     caracteres con 40 ms de separación; registra la latencia de esos y la memoria máxima;
+     sondas de mensaje registrado (`DolfTerm.MetricsMark`) con `PostMessage`, anotando el QPC al
+     enviarlas (latencia = entrega en `dolfterm` − envío; ver enmienda de los presupuestos);
+     registra la memoria máxima. Antes de esa inundación, una primera satura el scrollback;
   4. `post_close`, espera salida ≤ 6 s, lee `metrics.json`;
   imprime en stdout un objeto JSON con las métricas de abajo (mismo formato que `dolf-bench`).
 - `cargo xtask bench` compila `dolf-app` en release, ejecuta `dolf-uibench` y fusiona su JSON en

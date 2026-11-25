@@ -37,7 +37,7 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 ## Comandos
 
 ```powershell
-cargo xtask ci          # fmt, clippy (pedantic), tests y cargo-deny
+cargo xtask ci          # fmt, clippy (pedantic), tests, cargo-deny y shaders --check
 cargo xtask bench       # benchmarks contra los presupuestos de benches/budgets.toml
 cargo run -p dolf-probe -- --list-shells
 cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r\n"
