@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{ProcessHandle, Pty, PtyError, PtySize, SpawnRequest};
-use dolf_term::{GridSize, KeyEvent, Terminal, TerminalConfig, encode_key, encode_paste};
+use dolf_term::{GridSize, KeyEvent, Terminal, TerminalConfig, encode_key};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 #[cfg(test)]
@@ -275,19 +275,6 @@ impl Session {
         }
     }
 
-    /// Sanitizes and encodes pasted text (bracketed if the application asked) and queues it.
-    ///
-    /// # Errors
-    /// As [`Session::write`].
-    pub fn paste(&self, text: &str) -> Result<(), SessionError> {
-        let modes = self.shared.terminal().input_modes();
-        let bytes = encode_paste(text, modes);
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        self.write(bytes)
-    }
-
     /// Queues a resize of the pseudoconsole and the terminal (applied together).
     ///
     /// # Errors
@@ -312,7 +299,7 @@ impl Session {
     /// first force-closes an expired synchronized update.
     ///
     /// `f` runs with the terminal locked: it must not call back into the same session
-    /// ([`Session::send_key`], [`Session::paste`], [`Session::with_terminal`]), which would
+    /// ([`Session::send_key`], [`Session::with_terminal`]), which would
     /// deadlock. It should also be short, since the reader waits for the lock.
     pub fn with_terminal<R>(&self, f: impl FnOnce(&mut Terminal) -> R) -> R {
         let mut terminal = self.shared.terminal();
