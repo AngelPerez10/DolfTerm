@@ -12,7 +12,10 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device,
     ID3D11DeviceContext,
 };
-use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+    DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+};
 
 use crate::RenderError;
 
@@ -145,7 +148,8 @@ pub(crate) fn hresult_bits(hr: windows::core::HRESULT) -> u32 {
     u32::from_ne_bytes(hr.0.to_ne_bytes())
 }
 
-/// Maps a failed Direct3D/DXGI call: device removal/reset becomes `DeviceLost`.
+/// Maps a failed Direct3D/DXGI call: device removed, reset, hung or driver internal error become
+/// `DeviceLost` (the device must be recreated); anything else is `Hresult`.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "by value so it can be passed directly to `Result::map_err`"
@@ -156,7 +160,14 @@ pub(crate) fn map_err(err: windows::core::Error) -> RenderError {
 
 /// Maps a failing `HRESULT` (see `map_err`).
 pub(crate) fn map_hresult(hr: windows::core::HRESULT) -> RenderError {
-    if hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET {
+    if [
+        DXGI_ERROR_DEVICE_REMOVED,
+        DXGI_ERROR_DEVICE_RESET,
+        DXGI_ERROR_DEVICE_HUNG,
+        DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    ]
+    .contains(&hr)
+    {
         RenderError::DeviceLost
     } else {
         debug_assert_ne!(hr, S_OK);
@@ -169,7 +180,10 @@ mod tests {
     use super::{hresult_bits, map_hresult};
     use crate::RenderError;
     use windows::Win32::Foundation::E_INVALIDARG;
-    use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
+    use windows::Win32::Graphics::Dxgi::{
+        DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
+        DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    };
 
     #[test]
     fn device_removal_and_reset_map_to_device_lost() {
@@ -184,6 +198,14 @@ mod tests {
         assert!(matches!(
             map_hresult(E_INVALIDARG),
             RenderError::Hresult(0x8007_0057)
+        ));
+        assert!(matches!(
+            map_hresult(DXGI_ERROR_DEVICE_HUNG),
+            RenderError::DeviceLost
+        ));
+        assert!(matches!(
+            map_hresult(DXGI_ERROR_DRIVER_INTERNAL_ERROR),
+            RenderError::DeviceLost
         ));
         assert_eq!(hresult_bits(DXGI_ERROR_DEVICE_REMOVED), 0x887A_0005);
     }

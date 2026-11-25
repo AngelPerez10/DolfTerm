@@ -5,11 +5,11 @@
 
 use std::ffi::c_void;
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, E_POINTER, HANDLE, HWND};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11RenderTargetView,
-    ID3D11Texture2D,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Device,
+    ID3D11RenderTargetView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN,
@@ -24,7 +24,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Interface;
 
 use crate::RenderError;
-use crate::gpu::{Gpu, map_err, map_hresult};
+use crate::gpu::{Gpu, hresult_bits, map_err, map_hresult};
 
 /// Pixel format of every render target view of this crate (non-sRGB, see the module docs).
 const TARGET_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -39,6 +39,22 @@ const BUFFER_COUNT: u32 = 2;
 pub trait RenderTarget {
     /// Size of the target in physical pixels.
     fn size_px(&self) -> (u32, u32);
+}
+
+/// `E_INVALIDARG` as a `RenderError`: bad sizes and targets used with a foreign `Gpu`.
+fn invalid_arg() -> RenderError {
+    RenderError::Hresult(hresult_bits(E_INVALIDARG))
+}
+
+/// Fails unless `gpu` is the device that created a target. Mixing devices is undefined behaviour
+/// in D3D11 and happens easily during device-loss recovery, when an old and a new `Gpu` coexist;
+/// it is checked before any D3D call.
+fn ensure_same_device(owner: &ID3D11Device, gpu: &Gpu) -> Result<(), RenderError> {
+    if owner == gpu.device() {
+        Ok(())
+    } else {
+        Err(invalid_arg())
+    }
 }
 
 /// Converts an 8-bit colour to the normalised clear colour of a UNORM target (alpha 1).
@@ -60,15 +76,15 @@ fn create_rtv(gpu: &Gpu, texture: &ID3D11Texture2D) -> Result<ID3D11RenderTarget
             .CreateRenderTargetView(texture, None, Some(&raw mut rtv))
     }
     .map_err(map_err)?;
-    rtv.ok_or(RenderError::Hresult(crate::gpu::hresult_bits(
-        windows::Win32::Foundation::E_POINTER,
-    )))
+    rtv.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))
 }
 
 // ---------------------------------------------------------------------------------------------
 
 /// An off-screen BGRA texture: the target of golden-image tests and benchmarks.
 pub struct Offscreen {
+    /// The device that created the texture; every call checks the caller's `Gpu` against it.
+    device: ID3D11Device,
     texture: ID3D11Texture2D,
     rtv: ID3D11RenderTargetView,
     width: u32,
@@ -91,6 +107,9 @@ impl Offscreen {
     /// `RenderError::Hresult` for a zero or too large size or a failing device;
     /// `RenderError::DeviceLost` if the device is gone.
     pub fn new(gpu: &Gpu, width: u32, height: u32) -> Result<Offscreen, RenderError> {
+        if width == 0 || height == 0 {
+            return Err(invalid_arg());
+        }
         let desc = texture_desc(width, height, false);
         let mut texture = None;
         // SAFETY: `desc` describes a plain 2D render target texture with no initial data; the
@@ -100,11 +119,10 @@ impl Offscreen {
                 .CreateTexture2D(&raw const desc, None, Some(&raw mut texture))
         }
         .map_err(map_err)?;
-        let texture = texture.ok_or(RenderError::Hresult(crate::gpu::hresult_bits(
-            windows::Win32::Foundation::E_POINTER,
-        )))?;
+        let texture = texture.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))?;
         let rtv = create_rtv(gpu, &texture)?;
         Ok(Offscreen {
+            device: gpu.device().clone(),
             texture,
             rtv,
             width,
@@ -113,20 +131,30 @@ impl Offscreen {
     }
 
     /// Fills the whole target with `rgb` (alpha 255).
-    pub fn clear(&self, gpu: &Gpu, rgb: dolf_term::Rgb) {
-        // SAFETY: the view belongs to this device; the colour array outlives the call.
+    ///
+    /// # Errors
+    /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the target
+    /// (no D3D call is made).
+    pub fn clear(&self, gpu: &Gpu, rgb: dolf_term::Rgb) -> Result<(), RenderError> {
+        ensure_same_device(&self.device, gpu)?;
+        // SAFETY: the view belongs to this device (checked above); the colour array outlives
+        // the call.
         unsafe {
             gpu.context()
                 .ClearRenderTargetView(self.rtv(), &clear_color(rgb));
         }
+        Ok(())
     }
 
     /// Copies the target back to the CPU: `width * height * 4` bytes, row-major, top row first,
     /// each pixel in R, G, B, A order.
     ///
     /// # Errors
-    /// `RenderError::DeviceLost` or `RenderError::Hresult` if the copy or the mapping fails.
+    /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the target
+    /// (no D3D call is made); `RenderError::DeviceLost` or `RenderError::Hresult` if the copy or
+    /// the mapping fails.
     pub fn read_rgba(&self, gpu: &Gpu) -> Result<Vec<u8>, RenderError> {
+        ensure_same_device(&self.device, gpu)?;
         let desc = texture_desc(self.width, self.height, true);
         let mut staging = None;
         // SAFETY: `desc` describes a CPU-readable staging copy of this texture; the out-pointer
@@ -136,11 +164,10 @@ impl Offscreen {
                 .CreateTexture2D(&raw const desc, None, Some(&raw mut staging))
         }
         .map_err(map_err)?;
-        let staging: ID3D11Texture2D = staging.ok_or(RenderError::Hresult(
-            crate::gpu::hresult_bits(windows::Win32::Foundation::E_POINTER),
-        ))?;
+        let staging: ID3D11Texture2D =
+            staging.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))?;
         let ctx = gpu.context();
-        // SAFETY: both textures belong to this device and have the same size and format.
+        // SAFETY: both textures belong to this device (checked above) and have the same size and format.
         unsafe { ctx.CopyResource(&staging, &self.texture) };
 
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
@@ -221,6 +248,8 @@ fn flag_bits(flags: i32) -> u32 {
 
 /// The flip-model swap chain of a window.
 pub struct Surface {
+    /// The device that created the swap chain; every call checks the caller's `Gpu` against it.
+    device: ID3D11Device,
     swap_chain: IDXGISwapChain2,
     rtv: Option<ID3D11RenderTargetView>,
     waitable: HANDLE,
@@ -250,6 +279,10 @@ impl Surface {
         width: u32,
         height: u32,
     ) -> Result<Surface, RenderError> {
+        // A zero size would make DXGI take the size from the window, so `size_px` would lie.
+        if width == 0 || height == 0 {
+            return Err(invalid_arg());
+        }
         let hwnd = HWND(hwnd as *mut c_void);
         // SAFETY: COM queries and getters on live objects of this device.
         let factory: IDXGIFactory2 = unsafe {
@@ -291,6 +324,7 @@ impl Surface {
             swap_chain.GetFrameLatencyWaitableObject()
         };
         let mut surface = Surface {
+            device: gpu.device().clone(),
             swap_chain,
             rtv: None,
             waitable,
@@ -310,19 +344,31 @@ impl Surface {
     }
 
     /// Resizes the buffers to `width` x `height`. A zero dimension (minimised window) is a no-op:
-    /// the surface keeps its previous size and `ResizeBuffers` is not called.
+    /// the surface keeps its previous size and `ResizeBuffers` is not called. A resize to the
+    /// current size is also a no-op, unless an earlier failure left the surface without a render
+    /// target view: then it rebuilds the buffers and the view.
+    ///
+    /// `size_px` always reports the size of the swap chain buffers: it only changes once
+    /// `ResizeBuffers` succeeds.
     ///
     /// # Errors
-    /// `RenderError::DeviceLost` or `RenderError::Hresult` if `ResizeBuffers` fails; the surface
-    /// then has no render target view until a later successful resize.
+    /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the surface
+    /// (nothing is changed); `RenderError::DeviceLost` or `RenderError::Hresult` if
+    /// `ResizeBuffers` or the new view fails. The surface then has no render target view until a
+    /// later successful `resize`, which may be to the same size.
     pub fn resize(&mut self, gpu: &Gpu, width: u32, height: u32) -> Result<(), RenderError> {
-        if width == 0 || height == 0 || (width, height) == (self.width, self.height) {
+        ensure_same_device(&self.device, gpu)?;
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        if (width, height) == (self.width, self.height) && self.rtv.is_some() {
             return Ok(());
         }
         // Every reference to the back buffers must be released before `ResizeBuffers`.
         self.rtv = None;
         // SAFETY: unbinding render targets and flushing are always valid on the immediate
-        // context; afterwards no view of the old buffers is alive, as `ResizeBuffers` requires.
+        // context of this device (checked above); afterwards no view of the old buffers is
+        // alive, as `ResizeBuffers` requires.
         unsafe {
             gpu.context().OMSetRenderTargets(None, None);
             gpu.context().Flush();
@@ -335,6 +381,7 @@ impl Surface {
             )
         }
         .map_err(map_err)?;
+        // The buffers now have the new size, whether or not the view below can be created.
         self.width = width;
         self.height = height;
         self.create_rtv(gpu)
@@ -360,6 +407,19 @@ impl Surface {
         } else {
             Err(map_hresult(hr))
         }
+    }
+
+    /// Whether the surface currently has a render target view (test hook).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn has_target_view(&self) -> bool {
+        self.rtv.is_some()
+    }
+
+    /// Drops the render target view, as a failed resize does (test hook).
+    #[cfg(feature = "test-support")]
+    pub fn simulate_lost_target_view(&mut self) {
+        self.rtv = None;
     }
 
     /// The render target view of the current back buffer (`None` after a failed resize).

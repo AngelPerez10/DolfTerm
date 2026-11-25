@@ -5,13 +5,13 @@
 use dolf_render::testing::{images_match, read_png, write_png};
 use dolf_render::{Gpu, GpuPreference, Offscreen, RenderError, RenderTarget, Surface};
 use dolf_term::Rgb;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassExW,
     UnregisterClassW, WINDOW_EX_STYLE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::w;
+use windows::core::{HSTRING, PCWSTR, w};
 
 #[test]
 fn warp_device_is_created() {
@@ -26,7 +26,7 @@ fn hardware_preference_yields_a_usable_device() {
     let g = Gpu::new(GpuPreference::Hardware).unwrap();
     g.check_device().unwrap();
     let o = Offscreen::new(&g, 2, 2).unwrap();
-    o.clear(&g, Rgb { r: 1, g: 2, b: 3 });
+    o.clear(&g, Rgb { r: 1, g: 2, b: 3 }).unwrap();
     assert_eq!(&o.read_rgba(&g).unwrap()[..4], &[1, 2, 3, 255]);
 }
 
@@ -42,7 +42,8 @@ fn offscreen_clear_reads_back() {
             g: 20,
             b: 30,
         },
-    );
+    )
+    .unwrap();
     let px = o.read_rgba(&g).unwrap();
     assert_eq!(px.len(), 4 * 2 * 4);
     assert_eq!(&px[..4], &[10, 20, 30, 255]);
@@ -93,55 +94,159 @@ extern "system" fn test_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
     unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }
 
+/// A hidden top-level window owned by this test thread, with its own window class (tests run
+/// in parallel, so each one registers a distinct class name).
+struct TestWindow {
+    class: HSTRING,
+    instance: HINSTANCE,
+    hwnd: HWND,
+}
+
+impl TestWindow {
+    fn new(class_name: &str) -> TestWindow {
+        let class = HSTRING::from(class_name);
+        // SAFETY: a null module name returns the handle of the test executable.
+        let instance: HINSTANCE = unsafe { GetModuleHandleW(None) }
+            .unwrap_or_else(|e| panic!("test window setup failed: {e}"))
+            .into();
+        let wc = WNDCLASSEXW {
+            cbSize: u32::try_from(size_of::<WNDCLASSEXW>())
+                .unwrap_or_else(|e| panic!("test window setup failed: {e}")),
+            lpfnWndProc: Some(test_wndproc),
+            hInstance: instance,
+            lpszClassName: PCWSTR(class.as_ptr()),
+            ..Default::default()
+        };
+        // SAFETY: `wc` is fully initialised; `class` outlives the registration (it is stored in
+        // the returned value and the class is unregistered in `Drop`).
+        assert_ne!(unsafe { RegisterClassExW(&raw const wc) }, 0);
+        // SAFETY: the class was registered above; the window is never shown (no WS_VISIBLE).
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE::default(),
+                &class,
+                w!("dolf-render test"),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                64,
+                64,
+                None,
+                None,
+                Some(instance),
+                None,
+            )
+        }
+        .unwrap_or_else(|e| panic!("test window setup failed: {e}"));
+        TestWindow {
+            class,
+            instance,
+            hwnd,
+        }
+    }
+
+    fn raw(&self) -> isize {
+        self.hwnd.0 as isize
+    }
+}
+
+impl Drop for TestWindow {
+    fn drop(&mut self) {
+        // SAFETY: the window belongs to this thread; surfaces using it are declared after it in
+        // every test, so they are dropped first.
+        let destroyed = unsafe { DestroyWindow(self.hwnd) };
+        // SAFETY: the only window of the class was destroyed just above.
+        let unregistered = unsafe { UnregisterClassW(&self.class, Some(self.instance)) };
+        // Do not turn a failing test into an abort by panicking again while unwinding.
+        if !std::thread::panicking() {
+            destroyed.unwrap_or_else(|e| panic!("test window teardown failed: {e}"));
+            unregistered.unwrap_or_else(|e| panic!("test window teardown failed: {e}"));
+        }
+    }
+}
+
 #[test]
 fn surface_resize_to_zero_is_a_no_op() {
-    let class = w!("DolfRenderTestSurfaceWindow");
-    // SAFETY: a null module name returns the handle of the test executable.
-    let instance = unsafe { GetModuleHandleW(None) }.unwrap();
-    let wc = WNDCLASSEXW {
-        cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap(),
-        lpfnWndProc: Some(test_wndproc),
-        hInstance: instance.into(),
-        lpszClassName: class,
-        ..Default::default()
-    };
-    // SAFETY: `wc` is fully initialised and its class name is a static wide string.
-    assert_ne!(unsafe { RegisterClassExW(&raw const wc) }, 0);
-    // SAFETY: the class was registered above; the window is never shown (no WS_VISIBLE).
-    let hwnd = unsafe {
-        CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
-            class,
-            w!("dolf-render test"),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            64,
-            64,
-            None,
-            None,
-            Some(instance.into()),
-            None,
-        )
-    }
-    .unwrap();
+    let win = TestWindow::new("DolfRenderTestResizeZero");
+    let g = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut s = Surface::for_window(&g, win.raw(), 64, 64).unwrap();
+    assert_eq!(s.size_px(), (64, 64));
+    assert_ne!(s.waitable(), 0);
+    s.resize(&g, 0, 0).unwrap();
+    assert_eq!(s.size_px(), (64, 64));
+    s.resize(&g, 0, 32).unwrap();
+    assert_eq!(s.size_px(), (64, 64));
+    s.resize(&g, 96, 48).unwrap();
+    assert_eq!(s.size_px(), (96, 48));
+    s.present().unwrap();
+}
 
-    {
-        let g = Gpu::new(GpuPreference::Warp).unwrap();
-        let mut s = Surface::for_window(&g, hwnd.0 as isize, 64, 64).unwrap();
-        assert_eq!(s.size_px(), (64, 64));
-        assert_ne!(s.waitable(), 0);
-        s.resize(&g, 0, 0).unwrap();
-        assert_eq!(s.size_px(), (64, 64));
-        s.resize(&g, 0, 32).unwrap();
-        assert_eq!(s.size_px(), (64, 64));
-        s.resize(&g, 96, 48).unwrap();
-        assert_eq!(s.size_px(), (96, 48));
-        s.present().unwrap();
-    }
+const E_INVALIDARG_BITS: u32 = 0x8007_0057;
 
-    // SAFETY: the window belongs to this thread and the surface using it was dropped above.
-    unsafe { DestroyWindow(hwnd) }.unwrap();
-    // SAFETY: the only window of the class was destroyed just above.
-    unsafe { UnregisterClassW(class, Some(instance.into())) }.unwrap();
+#[test]
+fn surface_with_zero_size_is_rejected() {
+    let win = TestWindow::new("DolfRenderTestZeroSurface");
+    let g = Gpu::new(GpuPreference::Warp).unwrap();
+    for (w, h) in [(0, 0), (0, 64), (64, 0)] {
+        assert!(matches!(
+            Surface::for_window(&g, win.raw(), w, h),
+            Err(RenderError::Hresult(E_INVALIDARG_BITS))
+        ));
+    }
+}
+
+#[test]
+fn offscreen_with_zero_size_is_rejected() {
+    let g = Gpu::new(GpuPreference::Warp).unwrap();
+    assert!(matches!(
+        Offscreen::new(&g, 0, 4),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+}
+
+#[test]
+fn targets_reject_a_different_gpu() {
+    let a = Gpu::new(GpuPreference::Warp).unwrap();
+    let b = Gpu::new(GpuPreference::Warp).unwrap();
+    let o = Offscreen::new(&a, 2, 2).unwrap();
+    assert!(matches!(
+        o.clear(&b, Rgb { r: 1, g: 2, b: 3 }),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+    assert!(matches!(
+        o.read_rgba(&b),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+    // The target still works with the device that created it.
+    o.clear(&a, Rgb { r: 1, g: 2, b: 3 }).unwrap();
+    assert_eq!(&o.read_rgba(&a).unwrap()[..4], &[1, 2, 3, 255]);
+
+    let win = TestWindow::new("DolfRenderTestOtherGpu");
+    let mut s = Surface::for_window(&a, win.raw(), 64, 64).unwrap();
+    assert!(matches!(
+        s.resize(&b, 80, 80),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+    assert_eq!(s.size_px(), (64, 64));
+    assert!(s.has_target_view());
+    s.resize(&a, 80, 80).unwrap();
+    assert_eq!(s.size_px(), (80, 80));
+}
+
+#[test]
+fn resize_recovers_a_lost_target_view_at_the_same_size() {
+    let win = TestWindow::new("DolfRenderTestRecoverRtv");
+    let g = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut s = Surface::for_window(&g, win.raw(), 64, 64).unwrap();
+    assert!(s.has_target_view());
+    s.simulate_lost_target_view();
+    assert!(!s.has_target_view());
+    // Same size as before: must not take the "nothing to do" shortcut.
+    s.resize(&g, 64, 64).unwrap();
+    assert!(s.has_target_view());
+    assert_eq!(s.size_px(), (64, 64));
+    // A zero size never recreates anything, even without a view.
+    s.simulate_lost_target_view();
+    s.resize(&g, 0, 0).unwrap();
+    assert!(!s.has_target_view());
 }
