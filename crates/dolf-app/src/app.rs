@@ -335,6 +335,26 @@ struct Terminal {
     metrics: Option<Recorder>,
 }
 
+/// Draws one frame with `draw` and presents it with `present`, keeping `token` (the frame
+/// already holds the swap chain's frame-latency token, see `Terminal::frame`) up to date.
+///
+/// Only a successful `Present` is known to give the token back. After a failed one the token
+/// stays held, so the next frame is drawn without waiting on a waitable that may never signal
+/// (a device loss replaces the swap chain, and `Terminal::recover` resets the token).
+fn draw_and_present<G, E>(
+    token: &mut bool,
+    gfx: &mut G,
+    draw: impl FnOnce(&mut G) -> Result<(), E>,
+    present: impl FnOnce(&mut G) -> Result<(), E>,
+) -> Result<(), E> {
+    draw(gfx)?;
+    let presented = present(gfx);
+    if presented.is_ok() {
+        *token = false;
+    }
+    presented
+}
+
 /// `Exit` wins over `Redraw`, which wins over `Idle`.
 fn merge(a: Control, b: Control) -> Control {
     match (a, b) {
@@ -674,19 +694,16 @@ impl App for Terminal {
         let Some(gfx) = self.gfx.as_mut() else {
             return self.recover(window);
         };
-        let result = gfx
-            .renderer
-            .draw(
-                &gfx.gpu,
-                &gfx.surface,
-                self.pane.frame(),
-                (pad, pad),
-                self.focused,
-            )
-            .and_then(|()| {
-                self.frame_token = false;
-                gfx.surface.present()
-            });
+        let (frame, focused) = (self.pane.frame(), self.focused);
+        let result = draw_and_present(
+            &mut self.frame_token,
+            gfx,
+            |gfx| {
+                gfx.renderer
+                    .draw(&gfx.gpu, &gfx.surface, frame, (pad, pad), focused)
+            },
+            |gfx| gfx.surface.present(),
+        );
         match result {
             Ok(()) => {
                 self.needs_frame = false;
@@ -718,5 +735,47 @@ impl App for Terminal {
         }
         // Fetched on every wait, so a recreated surface's handle is used at once.
         self.gfx.as_ref().map(|gfx| gfx.surface.waitable())
+    }
+}
+
+#[cfg(test)]
+mod frame_token_tests {
+    use super::draw_and_present;
+
+    #[test]
+    fn a_presented_frame_gives_the_token_back() {
+        let mut token = true;
+        let r: Result<(), ()> = draw_and_present(&mut token, &mut (), |()| Ok(()), |()| Ok(()));
+        assert_eq!(r, Ok(()));
+        assert!(!token);
+    }
+
+    #[test]
+    fn a_failed_draw_keeps_the_token() {
+        let mut token = true;
+        let mut presented = false;
+        let r = draw_and_present(
+            &mut token,
+            &mut presented,
+            |_| Err("draw"),
+            |p| {
+                *p = true;
+                Ok(())
+            },
+        );
+        assert_eq!(r, Err("draw"));
+        assert!(!presented);
+        assert!(token, "nothing was presented, so the token is still held");
+    }
+
+    #[test]
+    fn a_failed_present_keeps_the_token() {
+        // A Present that fails (and is not a device loss, so the swap chain is kept) may not
+        // have given the token back; the next frame must not wait for a signal that may never
+        // come.
+        let mut token = true;
+        let r = draw_and_present(&mut token, &mut (), |()| Ok(()), |()| Err("present"));
+        assert_eq!(r, Err("present"));
+        assert!(token, "the next frame would wait on the waitable");
     }
 }
