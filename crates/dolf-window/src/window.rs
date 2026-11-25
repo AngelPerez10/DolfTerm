@@ -40,10 +40,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED,
     MessageBoxW, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SW_SHOW,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY,
-    WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
-    WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
-    WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
+    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
+    WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS, WM_SIZE,
+    WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
     WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
@@ -401,8 +401,12 @@ impl Window {
     }
 
     /// Destroys the window (idempotent). A running [`crate::run`] returns afterwards.
+    ///
+    /// Asks `IsWindow` rather than the `destroyed` flag, which a spoofed `WM_NCDESTROY` can set
+    /// on a live window.
     pub fn close(&self) {
-        if !self.state().destroyed() {
+        // SAFETY: plain query on our own handle.
+        if unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
             // SAFETY: the window belongs to this thread (`Window` is not `Send`). A failure
             // leaves nothing to clean up here; Drop re-checks.
             let _ = unsafe { DestroyWindow(self.hwnd) };
@@ -418,8 +422,11 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         self.close();
+        let ours = self.state.as_ptr() as isize;
         // SAFETY: plain query on our own handle.
-        if unsafe { IsWindow(Some(self.hwnd)) }.as_bool() && !self.state().destroyed() {
+        let alive = unsafe { IsWindow(Some(self.hwnd)) }.as_bool();
+        // SAFETY: plain query on our own handle.
+        if alive && unsafe { GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) } == ours {
             // DestroyWindow failed: detach the state so the window procedure cannot reach it.
             // SAFETY: a window of this thread; storing 0 makes the procedure fall through to
             // DefWindowProcW.
@@ -427,7 +434,8 @@ impl Drop for Window {
         }
         self.wake.detach();
         // SAFETY: allocated in `create` with Box; the window procedure no longer references it
-        // (WM_NCDESTROY or the line above cleared GWLP_USERDATA) and this is the only owner.
+        // (the window is gone, or WM_NCDESTROY or the line above cleared GWLP_USERDATA) and
+        // this is the only owner.
         drop(unsafe { Box::from_raw(self.state.as_ptr()) });
     }
 }
@@ -691,10 +699,6 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_EXITSIZEMOVE | WM_EXITMENULOOP => exit_modal(state, hwnd),
         WM_TIMER if wp == MODAL_TIMER_ID => state.drive_modal(),
         WM_CLOSE => state.push(WindowEvent::CloseRequested),
-        WM_DESTROY => {
-            state.destroyed.set(true);
-            state.wake.detach();
-        }
         _ => return None,
     }
     Some(LRESULT(0))
@@ -719,6 +723,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
     if msg == WM_NCDESTROY {
+        // Possibly spoofed (posted by any same-user process): detaching is safe either way.
+        state.destroyed.set(true);
+        state.wake.detach();
         // SAFETY: a window of this thread; after this the state is unreachable from here.
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) };
         // SAFETY: forwarding the original arguments.

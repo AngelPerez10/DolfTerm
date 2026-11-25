@@ -19,12 +19,12 @@ use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnableMenuItem, GetSystemMenu, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindow, MF_BYCOMMAND, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE,
-    SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SendMessageTimeoutW, SendMessageW, SetWindowPos, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DPICHANGED,
-    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
-    WM_SYSKEYDOWN,
+    DestroyWindow, EnableMenuItem, GWLP_USERDATA, GetSystemMenu, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND, MF_GRAYED, PostMessageW,
+    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
 };
 use windows::core::w;
 
@@ -1076,4 +1076,62 @@ fn alt_f4_respects_a_disabled_close_item() {
         );
     });
     assert_eq!(events, []);
+}
+
+fn user_data(hwnd: isize) -> isize {
+    // SAFETY: plain query on a window handle; an invalid one returns 0.
+    unsafe { GetWindowLongPtrW(HWND(hwnd as *mut _), GWLP_USERDATA) }
+}
+
+#[test]
+fn spoofed_destroy_keeps_the_window_alive_and_drop_destroys_it() {
+    // Any same-user process can post WM_DESTROY. It must not end the loop or make Drop skip
+    // the cleanup (which would free the state while GWLP_USERDATA still points at it).
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    let watchdog = Watchdog::new(hwnd);
+    post(hwnd, WM_DESTROY, 0, 0);
+    post(hwnd, WM_CHAR, usize::from(b'a'), 0);
+    post_marker(hwnd, SENTINEL);
+    let mut app = Recorder::default();
+    run(&window, &mut app).unwrap();
+    drop(watchdog);
+    drop(window);
+    let alive = is_window(hwnd);
+    let dangling = alive && user_data(hwnd) != 0;
+    if alive {
+        // Detach whatever is left before failing, so no later message reaches freed memory.
+        // SAFETY: a window of this thread; storing 0 makes the procedure fall through.
+        unsafe {
+            SetWindowLongPtrW(HWND(hwnd as *mut _), GWLP_USERDATA, 0);
+            let _ = DestroyWindow(HWND(hwnd as *mut _));
+        }
+    }
+    assert!(!dangling, "GWLP_USERDATA still points at the freed state");
+    assert!(!alive, "Drop left the window alive");
+    assert!(
+        !app.timed_out,
+        "the loop stopped delivering after a spoofed WM_DESTROY"
+    );
+    assert_eq!(app.events, [WindowEvent::Text('a')]);
+}
+
+#[test]
+fn spoofed_ncdestroy_ends_the_loop_and_drop_destroys_the_window() {
+    // A posted WM_NCDESTROY detaches the state; the loop must notice and return (instead of
+    // pumping a window that can no longer queue events), and Drop must still destroy it.
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let window = hidden_window();
+        let hwnd = window.hwnd();
+        post(hwnd, WM_NCDESTROY, 0, 0);
+        let mut app = Recorder::default();
+        run(&window, &mut app).unwrap();
+        drop(window);
+        tx.send(is_window(hwnd)).unwrap();
+    });
+    let alive = rx
+        .recv_timeout(DEADLINE)
+        .expect("run did not return after a spoofed WM_NCDESTROY");
+    assert!(!alive, "Drop left the window alive");
 }
