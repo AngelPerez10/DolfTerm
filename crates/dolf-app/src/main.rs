@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod host;
 mod metrics;
 mod shell;
 
@@ -46,6 +47,10 @@ pub(crate) struct Options {
     /// Debug builds only: make the UI thread panic after this long (test of S7).
     #[cfg(debug_assertions)]
     pub(crate) test_panic_after: Option<Duration>,
+    /// Debug builds only (`--test-host-dir`, security rule S10): the clipboard and the dialogs
+    /// are files in this directory (absolute, existing) instead of the real ones.
+    #[cfg(debug_assertions)]
+    pub(crate) test_host_dir: Option<PathBuf>,
 }
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
@@ -76,13 +81,15 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Option
                     .context("invalid --test-panic-after-ms")?;
                 options.test_panic_after = Some(Duration::from_millis(ms));
             }
+            #[cfg(debug_assertions)]
+            "--test-host-dir" => set_dir(&mut options.test_host_dir, flag, it.next())?,
             other => bail!("unknown argument `{other}`"),
         }
     }
     Ok(options)
 }
 
-/// Sets a directory option (`--metrics-dir`, `--log-dir`): given once, an absolute path to an
+/// Sets a directory option (`--metrics-dir`, `--log-dir`, `--test-host-dir`): given once, an absolute path to an
 /// existing directory (security rule S3). The usage error never repeats the path.
 fn set_dir(slot: &mut Option<PathBuf>, flag: &str, value: Option<OsString>) -> anyhow::Result<()> {
     if slot.is_some() {
@@ -266,6 +273,22 @@ mod tests {
     fn log_dir_must_be_absolute_and_existing() {
         assert_eq!(parse(&[]).unwrap().log_dir, None);
         check_dir_flag("--log-dir", |o| o.log_dir.as_deref());
+    }
+
+    /// Security rule S10: the test host exists only in debug builds, and takes an absolute path
+    /// to an existing directory.
+    #[test]
+    fn test_host_dir_must_be_absolute_and_existing() {
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(parse(&[]).unwrap().test_host_dir, None);
+            check_dir_flag("--test-host-dir", |o| o.test_host_dir.as_deref());
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            assert!(parse(&["--test-host-dir", dir.path().to_str().unwrap()]).is_err());
+        }
     }
 
     #[cfg(debug_assertions)]

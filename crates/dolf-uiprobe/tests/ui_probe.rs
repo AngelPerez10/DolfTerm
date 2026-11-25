@@ -26,6 +26,34 @@ fn posts_to_a_foreign_window_are_refused() {
 }
 
 #[test]
+fn post_mouse_sends_only_mouse_messages_to_owned_windows() {
+    const WM_LBUTTONDOWN: u32 = 0x0201;
+    const WM_MOUSEWHEEL: u32 = 0x020A;
+    const WM_CLOSE: u32 = 0x0010;
+    const WM_KEYDOWN: u32 = 0x0100;
+    let desktop = ui_probe::desktop_window();
+    let me = std::process::id();
+    // A mouse message to a foreign window: the owner check refuses it.
+    for msg in [WM_LBUTTONDOWN, WM_MOUSEWHEEL] {
+        assert!(matches!(
+            ui_probe::post_mouse(desktop, me, msg, 0, 1, 1),
+            Err(PlatformError::WindowNotOwned { .. })
+        ));
+    }
+    // Any other message, or a point no mouse message can carry, is refused before that.
+    for (msg, x) in [(WM_CLOSE, 1), (WM_KEYDOWN, 1), (WM_LBUTTONDOWN, 40_000)] {
+        assert!(matches!(
+            ui_probe::post_mouse(desktop, me, msg, 0, x, 1),
+            Err(PlatformError::Win32 {
+                call: "post_mouse",
+                ..
+            })
+        ));
+    }
+    assert!(ui_probe::window_dpi(desktop) >= 96);
+}
+
+#[test]
 fn a_process_without_windows_has_none() {
     assert_eq!(
         ui_probe::find_window_of_process(std::process::id(), Duration::from_millis(50)),

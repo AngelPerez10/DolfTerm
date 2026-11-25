@@ -24,12 +24,21 @@ use dolf_render::{
 use dolf_session::{
     ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec,
 };
-use dolf_term::{ClipboardPolicy, GridSize, KeyEvent, TerminalConfig};
-use dolf_ui::{KeyTranslator, TerminalPane, grid_for, padding_px};
-use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions};
+use dolf_term::{
+    ClipboardPolicy, GridSize, KeyEvent, Modifiers, Scroll, Side, TerminalConfig, encode_focus,
+    encode_mouse,
+};
+use dolf_ui::{
+    CellHit, Command, KeyTranslator, PastePlan, PointerAction, PointerContext, PointerController,
+    TerminalPane, cell_at, grid_for, padding_px, plan_paste, shortcut,
+};
+use dolf_window::{
+    App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions, wheel_scroll_lines,
+};
 use tracing::{debug, info, warn};
 
 use crate::Options;
+use crate::host::{ClipboardRead, Host, RealHost, osc52_accepted};
 use crate::metrics::Recorder;
 use crate::shell::{self, ShellError};
 
@@ -43,6 +52,10 @@ const FALLBACK_GRID: (u16, u16) = (80, 24);
 const MAX_PENDING_KEYS: usize = 4096;
 /// Graphics recoveries without a successful present before the app gives up.
 const MAX_GPU_RECOVERIES: u32 = 3;
+/// Title of the paste dialogs.
+const PASTE_TITLE: &str = "Paste";
+/// Body of the paste notice when the text exceeds `MAX_PASTE_BYTES`.
+const PASTE_TOO_LARGE: &str = "The clipboard text is too large to paste (limit 4 MiB).";
 
 /// Why the session could not be started.
 #[derive(Debug, thiserror::Error)]
@@ -218,6 +231,8 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         gfx: Some(gfx),
         pane: TerminalPane::new(grid),
         keys: KeyTranslator::default(),
+        pointer: PointerController::new(wheel_scroll_lines()),
+        host: host(options),
         session: None,
         spawn_grid: grid,
         pending_keys: Vec::new(),
@@ -237,6 +252,17 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     waker.wake();
     dolf_window::run(&window, &mut app)?;
     app.fatal.map_or(Ok(()), Err)
+}
+
+/// The clipboard and dialogs: the real ones, or the test host's files with `--test-host-dir`
+/// (debug builds only, security rule S10).
+fn host(options: &Options) -> Box<dyn Host> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = &options.test_host_dir {
+        return Box::new(crate::host::TestHost::new(dir.clone()));
+    }
+    let _ = options;
+    Box::new(RealHost)
 }
 
 fn start_session(
@@ -311,6 +337,10 @@ struct Terminal {
     gfx: Option<Gfx>,
     pane: TerminalPane,
     keys: KeyTranslator,
+    /// Selection, mouse reporting and wheel scrolling from the pointer events.
+    pointer: PointerController,
+    /// The clipboard and the dialogs.
+    host: Box<dyn Host>,
     /// Set once the starter thread delivered the session.
     session: Option<SessionId>,
     /// The grid the session was spawned with.
@@ -364,6 +394,20 @@ fn merge(a: Control, b: Control) -> Control {
     }
 }
 
+/// The body of the paste confirmation (security rule S8). `lines` of 0 or 1 is a single line
+/// that ends with a line break.
+fn confirm_body(lines: usize, preview: &str) -> String {
+    if lines <= 1 {
+        format!(
+            "Paste this line? It ends with a line break, so it runs as soon as it is pasted.\n\n{preview}"
+        )
+    } else {
+        format!(
+            "Paste {lines} lines? Each one runs as a command as soon as it is pasted.\n\n{preview}"
+        )
+    }
+}
+
 fn exit_kind(status: &ExitStatus) -> &'static str {
     match status {
         ExitStatus::Exited(_) => "exited",
@@ -403,28 +447,338 @@ impl Terminal {
     }
 
     /// Sends `key` to the session (or keeps it until the session starts). A key typed at `typed`
-    /// and sent at once is timed for `--metrics-dir`.
-    fn send_key(&mut self, key: KeyEvent, typed: Option<Instant>) {
+    /// and sent at once is timed for `--metrics-dir`. A key for the session first clears the
+    /// selection and brings the view back to the live screen. `false` if the key was dropped.
+    fn send_key(&mut self, key: KeyEvent, typed: Option<Instant>) -> bool {
         if self.session.is_none() {
             if self.pending_keys.len() < MAX_PENDING_KEYS {
                 self.pending_keys.push(key);
-            } else {
-                debug!("key dropped: the session has not started yet");
+                return true;
             }
-            return;
+            debug!("key dropped: the session has not started yet");
+            return false;
         }
+        self.snap_to_input();
         match with_session(&self.shared, self.session, |s| s.send_key(&key)) {
             Some(Err(SessionError::InputBackpressure)) => {
                 debug!("input queue full; key dropped");
+                false
             }
-            Some(Err(err @ SessionError::Spawn(_))) => debug!(error = %err, "key not sent"),
+            Some(Err(err @ SessionError::Spawn(_))) => {
+                debug!(error = %err, "key not sent");
+                false
+            }
             Some(Ok(())) => {
                 if let (Some(metrics), Some(at)) = (self.metrics.as_mut(), typed) {
                     metrics.on_key(at);
                 }
+                true
             }
-            Some(Err(SessionError::Closed)) | None => {}
+            Some(Err(SessionError::Closed)) | None => false,
         }
+    }
+
+    /// Runs `f` on the terminal of the current session, if there is one.
+    fn with_terminal<R>(&self, f: impl FnOnce(&mut dolf_term::Terminal) -> R) -> Option<R> {
+        with_session(&self.shared, self.session, |s| s.with_terminal(f))
+    }
+
+    /// Renders the terminal into the pane's frame again (after a selection or scroll change)
+    /// and asks for a frame.
+    fn refresh(&mut self) -> Control {
+        let frame = self.pane.frame_mut();
+        let _ = with_session(&self.shared, self.session, |s| {
+            s.with_terminal(|t| t.render_into(frame));
+        });
+        self.redraw()
+    }
+
+    /// `Redraw` while a frame is owed (some handler changed what is shown), else `Idle`.
+    fn pending_frame(&self) -> Control {
+        if self.needs_frame {
+            Control::Redraw
+        } else {
+            Control::Idle
+        }
+    }
+
+    /// Before input reaches the application (a key or a paste): clears the selection and
+    /// scrolls the view back to the live screen, redrawing if either was visible.
+    fn snap_to_input(&mut self) {
+        let changed = self.with_terminal(|t| {
+            let shown = t.has_selection() || t.display_offset() != 0;
+            t.clear_selection();
+            if t.display_offset() != 0 {
+                t.scroll(Scroll::Bottom);
+            }
+            shown
+        });
+        if changed == Some(true) {
+            self.refresh();
+        }
+    }
+
+    /// Writes bytes the terminal produced for the application (mouse or focus reports).
+    fn write_report(&self, bytes: Vec<u8>) {
+        if let Some(Err(err)) = with_session(&self.shared, self.session, |s| s.write(bytes)) {
+            debug!(error = %err, "report not sent");
+        }
+    }
+
+    /// Runs a keyboard shortcut.
+    fn run_command(&mut self, window: &Window, command: Command) -> Control {
+        match command {
+            Command::Copy => self.copy(window, true),
+            Command::Paste => self.paste(window),
+            Command::Scroll(scroll) => {
+                if self.with_terminal(|t| t.scroll(scroll)).is_some() {
+                    self.refresh()
+                } else {
+                    Control::Idle
+                }
+            }
+        }
+    }
+
+    /// Copies the selection to the clipboard. An explicit copy (a shortcut or a right-click)
+    /// also clears the selection; copy-on-select (`explicit == false`) keeps it highlighted.
+    fn copy(&mut self, window: &Window, explicit: bool) -> Control {
+        let text = self
+            .with_terminal(|t| {
+                if t.has_selection() {
+                    t.selection_text()
+                } else {
+                    None
+                }
+            })
+            .flatten();
+        let Some(text) = text else {
+            debug!("nothing selected to copy");
+            return Control::Idle;
+        };
+        let copied = !text.is_empty() && self.host.write_clipboard(window, &text);
+        debug!(len = text.len(), copied, "selection copied");
+        if explicit
+            && self
+                .with_terminal(dolf_term::Terminal::clear_selection)
+                .is_some()
+        {
+            return self.refresh();
+        }
+        Control::Idle
+    }
+
+    /// Pastes the clipboard text (security rule S8): a text with a line break that the
+    /// application would not receive as a bracketed paste is confirmed first, and one over
+    /// `MAX_PASTE_BYTES` is refused with a notice.
+    fn paste(&mut self, window: &Window) -> Control {
+        if self.session.is_none() {
+            debug!("paste ignored: the session has not started yet");
+            return Control::Idle;
+        }
+        let text = match self.host.read_clipboard(window) {
+            ClipboardRead::Text(text) => text,
+            ClipboardRead::Empty => {
+                debug!("nothing to paste: the clipboard has no text");
+                return Control::Idle;
+            }
+            ClipboardRead::TooLarge => {
+                debug!("paste refused: the clipboard text is too large");
+                self.host.notify(window, PASTE_TITLE, PASTE_TOO_LARGE);
+                return Control::Idle;
+            }
+            ClipboardRead::Unavailable => {
+                debug!("nothing pasted: the clipboard is unavailable");
+                return Control::Idle;
+            }
+        };
+        let bracketed = self
+            .with_terminal(|t| t.input_modes().bracketed_paste)
+            .unwrap_or(false);
+        match plan_paste(&text, bracketed) {
+            PastePlan::Send => self.send_paste(&text),
+            PastePlan::Confirm { lines, preview } => {
+                let body = confirm_body(lines, &preview);
+                if self.host.confirm(window, PASTE_TITLE, &body) {
+                    self.send_paste(&text)
+                } else {
+                    debug!(lines, "paste cancelled");
+                    Control::Idle
+                }
+            }
+            PastePlan::TooLarge { bytes } => {
+                debug!(bytes, "paste refused: too large");
+                self.host.notify(window, PASTE_TITLE, PASTE_TOO_LARGE);
+                Control::Idle
+            }
+            PastePlan::Nothing => {
+                debug!(len = text.len(), "nothing to paste after sanitizing");
+                Control::Idle
+            }
+        }
+    }
+
+    fn send_paste(&mut self, text: &str) -> Control {
+        self.snap_to_input();
+        match with_session(&self.shared, self.session, |s| s.paste(text)) {
+            Some(Ok(())) => debug!(len = text.len(), "pasted"),
+            Some(Err(err)) => debug!(error = %err, len = text.len(), "paste not sent"),
+            None => {}
+        }
+        self.pending_frame()
+    }
+
+    /// What the pointer controller needs to know about the terminal now.
+    fn pointer_context(&self) -> PointerContext {
+        let (modes, has_selection) = self
+            .with_terminal(|t| (t.mouse_modes(), t.has_selection()))
+            .unwrap_or_default();
+        PointerContext {
+            modes,
+            has_selection,
+            rows: self.pane.grid().rows,
+        }
+    }
+
+    /// The cell under the client point (`x`, `y`).
+    fn hit(&self, x: i32, y: i32) -> CellHit {
+        match self.metrics() {
+            Some(cell) => cell_at((x, y), cell, padding_px(self.dpi), self.pane.grid()),
+            None => CellHit {
+                row: 0,
+                col: 0,
+                side: Side::Left,
+            },
+        }
+    }
+
+    /// Handles a mouse button, move or wheel event.
+    fn on_pointer(&mut self, window: &Window, event: WindowEvent) -> Control {
+        let ctx = self.pointer_context();
+        let actions = match event {
+            WindowEvent::MouseDown {
+                button,
+                x,
+                y,
+                mods,
+                clicks,
+            } => {
+                let at = self.hit(x, y);
+                self.pointer.on_down(button, at, mods, clicks, &ctx)
+            }
+            WindowEvent::MouseUp { button, x, y, mods } => {
+                let at = self.hit(x, y);
+                self.pointer.on_up(button, at, mods, &ctx)
+            }
+            WindowEvent::MouseMove {
+                x,
+                y,
+                mods,
+                buttons,
+            } => {
+                let at = self.hit(x, y);
+                self.pointer.on_move(at, mods, buttons, &ctx)
+            }
+            WindowEvent::Wheel { x, y, mods, delta } => {
+                // Read on every wheel event, so a change of the Windows setting applies at once.
+                self.pointer.set_wheel(wheel_scroll_lines());
+                let at = self.hit(x, y);
+                self.pointer.on_wheel(delta, at, mods, &ctx)
+            }
+            _ => Vec::new(),
+        };
+        self.apply_pointer(window, actions)
+    }
+
+    fn apply_pointer(&mut self, window: &Window, actions: Vec<PointerAction>) -> Control {
+        let mut changed = false;
+        let mut control = Control::Idle;
+        for action in actions {
+            match action {
+                PointerAction::StartSelection {
+                    row,
+                    col,
+                    side,
+                    kind,
+                } => {
+                    changed |= self
+                        .with_terminal(|t| {
+                            let at = t.viewport_point(row, col);
+                            t.start_selection(at, side, kind);
+                        })
+                        .is_some();
+                }
+                PointerAction::ExtendSelection { row, col, side } => {
+                    changed |= self
+                        .with_terminal(|t| {
+                            let to = t.viewport_point(row, col);
+                            t.update_selection(to, side);
+                        })
+                        .is_some();
+                }
+                // Copy-on-select: the selection stays highlighted.
+                PointerAction::FinishSelection => {
+                    control = merge(control, self.copy(window, false));
+                }
+                PointerAction::ClearSelection => {
+                    changed |= self
+                        .with_terminal(dolf_term::Terminal::clear_selection)
+                        .is_some();
+                }
+                PointerAction::CopyOrPaste => {
+                    let selected = self.with_terminal(|t| t.has_selection()).unwrap_or(false);
+                    let done = if selected {
+                        self.copy(window, true)
+                    } else {
+                        self.paste(window)
+                    };
+                    control = merge(control, done);
+                }
+                PointerAction::Report(report) => {
+                    let bytes = self
+                        .with_terminal(|t| encode_mouse(&report, t.mouse_modes()))
+                        .flatten();
+                    if let Some(bytes) = bytes {
+                        self.write_report(bytes);
+                    }
+                }
+                PointerAction::Scroll(scroll) => {
+                    changed |= self.with_terminal(|t| t.scroll(scroll)).is_some();
+                }
+                PointerAction::Keys { key, count } => {
+                    let key = KeyEvent {
+                        key,
+                        mods: Modifiers::default(),
+                        vk: 0,
+                        scan: 0,
+                    };
+                    for _ in 0..count {
+                        if !self.send_key(key, None) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            control = merge(control, self.refresh());
+        }
+        merge(control, self.pending_frame())
+    }
+
+    fn on_focus(&mut self, focused: bool) -> Control {
+        self.focused = focused;
+        if !focused {
+            self.keys.reset();
+            self.pointer.cancel();
+        }
+        let report = self
+            .with_terminal(|t| encode_focus(focused, t.mouse_modes()))
+            .flatten();
+        if let Some(bytes) = report {
+            self.write_report(bytes.to_vec());
+        }
+        self.redraw()
     }
 
     /// Handles a [`render`](RenderError) failure of the current graphics objects.
@@ -611,9 +965,20 @@ impl Terminal {
                 Control::Idle
             }
             SessionEvent::ClipboardStore(id) if ours(id) => {
-                // No clipboard integration in 3.1: the copied text is discarded unread.
-                let _ = with_session(&self.shared, self.session, Session::take_clipboard);
-                debug!("clipboard store ignored");
+                // OSC 52 (security rule S9): applied only while the window has the focus.
+                let text =
+                    with_session(&self.shared, self.session, Session::take_clipboard).flatten();
+                if let Some(text) = text {
+                    if osc52_accepted(self.focused) {
+                        let copied = self.host.write_clipboard(window, &text);
+                        debug!(len = text.len(), copied, "application copy applied");
+                    } else {
+                        debug!(
+                            len = text.len(),
+                            "application copy dropped: window not focused"
+                        );
+                    }
+                }
                 Control::Idle
             }
             SessionEvent::Exited(id, status) if ours(id) => {
@@ -639,17 +1004,22 @@ impl App for Terminal {
         match event {
             WindowEvent::Key(key) => {
                 let typed = self.metrics.is_some().then(Instant::now);
+                let selected = self.with_terminal(|t| t.has_selection()).unwrap_or(false);
+                if let Some(command) = shortcut(&key, selected) {
+                    self.keys.consumed();
+                    return self.run_command(window, command);
+                }
                 if let Some(key) = self.keys.on_key(&key) {
                     self.send_key(key, typed);
                 }
-                Control::Idle
+                self.pending_frame()
             }
             WindowEvent::Text(ch) => {
                 let typed = self.metrics.is_some().then(Instant::now);
                 if let Some(key) = self.keys.on_text(ch) {
                     self.send_key(key, typed);
                 }
-                Control::Idle
+                self.pending_frame()
             }
             WindowEvent::Resized {
                 width_px,
@@ -661,13 +1031,7 @@ impl App for Terminal {
                 Control::Idle
             }
             WindowEvent::DpiChanged { dpi } => self.on_dpi(window, dpi),
-            WindowEvent::Focus(focused) => {
-                self.focused = focused;
-                if !focused {
-                    self.keys.reset();
-                }
-                self.redraw()
-            }
+            WindowEvent::Focus(focused) => self.on_focus(focused),
             WindowEvent::CloseRequested => self.on_close(),
             WindowEvent::Wake => self.on_wake(window),
             WindowEvent::Marker(mark) => {
@@ -677,12 +1041,16 @@ impl App for Terminal {
                 }
                 Control::Idle
             }
-            // Selection, paste and mouse reporting are not wired yet.
             WindowEvent::MouseDown { .. }
             | WindowEvent::MouseUp { .. }
             | WindowEvent::MouseMove { .. }
-            | WindowEvent::Wheel { .. }
-            | WindowEvent::MouseCancel => Control::Idle,
+            | WindowEvent::Wheel { .. } => self.on_pointer(window, event),
+            // Capture or focus lost with buttons held (also when a paste dialog opens from a
+            // press): forget the press, whose release never comes.
+            WindowEvent::MouseCancel => {
+                self.pointer.cancel();
+                Control::Idle
+            }
         }
     }
 
@@ -741,6 +1109,23 @@ impl App for Terminal {
         }
         // Fetched on every wait, so a recreated surface's handle is used at once.
         self.gfx.as_ref().map(|gfx| gfx.surface.waitable())
+    }
+}
+
+#[cfg(test)]
+mod paste_dialog_tests {
+    use super::confirm_body;
+
+    #[test]
+    fn a_single_line_is_never_called_zero_lines() {
+        let single = "Paste this line? It ends with a line break, so it runs as soon as it is \
+                      pasted.\n\ndir";
+        assert_eq!(confirm_body(1, "dir"), single);
+        assert_eq!(confirm_body(0, "dir"), single);
+        assert_eq!(
+            confirm_body(2, "a\nb"),
+            "Paste 2 lines? Each one runs as a command as soon as it is pasted.\n\na\nb"
+        );
     }
 }
 

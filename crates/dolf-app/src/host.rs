@@ -1,0 +1,205 @@
+//! What the app needs from the desktop around the terminal: the clipboard and modal dialogs.
+//!
+//! [`RealHost`] uses the Windows clipboard (opened with the app's window as owner) and message
+//! boxes owned by the window. Debug builds can replace it with [`TestHost`]
+//! (`--test-host-dir`, security rule S10), which keeps the clipboard and the dialog answers in
+//! files, so automatic tests never touch the user's clipboard or show a dialog.
+//!
+//! Nothing here logs clipboard text or dialog bodies; only lengths and error codes.
+
+use dolf_platform::clipboard::{self, ClipboardError};
+use dolf_ui::MAX_PASTE_BYTES;
+use dolf_window::Window;
+use tracing::debug;
+
+/// The result of reading the clipboard for a paste.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClipboardRead {
+    Text(String),
+    /// No text on the clipboard.
+    Empty,
+    /// More text than a paste may take.
+    TooLarge,
+    /// The clipboard could not be read (held by another process, or a system error).
+    Unavailable,
+}
+
+/// The clipboard and the dialogs, as the app uses them.
+///
+/// Every method is called from `App::event` on the UI thread.
+pub(crate) trait Host: std::fmt::Debug {
+    /// Reads the clipboard text; `window` is the clipboard owner.
+    fn read_clipboard(&mut self, window: &Window) -> ClipboardRead;
+    /// Replaces the clipboard text; `false` if it could not be written.
+    fn write_clipboard(&mut self, window: &Window, text: &str) -> bool;
+    /// Asks the user (OK/Cancel, Cancel by default); `true` only for OK.
+    fn confirm(&mut self, window: &Window, title: &str, body: &str) -> bool;
+    /// Informs the user.
+    fn notify(&mut self, window: &Window, title: &str, body: &str);
+}
+
+/// Security rule S9: an application's OSC 52 copy reaches the clipboard only while the window
+/// has the focus, so a background process cannot silently change what the user will paste.
+pub(crate) fn osc52_accepted(focused: bool) -> bool {
+    focused
+}
+
+/// The Windows clipboard and message boxes owned by the window.
+#[derive(Debug, Default)]
+pub(crate) struct RealHost;
+
+impl Host for RealHost {
+    fn read_clipboard(&mut self, window: &Window) -> ClipboardRead {
+        match clipboard::read_text(window.hwnd(), MAX_PASTE_BYTES) {
+            Ok(Some(text)) => ClipboardRead::Text(text),
+            Ok(None) => ClipboardRead::Empty,
+            Err(ClipboardError::TooLarge { units }) => {
+                debug!(units, "clipboard text too large");
+                ClipboardRead::TooLarge
+            }
+            Err(err @ (ClipboardError::Busy | ClipboardError::Win32 { .. })) => {
+                debug!(error = %err, "clipboard not readable");
+                ClipboardRead::Unavailable
+            }
+        }
+    }
+
+    fn write_clipboard(&mut self, window: &Window, text: &str) -> bool {
+        match clipboard::write_text(window.hwnd(), text) {
+            Ok(()) => true,
+            Err(err) => {
+                debug!(error = %err, "clipboard not written");
+                false
+            }
+        }
+    }
+
+    fn confirm(&mut self, window: &Window, title: &str, body: &str) -> bool {
+        window.confirm(title, body)
+    }
+
+    fn notify(&mut self, window: &Window, title: &str, body: &str) {
+        window.notify(title, body);
+    }
+}
+
+/// Debug builds only (`--test-host-dir`): the clipboard and the dialogs are files in `dir`.
+///
+/// - `clipboard.txt` holds the clipboard text (UTF-8); a missing file is an empty clipboard,
+///   an unreadable one (not UTF-8, say) an unavailable clipboard. A copy overwrites it.
+/// - `confirm-answer` answers every confirmation: `yes` is OK, anything else (or no file) is
+///   Cancel.
+/// - Each dialog appends a line to `dialogs.log`: `confirm <lines>` (the line count the paste
+///   confirmation names) or `notify`.
+#[cfg(debug_assertions)]
+#[derive(Debug)]
+pub(crate) struct TestHost {
+    dir: std::path::PathBuf,
+}
+
+#[cfg(debug_assertions)]
+impl TestHost {
+    pub(crate) fn new(dir: std::path::PathBuf) -> TestHost {
+        TestHost { dir }
+    }
+
+    pub(crate) fn read(&self) -> ClipboardRead {
+        match std::fs::read_to_string(self.dir.join("clipboard.txt")) {
+            Ok(text) if text.len() > MAX_PASTE_BYTES => ClipboardRead::TooLarge,
+            Ok(text) => ClipboardRead::Text(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => ClipboardRead::Empty,
+            Err(err) => {
+                debug!(kind = ?err.kind(), "test clipboard not readable");
+                ClipboardRead::Unavailable
+            }
+        }
+    }
+
+    pub(crate) fn write(&self, text: &str) -> bool {
+        std::fs::write(self.dir.join("clipboard.txt"), text).is_ok()
+    }
+
+    /// Records a confirmation of `body` and answers it from `confirm-answer`.
+    pub(crate) fn answer(&self, body: &str) -> bool {
+        self.record(&format!("confirm {}", confirm_lines(body)));
+        std::fs::read_to_string(self.dir.join("confirm-answer"))
+            .is_ok_and(|answer| answer.trim() == "yes")
+    }
+
+    /// Appends `line` to `dialogs.log`.
+    pub(crate) fn record(&self, line: &str) {
+        use std::io::Write;
+        let appended = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.dir.join("dialogs.log"))
+            .and_then(|mut log| writeln!(log, "{line}"));
+        if let Err(err) = appended {
+            debug!(kind = ?err.kind(), "test dialog log not written");
+        }
+    }
+}
+
+/// The line count a paste confirmation names: 1 for "Paste this line?", `n` for
+/// "Paste n lines?", 0 for any other text.
+#[cfg(debug_assertions)]
+fn confirm_lines(body: &str) -> usize {
+    if body.starts_with("Paste this line?") {
+        return 1;
+    }
+    body.strip_prefix("Paste ")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+#[cfg(debug_assertions)]
+impl Host for TestHost {
+    fn read_clipboard(&mut self, _window: &Window) -> ClipboardRead {
+        self.read()
+    }
+
+    fn write_clipboard(&mut self, _window: &Window, text: &str) -> bool {
+        self.write(text)
+    }
+
+    fn confirm(&mut self, _window: &Window, _title: &str, body: &str) -> bool {
+        self.answer(body)
+    }
+
+    fn notify(&mut self, _window: &Window, _title: &str, _body: &str) {
+        self.record("notify");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn osc52_store_needs_focus() {
+        assert!(osc52_accepted(true));
+        assert!(!osc52_accepted(false));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn test_host_answers_from_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = TestHost::new(dir.path().to_path_buf());
+        assert_eq!(host.read(), ClipboardRead::Empty);
+        assert!(host.write("copied"));
+        assert_eq!(host.read(), ClipboardRead::Text("copied".to_owned()));
+        std::fs::write(dir.path().join("clipboard.txt"), [0xFF, 0xFE]).unwrap();
+        assert_eq!(host.read(), ClipboardRead::Unavailable);
+        // No answer file: Cancel.
+        assert!(!host.answer("Paste 2 lines? Each one runs as a command."));
+        std::fs::write(dir.path().join("confirm-answer"), "no").unwrap();
+        assert!(!host.answer("Paste 3 lines? Each one runs as a command."));
+        std::fs::write(dir.path().join("confirm-answer"), "yes\n").unwrap();
+        assert!(host.answer("Paste this line? It ends with a line break."));
+        host.record("notify");
+        let log = std::fs::read_to_string(dir.path().join("dialogs.log")).unwrap();
+        assert_eq!(log, "confirm 2\nconfirm 3\nconfirm 1\nnotify\n");
+    }
+}

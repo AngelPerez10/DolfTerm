@@ -32,11 +32,13 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_SYNCHRONIZE, ProcessImageLoadPolicy, ProcessStrictHandleCheckPolicy,
     WaitForSingleObject,
 };
+use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GetDesktopWindow, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
     IsWindowVisible, PostMessageW, RegisterWindowMessageW, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_KEYUP,
-    WM_SYSCOMMAND,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCOMMAND,
 };
 use windows_sys::core::BOOL;
 
@@ -182,6 +184,71 @@ pub fn post_key(hwnd: isize, owner_pid: u32, vk: u16) -> Result<(), PlatformErro
         usize::from(vk),
         isize::try_from(up.cast_signed()).unwrap_or(-1),
     )
+}
+
+/// The mouse messages [`post_mouse`] may send.
+const MOUSE_MESSAGES: [u32; 8] = [
+    WM_MOUSEMOVE,
+    WM_LBUTTONDOWN,
+    WM_LBUTTONUP,
+    WM_MBUTTONDOWN,
+    WM_MBUTTONUP,
+    WM_RBUTTONDOWN,
+    WM_RBUTTONUP,
+    WM_MOUSEWHEEL,
+];
+
+/// `ERROR_INVALID_PARAMETER`: the reported code for a refused message or point.
+const ERROR_INVALID_PARAMETER: u32 = 87;
+
+/// Posts the mouse message `msg` with `wparam` (the `MK_*` flags, and for `WM_MOUSEWHEEL` the
+/// wheel delta in the high word) and the point (`x`, `y`) packed into lParam. The point is in
+/// client coordinates, except for `WM_MOUSEWHEEL`, whose point is in screen coordinates.
+///
+/// Only `WM_MOUSEMOVE`, `WM_LBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_RBUTTONDOWN`/`UP`
+/// and `WM_MOUSEWHEEL` are sent; any other message, or a coordinate outside the signed 16-bit
+/// range a mouse message can carry, is refused without sending anything.
+///
+/// # Errors
+/// As [`post_char`]; [`PlatformError::Win32`] with `ERROR_INVALID_PARAMETER` for a refused
+/// message or point.
+pub fn post_mouse(
+    hwnd: isize,
+    owner_pid: u32,
+    msg: u32,
+    wparam: usize,
+    x: i32,
+    y: i32,
+) -> Result<(), PlatformError> {
+    let invalid = PlatformError::Win32 {
+        call: "post_mouse",
+        code: ERROR_INVALID_PARAMETER,
+    };
+    if !MOUSE_MESSAGES.contains(&msg) {
+        return Err(invalid);
+    }
+    let (Ok(x), Ok(y)) = (i16::try_from(x), i16::try_from(y)) else {
+        return Err(invalid);
+    };
+    let hwnd = ensure_owned(hwnd, owner_pid)?;
+    // MAKELPARAM: x in the low word, y in the high word, as the 32-bit pattern sign-extended.
+    let bits = u32::from(x.cast_unsigned()) | (u32::from(y.cast_unsigned()) << 16);
+    post(
+        hwnd,
+        msg,
+        wparam,
+        isize::try_from(bits.cast_signed()).unwrap_or(0),
+    )
+}
+
+/// The DPI of `hwnd` (96 = 100 %), or 96 if it is not a window. Read-only, so no owner check.
+#[must_use]
+pub fn window_dpi(hwnd: isize) -> u32 {
+    // SAFETY: plain query; an invalid handle makes it return 0.
+    match unsafe { GetDpiForWindow(as_hwnd(hwnd)) } {
+        0 => 96,
+        dpi => dpi,
+    }
 }
 
 /// Posts `WM_CLOSE` (what the title bar's X button produces).

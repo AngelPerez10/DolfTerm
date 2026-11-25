@@ -302,3 +302,165 @@ fn metrics_mark_is_ignored_without_metrics_dir() {
     names.sort();
     assert_eq!(names, ["config.toml", "logs"]);
 }
+
+// Selection, clipboard, paste and scrolling. These run with `--test-host-dir` (debug builds
+// only): the clipboard and the dialogs are files in the host directory, so the user's clipboard
+// is never read or written and no dialog is shown. Input is posted to the app's own window
+// (never `SendInput`), and nothing takes the focus.
+
+/// Waits until the shell runs a typed command. The shell process exists a little before the app
+/// has taken over its session, and a paste before that is ignored (typed keys are kept).
+#[cfg(debug_assertions)]
+fn wait_shell_ready(app: &Dolfterm, hwnd: isize) {
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    app.type_text(hwnd, "title DOLFREADY\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "the shell did not answer: {title:?}");
+}
+
+/// The text of `name` in the test host directory, waiting up to `timeout` for `pred` to hold.
+#[cfg(debug_assertions)]
+fn wait_host_file(
+    app: &Dolfterm,
+    name: &str,
+    timeout: Duration,
+    pred: impl Fn(Option<&str>) -> bool,
+) -> Result<Option<String>, Option<String>> {
+    let path = app.host_dir().join(name);
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let text = std::fs::read_to_string(&path).ok();
+        if pred(text.as_deref()) {
+            return Ok(text);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(text);
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn triple_click_copies_the_line() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    app.type_text(hwnd, "cls&echo DOLFMARK\r");
+    let at = Dolfterm::first_cell(hwnd);
+    let clip = app.host_dir().join("clipboard.txt");
+    // Until the shell has cleared the screen, row 0 holds something else: try again.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let copied = loop {
+        for _ in 0..3 {
+            app.left_click(hwnd, at);
+        }
+        thread::sleep(Duration::from_millis(250));
+        let text = std::fs::read_to_string(&clip).ok();
+        if text.as_deref() == Some("DOLFMARK") || std::time::Instant::now() >= deadline {
+            break text;
+        }
+    };
+    assert_eq!(copied.as_deref(), Some("DOLFMARK"));
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn right_click_pastes_a_single_line() {
+    let mut app = Dolfterm::launch_with_test_host(Some("title DOLFPASTE"));
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.right_click(hwnd, Dolfterm::first_cell(hwnd));
+    // A line without a line break is pasted at once and runs only on Enter.
+    app.type_text(hwnd, "\r");
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFPASTE");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    assert!(
+        !app.host_dir().join("dialogs.log").exists(),
+        "a single line needs no confirmation"
+    );
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn multiline_paste_asks_and_cancel_sends_nothing() {
+    let mut app = Dolfterm::launch_with_test_host(Some("title DOLFA\r\ntitle DOLFB\r\n"));
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let at = Dolfterm::first_cell(hwnd);
+    // No `confirm-answer` file: the test host answers Cancel.
+    app.right_click(hwnd, at);
+    let log = wait_host_file(&app, "dialogs.log", Duration::from_secs(5), |t| {
+        t == Some("confirm 2\n")
+    });
+    assert!(log.is_ok(), "dialogs.log: {log:?}");
+    thread::sleep(Duration::from_secs(1));
+    let title = ui_probe::window_text(hwnd);
+    assert!(
+        !title.contains("DOLFA") && !title.contains("DOLFB"),
+        "a cancelled paste reached the shell: {title}"
+    );
+    std::fs::write(app.host_dir().join("confirm-answer"), "yes").unwrap();
+    app.right_click(hwnd, at);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFB");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    let log = std::fs::read_to_string(app.host_dir().join("dialogs.log")).unwrap();
+    assert_eq!(log, "confirm 2\nconfirm 2\n");
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn paste_of_unavailable_clipboard_does_nothing() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let at = Dolfterm::first_cell(hwnd);
+    // No clipboard text at all, then text that cannot be read (not UTF-8).
+    app.right_click(hwnd, at);
+    thread::sleep(Duration::from_millis(500));
+    std::fs::write(app.host_dir().join("clipboard.txt"), [0xFF, 0xFE, 0x0D]).unwrap();
+    app.right_click(hwnd, at);
+    thread::sleep(Duration::from_millis(500));
+    assert!(app.is_running());
+    assert!(!app.host_dir().join("dialogs.log").exists());
+    // The app still takes input.
+    app.type_text(hwnd, "title DOLFALIVE\r");
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFALIVE");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn wheel_scrolls_the_history_and_typing_snaps_back() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    app.type_text(hwnd, "for /l %i in (1,1,200) do @echo %i\r");
+    let live = app
+        .wait_stable_capture(hwnd, Duration::from_millis(700), Duration::from_secs(15))
+        .expect("the output did not settle");
+    app.wheel(hwnd, 120);
+    let scrolled = app
+        .wait_capture_other_than(hwnd, &live, Duration::from_secs(3))
+        .expect("the wheel did not scroll the view");
+    let scrolled = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(3))
+        .unwrap_or(scrolled);
+    // The letter is echoed on the prompt line, below the scrolled view: only a snap back to the
+    // live screen makes it visible.
+    app.type_text(hwnd, "x");
+    assert!(
+        app.wait_capture_change(hwnd, &scrolled, Duration::from_secs(3)),
+        "typing did not bring the live screen back"
+    );
+    app.type_text(hwnd, "\rexit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}

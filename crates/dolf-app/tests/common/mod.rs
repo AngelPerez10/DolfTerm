@@ -142,6 +142,118 @@ impl Dolfterm {
     }
 }
 
+pub(crate) const WM_LBUTTONDOWN: u32 = 0x0201;
+pub(crate) const WM_LBUTTONUP: u32 = 0x0202;
+pub(crate) const WM_RBUTTONDOWN: u32 = 0x0204;
+pub(crate) const WM_RBUTTONUP: u32 = 0x0205;
+pub(crate) const WM_MOUSEWHEEL: u32 = 0x020A;
+const MK_LBUTTON: usize = 0x0001;
+const MK_RBUTTON: usize = 0x0002;
+
+/// The test host's directory inside the launch directory (`--test-host-dir`).
+const HOST_DIR: &str = "host";
+
+impl Dolfterm {
+    /// Launches the app with `--test-host-dir` (debug builds only): the clipboard and the dialogs
+    /// are files in [`Dolfterm::host_dir`], so the user's clipboard is never touched and no
+    /// dialog is ever shown. `clipboard`, if given, is written to `clipboard.txt` first.
+    pub(crate) fn launch_with_test_host(clipboard: Option<&str>) -> Dolfterm {
+        let dir = tempfile::tempdir().unwrap();
+        let host = dir.path().join(HOST_DIR);
+        std::fs::create_dir(&host).unwrap();
+        if let Some(text) = clipboard {
+            std::fs::write(host.join("clipboard.txt"), text).unwrap();
+        }
+        let start = toml_literal(dir.path());
+        let host = host.to_str().unwrap().to_owned();
+        Self::launch_in(
+            dir,
+            &format!("starting_directory = {start}\n"),
+            &["--test-host-dir", &host],
+        )
+    }
+
+    /// The directory given to the app with `--test-host-dir`.
+    pub(crate) fn host_dir(&self) -> PathBuf {
+        self.dir.path().join(HOST_DIR)
+    }
+
+    /// A point (physical client pixels) a few pixels inside the first cell of the first row,
+    /// past the padding of 10 DIP at the window's DPI.
+    pub(crate) fn first_cell(hwnd: isize) -> (i32, i32) {
+        let dpi = i32::try_from(ui_probe::window_dpi(hwnd)).unwrap();
+        let pad = 10 * dpi / 96;
+        (pad + 3, pad + 3)
+    }
+
+    /// Posts a left click (press and release) at `at`.
+    pub(crate) fn left_click(&self, hwnd: isize, at: (i32, i32)) {
+        ui_probe::post_mouse(hwnd, self.pid, WM_LBUTTONDOWN, MK_LBUTTON, at.0, at.1).unwrap();
+        ui_probe::post_mouse(hwnd, self.pid, WM_LBUTTONUP, 0, at.0, at.1).unwrap();
+    }
+
+    /// Posts a right click (press and release) at `at`.
+    pub(crate) fn right_click(&self, hwnd: isize, at: (i32, i32)) {
+        ui_probe::post_mouse(hwnd, self.pid, WM_RBUTTONDOWN, MK_RBUTTON, at.0, at.1).unwrap();
+        ui_probe::post_mouse(hwnd, self.pid, WM_RBUTTONUP, 0, at.0, at.1).unwrap();
+    }
+
+    /// Posts one wheel message of `delta` (120 per notch, positive is up). The point is in
+    /// screen coordinates; it only matters for mouse reporting, which the tests do not enable.
+    pub(crate) fn wheel(&self, hwnd: isize, delta: i16) {
+        let wparam = usize::from(delta.cast_unsigned()) << 16;
+        ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEWHEEL, wparam, 0, 0).unwrap();
+    }
+
+    /// Waits up to `timeout` for a capture that stays identical for `quiet`; returns it.
+    pub(crate) fn wait_stable_capture(
+        &self,
+        hwnd: isize,
+        quiet: Duration,
+        timeout: Duration,
+    ) -> Option<ui_probe::Capture> {
+        let deadline = Instant::now() + timeout;
+        let mut last = ui_probe::capture_client(hwnd, self.pid).ok()?;
+        let mut since = Instant::now();
+        loop {
+            thread::sleep(Duration::from_millis(50));
+            let now = ui_probe::capture_client(hwnd, self.pid).ok()?;
+            if now == last {
+                if since.elapsed() >= quiet {
+                    return Some(now);
+                }
+            } else {
+                last = now;
+                since = Instant::now();
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+        }
+    }
+
+    /// The capture once it differs from `before`, within `timeout`.
+    pub(crate) fn wait_capture_other_than(
+        &self,
+        hwnd: isize,
+        before: &ui_probe::Capture,
+        timeout: Duration,
+    ) -> Option<ui_probe::Capture> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Ok(now) = ui_probe::capture_client(hwnd, self.pid)
+                && now != *before
+            {
+                return Some(now);
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 impl Dolfterm {
     /// Whether the client area differs from `before` within `timeout`.
     pub(crate) fn wait_capture_change(
