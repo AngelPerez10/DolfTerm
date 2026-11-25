@@ -29,7 +29,8 @@ const FOREGROUND: Rgb8 = (0xe5, 0xe5, 0xe5);
 const BACKGROUND: Rgb8 = (0x00, 0x00, 0x00);
 
 /// Default colour for a terminal colour index: 0..=255 palette, 256 foreground,
-/// 257 background, 258 cursor; anything else (dim colours) falls back to the foreground.
+/// 257 background, 258 cursor; anything else falls back to the foreground. The dim colours
+/// (259..=266, 268) never reach this: `render::resolve_color` derives them from their base.
 pub(crate) fn default_color(index: usize) -> Rgb8 {
     match index {
         0..=15 => BASE16[index],

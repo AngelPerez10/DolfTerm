@@ -146,3 +146,51 @@ fn render_into_reuses_allocation() {
     t.render_into(&mut f);
     assert_eq!(f.cells.capacity(), cap);
 }
+
+#[test]
+fn dimmed_colour_is_two_thirds_intensity() {
+    assert_eq!(
+        Rgb {
+            r: 0xe5,
+            g: 0xcd,
+            b: 0
+        }
+        .dimmed(),
+        Rgb {
+            r: 153,
+            g: 137,
+            b: 0
+        }
+    );
+    assert_eq!(
+        Rgb {
+            r: 255,
+            g: 255,
+            b: 255
+        }
+        .dimmed(),
+        Rgb {
+            r: 170,
+            g: 170,
+            b: 170
+        }
+    );
+}
+
+#[test]
+fn sgr_dim_keeps_the_base_colour_and_sets_the_flag() {
+    // The engine never stores Named(Dim*) colours: SGR 2 only sets the flag, and the renderer
+    // applies `Rgb::dimmed` to the foreground.
+    let mut t = term(5, 1);
+    t.advance(b"\x1b[2;31mR");
+    let c = frame(&t).row(0)[0];
+    assert!(c.flags.contains(CellFlags::DIM));
+    assert_eq!(
+        c.fg,
+        Rgb {
+            r: 0xcd,
+            g: 0,
+            b: 0
+        }
+    );
+}

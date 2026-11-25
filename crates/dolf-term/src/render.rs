@@ -6,7 +6,7 @@ use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
-use alacritty_terminal::term::color::COUNT as COLOR_COUNT;
+use alacritty_terminal::term::color::{COUNT as COLOR_COUNT, Colors};
 use alacritty_terminal::vte::ansi::{Color, CursorShape as EngineShape, NamedColor};
 use std::ops::BitOr;
 
@@ -16,6 +16,20 @@ pub struct Rgb {
     pub r: u8,
     pub g: u8,
     pub b: u8,
+}
+
+impl Rgb {
+    /// The colour at 2/3 intensity (each channel rounded): how dim text (SGR 2, `CellFlags::DIM`)
+    /// and the named `Dim*` colours are drawn.
+    #[must_use]
+    pub fn dimmed(self) -> Rgb {
+        let dim = |v: u8| u8::try_from((u16::from(v) * 2 + 1) / 3).unwrap_or(u8::MAX);
+        Rgb {
+            r: dim(self.r),
+            g: dim(self.g),
+            b: dim(self.b),
+        }
+    }
 }
 
 /// Cell style bits exposed to the renderer.
@@ -100,39 +114,60 @@ fn rgb((r, g, b): (u8, u8, u8)) -> Rgb {
     Rgb { r, g, b }
 }
 
+/// Resolves an engine colour: OSC 4/10/11 overrides first, then the default palette.
+///
+/// The named `Dim*` colours are the dimmed (`Rgb::dimmed`) base colour, `DimForeground` the
+/// dimmed foreground, each following the overrides of its base colour unless the dim colour
+/// itself is overridden. (The engine never stores them in cells, SGR 2 only sets the DIM flag,
+/// but the mapping must not fall back to the foreground if one appears.)
+pub(crate) fn resolve_color(colors: &Colors, c: Color) -> Rgb {
+    let idx = match c {
+        Color::Spec(c) => {
+            return Rgb {
+                r: c.r,
+                g: c.g,
+                b: c.b,
+            };
+        }
+        Color::Indexed(i) => usize::from(i),
+        Color::Named(NamedColor::Foreground | NamedColor::BrightForeground) => 256,
+        Color::Named(NamedColor::Background) => 257,
+        Color::Named(NamedColor::Cursor) => 258,
+        Color::Named(n) => n as usize,
+    };
+    if let Some(c) = (idx < COLOR_COUNT).then(|| colors[idx]).flatten() {
+        return Rgb {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+        };
+    }
+    match c {
+        Color::Named(NamedColor::DimForeground) => {
+            resolve_color(colors, Color::Named(NamedColor::Foreground)).dimmed()
+        }
+        // `to_bright` maps DimBlack..DimWhite to Black..White.
+        Color::Named(
+            n @ (NamedColor::DimBlack
+            | NamedColor::DimRed
+            | NamedColor::DimGreen
+            | NamedColor::DimYellow
+            | NamedColor::DimBlue
+            | NamedColor::DimMagenta
+            | NamedColor::DimCyan
+            | NamedColor::DimWhite),
+        ) => resolve_color(colors, Color::Named(n.to_bright())).dimmed(),
+        _ => rgb(palette::default_color(idx)),
+    }
+}
+
 impl Terminal {
     /// Copy the visible screen into `out`, reusing the capacity of `out.cells`.
     pub fn render_into(&self, out: &mut RenderFrame) {
         let term = self.engine();
         let grid = term.grid();
         let colors = term.colors();
-        let resolve = |c: Color| -> Rgb {
-            let idx = match c {
-                Color::Spec(c) => {
-                    return Rgb {
-                        r: c.r,
-                        g: c.g,
-                        b: c.b,
-                    };
-                }
-                Color::Indexed(i) => usize::from(i),
-                Color::Named(NamedColor::Foreground | NamedColor::BrightForeground) => 256,
-                Color::Named(NamedColor::Background) => 257,
-                Color::Named(NamedColor::Cursor) => 258,
-                Color::Named(n) => n as usize,
-            };
-            (idx < COLOR_COUNT)
-                .then(|| colors[idx])
-                .flatten()
-                .map_or_else(
-                    || rgb(palette::default_color(idx)),
-                    |c| Rgb {
-                        r: c.r,
-                        g: c.g,
-                        b: c.b,
-                    },
-                )
-        };
+        let resolve = |c: Color| resolve_color(colors, c);
         let rows = grid.screen_lines();
         let cols = grid.columns();
         let offset = grid.display_offset();
@@ -181,6 +216,7 @@ impl Terminal {
                 out.cells.push(RenderCell { ch, fg, bg, flags });
             }
         }
+        debug_assert_eq!(out.cells.len(), cols * rows);
         let shape = match term.cursor_style().shape {
             EngineShape::Underline => Some(CursorShape::Underline),
             EngineShape::Beam => Some(CursorShape::Beam),
@@ -197,5 +233,74 @@ impl Terminal {
         } else {
             None
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Rgb, resolve_color};
+    use alacritty_terminal::term::color::Colors;
+    use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb as EngineRgb};
+
+    #[test]
+    fn named_dim_colours_are_the_dimmed_base_colours() {
+        let colors = Colors::default();
+        let red = Rgb {
+            r: 0xcd,
+            g: 0,
+            b: 0,
+        };
+        assert_eq!(
+            resolve_color(&colors, Color::Named(NamedColor::DimRed)),
+            red.dimmed()
+        );
+        assert_eq!(
+            resolve_color(&colors, Color::Named(NamedColor::DimBlack)),
+            Rgb::default()
+        );
+        let white = Rgb {
+            r: 0xe5,
+            g: 0xe5,
+            b: 0xe5,
+        };
+        assert_eq!(
+            resolve_color(&colors, Color::Named(NamedColor::DimWhite)),
+            white.dimmed()
+        );
+        assert_eq!(
+            resolve_color(&colors, Color::Named(NamedColor::DimForeground)),
+            white.dimmed()
+        );
+    }
+
+    #[test]
+    fn named_dim_colours_follow_palette_overrides() {
+        let mut colors = Colors::default();
+        colors[NamedColor::Blue] = Some(EngineRgb {
+            r: 30,
+            g: 60,
+            b: 90,
+        });
+        colors[NamedColor::Foreground] = Some(EngineRgb {
+            r: 90,
+            g: 90,
+            b: 90,
+        });
+        assert_eq!(
+            resolve_color(&colors, Color::Named(NamedColor::DimBlue)),
+            Rgb {
+                r: 20,
+                g: 40,
+                b: 60
+            }
+        );
+        assert_eq!(
+            resolve_color(&colors, Color::Named(NamedColor::DimForeground)),
+            Rgb {
+                r: 60,
+                g: 60,
+                b: 60
+            }
+        );
     }
 }
