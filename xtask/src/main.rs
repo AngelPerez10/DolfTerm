@@ -1,7 +1,8 @@
-//! Workspace automation: `cargo xtask ci`.
+//! Workspace automation: `cargo xtask ci`, `cargo xtask shaders`, `cargo xtask bench`.
 #![forbid(unsafe_code)]
 
 mod budgets;
+mod shaders;
 
 use std::process::{Command, ExitCode};
 
@@ -33,6 +34,16 @@ fn main() -> anyhow::Result<ExitCode> {
     if command.as_deref() == Some("ci") {
         ci()?;
         Ok(ExitCode::SUCCESS)
+    } else if command.as_deref() == Some("shaders") {
+        match std::env::args().nth(2).as_deref() {
+            None => shaders::compile(false)?,
+            Some("--check") => shaders::compile(true)?,
+            Some(_) => {
+                eprintln!("usage: cargo xtask shaders [--check]");
+                return Ok(ExitCode::from(2));
+            }
+        }
+        Ok(ExitCode::SUCCESS)
     } else if command.as_deref() == Some("bench") {
         bench()
     } else {
@@ -40,8 +51,10 @@ fn main() -> anyhow::Result<ExitCode> {
             "usage: cargo xtask <command>
 
 commands:
-  ci     run fmt, clippy, test and deny
-  bench  run the benchmarks and enforce benches/budgets.toml"
+  ci                 run fmt, clippy, test, deny and shaders --check
+  shaders [--check]  compile the dolf-render HLSL into the versioned .cso files
+                     (--check: fail if they are out of date)
+  bench              run the benchmarks and enforce benches/budgets.toml"
         );
         Ok(ExitCode::from(2))
     }
@@ -59,7 +72,9 @@ fn ci() -> anyhow::Result<()> {
             bail!("`{line}` failed with {status}");
         }
     }
-    Ok(())
+    // In-process, not a nested `cargo xtask` run.
+    println!("==> cargo xtask shaders --check");
+    shaders::compile(true)
 }
 
 /// Criterion groups of `dolf-term`'s `parse` bench and the report metric each one feeds.

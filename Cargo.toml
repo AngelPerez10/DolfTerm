@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 alacritty_terminal = "0.26"
+windows = "0.62"
 windows-sys = "0.61"
 winreg = "0.56"
 thiserror = "2"
