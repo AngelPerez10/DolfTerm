@@ -401,6 +401,7 @@ dependencies = [
 name = "dolf-platform"
 version = "0.1.0"
 dependencies = [
+ "dolf-platform",
  "proptest",
  "tempfile",
  "thiserror",

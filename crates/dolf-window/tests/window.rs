@@ -19,11 +19,12 @@ use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnableMenuItem, GetSystemMenu, GetWindowRect, GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND,
-    MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED,
-    SMTO_BLOCK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW,
-    SetWindowPos, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    EnableMenuItem, GetSystemMenu, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindow, MF_BYCOMMAND, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE,
+    SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SendMessageTimeoutW, SendMessageW, SetWindowPos, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DPICHANGED,
+    WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
+    WM_SYSKEYDOWN,
 };
 use windows::core::w;
 
@@ -852,6 +853,26 @@ fn invalid_options_are_rejected() {
         visible: false,
     };
     assert!(Window::create(&nul).is_err());
+}
+
+fn window_text(hwnd: isize) -> String {
+    let mut buf = [0u16; 512];
+    // SAFETY: a window of this thread; the buffer and its length match.
+    let n = unsafe { GetWindowTextW(HWND(hwnd as *mut _), &mut buf) };
+    String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap()])
+}
+
+#[test]
+fn set_title_replaces_the_window_text() {
+    let w = hidden_window();
+    assert_eq!(window_text(w.hwnd()), "dolf-window test");
+    w.set_title("cmd - é 日本");
+    assert_eq!(window_text(w.hwnd()), "cmd - é 日本");
+    // A NUL ends the title instead of failing.
+    w.set_title("before\0after");
+    assert_eq!(window_text(w.hwnd()), "before");
+    w.set_title("");
+    assert_eq!(window_text(w.hwnd()), "");
 }
 
 /// Exits on the first event that `done` accepts (or on the timeout marker) and records the rest.

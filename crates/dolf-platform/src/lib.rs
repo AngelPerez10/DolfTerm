@@ -1,4 +1,6 @@
 //! Shell discovery, safe executable resolution, Windows argument quoting, user paths, process metrics and process hardening.
+//!
+//! With the `ui-probe` feature (tests and measurement tools only), also [`ui_probe`].
 
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
@@ -10,9 +12,11 @@ pub mod os;
 pub mod paths;
 pub mod shells;
 pub mod system;
+#[cfg(feature = "ui-probe")]
+pub mod ui_probe;
 
 pub use command::{CommandError, build_command_line, quote_arg, resolve_executable};
-pub use harden::harden_process;
+pub use harden::{harden_gui_process, harden_process};
 pub use metrics::{ProcessMetrics, current_process_metrics};
 pub use shells::{ShellKind, ShellProfile, default_shell, discover_shells};
 pub use system::{Hive, RealSystem, SystemView};
@@ -33,5 +37,13 @@ pub enum PlatformError {
     UnsupportedOs {
         /// Build number of the running system.
         build: u32,
+    },
+    /// A window message was not sent because the window does not belong to the named process.
+    #[error("window {hwnd:#x} does not belong to process {owner_pid}")]
+    WindowNotOwned {
+        /// The window handle that was refused.
+        hwnd: isize,
+        /// The process the caller expected to own it.
+        owner_pid: u32,
     },
 }

@@ -37,10 +37,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
     GetClientRect, GetMenuState, GetSystemMenu, GetWindowLongPtrW, IDC_ARROW, IsWindow, KillTimer,
-    LoadCursorW, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, RegisterClassExW, RegisterWindowMessageW,
-    SC_CLOSE, SIZE_MINIMIZED, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
+    LoadCursorW, MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED,
+    MessageBoxW, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WM_CHAR, WM_CLOSE, WM_DESTROY,
+    WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
     WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFOCUS,
     WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSEXW,
     WS_OVERLAPPEDWINDOW,
@@ -384,6 +385,15 @@ impl Window {
         (w, h)
     }
 
+    /// Sets the title bar text. A NUL ends the title (window text cannot contain one); a failure
+    /// keeps the previous title.
+    pub fn set_title(&self, title: &str) {
+        let wide = wide_until_nul(title);
+        // SAFETY: a window owned by this thread; `wide` is NUL-terminated and outlives the call.
+        // WM_SETTEXT goes to DefWindowProcW and queues no app event.
+        let _ = unsafe { SetWindowTextW(self.hwnd, PCWSTR(wide.as_ptr())) };
+    }
+
     /// A handle that wakes this window's run loop from any thread.
     #[must_use]
     pub fn waker(&self) -> Waker {
@@ -420,6 +430,30 @@ impl Drop for Window {
         // (WM_NCDESTROY or the line above cleared GWLP_USERDATA) and this is the only owner.
         drop(unsafe { Box::from_raw(self.state.as_ptr()) });
     }
+}
+
+/// UTF-16 of `text` up to its first NUL, NUL-terminated.
+fn wide_until_nul(text: &str) -> Vec<u16> {
+    text.encode_utf16()
+        .take_while(|&u| u != 0)
+        .chain(Some(0))
+        .collect()
+}
+
+/// Shows a modal error message box with no owner window (for failures before a window exists or
+/// after it is gone). Blocks until the user dismisses it. NULs end each string.
+pub fn show_error(caption: &str, text: &str) {
+    let caption = wide_until_nul(caption);
+    let text = wide_until_nul(text);
+    // SAFETY: both strings are NUL-terminated and outlive the call; no owner window.
+    let _ = unsafe {
+        MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(caption.as_ptr()),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        )
+    };
 }
 
 /// Outer window size for a client area of `client_dip` at `dpi`.

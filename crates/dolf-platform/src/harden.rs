@@ -6,6 +6,20 @@ use windows_sys::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories,
 };
 use windows_sys::Win32::System::Memory::{HeapEnableTerminationOnCorruption, HeapSetInformation};
+use windows_sys::Win32::System::SystemServices::{
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY, PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY,
+};
+use windows_sys::Win32::System::Threading::{
+    PROCESS_MITIGATION_POLICY, ProcessImageLoadPolicy, ProcessStrictHandleCheckPolicy,
+    SetProcessMitigationPolicy,
+};
+
+/// `PROCESS_MITIGATION_IMAGE_LOAD_POLICY` bits: `NoRemoteImages`, `NoLowMandatoryLabelImages`
+/// and `PreferSystem32Images`.
+pub(crate) const IMAGE_LOAD_FLAGS: u32 = 0b111;
+/// `PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY` bits: `RaiseExceptionOnInvalidHandleReference`
+/// and `HandleExceptionsPermanentlyEnabled`.
+pub(crate) const STRICT_HANDLE_FLAGS: u32 = 0b11;
 
 /// Restricts DLL search to System32 and terminates the process on heap corruption. Idempotent.
 ///
@@ -40,6 +54,60 @@ pub fn harden_process() -> Result<(), PlatformError> {
             call: "HeapSetInformation",
             code,
         });
+    }
+    Ok(())
+}
+
+/// Mitigations for the GUI process (security rule S2), applied right after [`harden_process`]:
+///
+/// - image loads: no images from remote (UNC) shares, none with a low mandatory label, and
+///   System32 is searched before the application directory;
+/// - strict handle checks: using an invalid handle raises an exception instead of failing quietly.
+///
+/// Arbitrary code guard and extension-point disabling are deliberately not applied (some GPU
+/// drivers generate code; IMEs are extension points). Idempotent.
+///
+/// # Errors
+/// Returns [`PlatformError::Win32`] naming the policy whose `SetProcessMitigationPolicy` failed.
+pub fn harden_gui_process() -> Result<(), PlatformError> {
+    let image = PROCESS_MITIGATION_IMAGE_LOAD_POLICY {
+        Anonymous:
+            windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_IMAGE_LOAD_POLICY_0 {
+                Flags: IMAGE_LOAD_FLAGS,
+            },
+    };
+    set_policy(
+        ProcessImageLoadPolicy,
+        &image,
+        "SetProcessMitigationPolicy(ImageLoad)",
+    )?;
+    let handles = PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY {
+        Anonymous:
+            windows_sys::Win32::System::SystemServices::PROCESS_MITIGATION_STRICT_HANDLE_CHECK_POLICY_0 {
+                Flags: STRICT_HANDLE_FLAGS,
+            },
+    };
+    set_policy(
+        ProcessStrictHandleCheckPolicy,
+        &handles,
+        "SetProcessMitigationPolicy(StrictHandleCheck)",
+    )
+}
+
+fn set_policy<T>(
+    policy: PROCESS_MITIGATION_POLICY,
+    value: &T,
+    call: &'static str,
+) -> Result<(), PlatformError> {
+    // SAFETY: `value` is the live policy struct that matches `policy` (both callers pair them),
+    // and the length is its exact size; the call only reads it.
+    let ok = unsafe {
+        SetProcessMitigationPolicy(policy, std::ptr::from_ref(value).cast(), size_of::<T>())
+    };
+    if ok == 0 {
+        // SAFETY: GetLastError has no preconditions.
+        let code = unsafe { GetLastError() };
+        return Err(PlatformError::Win32 { call, code });
     }
     Ok(())
 }

@@ -10,4 +10,4 @@ mod window;
 pub use events::{Control, KeyInput, KeyMods, WindowEvent};
 pub use run::{App, run};
 pub use waker::Waker;
-pub use window::{Window, WindowError, WindowOptions};
+pub use window::{Window, WindowError, WindowOptions, show_error};
