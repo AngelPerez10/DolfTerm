@@ -8,11 +8,14 @@
 //! window is ever touched and no global input is injected. Memory and CPU are those of the
 //! `dolfterm.exe` process alone (the shell and the console host are separate processes).
 //!
-//! Scenarios, in one run of the app:
+//! First frame: one discarded warm-up launch (reported as `gui_first_launch_after_build_ms`, no
+//! bound), then the median `first_frame_ms` of three launches, the last of which also runs the
+//! scenarios:
 //! 1. idle: 5 s after `ready`, `Marker(0)`, private bytes and CPU, 10 s, again, `Marker(1)`;
 //! 2. typing: 200 `x` posted 40 ms apart, then Escape;
-//! 3. flood: `type "<8 MiB file>"`, and while it floods, 50 characters 40 ms apart; the peak of
-//!    private bytes is sampled throughout;
+//! 3. flood: `type "<8 MiB file>"` once to fill the 10k-line scrollback, settle, baseline; then
+//!    again, and while it floods, 50 characters 40 ms apart; growth is the peak of private bytes
+//!    during the second flood minus the baseline;
 //! 4. close (`WM_CLOSE`), exit within 6 s, then `metrics.json` is read.
 #![forbid(unsafe_code)]
 
@@ -46,6 +49,12 @@ const KEY_GAP: Duration = Duration::from_millis(40);
 const TYPED_KEYS: usize = 200;
 const FLOOD_KEYS: usize = 50;
 const FLOOD_BYTES: usize = 8 << 20;
+/// `dolf_config`'s default `scrollback_lines`, kept by the bench's configuration.
+const SCROLLBACK_LINES: usize = 10_000;
+/// Launches whose `first_frame_ms` is measured (the median is reported), after one discarded
+/// warm-up launch: the first launch after a fresh link is dominated by the antivirus scan of the
+/// new binary and a cold disk cache.
+const FIRST_FRAME_LAUNCHES: usize = 3;
 /// Time for the last keys of a phase to be echoed and presented.
 const SETTLE: Duration = Duration::from_millis(1500);
 /// The flood counts as started once the app burns this much CPU in [`SAMPLE`].
@@ -67,6 +76,18 @@ fn p95(samples: &[f64]) -> Option<f64> {
     sorted.sort_by(f64::total_cmp);
     let rank = (sorted.len() * 95).div_ceil(100).checked_sub(1)?;
     sorted.get(rank).copied()
+}
+
+/// Median (mean of the two middle values for an even count); `None` for no samples.
+fn median(samples: &[f64]) -> Option<f64> {
+    let mut sorted = samples.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    let n = sorted.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(sorted[n / 2]),
+        _ => Some(f64::midpoint(sorted[n / 2 - 1], sorted[n / 2])),
+    }
 }
 
 /// The window of the launched app. Every post goes through `dolf-uiprobe`, which refuses (and
@@ -171,8 +192,8 @@ fn work_dir() -> Result<tempfile::TempDir> {
     Ok(dir)
 }
 
-/// Writes `bytes` of printable ASCII lines (CRLF) to `path`.
-fn write_flood_file(path: &Path, bytes: usize) -> Result<()> {
+/// Writes `bytes` of printable ASCII lines (CRLF) to `path`; returns the number of lines.
+fn write_flood_file(path: &Path, bytes: usize) -> Result<usize> {
     let mut out = BufWriter::new(std::fs::File::create(path)?);
     let mut written = 0;
     let mut line_no = 0u64;
@@ -186,7 +207,7 @@ fn write_flood_file(path: &Path, bytes: usize) -> Result<()> {
         line_no += 1;
     }
     out.flush()?;
-    Ok(())
+    Ok(usize::try_from(line_no)?)
 }
 
 /// Waits up to `timeout` for `path` to exist.
@@ -207,20 +228,70 @@ fn default_exe() -> Result<PathBuf> {
     Ok(me.with_file_name("dolfterm.exe"))
 }
 
-fn launch(exe: &Path, work: &Path) -> Result<(App, PathBuf)> {
-    let metrics_dir = work.join("metrics");
-    let logs = work.join("logs");
-    std::fs::create_dir(&metrics_dir)?;
-    std::fs::create_dir(&logs)?;
+/// Writes the bench configuration (Command Prompt, default scrollback, starting in `work`).
+fn write_config(work: &Path) -> Result<PathBuf> {
     let config = work.join("config.toml");
     let start = work.to_str().context("non-Unicode work directory")?;
     std::fs::write(
         &config,
         format!("default_shell = \"Command Prompt\"\nstarting_directory = '{start}'\n"),
     )?;
+    Ok(config)
+}
+
+/// A launched app whose window exists and whose shell output is on screen.
+#[derive(Debug)]
+struct Running {
+    app: App,
+    target: Target,
+    metrics_dir: PathBuf,
+}
+
+impl Running {
+    /// Closes the window, waits for the exit and reads `metrics.json`.
+    fn close(mut self) -> Result<AppMetrics> {
+        self.target.close()?;
+        ensure!(
+            self.app.wait_exit(EXIT_TIMEOUT)?,
+            "dolfterm did not exit within {EXIT_TIMEOUT:?} of WM_CLOSE"
+        );
+        read_metrics(&self.metrics_dir.join("metrics.json"))
+    }
+}
+
+/// Launches the app with its own `metrics` and `logs` directories under `work/<name>` and waits
+/// for `ready`.
+fn start(exe: &Path, work: &Path, config: &Path, name: &str) -> Result<Running> {
+    let run_dir = work.join(name);
+    std::fs::create_dir(&run_dir)?;
+    let (app, metrics_dir) = launch(exe, work, &run_dir, config)?;
+    let hwnd = ui_probe::find_window_of_process(app.pid, READY_TIMEOUT)
+        .context("dolfterm showed no window")?;
+    let target = Target { hwnd, pid: app.pid };
+    ensure!(
+        wait_file(&metrics_dir.join("ready"), READY_TIMEOUT),
+        "dolfterm did not show the shell's output within {READY_TIMEOUT:?}"
+    );
+    Ok(Running {
+        app,
+        target,
+        metrics_dir,
+    })
+}
+
+/// `first_frame_ms` of one launch that does nothing but start and close.
+fn first_frame(exe: &Path, work: &Path, config: &Path, name: &str) -> Result<f64> {
+    Ok(start(exe, work, config, name)?.close()?.first_frame_ms)
+}
+
+fn launch(exe: &Path, work: &Path, run_dir: &Path, config: &Path) -> Result<(App, PathBuf)> {
+    let metrics_dir = run_dir.join("metrics");
+    let logs = run_dir.join("logs");
+    std::fs::create_dir(&metrics_dir)?;
+    std::fs::create_dir(&logs)?;
     let child = Command::new(exe)
         .arg("--config")
-        .arg(&config)
+        .arg(config)
         .arg("--metrics-dir")
         .arg(&metrics_dir)
         .arg("--log-dir")
@@ -276,9 +347,31 @@ fn sample(app: &App, peak: &mut f64) -> Result<Duration> {
     Ok(after.cpu_time.saturating_sub(before.cpu_time))
 }
 
+/// The flood scenario. A first flood (≥ [`SCROLLBACK_LINES`] lines) fills the scrollback, whose
+/// memory is designed and bounded by `scrollback_10k_120_mib`; once the output settles the
+/// baseline is taken, and the second flood, with [`FLOOD_KEYS`] keys typed during it, measures
+/// the growth beyond that.
 fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
+    let saturate = flood_once(app, target, file, 0)?;
+    thread::sleep(SETTLE);
     let baseline = app.private_mib()?;
-    let mut peak = baseline;
+    let measured = flood_once(app, target, file, FLOOD_KEYS)?;
+    eprintln!(
+        "dolf-uibench: saturating flood {:.0} ms (peak {:.1} MiB), baseline {baseline:.1} MiB",
+        saturate.duration_ms, saturate.peak_mib
+    );
+    Ok(Flood {
+        growth_mib: (measured.peak_mib - baseline).max(0.0),
+        peak_mib: measured.peak_mib,
+        duration_ms: measured.duration_ms,
+        command_keys: saturate.command_keys + measured.command_keys,
+    })
+}
+
+/// Types `type "<file>"`, then `keys` characters while it floods, and waits for the output to
+/// settle. `growth_mib` is left at 0; `peak_mib` is the peak during this flood.
+fn flood_once(app: &App, target: Target, file: &Path, keys: usize) -> Result<Flood> {
+    let mut peak = app.private_mib()?;
     // S6: a path without spaces or cmd metacharacters, and quoted all the same.
     let command = format!("type \"{}\"\r", file.display());
     let start = Instant::now();
@@ -290,7 +383,7 @@ fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
             "the flood did not start within {FLOOD_START_TIMEOUT:?}"
         );
     }
-    for _ in 0..FLOOD_KEYS {
+    for _ in 0..keys {
         target.char('x')?;
         let m = app.metrics()?;
         peak = peak.max(mib(m.private_bytes));
@@ -298,8 +391,8 @@ fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
     }
     // The keys must have been typed while it was flooding, so the flood must still be running.
     ensure!(
-        sample(app, &mut peak)? >= FLOOD_IDLE_CPU,
-        "the flood ended before its {FLOOD_KEYS} keys were sent; the file is too small"
+        keys == 0 || sample(app, &mut peak)? >= FLOOD_IDLE_CPU,
+        "the flood ended before its {keys} keys were sent; the file is too small"
     );
     let deadline = start + FLOOD_TIMEOUT;
     let mut quiet_since: Option<Instant> = None;
@@ -320,7 +413,7 @@ fn flood(app: &App, target: Target, file: &Path) -> Result<Flood> {
     }
     let end = quiet_since.unwrap_or_else(Instant::now);
     Ok(Flood {
-        growth_mib: (peak - baseline).max(0.0),
+        growth_mib: 0.0,
         peak_mib: peak,
         duration_ms: ms(end - start),
         command_keys: command.chars().count(),
@@ -362,32 +455,47 @@ fn run(exe: &Path) -> Result<Report> {
     );
     let work = work_dir()?;
     let flood_file = work.path().join("flood.txt");
-    write_flood_file(&flood_file, FLOOD_BYTES)?;
-    let (mut app, metrics_dir) = launch(exe, work.path())?;
-    let hwnd = ui_probe::find_window_of_process(app.pid, READY_TIMEOUT)
-        .context("dolfterm showed no window")?;
-    let target = Target { hwnd, pid: app.pid };
+    let lines = write_flood_file(&flood_file, FLOOD_BYTES)?;
     ensure!(
-        wait_file(&metrics_dir.join("ready"), READY_TIMEOUT),
-        "dolfterm did not show the shell's output within {READY_TIMEOUT:?}"
+        lines >= SCROLLBACK_LINES,
+        "one flood ({lines} lines) does not fill the {SCROLLBACK_LINES}-line scrollback"
     );
+    let config = write_config(work.path())?;
 
+    // Discarded for the budget (antivirus scan of a freshly linked binary, cold disk cache);
+    // reported for information.
+    eprintln!("dolf-uibench: warm-up launch");
+    let first_launch_ms = first_frame(exe, work.path(), &config, "warmup")?;
+    let mut first_frames = Vec::with_capacity(FIRST_FRAME_LAUNCHES);
+    for i in 1..FIRST_FRAME_LAUNCHES {
+        first_frames.push(first_frame(
+            exe,
+            work.path(),
+            &config,
+            &format!("start{i}"),
+        )?);
+    }
+
+    // The last measured launch also runs the scenarios.
+    let running = start(exe, work.path(), &config, "main")?;
+    let (app, target) = (&running.app, running.target);
     eprintln!("dolf-uibench: idle");
-    let (idle_private_mib, idle_cpu_ms) = idle(&app, target)?;
+    let (idle_private_mib, idle_cpu_ms) = idle(app, target)?;
     eprintln!("dolf-uibench: typing");
     typing(target)?;
     eprintln!("dolf-uibench: flood");
-    let flood = flood(&app, target, &flood_file)?;
+    let flood = flood(app, target, &flood_file)?;
     thread::sleep(SETTLE);
 
-    target.close()?;
-    ensure!(
-        app.wait_exit(EXIT_TIMEOUT)?,
-        "dolfterm did not exit within {EXIT_TIMEOUT:?} of WM_CLOSE"
+    let metrics = running.close()?;
+    first_frames.push(metrics.first_frame_ms);
+    eprintln!(
+        "dolf-uibench: first frame {first_launch_ms:.1} ms after the build, then {first_frames:.1?} ms"
     );
-    let metrics = read_metrics(&metrics_dir.join("metrics.json"))?;
+    let first_frame_ms = median(&first_frames).context("no first-frame samples")?;
     let samples = &metrics.key_latency_ms;
-    // In key order: the typing phase (200 x and Escape), the `type` command line, the flood keys.
+    // In key order: the typing phase (200 x and Escape), the two `type` command lines, the keys
+    // of the second flood.
     let expected = TYPED_KEYS + 1 + flood.command_keys + FLOOD_KEYS;
     eprintln!(
         "dolf-uibench: {} key samples (expected {expected}), flood {:.0} ms, peak {:.1} MiB",
@@ -410,7 +518,11 @@ fn run(exe: &Path) -> Result<Report> {
         samples.len() as f64,
     );
     Ok(Report::from([
-        ("gui_first_frame_ms".to_owned(), metrics.first_frame_ms),
+        ("gui_first_frame_ms".to_owned(), first_frame_ms),
+        (
+            "gui_first_launch_after_build_ms".to_owned(),
+            first_launch_ms,
+        ),
         ("gui_idle_private_mib".to_owned(), idle_private_mib),
         ("gui_idle_cpu_ms_10s".to_owned(), idle_cpu_ms),
         ("gui_idle_presents".to_owned(), counts.0),
@@ -482,6 +594,24 @@ mod tests {
         let twenty: Vec<f64> = (1..=20).map(f64::from).collect();
         assert_eq!(p95(&twenty), Some(19.0));
         assert_eq!(p95(&[]), None);
+    }
+
+    #[test]
+    fn median_of_known_samples() {
+        assert_eq!(median(&[300.0, 120.0, 130.0]), Some(130.0));
+        assert_eq!(median(&[4.0, 1.0, 3.0, 2.0]), Some(2.5));
+        assert_eq!(median(&[7.0]), Some(7.0));
+        assert_eq!(median(&[]), None);
+    }
+
+    #[test]
+    fn one_flood_saturates_the_default_scrollback() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.txt");
+        let lines = write_flood_file(&path, FLOOD_BYTES).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.lines().count(), lines);
+        assert!(lines >= SCROLLBACK_LINES, "{lines} lines");
     }
 
     #[test]

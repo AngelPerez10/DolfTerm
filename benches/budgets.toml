@@ -20,6 +20,11 @@ leak_private_delta_mib = { max = 2.0 }
 leak_handle_delta = { max = 10.0 }
 # GUI (spec §8), measured by tools/dolf-uibench on target/release/dolfterm.exe alone (the shell
 # and the console host are separate processes).
+# gui_first_frame_ms is the median of 3 launches after one discarded warm-up launch; that first
+# launch after a fresh link (antivirus scan, cold disk cache) is reported unbounded as
+# gui_first_launch_after_build_ms.
+# gui_flood_private_growth_mib is measured on a second flood, after a first one has filled the
+# 10k-line scrollback (designed memory, bounded by scrollback_10k_120_mib).
 gui_idle_private_mib = { max = 60.0 }
 gui_first_frame_ms = { max = 200.0 }
 gui_key_latency_p95_ms = { max = 20.7 }
