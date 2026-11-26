@@ -160,13 +160,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::chrome::{self, CaptionButton, ChromeRegions};
-
-/// `WM_MOUSELEAVE` (winuser.h); the `windows` crate does not export it.
-const WM_MOUSELEAVE: u32 = 0x02A3;
 use crate::events::{ControlKeys, EventQueue, KeyLparam, Utf16Decoder, low_word};
 use crate::mouse::{ClickCounter, ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::waker::{WM_WAKE, WakeShared};
 use crate::{KeyInput, KeyMods, MouseButton, MouseButtons, Waker, WindowEvent};
+
+/// `WM_MOUSELEAVE` (winuser.h). The `windows` crate exports it only with the
+/// `Win32_UI_Controls` feature, which this crate does not enable for one constant.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const CLASS_NAME: PCWSTR = w!("DolfTerm.Window");
 const STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
@@ -1211,8 +1212,10 @@ fn track_nc_leave(state: &State, hwnd: HWND) {
 }
 
 /// Asks for the `WM_MOUSELEAVE` that reports the pointer leaving the client area, unless one
-/// is pending. Only while the real pointer is in the client area: for a move posted while it is
-/// elsewhere, the system would report a leave at once.
+/// is pending. Only while the real pointer is in the client area and, with a custom frame, over
+/// a part of it that hit-tests as `HTCLIENT`: for a move posted while the pointer is elsewhere
+/// (or over the title bar's free space, which is `HTCAPTION`), the system would report a leave
+/// at once.
 fn track_client_leave(state: &State, hwnd: HWND) {
     if state.client_tracking.get() {
         return;
@@ -1225,6 +1228,18 @@ fn track_client_leave(state: &State, hwnd: HWND) {
         && client_contains(hwnd, point.x, point.y);
     if !inside {
         return;
+    }
+    if state.custom_frame {
+        let hit = chrome::hit_test(
+            (point.x, point.y),
+            client_extent(hwnd),
+            &state.regions.borrow(),
+            frame_px(state.frame_dpi(hwnd)),
+            is_zoomed(hwnd),
+        );
+        if hit != HTCLIENT {
+            return;
+        }
     }
     let mut track = TRACKMOUSEEVENT {
         cbSize: u32::try_from(size_of::<TRACKMOUSEEVENT>()).unwrap_or(u32::MAX),

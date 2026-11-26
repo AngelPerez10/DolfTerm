@@ -52,6 +52,8 @@ impl Dolfterm {
 
     /// Launches the app in `dir` with the Command Prompt plus `config` (more TOML lines).
     pub(crate) fn launch_in(dir: TempDir, config: &str, extra: &[&str]) -> Dolfterm {
+        // Sizes, captures and mappings in the window's physical pixels.
+        ui_probe::init_dpi_awareness();
         let config_text = format!("default_shell = \"Command Prompt\"\n{config}");
         let config = dir.path().join("config.toml");
         std::fs::write(&config, config_text).unwrap();

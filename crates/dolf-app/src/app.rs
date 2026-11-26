@@ -215,7 +215,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     if let Some(first) = tabs.new_tab(grid) {
         tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid)?;
     }
-    spawn_agent_scan(shared, &waker)?;
+    spawn_agent_scan(shared, &waker);
     #[cfg(debug_assertions)]
     if let Some(after) = options.test_panic_after {
         arm_test_panic(shared, &waker, after)?;
@@ -318,8 +318,13 @@ fn spawn_forwarder(
 /// Looks for the agent CLIs on `PATH` on a `dolf-agents` thread (only whether the files exist,
 /// S18: nothing is run), hands the list to the UI through [`Shared::agents`] and ends. Only the
 /// number found is logged, never names or paths.
-fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) -> Result<(), Fatal> {
-    let shared_ = Arc::clone(shared);
+///
+/// The thread is detached, not kept for [`Shared::shutdown`]: a check on an unreachable network
+/// directory of `PATH` can take any time, and the thread holds nothing that needs cleaning up
+/// (the `Shared` it writes to outlives it through its own `Arc`). Without it the sidebar just
+/// shows no agents.
+fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) {
+    let shared = Arc::clone(shared);
     let waker = waker.clone();
     let scan = thread::Builder::new()
         .name("dolf-agents".into())
@@ -331,12 +336,12 @@ fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) -> Result<(), Fatal> {
                 .map(|&(_, logo)| logo)
                 .collect();
             info!(found = found.len(), "agents detected");
-            *lock(&shared_.agents) = Some(found);
+            *lock(&shared.agents) = Some(found);
             waker.wake();
-        })
-        .map_err(|e| thread_error(&e))?;
-    shared.keep(scan);
-    Ok(())
+        });
+    if let Err(err) = scan {
+        warn!(code = err.raw_os_error(), "agent scan not started");
+    }
 }
 
 /// `--test-panic-after-ms` (debug builds only): after `after`, the UI thread panics on its next

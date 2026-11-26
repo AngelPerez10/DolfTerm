@@ -72,18 +72,29 @@ fn window_pid(hwnd: isize) -> Option<u32> {
     (thread != 0).then_some(pid)
 }
 
-/// Fails unless `hwnd` is a live window of `owner_pid`.
+/// Makes this process per-monitor DPI aware, so that client sizes, captures
+/// ([`capture_client`]) and coordinate mappings ([`client_to_screen`], [`nc_hit_test`]) are in
+/// the window's physical pixels: the ones its mouse messages and `GetDpiForWindow` use. Without
+/// it, a DPI-unaware test process gets values the system scales, and a capture of a window on a
+/// scaled monitor shows only its top-left corner.
 ///
-/// Also makes the calling thread per-monitor DPI aware, so that client sizes, captures and
-/// coordinate mappings are in the window's physical pixels (the ones its mouse messages and
-/// `GetDpiForWindow` use), not in values the system scales for a DPI-unaware test process.
-fn ensure_owned(hwnd: isize, owner_pid: u32) -> Result<HWND, PlatformError> {
+/// Call it before using the helpers (the integration tests do it when they launch the app, and
+/// `dolf-uibench` at start). Only the first call does anything; it changes no window and never
+/// fails visibly (if the awareness was already set, it stays as it was).
+pub fn init_dpi_awareness() {
     use windows_sys::Win32::UI::HiDpi::{
-        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
-    // SAFETY: only changes the awareness of the calling thread; the previous context it
-    // returns is not needed.
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: only sets the process-wide default awareness; the result is ignored (it
+        // fails when the awareness was already set, which leaves it as it was).
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    });
+}
+
+/// Fails unless `hwnd` is a live window of `owner_pid`.
+fn ensure_owned(hwnd: isize, owner_pid: u32) -> Result<HWND, PlatformError> {
     match window_pid(hwnd) {
         Some(pid) if pid == owner_pid => Ok(as_hwnd(hwnd)),
         Some(_) => Err(PlatformError::WindowNotOwned { hwnd, owner_pid }),
@@ -276,8 +287,8 @@ pub fn window_dpi(hwnd: isize) -> u32 {
     }
 }
 
-/// The screen point of the client point `p` of `hwnd`. Read-only, but checks the owner like the
-/// posts do.
+/// The screen point of the client point `p` of `hwnd` (physical pixels only after
+/// [`init_dpi_awareness`]). Read-only, but checks the owner like the posts do.
 ///
 /// # Errors
 /// As [`post_char`]; [`PlatformError::Win32`] if the point cannot be mapped.
@@ -297,7 +308,8 @@ pub fn client_to_screen(
     Ok((point.x, point.y))
 }
 
-/// The answer of `hwnd` to `WM_NCHITTEST` at the screen point `p` (an `HT*` code). The message
+/// The answer of `hwnd` to `WM_NCHITTEST` at the screen point `p` (an `HT*` code; `p` in
+/// physical pixels after [`init_dpi_awareness`]). The message
 /// is sent (it changes no state) with a timeout, so a hung app cannot block the test; the owner
 /// is checked first.
 ///
@@ -574,7 +586,7 @@ pub struct Capture {
 }
 
 /// Captures the client area of `hwnd` with `PrintWindow` (full content, so flip-model swap
-/// chains are included). Read-only, but checked like the posts so that tests only ever look at
+/// chains are included). In physical pixels only after [`init_dpi_awareness`]. Read-only, but checked like the posts so that tests only ever look at
 /// the window under test.
 ///
 /// # Errors

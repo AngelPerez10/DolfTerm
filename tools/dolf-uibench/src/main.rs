@@ -618,6 +618,8 @@ fn parse_args(mut args: impl Iterator<Item = std::ffi::OsString>) -> Result<Opti
 }
 
 fn main() -> ExitCode {
+    // The helpers' coordinates and captures in the window's physical pixels.
+    ui_probe::init_dpi_awareness();
     if let Err(e) = harden_process() {
         eprintln!("warning: process hardening failed: {e}");
     }

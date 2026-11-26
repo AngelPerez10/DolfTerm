@@ -312,6 +312,23 @@ impl Chrome {
         Routed::redraw(self.set_hover(None))
     }
 
+    /// The terminal's press ended without a release (its tab stopped being active): the
+    /// buttons it owned go back to the router.
+    pub(crate) fn on_terminal_cancel(&mut self) {
+        self.terminal = Held::default();
+    }
+
+    /// A tab was removed, so tab indices moved: a press or a hover on a tab or a sidebar row
+    /// would now point at its neighbour, so both are forgotten (a release then does nothing,
+    /// and the next move finds the hover again). A caption button's hover is the window's and
+    /// stays.
+    pub(crate) fn on_tab_removed(&mut self) {
+        self.pressed = None;
+        if !matches!(self.hover, Some(ChromeHit::Caption(_))) {
+            self.hover = None;
+        }
+    }
+
     /// The window cancelled every held button (capture or focus lost).
     pub(crate) fn on_cancel(&mut self) {
         self.terminal = Held::default();
@@ -409,8 +426,6 @@ impl Terminal {
         if self.tabs.len() <= 1 {
             return self.on_close();
         }
-        // The hovered tab is gone; the one sliding under the pointer is known on the next move.
-        self.chrome.hover = None;
         self.remove_tab(window, id)
     }
 }
@@ -528,6 +543,42 @@ mod tests {
         c.on_move(false, Some(ChromeHit::NewTab));
         assert!(!c.on_caption_hover(None));
         assert!(!c.on_move(false, Some(ChromeHit::NewTab)).redraw);
+    }
+
+    #[test]
+    fn a_removed_tab_forgets_the_press_on_its_index() {
+        let mut c = Chrome::new();
+        // Pressed on tab 2's close glyph; tab 1 closes before the release, so index 2 is now
+        // the neighbour.
+        c.on_move(false, Some(ChromeHit::TabClose(2)));
+        c.on_down(LEFT, false, Some(ChromeHit::TabClose(2)));
+        c.on_tab_removed();
+        assert_eq!(
+            c.on_up(LEFT, false, Some(ChromeHit::TabClose(2))).action,
+            None
+        );
+        assert_eq!(c.hover, None);
+        // The next move finds the hover again.
+        assert!(c.on_move(false, Some(ChromeHit::Tab(2))).redraw);
+        // A caption hover is the window's and stays.
+        c.on_caption_hover(Some(CaptionButton::Close));
+        c.on_tab_removed();
+        assert_eq!(c.hover, Some(ChromeHit::Caption(CaptionButton::Close)));
+    }
+
+    #[test]
+    fn a_terminal_cancel_returns_the_buttons_to_the_router() {
+        let mut c = Chrome::new();
+        assert!(c.on_down(LEFT, true, None).terminal);
+        // The tab is left (another one activated) with the button still down.
+        c.on_terminal_cancel();
+        assert!(!c.terminal_held());
+        // The stale release goes nowhere, and moves over the chrome hover again.
+        assert_eq!(
+            c.on_up(LEFT, false, Some(ChromeHit::NewTab)),
+            Routed::default()
+        );
+        assert!(c.on_move(false, Some(ChromeHit::NewTab)).redraw);
     }
 
     #[test]

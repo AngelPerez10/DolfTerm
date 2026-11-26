@@ -408,6 +408,8 @@ impl Terminal {
             Some(tab) => tab.pointer.cancel(),
             None => Vec::new(),
         };
+        // The buttons the old tab's terminal owned are no one's now.
+        self.chrome.on_terminal_cancel();
         let control = self.apply_pointer(window, releases);
         self.clear_composition();
         control
@@ -440,6 +442,8 @@ impl Terminal {
         if let Some(session) = self.tabs.close(id) {
             self.close_session(session);
         }
+        // Tab indices moved: a press or hover on one would act on its neighbour.
+        self.chrome.on_tab_removed();
         info!(tab = id.0, index, tabs = self.tabs.len(), "tab closed");
         if self.tabs.is_empty() {
             return Control::Exit;
