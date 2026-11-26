@@ -282,11 +282,39 @@ pub(crate) fn view_key(key: &KeyInput) -> Option<ViewKey> {
     }
 }
 
-/// Whether `key`, arriving at a terminal, is the auto-repeat of the key a view handled last
-/// (`view_key`, until its release): Enter held after Open terminal, or Esc held after the view
-/// closed. It is dropped, so it never reaches the shell.
-pub(crate) fn repeats_view_key(view_key: Option<u16>, key: &KeyInput) -> bool {
-    key.repeat && view_key == Some(key.vk)
+/// The keys that went down while a view was active and are not released yet (modifiers too:
+/// `Ctrl` of a `Ctrl+Tab` that left the view). The terminal that becomes active never saw them
+/// go down, so their auto-repeats and their releases are dropped: a key-up without its
+/// key-down never reaches a shell.
+#[derive(Debug, Default)]
+pub(crate) struct ViewHeld(Vec<u16>);
+
+impl ViewHeld {
+    /// A key-down a view saw. Each virtual key is kept once, so the set is bounded by the keys
+    /// of the keyboard.
+    pub(crate) fn view_down(&mut self, vk: u16) {
+        if !self.0.contains(&vk) {
+            self.0.push(vk);
+        }
+    }
+
+    /// A key-down arriving at a terminal: `true` if it is the auto-repeat of a key held since
+    /// a view (Enter held after Open terminal, Esc held after the view closed, Ctrl of a
+    /// `Ctrl+Tab`), which is dropped. A new press is the terminal's own, and so is its release.
+    pub(crate) fn terminal_down(&mut self, key: &KeyInput) -> bool {
+        if key.repeat {
+            return self.0.contains(&key.vk);
+        }
+        self.0.retain(|&vk| vk != key.vk);
+        false
+    }
+
+    /// A key-up: `true` if its key went down in a view (it is dropped, once).
+    pub(crate) fn up(&mut self, vk: u16) -> bool {
+        let before = self.0.len();
+        self.0.retain(|&held| held != vk);
+        self.0.len() != before
+    }
 }
 
 /// A click on New session.
@@ -623,7 +651,7 @@ impl Terminal {
     /// character and release never reach a session, even when the key made a terminal tab
     /// active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
-        self.view_key = Some(key.vk);
+        self.view_keys.view_down(key.vk);
         let control = if let Some(command) = dolf_ui::shortcut(key, false) {
             match command {
                 dolf_ui::Command::NewTab
@@ -646,14 +674,11 @@ impl Terminal {
         merge(control, self.pending_frame())
     }
 
-    /// Whether a key-up is the release of a key a view handled (or arrives while a view is
-    /// active): then it is dropped.
+    /// Whether a key-up is the release of a key that went down in a view (or arrives while a
+    /// view is active): then it is dropped.
     pub(super) fn view_key_up(&mut self, key: &KeyInput) -> bool {
-        let handled = self.view_key == Some(key.vk);
-        if handled {
-            self.view_key = None;
-        }
-        handled || !self.tabs.active().is_some_and(Tab::is_terminal)
+        let held = self.view_keys.up(key.vk);
+        held || !self.tabs.active().is_some_and(Tab::is_terminal)
     }
 
     /// Enter in New session: Open terminal (S20: only while focused).
@@ -1019,17 +1044,37 @@ mod tests {
         assert_eq!(view_key(&key(VK_RETURN, false, true)), None, "Ctrl+Enter");
         assert_eq!(view_key(&key(0x41, false, false)), None);
         // ...and, once Enter opened a terminal, are dropped there until Enter is released.
-        let held = Some(VK_RETURN);
-        assert!(repeats_view_key(held, &key(VK_RETURN, true, false)));
+        let mut held = ViewHeld::default();
+        held.view_down(VK_RETURN);
+        assert!(held.terminal_down(&key(VK_RETURN, true, false)));
+        assert!(!held.terminal_down(&key(0x41, true, false)), "another key");
+        assert!(held.up(VK_RETURN), "its release is dropped too");
+        assert!(!held.terminal_down(&key(VK_RETURN, true, false)));
+        // A new press in the terminal is the terminal's own, release included.
+        held.view_down(VK_RETURN);
+        assert!(!held.terminal_down(&key(VK_RETURN, false, false)));
+        assert!(!held.up(VK_RETURN));
+    }
+
+    #[test]
+    fn modifier_released_after_leaving_a_view_never_reaches_the_shell() {
+        const VK_CONTROL: u16 = 0x11;
+        const VK_TAB: u16 = 0x09;
+        // Ctrl+Tab in a view: Ctrl and Tab go down there, then a terminal is active.
+        let mut held = ViewHeld::default();
+        held.view_down(VK_CONTROL);
+        held.view_down(VK_TAB);
+        // Ctrl still held auto-repeats into the terminal: dropped.
+        assert!(held.terminal_down(&key(VK_CONTROL, true, true)));
+        // Both releases are dropped, whatever their order.
+        assert!(held.up(VK_TAB));
         assert!(
-            !repeats_view_key(held, &key(VK_RETURN, false, false)),
-            "a new press"
+            held.up(VK_CONTROL),
+            "Ctrl's key-up would reach the shell unmatched"
         );
-        assert!(
-            !repeats_view_key(held, &key(0x41, true, false)),
-            "another key"
-        );
-        assert!(!repeats_view_key(None, &key(VK_RETURN, true, false)));
+        // Released once only: the next Ctrl press and release belong to the terminal.
+        assert!(!held.terminal_down(&key(VK_CONTROL, false, true)));
+        assert!(!held.up(VK_CONTROL));
     }
 
     #[test]

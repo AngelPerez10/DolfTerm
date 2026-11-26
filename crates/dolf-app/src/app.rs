@@ -273,7 +273,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state,
         state_path,
         state_tx: None,
-        view_key: None,
+        view_keys: views::ViewHeld::default(),
         #[cfg(debug_assertions)]
         usage_fixture: options.dev_usage_fixture,
     };
@@ -469,8 +469,9 @@ struct Terminal {
     state_path: Option<PathBuf>,
     /// The `dolf-state` writer, started on the first save.
     state_tx: Option<Sender<State>>,
-    /// The virtual key of the last key-down a view handled: its release is dropped too.
-    view_key: Option<u16>,
+    /// The keys that went down in a view and are not released yet: their repeats and releases
+    /// never reach a terminal.
+    view_keys: views::ViewHeld,
     /// Debug builds only (`--dev-usage-fixture`, S24): Agent usage shows the sample data.
     #[cfg(debug_assertions)]
     usage_fixture: bool,
