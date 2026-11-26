@@ -91,9 +91,12 @@
 //!   changes (a spoof changes what the app highlights).
 //! - `WM_NCLBUTTONDOWN`/`WM_NCLBUTTONDBLCLK`/`WM_NCLBUTTONUP` with a caption button's code
 //!   (wParam): a release acts only on the button whose press this window recorded and has
-//!   not cleared since (released, another press, or the pointer leaving the non-client area),
-//!   so a forged release alone does nothing. A forged press and release minimize, maximize or
+//!   not cleared since (released, another press, the pointer leaving the non-client area,
+//!   focus or capture loss), so a forged release alone does nothing. A forged press and release minimize, maximize or
 //!   restore, or queue `CloseRequested`, as a forged `WM_SYSCOMMAND` or `WM_CLOSE` would.
+//! - `WM_SIZE`: `Maximized` follows `IsZoomed`, never the message's wParam, so a forged
+//!   `WM_SIZE(SIZE_MAXIMIZED)` reports no maximize; a spoof can only queue a `Resized` or
+//!   `Minimized` with the sender's values, as without the custom frame.
 //! - `WM_DPICHANGED` also sets the DPI the frame thickness and the minimum size are computed
 //!   at; a spoof can thicken or thin the frame until the next real DPI change.
 //!
@@ -135,20 +138,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HTNOWHERE, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_IBEAM,
     IMAGE_ICON, InSendMessage, IsWindow, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LoadCursorW,
     LoadImageW, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, MINMAXINFO, RegisterClassExW,
-    RegisterWindowMessageW, SC_CLOSE, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED,
-    SM_CXDOUBLECLK, SM_CXFRAME, SM_CXICON, SM_CXPADDEDBORDER, SM_CXSMICON, SM_CYDOUBLECLK,
-    SPI_GETWHEELSCROLLLINES, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SYSTEM_METRICS_INDEX, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
-    SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    SystemParametersInfoW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
-    WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
-    WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
-    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SIZE,
-    WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASS_STYLES, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW,
+    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CXFRAME, SM_CXICON,
+    SM_CXPADDEDBORDER, SM_CXSMICON, SM_CYDOUBLECLK, SPI_GETWHEELSCROLLLINES, SW_MAXIMIZE,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    SYSTEM_METRICS_INDEX, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCursor, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
+    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ENTERMENULOOP,
+    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASS_STYLES, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
@@ -1148,6 +1150,11 @@ fn caption_button(wp: usize) -> Option<CaptionButton> {
 /// `WM_NCMOUSELEAVE` that clears it. `DefWindowProcW` still sees the message (Snap Layouts).
 fn nc_mouse_move(state: &State, hwnd: HWND, wp: usize) {
     state.set_hover(caption_button(wp));
+    track_nc_leave(state, hwnd);
+}
+
+/// Asks for a `WM_NCMOUSELEAVE` (which clears the hover and the press) unless one is pending.
+fn track_nc_leave(state: &State, hwnd: HWND) {
     if !state.nc_tracking.get() {
         let mut track = TRACKMOUSEEVENT {
             cbSize: u32::try_from(size_of::<TRACKMOUSEEVENT>()).unwrap_or(u32::MAX),
@@ -1220,13 +1227,14 @@ fn cursor_in_text_area(state: &State, hwnd: HWND, hit: u32) -> bool {
     mapped && chrome::wants_ibeam(hit, (point.x, point.y), &state.regions.borrow())
 }
 
-/// The maximized state of a `WM_SIZE` (custom frame): queues `Maximized` when it changes.
-fn track_maximized(state: &State, wp: usize) {
-    let maximized = match u32::try_from(wp) {
-        Ok(SIZE_MAXIMIZED) => true,
-        Ok(SIZE_RESTORED) => false,
-        _ => return,
-    };
+/// The maximized state after a `WM_SIZE` (custom frame): queues `Maximized` when it changes.
+/// It comes from the window (`IsZoomed`), not from the message's wParam, which any sender
+/// chooses. A minimize keeps the state (restoring it returns to the same one).
+fn track_maximized(state: &State, hwnd: HWND, wp: usize) {
+    if wp == SIZE_MINIMIZED as usize {
+        return;
+    }
+    let maximized = is_zoomed(hwnd);
     if state.maximized.replace(maximized) != maximized {
         state.push(WindowEvent::Maximized(maximized));
     }
@@ -1538,6 +1546,8 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_SETFOCUS => state.push(WindowEvent::Focus(true)),
         WM_KILLFOCUS => {
             cancel_press(state, hwnd);
+            // A caption press ends too (S16); nothing is ever pressed without a custom frame.
+            state.set_pressed(None);
             state.push(WindowEvent::Focus(false));
         }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_RBUTTONDOWN
@@ -1548,7 +1558,10 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         }
         WM_MOUSEMOVE => mouse_move(state, hwnd, wp, lparam.0),
         WM_MOUSEWHEEL => mouse_wheel(state, hwnd, wp, lparam.0),
-        WM_CAPTURECHANGED => cancel_press(state, hwnd),
+        WM_CAPTURECHANGED => {
+            cancel_press(state, hwnd);
+            state.set_pressed(None);
+        }
         WM_SETCURSOR => {
             // The hit-test code is the low word of lParam; wParam is the window under the
             // pointer (this one: it has no children).
@@ -1567,7 +1580,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         }
         WM_SIZE => {
             if state.custom_frame {
-                track_maximized(state, wp);
+                track_maximized(state, hwnd, wp);
             }
             if wp == SIZE_MINIMIZED as usize {
                 state.push(WindowEvent::Minimized);
@@ -1630,6 +1643,10 @@ fn custom_frame_message(
         WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
             let button = caption_button(wp);
             state.set_pressed(button);
+            if button.is_some() {
+                // The leave that ends the press even if no move started the tracking.
+                track_nc_leave(state, hwnd);
+            }
             // DefWindowProcW would draw and track the classic caption buttons.
             button.map(|_| LRESULT(0))
         }

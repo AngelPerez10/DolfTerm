@@ -25,7 +25,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_DBLCLKS, DestroyWindow, EnableMenuItem, GCL_STYLE, GWLP_USERDATA,
+    CREATESTRUCTW, CS_DBLCLKS, DestroyWindow, EnableMenuItem, GCL_STYLE, GWL_STYLE, GWLP_USERDATA,
     GetClassLongPtrW, GetSystemMenu, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, MF_BYCOMMAND, MF_GRAYED, MINMAXINFO,
     NCCALCSIZE_PARAMS, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED,
@@ -1925,21 +1925,81 @@ fn caption_hover_events_only_on_change() {
     );
 }
 
+/// Sets or clears `WS_MAXIMIZE` on a window of this thread, the bit `IsZoomed` reads, without
+/// showing, moving or activating it.
+fn set_zoomed_style(hwnd: isize, zoomed: bool) {
+    const WS_MAXIMIZE: isize = 0x0100_0000;
+    assert_owned(hwnd);
+    let hwnd = HWND(hwnd as *mut _);
+    // SAFETY: plain query and update of the style of a window of this thread.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let style = if zoomed {
+            style | WS_MAXIMIZE
+        } else {
+            style & !WS_MAXIMIZE
+        };
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+    }
+}
+
 #[test]
 fn maximized_is_reported_on_change() {
     let size = 0x12C | (0xC8 << 16);
     let events = record_in(chrome_window(), |w| {
-        post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
-        post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
-        post(w.hwnd(), WM_SIZE, SIZE_RESTORED as usize, size);
+        // The zoom state comes from the window: maximizing a hidden window would show and
+        // activate it, so the test sets the style bit IsZoomed reads instead.
+        set_zoomed_style(w.hwnd(), true);
+        send(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
+        send(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
+        // A minimize keeps the state.
+        send(w.hwnd(), WM_SIZE, SIZE_MINIMIZED as usize, 0);
+        set_zoomed_style(w.hwnd(), false);
+        send(w.hwnd(), WM_SIZE, SIZE_RESTORED as usize, size);
     });
     assert_eq!(
         caption_events(&events),
-        [WindowEvent::Maximized(true), WindowEvent::Maximized(false)]
+        [
+            WindowEvent::Maximized(true),
+            WindowEvent::Minimized,
+            WindowEvent::Maximized(false)
+        ]
     );
     // Without the custom frame nothing new is reported.
     let events = record(|w| post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size));
     assert!(caption_events(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn forged_maximized_size_is_not_a_maximize() {
+    // The window is not zoomed: a WM_SIZE that says SIZE_MAXIMIZED reports no maximize.
+    let size = 0x12C | (0xC8 << 16);
+    let events = record_in(chrome_window(), |w| {
+        post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
+        post(w.hwnd(), WM_SIZE, SIZE_RESTORED as usize, size);
+    });
+    assert!(caption_events(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn focus_or_capture_loss_ends_a_caption_press() {
+    let events = record_in(chrome_window(), |w| {
+        post(w.hwnd(), WM_NCLBUTTONDOWN, HTCLOSE, 0);
+        post(w.hwnd(), WM_KILLFOCUS, 0, 0);
+        post(w.hwnd(), WM_NCLBUTTONUP, HTCLOSE, 0);
+        post(w.hwnd(), WM_NCLBUTTONDOWN, HTMINBUTTON, 0);
+        post(w.hwnd(), WM_CAPTURECHANGED, 0, 0);
+        post(w.hwnd(), WM_NCLBUTTONUP, HTMINBUTTON, 0);
+    });
+    assert_eq!(
+        caption_events(&events),
+        [
+            WindowEvent::CaptionPressed(Some(CaptionButton::Close)),
+            WindowEvent::CaptionPressed(None),
+            WindowEvent::CaptionPressed(Some(CaptionButton::Minimize)),
+            WindowEvent::CaptionPressed(None),
+        ]
+    );
 }
 
 #[test]
