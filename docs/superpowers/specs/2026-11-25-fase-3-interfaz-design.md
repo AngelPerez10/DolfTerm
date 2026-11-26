@@ -441,7 +441,8 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
   prototipo se ven antes que los paneles divididos y la búsqueda.
 - **E8 — En el 3.4 el campo de prompt no es editable.** El campo de texto llega en el 3.3b.
   Hasta entonces se dibuja con su *placeholder* y la nota «Agents arrive in Phase 4». En New
-  session, Intro equivale a Open terminal y Esc cierra la vista (o, antes, el menú de agentes).
+  session, Intro equivale a Open terminal y Esc cierra la vista (o, antes, el menú de agentes),
+  salvo si es la única pestaña: entonces Esc no hace nada (ola de correcciones del 3.4).
 - **E9 — `+`, `Ctrl+Shift+T` y New session abren ahora la vista New session.** Termina E5. Al
   arrancar la app sigue abriéndose una pestaña de terminal (§6.3).
 - **E10 — Textos de la interfaz en inglés,** como el resto de la UI. El estado vacío de Agent

@@ -309,13 +309,19 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   vista. El icono de uso abre **una** pestaña Agent usage al final o activa la que ya existe.
 - **Dibujo**: con una vista activa no se dibuja el grid; la capa de UI llena el área de cliente
   con `BG`, dibuja la vista en `layout.pane` y encima el chrome. Sin I-beam (no hay área de
-  texto). Las vistas no tienen timers ni hilos propios y el *hover* sólo redibuja al cambiar.
+  texto). Las vistas no tienen timers; el único hilo es el `dolf-git` que New session lanza al
+  abrirse y en cada cambio de carpeta. El *hover* sólo redibuja al cambiar. Si la capa de UI
+  falla sin perder el dispositivo, con una terminal se presenta el grid sin chrome (3.3a), pero
+  con una vista no se presenta nada: la ventana conserva el frame anterior y el siguiente vuelve
+  a dibujar.
 - **Teclas en una vista** (`on_view_key`): los atajos de pestañas funcionan; copiar, pegar e
   historial no hacen nada; Intro (New session: Open terminal) y Esc (cierra el menú de agentes
-  y después la pestaña) actúan con foco; el resto se ignora, igual que el texto y la IME. El
-  `WM_CHAR` y el key-up de la tecla nunca llegan a una sesión, aunque la tecla haya activado
-  una pestaña de terminal (`consume_active`), y la auto-repetición de un Intro o Esc mantenido
-  se descarta en la terminal que queda activa hasta soltar la tecla.
+  y después la pestaña, salvo si es la única: Esc descarta una vista, nunca cierra la app; la ×
+  y `Ctrl+Shift+W` sí la cierran, y con ella la ventana) actúan con foco; el resto se ignora,
+  igual que el texto y la IME. El `WM_CHAR` y el key-up de la tecla nunca llegan a una sesión, aunque la tecla haya activado
+  una pestaña de terminal (`consume_active`), y toda tecla que bajó en una vista (también los
+  modificadores, como el `Ctrl` de un `Ctrl+Tab`) tiene descartadas su auto-repetición y su
+  key-up en la terminal que queda activa: una terminal nunca recibe un key-up sin su key-down.
 - **Puntero**: el enrutador del chrome no cambia; lo que iría «al panel» va a la vista. Un clic
   actúa al soltar sobre el mismo elemento y pasa por la puerta de foco S20; el *hover* no la
   necesita y la rueda de Agent usage tampoco (D62). Prompt, Model y Permissions no son destinos.
@@ -329,15 +335,17 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
     (D61, S23); el resultado se descarta si la pestaña ya no es New session o la carpeta cambió
     (generación);
   - el selector de agente lista los CLI detectados (S18); el último agente usado se preselecciona
-    si sigue detectado. Model y Permissions se dibujan deshabilitados y no inventan opciones; el
+    si sigue detectado. Su menú se abre debajo si cabe en el panel, si no encima, y si no lo
+    más abajo que permita el panel (sobre el selector), con filas de 32 DIP, así que en la
+    ventana mínima los ocho agentes conocidos siguen visibles. Model y Permissions se dibujan deshabilitados y no inventan opciones; el
     prompt no es editable (E8);
-  - Open terminal lanza la shell en la carpeta elegida si sigue siendo usable y, si no, en
-    `starting_directory` o el perfil; después guarda la carpeta (si es válida) y el agente (si
-    está detectado) en `state.toml`.
+  - Open terminal guarda la carpeta (si es válida) y el agente (si está detectado) en
+    `state.toml` y después lanza la shell en la carpeta elegida si sigue siendo usable y, si no,
+    en `starting_directory` o el perfil.
 - **`state.toml`** (D59, S21): `%LOCALAPPDATA%\DolfTerm\state.toml`, o, en debug,
-  `<test-host-dir>` o `<test-state-dir>`. Se carga al arrancar. **Un único escritor**: el hilo `dolf-state`, que nace con el
-  primer guardado, recibe instantáneas por un canal y se queda con la más reciente, así que una
-  antigua nunca pisa a una nueva; se une al cerrar para que el último guardado termine. Un fallo
+  `<test-host-dir>` o `<test-state-dir>`. Se carga al arrancar. **Un único escritor**: el hilo
+  `dolf-state`, que nace con el primer guardado, recibe instantáneas por un canal y se queda con
+  la más reciente, así que una antigua nunca pisa a una nueva; se une al cerrar para que el último guardado termine. Un fallo
   sólo registra el código. Una ejecución con `--metrics-dir` no lo lee ni lo escribe (D66).
 - **Agent usage**: el resumen (`view_summary`: el filtrado por agente, con la lista de AGENTS
   sin filtrar del mismo rango) se calcula al abrir la pestaña y sólo cuando cambian el rango o

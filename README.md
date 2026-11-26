@@ -41,7 +41,7 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 | Acción | Cómo |
 |---|---|
 | Nueva pestaña | `Ctrl+Shift+T` o el botón `+` (hasta 32): abre New session; Intro o Open terminal la convierte en terminal |
-| Agent usage | El icono de barras de la barra de título; Esc la cierra |
+| Agent usage | El icono de barras de la barra de título; Esc la cierra (salvo si es la única pestaña) |
 | Cerrar pestaña | `Ctrl+Shift+W` o su `×` (`Ctrl+W` sigue yendo a la shell) |
 | Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab`, o clic en la pestaña |
 | Sidebar | Botón de la izquierda de la barra: la muestra u oculta |
@@ -73,7 +73,7 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 - **New session** (`+`, `Ctrl+Shift+T` o New session en la sidebar): la carpeta (el botón abre
   el selector de carpetas de Windows), la rama git leída de `.git/HEAD`, **Open terminal** (o
   Intro) para abrir la shell en esa carpeta, el prompt (aún no editable: los agentes llegan en
-  la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista.
+  la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
 - El último agente elegido y las carpetas recientes se guardan en
   `%LOCALAPPDATA%\DolfTerm\state.toml` (validado al leer; nunca contenido del terminal).
 - **Agent usage** (icono de barras): KPI, tokens por día, mapa de calor, modelos y agentes. En la
