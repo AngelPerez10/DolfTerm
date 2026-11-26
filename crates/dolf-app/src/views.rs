@@ -243,6 +243,20 @@ pub(crate) enum Escape {
     MenuClosed,
     /// The tab is to be closed.
     CloseTab,
+    /// Nothing: the view is the only tab, and Esc dismisses a view, it never quits the app
+    /// (the tab's × and `Ctrl+Shift+W` still close it, and with it the window).
+    Stay,
+}
+
+/// What Esc (the key, or Agent usage's "esc" chip) does in a view with `tabs` tabs open:
+/// New session's open agent menu (`view`) closes first; then the tab closes, unless it is the
+/// only one.
+pub(crate) fn view_escape_of(view: Option<&mut NewSessionState>, tabs: usize) -> Escape {
+    match view.map(NewSessionState::on_escape) {
+        Some(Escape::MenuClosed) => Escape::MenuClosed,
+        _ if tabs <= 1 => Escape::Stay,
+        _ => Escape::CloseTab,
+    }
 }
 
 /// What a key-down does in a view (besides the tab shortcuts).
@@ -604,8 +618,8 @@ impl Terminal {
     }
 
     /// A key-down while a view is active: the tab shortcuts work, Enter (New session: Open
-    /// terminal) and Esc (New session: close the menu, else the tab; Agent usage: close the tab)
-    /// act, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing. The key's
+    /// terminal) and Esc (New session: close the menu, else the tab; Agent usage: close the tab;
+    /// never the only tab) act, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing. The key's
     /// character and release never reach a session, even when the key made a terminal tab
     /// active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
@@ -663,16 +677,23 @@ impl Terminal {
             debug!("view key ignored: window not focused");
             return Control::Idle;
         }
+        let tabs = self.tabs.len();
         let escape = match self.tabs.active_mut() {
-            Some(tab) => match tab.new_session_mut() {
-                Some(view) => view.on_escape(),
-                None => Escape::CloseTab,
-            },
+            Some(tab) => view_escape_of(tab.new_session_mut(), tabs),
             None => return Control::Idle,
         };
+        self.apply_escape(window, escape)
+    }
+
+    /// Carries out what Esc decided.
+    fn apply_escape(&mut self, window: &Window, escape: Escape) -> Control {
         match escape {
             Escape::MenuClosed => self.redraw(),
             Escape::CloseTab => self.close_active_tab(window),
+            Escape::Stay => {
+                debug!("view escape ignored: it is the only tab");
+                Control::Idle
+            }
         }
     }
 
@@ -758,7 +779,8 @@ impl Terminal {
         }
         debug!(?action, "usage click");
         if action == UsageAction::Close {
-            return merge(control, self.close_active_tab(window));
+            let escape = view_escape_of(None, self.tabs.len());
+            return merge(control, self.apply_escape(window, escape));
         }
         if self
             .tabs
@@ -1017,6 +1039,20 @@ mod tests {
         assert_eq!(s.on_escape(), Escape::MenuClosed);
         assert!(!s.menu_open);
         assert_eq!(s.on_escape(), Escape::CloseTab);
+    }
+
+    #[test]
+    fn escape_on_the_only_tab_never_closes_it() {
+        // Agent usage (no New session state): Esc and the "esc" chip.
+        assert_eq!(view_escape_of(None, 1), Escape::Stay);
+        assert_eq!(view_escape_of(None, 2), Escape::CloseTab);
+        // New session: the open menu still closes first, then nothing happens.
+        let mut s = NewSessionState::new(PathBuf::from(r"C:\dev"));
+        s.menu_open = true;
+        assert_eq!(view_escape_of(Some(&mut s), 1), Escape::MenuClosed);
+        assert!(!s.menu_open);
+        assert_eq!(view_escape_of(Some(&mut s), 1), Escape::Stay);
+        assert_eq!(view_escape_of(Some(&mut s), 3), Escape::CloseTab);
     }
 
     #[test]

@@ -1377,6 +1377,38 @@ fn escape_closes_the_usage_tab() {
 
 #[cfg(debug_assertions)]
 #[test]
+fn escape_on_a_lone_view_keeps_the_window() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    open_usage_view(&app, hwnd, 1);
+    // Close the terminal tab: Agent usage is the only tab left.
+    app.tab_command(hwnd, PREV_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    app.tab_command(hwnd, CLOSE_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "Agent usage");
+    assert!(title.is_ok(), "{title:?}");
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_ESCAPE).unwrap();
+    assert!(
+        app.wait_exit(Duration::from_millis(1500)).is_none(),
+        "Esc on the only tab quit DolfTerm"
+    );
+    assert_eq!(
+        common::tab_title(&ui_probe::window_text(hwnd)),
+        "Agent usage"
+    );
+    // Closing the tab itself still closes the window.
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert!(
+        app.wait_exit(Duration::from_secs(8)).is_some(),
+        "closing the only tab left the window open"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
 fn usage_range_click_and_wheel_change_the_view() {
     use dolf_ui::views::usage::{Range, UsageLayout, UsageViewState, fixture, view_summary};
     let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
