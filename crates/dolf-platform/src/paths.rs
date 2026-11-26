@@ -61,15 +61,15 @@ pub fn data_dir() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn data_dir_is_absolute_under_localappdata() {
-        let p = super::data_dir().unwrap();
+        let p = data_dir().unwrap();
         assert!(p.is_absolute());
         assert!(p.ends_with("DolfTerm"));
-        assert!(super::log_dir().unwrap().starts_with(&p));
+        assert!(log_dir().unwrap().starts_with(&p));
     }
-
-    use super::*;
 
     #[test]
     fn config_file_is_absolute_under_dolfterm() {

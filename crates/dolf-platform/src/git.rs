@@ -1,7 +1,7 @@
 //! Bounded, process-free reader of the current git branch (security rule S23).
 
 use crate::fsutil::read_bounded;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// Maximum bytes read from `HEAD` or from a `.git` indirection file.
 pub const GIT_HEAD_MAX_BYTES: u64 = 4096;
@@ -38,13 +38,21 @@ fn git_dir(folder: &Path) -> Option<PathBuf> {
     if target.is_empty() {
         return None;
     }
+    // A relative target with `..` reaching another local HEAD is deliberate (worktrees and
+    // submodules); it only discloses a sanitised branch name.
     let target = Path::new(target);
     let resolved = if target.is_absolute() {
         target.to_path_buf()
     } else {
         folder.join(target)
     };
-    resolved.is_absolute().then_some(resolved)
+    // Only local drive-letter targets: UNC shares (NTLM leak) and device paths such as
+    // `\\.\pipe\x` or `\\?\GLOBALROOT\..` are never opened.
+    let is_drive = matches!(
+        resolved.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    (resolved.is_absolute() && is_drive).then_some(resolved)
 }
 
 fn sanitise(raw: &str) -> Option<String> {
@@ -144,6 +152,20 @@ mod tests {
     fn huge_head_is_ignored() {
         let d = repo_with_head(&format!("ref: refs/heads/{}", "x".repeat(5000)));
         assert_eq!(branch_of(d.path()), None);
+    }
+
+    #[test]
+    fn gitdir_rejects_unc_and_device_targets() {
+        for target in [
+            r"\\attacker\share",
+            r"\\.\pipe\x",
+            r"\\?\GLOBALROOT\Device\X",
+            r"\\?\UNC\srv\share",
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            std::fs::write(d.path().join(".git"), format!("gitdir: {target}\n")).unwrap();
+            assert_eq!(branch_of(d.path()), None, "{target}");
+        }
     }
 
     #[test]

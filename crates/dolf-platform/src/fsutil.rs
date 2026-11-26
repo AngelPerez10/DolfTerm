@@ -2,6 +2,9 @@
 
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Reads a UTF-8 file of at most `max_bytes` bytes.
 ///
@@ -46,7 +49,8 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     };
     std::fs::create_dir_all(parent)?;
     let mut tmp_name = name.to_os_string();
-    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    tmp_name.push(format!(".tmp-{}-{n}", std::process::id()));
     let tmp = parent.join(tmp_name);
     let result = (|| {
         let mut f = std::fs::File::create(&tmp)?;
@@ -98,6 +102,25 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn write_atomic_failure_removes_the_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("occupied");
+        std::fs::create_dir(&dest).unwrap();
+        assert!(write_atomic(&dest, b"x").is_err());
+        let leftovers = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".tmp-")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     #[test]
