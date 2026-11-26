@@ -385,14 +385,26 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
 2. **3.2 Terminal completa**, en dos planes:
    - **3.2a:** selección, portapapeles, scroll y ratón para TUIs (lo primero, por petición del
      usuario);
-   - **3.2b:** búsqueda, *fallback* y anchos, IME (TSF), `win32-input-mode` y los pendientes de
-     teclado, fuentes y ventana de la auditoría del 3.1.
+   - **3.2b:** `win32-input-mode`, IME (IMM32, enmienda E1), emoji en color con respaldo de
+     fuentes y la mitigación `ExtensionPointDisable`. La búsqueda pasa al 3.3 (E2). El
+     *backlog* de ventana y del 3.2a queda aplazado a un plan posterior.
 3. **3.3 Chrome:** barra de título con Snap Layouts, pestañas multi-sesión, **paneles
-   divididos**, sidebar con las sesiones por proyecto, atajos y pipeline de logos.
+   divididos**, sidebar con las sesiones por proyecto, atajos, pipeline de logos y la
+   **búsqueda** en el scrollback (`Ctrl+Shift+F`, E2).
 4. **3.4 Vistas:** New session y Agent usage (estado vacío + *fixture* de desarrollo).
 5. **3.5 Cabecera de proyecto:** integración de shell (PowerShell, Git Bash, cmd), OSC 7/9;9/133,
    lenguaje y `gix`.
 6. **3.6 Accesibilidad básica y auditoría de la fase** (tag `fase-3`).
+
+**Enmiendas del hito 3.2b**
+
+- **E1 — IME con IMM32 en lugar de TSF.** Windows 11 sirve todas sus IME a través de IMM32
+  (capa CUAS), e implementar `ITextStoreACP` son miles de líneas de COM delicado frente a la
+  regla "ligero y rápido". La composición se dibuja en línea en el cursor y la ventana de
+  candidatos se coloca junto a él (§6.1). TSF se reevalúa cuando existan campos de texto
+  propios (3.3/3.4).
+- **E2 — La búsqueda pasa al 3.3.** Necesita una caja de texto, que no existe hasta que el 3.3
+  construya el `Canvas` de la UI. El motor ya tiene `Terminal::search` desde la Fase 2.
 
 ## 11. Decisiones del arquitecto (para revisar)
 

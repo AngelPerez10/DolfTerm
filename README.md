@@ -4,9 +4,10 @@ Terminal nativo de alto rendimiento para **Windows 11** (22H2+), escrito en Rust
 trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode)
 y con analítica de uso local.
 
-> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hito 3.2a de la
-> Fase 3 completado**: ventana con un terminal de una pestaña, selección con ratón, portapapeles,
-> scrollback y ratón para TUIs. Siguen búsqueda, IME y más en el 3.2b, y las pestañas en el 3.3.
+> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a y 3.2b de
+> la Fase 3 completados**: ventana con un terminal de una pestaña, selección con ratón,
+> portapapeles, scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Siguen el
+> chrome (pestañas, barra de título, sidebar) y la búsqueda en el 3.3.
 > Ver el [roadmap](docs/roadmap.md).
 
 ## Requisitos
@@ -49,6 +50,17 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 | Aplicación con ratón (TUI) | El ratón va a la aplicación; `Shift` fuerza la selección local |
 | Rueda | Desplaza el historial; con el ratón activado por la aplicación se le reporta a ella; en pantalla alternativa sin ratón (`less`, `vim`) se envían flechas |
 | Historial con teclado | `Shift+PageUp` / `Shift+PageDown`; `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (una línea); `Ctrl+Shift+Home` / `Ctrl+Shift+End` (inicio / final) |
+
+**Teclado, IME y emoji** (hito 3.2b):
+
+- **Teclado completo**: cuando la aplicación de consola lo pide (`win32-input-mode`, como hacen
+  PowerShell y cmd bajo ConPTY), DolfTerm envía cada pulsación con todos sus datos: teclas
+  muertas (´+e), `AltGr` (@), Alt+numpad (Alt+0233), teclado numérico y `Ctrl+C` que interrumpe.
+- **IME**: la composición (japonés, chino, coreano) se ve en el cursor y la ventana de
+  candidatos aparece a su lado. Sólo se envía el texto confirmado; Esc cancela sin enviar nada.
+- **Emoji en color**: se dibujan desde un atlas de color que sólo existe mientras haya emoji en
+  pantalla, así que sin ellos no cuesta memoria. Las familias sin un glifo usan el respaldo de
+  fuentes del sistema.
 
 **Pegado seguro**: un texto con saltos de línea (incluido uno final) pide confirmación, con una
 vista previa de hasta 5 líneas, salvo que la aplicación haya activado *bracketed paste*. El botón

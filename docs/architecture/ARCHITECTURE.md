@@ -214,6 +214,29 @@ lo que cambió.
 Un único hilo escritor, modo WAL, inserciones por lotes, migraciones con `PRAGMA user_version`.
 La base de datos sólo se abre si hay datos de agentes que guardar.
 
+### 4.10 Teclado, IME y emoji (hito 3.2b)
+
+- **`win32-input-mode`** (`CSI ? 9001 h/l`): ConPTY lo activa para las aplicaciones de consola
+  nativas. `dolf-term` lo detecta con un escáner pasivo de la salida (CSI acotado a 64 bytes,
+  S12) y expone `Terminal::win32_input_mode()`; `encode_win32_key` genera
+  `CSI Vk;Sc;Uc;Kd;Cs;Rc _`. `dolf-ui` traduce los mensajes de teclado con un
+  `Win32KeyTranslator` (key-down y key-up, estado de control, teclas muertas, `AltGr`,
+  Alt+numpad y tecla extendida del teclado numérico). La decisión de modo se toma **por
+  evento** y, al cambiar, se reinician los dos traductores (D42). Los atajos del 3.2a (copiar,
+  pegar, historial) tienen prioridad en ambos modos. Una letra lleva su carácter Unicode en el
+  key-down y sólo se descartan los `WM_CHAR` propios de esa tecla (D43, D44); el texto que no
+  viene de una tecla (IME, pegado) va por el camino de texto.
+- **IME con IMM32** (D40): `dolf-window` entrega `ImeComposition`, `ImeCommit` e `ImeEnd`; la
+  composición se superpone en el cursor tras cada `render_into` (`overlay_composition`) y la
+  ventana de candidatos se sitúa junto a él (`set_ime_area`). Sólo el texto confirmado llega al
+  PTY (S13).
+- **Atlas de color perezoso** (D41): al primer glifo de color se crea un segundo atlas
+  (`B8G8R8A8`, alfa premultiplicado, ~0,3 MiB a 96 DPI para 256 glifos anchos, con expulsión
+  LRU) y el shader lo compone con el bit `F_COLOR`. Sin emoji en pantalla no existe, de modo que
+  la memoria en reposo no cambia. Los glifos de color se rasterizan en CPU/WARP con DirectWrite
+  (`TranslateColorGlyphRun`: capas COLR v0 y bitmaps; nunca SVG ni COLR v1). Las secuencias ZWJ
+  y los selectores de variación no se componen: la celda guarda un único `char`.
+
 ## 5. Núcleo del terminal (Fase 2)
 
 ### 5.1 ConPTY
@@ -326,7 +349,7 @@ Medido en build `release`. Los valores de los presupuestos vienen de `benches/bu
 la tabla recoge la medición de la auditoría de las Fases 1-2 (`docs/audits/2026-fase-1-2.md`) y,
 para las filas de GUI del hito 3.1, la de `cargo xtask bench` del 2026-11-25 (máquina en reposo;
 todas las filas en OK en la primera ejecución). Las filas de Fase 2 y de GUI se vuelven a medir al
-cerrar el 3.2a (más abajo).
+cerrar cada hito (3.2a y 3.2b, más abajo).
 
 | Métrica | Presupuesto | Fase | Medido por | Medido |
 |---|---|---|---|---|
@@ -382,6 +405,28 @@ Informativas del hito 3.1 (sin límite): primer lanzamiento tras enlazar el bina
 (`gui_first_launch_after_build_ms`) 147,4 ms; pico de memoria privada durante la inundación con
 el scrollback lleno (`gui_flood_peak_private_mib`) 85,4 MiB; 1518 presents y una inundación de
 3826 ms (`gui_presents`, `gui_flood_ms`).
+
+**Medición al cierre del 3.2b** (`cargo xtask bench`, 2026-11-26, commit 1d8672a, exit 0 y todas
+las filas en OK). El hito no añade presupuestos: sin emoji en pantalla no existe el atlas de
+color y la memoria en reposo no sube.
+
+| Métrica | Medido en 3.2b |
+|---|---|
+| `gui_first_frame_ms` | 114,17 ms |
+| `gui_key_latency_p95_ms` | 1,10 ms |
+| `gui_idle_private_mib` | 49,66 MiB |
+| `gui_idle_cpu_ms_10s` | 0,00 ms |
+| `gui_idle_presents` | 0 |
+| `gui_flood_ui_latency_p95_ms` | 0,13 ms |
+| `gui_flood_private_growth_mib` | 0,00 MiB |
+| `gui_key_samples_missing` | 0 |
+| `parse_ascii_mb_s` / `parse_sgr_mb_s` | 92,05 / 206,79 MB/s |
+| `session_overhead_pct` | 0,99 % |
+| `idle_one_session_private_mib` / `per_session_private_mib` | 7,31 / 5,18 MiB |
+| `leak_private_delta_mib` / `leak_handle_delta` | 0,48 MiB / 0 |
+
+Informativas del 3.2b: primer lanzamiento tras enlazar 303,25 ms, inundación de 3621 ms, pico de
+memoria privada en la inundación 84,61 MiB y 2,19 MB/s de throughput de PTY.
 
 **Definiciones de medida de la GUI** (D30; las mide `tools/dolf-uibench` sobre
 `target/release/dolfterm.exe` en release):
@@ -500,6 +545,22 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     y de `DragAcceptFiles`. Los tests e2e envían `WM_SETFOCUS` (`ui_probe::post_focus`) a la
     ventana de la app antes de cada clic derecho; enviar el mensaje no cambia el foco real del
     sistema.
+- **Teclado, IME y mitigaciones (hito 3.2b)**:
+  - **S12 — `win32-input-mode` sólo lo activa el PTY**: el modo cambia sólo con `CSI ? 9001 h/l`
+    en la salida de la sesión. El escáner es pasivo (no modifica bytes) y abandona un CSI de más
+    de 64 bytes. Una aplicación de la sesión puede activarlo como ConPTY; el efecto se limita a
+    cambiar la codificación de las teclas que van a esa misma sesión. Test:
+    `win32_mode_scanner_ignores_oversized_csi`.
+  - **S13 — Composición IME**: el texto de composición no se registra, se acota a 256
+    caracteres y sólo el texto confirmado (`GCS_RESULTSTR`) llega al PTY. El `Debug` de
+    `KeyInput`, `Composition` y los eventos IME está redactado (D45). Test:
+    `ime_result_is_sent_and_composition_is_not`.
+  - **S14 — `ExtensionPointDisable`**: `harden_gui_process` lo activa y bloquea DLL de AppInit,
+    *hooks* globales de ventana inyectados, LSP de Winsock e IME heredadas (no TSF). Las IME de
+    Microsoft en Windows 11 siguen funcionando por IMM32/CUAS (D40, D46). Test:
+    `gui_mitigations_are_active`.
+  - **S15 — Manifiesto con `longPathAware`**: las rutas largas de `starting_directory` y de la
+    configuración no fallan. Test: `manifest_requests_as_invoker`.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -569,3 +630,10 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D37 | 2026-11-25 | `Ctrl+C` copia sólo con selección; `Ctrl+C`/`Ctrl+V` como Windows Terminal; clic derecho copia (y quita la selección) o pega | Decisión del usuario; sin selección `Ctrl+C` sigue enviando `^C` |
 | D38 | 2026-11-25 | El 3.2 se divide en 3.2a (selección, portapapeles, scrollback con ratón y teclado, ratón para TUIs) y 3.2b (búsqueda, IME/TSF, `win32-input-mode`, emoji y respaldo de fuentes, pendientes de la auditoría 3.1) | Entregar primero la prioridad del usuario con un hito revisable |
 | D39 | 2026-11-25 | El portapapeles exige ventana propietaria (`owner_hwnd`) | Abrirlo con propietario NULL podría secuestrar la sesión de portapapeles de otra aplicación (resolución del controlador durante el 3.2a) |
+| D40 | 2026-11-26 | IME con IMM32 en lugar de TSF (enmienda E1 de la spec) | Windows 11 sirve todas sus IME por IMM32 (CUAS); `ITextStoreACP` en Rust son miles de líneas de COM delicado frente a "ligero y rápido". Se reevalúa con campos de texto propios (3.3/3.4) |
+| D41 | 2026-11-26 | Atlas de color perezoso, sólo COLR v0 y bitmaps, rasterizado en CPU/WARP | Sin emoji no existe y la memoria en reposo no sube; SVG y COLR v1 quedan fuera y no hicieron falta en Segoe UI Emoji de este equipo |
+| D42 | 2026-11-26 | El modo de teclado (win32 o clásico) se decide por evento | `win32_input_mode()` se lee junto con la selección bajo un solo bloqueo; al cambiar de modo se reinician ambos traductores, sin estado colgado entre modos |
+| D43 | 2026-11-26 | En modo win32 las letras llevan su Unicode en el key-down y se descarta el `WM_CHAR` de la tecla | Evita texto duplicado y mantiene el registro de tecla completo para la aplicación |
+| D44 | 2026-11-26 | Se descartan sólo los `WM_CHAR` propios de la tecla, hasta el primero igual a su carácter, antes o después del key-up; **sustituye** la regla de la Task 3 (descartar todo hasta el siguiente key-down) | La regla anterior hacía que un Escape enviado con `PostMessage` se tragara el `type "..."` posterior del bench y la inundación nunca arrancaba. Prueba de regresión `text_after_a_posted_key_reaches_the_shell` |
+| D45 | 2026-11-26 | `Debug` redactado en `KeyInput`, `Composition` y los eventos IME | D24 aplicado a la entrada: un `{:?}` accidental no puede dejar teclas ni texto de composición en los logs |
+| D46 | 2026-11-26 | `ExtensionPointDisable` y `longPathAware` en el proceso de la GUI | Menos superficie de inyección (S14) y rutas largas en configuración y carpeta de arranque (S15) |
