@@ -11,6 +11,7 @@ mod pane;
 mod paste;
 mod pointer;
 mod shortcuts;
+pub mod views;
 mod win32_keys;
 
 pub use chrome::{
@@ -24,4 +25,5 @@ pub use pane::TerminalPane;
 pub use paste::{MAX_PASTE_BYTES, PREVIEW_CHARS, PREVIEW_LINES, PastePlan, plan_paste};
 pub use pointer::{PointerAction, PointerContext, PointerController};
 pub use shortcuts::{Command, shortcut, tab_chord};
+pub use views::{NewSessionHit, NewSessionLayout, NewSessionModel, draw_new_session};
 pub use win32_keys::Win32KeyTranslator;
