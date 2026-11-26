@@ -50,6 +50,11 @@ impl Window {
     /// Returns the chosen folder only if it is an absolute drive-letter path; cancelling or any
     /// failure gives `None` (only the HRESULT is logged, never a path).
     ///
+    /// Must be called on an STA thread (the UI thread); an MTA thread is unsupported and gives
+    /// `None`. Mapped network drive letters pass the drive-letter check. Window events raised
+    /// while the dialog is open are queued and delivered after it returns. `initial` is used
+    /// only if it is a drive-letter path.
+    ///
     /// Blocks in the dialog's modal loop; call it from [`crate::App::event`] like
     /// [`Window::confirm`].
     #[must_use]
@@ -78,6 +83,9 @@ fn pick(owner: HWND, initial: Option<&Path>) -> windows::core::Result<Option<Pat
             options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR,
         )?;
     }
+    // A non-drive-letter start folder (UNC, device, relative) is ignored: default folder.
+    let initial =
+        initial.filter(|d| is_drive_path(&d.as_os_str().encode_wide().collect::<Vec<_>>()));
     if let Some(dir) = initial {
         let mut wide: Vec<u16> = dir
             .as_os_str()
@@ -114,14 +122,19 @@ fn pick(owner: HWND, initial: Option<&Path>) -> windows::core::Result<Option<Pat
 fn filesys_path(wide: &[u16]) -> Option<PathBuf> {
     let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
     let wide = &wide[..end];
+    if !is_drive_path(wide) {
+        return None;
+    }
+    Some(PathBuf::from(OsString::from_wide(wide)))
+}
+
+/// `true` only for paths that start with an ASCII drive letter, a colon and a backslash.
+fn is_drive_path(wide: &[u16]) -> bool {
     let drive = wide
         .first()
         .and_then(|&c| char::from_u32(c.into()))
         .is_some_and(|c| c.is_ascii_alphabetic());
-    if !(drive && wide.get(1) == Some(&u16::from(b':')) && wide.get(2) == Some(&u16::from(b'\\'))) {
-        return None;
-    }
-    Some(PathBuf::from(OsString::from_wide(wide)))
+    drive && wide.get(1) == Some(&u16::from(b':')) && wide.get(2) == Some(&u16::from(b'\\'))
 }
 
 #[cfg(test)]
@@ -156,6 +169,10 @@ mod tests {
             filesys_path(&w(r"d:\Users\me")),
             Some(PathBuf::from(r"d:\Users\me"))
         );
+        for bad in [r"\\server\share", r"\\?\C:\d", r"\\.\C:\d", r"rel\dir", ""] {
+            assert!(!is_drive_path(&w(bad)), "{bad:?}");
+        }
+        assert!(is_drive_path(&w(r"C:\x")));
         // A NUL ends the string.
         let mut nul = w(r"C:\a");
         nul.push(0);

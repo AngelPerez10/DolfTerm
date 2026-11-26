@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -2132,9 +2132,9 @@ fn custom_frame_cursor_is_the_arrow_outside_the_text_area() {
     assert_eq!(r, 0, "left to DefWindowProcW (the class arrow)");
 }
 
-/// Waits up to `DEADLINE` for the `#32770` dialog owned by `owner` on `ui_thread`, then cancels
+/// Waits (until `ended` is set or 15 s pass) for the `#32770` dialog owned by `owner` on `ui_thread`, then cancels
 /// it with a message posted to that dialog (a window of this process).
-fn cancel_owned_dialog(owner: isize, ui_thread: u32) {
+fn cancel_owned_dialog(owner: isize, ui_thread: u32, ended: &AtomicBool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_OWNER, GetClassNameW, GetWindow, IDCANCEL, WM_COMMAND,
     };
@@ -2160,7 +2160,7 @@ fn cancel_owned_dialog(owner: isize, ui_thread: u32) {
     }
 
     let start = Instant::now();
-    while start.elapsed() < DEADLINE {
+    while start.elapsed() < Duration::from_secs(15) && !ended.load(Ordering::SeqCst) {
         let mut state = (owner, 0_isize);
         // SAFETY: `visit` only reads `state`, which outlives the synchronous enumeration.
         unsafe {
@@ -2168,10 +2168,11 @@ fn cancel_owned_dialog(owner: isize, ui_thread: u32) {
         }
         if state.1 != 0 {
             post(state.1, WM_COMMAND, IDCANCEL.0 as usize, 0);
-            return;
+            return true;
         }
         thread::sleep(Duration::from_millis(25));
     }
+    false
 }
 
 #[test]
@@ -2182,8 +2183,12 @@ fn folder_picker_cancel_returns_none() {
     let hwnd = window.hwnd();
     // SAFETY: plain query of the calling thread's id.
     let ui_thread = unsafe { GetCurrentThreadId() };
-    let helper = thread::spawn(move || cancel_owned_dialog(hwnd, ui_thread));
+    let ended = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&ended);
+    let helper = thread::spawn(move || cancel_owned_dialog(hwnd, ui_thread, &flag));
     let picked = window.pick_folder(None);
-    helper.join().unwrap();
+    ended.store(true, Ordering::SeqCst);
+    let cancelled = helper.join().unwrap();
+    assert!(cancelled, "the dialog was never found and cancelled");
     assert_eq!(picked, None);
 }
