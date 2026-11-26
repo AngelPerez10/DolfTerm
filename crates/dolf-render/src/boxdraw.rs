@@ -25,7 +25,9 @@ fn eighths(n: u32, k: u32) -> u32 {
     if k == 0 || n == 0 {
         return 0;
     }
-    ((n * k + 4) / 8).clamp(1, n)
+    // u64 so that no cell size can overflow the product.
+    let e = (u64::from(n) * u64::from(k) + 4) / 8;
+    u32::try_from(e).unwrap_or(n).clamp(1, n)
 }
 
 /// A pixel rectangle `x0..x1` by `y0..y1`.
@@ -134,23 +136,24 @@ fn shape(code: u32, w: u32, h: u32) -> (Vec<Rect>, u8) {
 
 /// Coverage of `ch` for a `width` by `height` cell, row by row (`width * height` bytes).
 ///
-/// `None` when `ch` is not a box glyph, the cell is empty, or the glyph has no hand-drawn
-/// shape yet (the box-drawing range until it is implemented).
+/// `None` when `ch` is not a box glyph, the cell is empty or too large to address, or the
+/// glyph has no hand-drawn shape yet (the box-drawing range until it is implemented).
 // Only the tests call this until the renderer uses it (Task 3 removes the attribute).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn coverage(ch: char, width: u32, height: u32) -> Option<Vec<u8>> {
     if !is_box_glyph(ch) || width == 0 || height == 0 {
         return None;
     }
+    let len = usize::try_from(width.checked_mul(height)?).ok()?;
     let code = ch as u32;
     if code < 0x2580 {
         return None;
     }
     let (rects, shade) = shape(code, width, height);
-    let mut out = vec![shade; (width * height) as usize];
+    let mut out = vec![shade; len];
     for r in rects {
         for y in r.y0..r.y1 {
-            let row = (y * width) as usize;
+            let row = y as usize * width as usize;
             out[row + r.x0 as usize..row + r.x1 as usize].fill(255);
         }
     }
@@ -216,14 +219,52 @@ mod tests {
 
     #[test]
     fn eighths_grow_from_their_edges() {
-        let (w, h) = (8, 16);
-        let g = |ch| coverage(ch, w, h).unwrap();
-        assert_eq!(rows_covered(&g('▁'), w, h), vec![14, 15]);
-        assert_eq!(rows_covered(&g('▇'), w, h), (2..16).collect::<Vec<_>>());
-        assert_eq!(cols_covered(&g('▏'), w, h), vec![0]);
-        assert_eq!(cols_covered(&g('▉'), w, h), (0..7).collect::<Vec<_>>());
-        assert_eq!(rows_covered(&g('▔'), w, h), vec![0, 1]);
-        assert_eq!(cols_covered(&g('▕'), w, h), vec![7]);
+        // Expected thickness of ▁..▇ (bottom) and ▏..▉ (left), in 1..=7 eighths, then ▔ and ▕.
+        // Each is round(n * k / 8) with at least 1 px; ▄ and ▌ are the exact halves instead.
+        // (w, h, ▁..▇ rows, ▏..▉ columns, ▔ rows, ▕ columns)
+        type Case = (u32, u32, [u32; 7], [u32; 7], u32, u32);
+        let cases: [Case; 3] = [
+            (8, 16, [2, 4, 6, 8, 10, 12, 14], [1, 2, 3, 4, 5, 6, 7], 2, 1),
+            // Odd size: rounding, and ▄ = h - h/2 = 10 and ▌ = w/2 = 4.
+            (
+                9,
+                19,
+                [2, 5, 7, 10, 12, 14, 17],
+                [1, 2, 3, 4, 6, 7, 8],
+                2,
+                1,
+            ),
+            // Tiny: ▏ and ▕ round to 0 px at w = 3 and get the 1-px minimum.
+            (3, 5, [1, 1, 2, 3, 3, 4, 4], [1, 1, 1, 1, 2, 2, 3], 1, 1),
+        ];
+        for (w, h, lower, left, top, right) in cases {
+            let g = |ch| coverage(ch, w, h).unwrap();
+            for (k, &e) in (1u32..).zip(lower.iter()) {
+                let ch = char::from_u32(0x2580 + k).unwrap();
+                assert_eq!(
+                    rows_covered(&g(ch), w, h),
+                    (h - e..h).collect::<Vec<_>>(),
+                    "{ch} {w}x{h}"
+                );
+            }
+            for (k, &e) in (1u32..).zip(left.iter()) {
+                let ch = char::from_u32(0x2590 - k).unwrap();
+                assert_eq!(
+                    cols_covered(&g(ch), w, h),
+                    (0..e).collect::<Vec<_>>(),
+                    "{ch} {w}x{h}"
+                );
+            }
+            assert_eq!(rows_covered(&g('▔'), w, h), (0..top).collect::<Vec<_>>());
+            assert_eq!(
+                cols_covered(&g('▕'), w, h),
+                (w - right..w).collect::<Vec<_>>()
+            );
+            // Straight shapes are binary: no partial coverage anywhere.
+            for ch in "▁▂▃▄▅▆▇▏▎▍▌▋▊▉▔▕".chars() {
+                assert!(g(ch).iter().all(|&v| v == 0 || v == 255), "{ch} not binary");
+            }
+        }
     }
 
     #[test]
@@ -244,9 +285,22 @@ mod tests {
             }
             [at(0, 0), at(8, 0), at(0, 18), at(8, 18)]
         };
-        assert_eq!(quad('▖'), [false, false, true, false]);
-        assert_eq!(quad('▟'), [false, true, true, true]);
-        assert_eq!(quad('▚'), [true, false, false, true]);
+        // [top-left, top-right, bottom-left, bottom-right], from the Unicode names.
+        let expected = [
+            ('▖', [false, false, true, false]),
+            ('▗', [false, false, false, true]),
+            ('▘', [true, false, false, false]),
+            ('▙', [true, false, true, true]),
+            ('▚', [true, false, false, true]),
+            ('▛', [true, true, true, false]),
+            ('▜', [true, true, false, true]),
+            ('▝', [false, true, false, false]),
+            ('▞', [false, true, true, false]),
+            ('▟', [false, true, true, true]),
+        ];
+        for (ch, mask) in expected {
+            assert_eq!(quad(ch), mask, "{ch}");
+        }
     }
 
     #[test]
@@ -259,31 +313,39 @@ mod tests {
     #[test]
     fn claude_mascot_rows_tile() {
         let (w, h) = (9, 19);
-        for row in ["▐▛███▜▌", "▝▜█████▛▘", "▘▘ ▝▝"] {
-            let cells: Vec<Option<Vec<u8>>> = row
-                .chars()
-                .map(|ch| if ch == ' ' { None } else { coverage(ch, w, h) })
-                .collect();
-            for pair in cells.windows(2) {
-                let (Some(a), Some(b)) = (&pair[0], &pair[1]) else {
-                    continue;
-                };
-                // Where either facing column is complete, the boundary has no hole.
-                let a_full = cols_covered(a, w, h).contains(&(w - 1));
-                let b_full = cols_covered(b, w, h).contains(&0);
-                if a_full || b_full {
-                    for y in 0..h {
-                        assert!(
-                            px(a, w, w - 1, y) == 255 || px(b, w, 0, y) == 255,
-                            "seam at row {y} in {row}"
-                        );
-                    }
+        let hh = h / 2;
+        // For each pair of neighbours: whether the shared edge is solid in the (top, bottom)
+        // half. A false half is a hole the quadrant shapes really have (e.g. under ▝▜).
+        let rows: [(&str, &[(bool, bool)]); 3] = [
+            ("▐▛███▜▌", &[(true, true); 6]),
+            (
+                "▝▜█████▛▘",
+                &[
+                    (true, false),
+                    (true, true),
+                    (true, true),
+                    (true, true),
+                    (true, true),
+                    (true, true),
+                    (true, true),
+                    (true, false),
+                ],
+            ),
+            // The mascot's feet "▘▘ ▝▝", without the space (it is not a box glyph).
+            ("▘▘▝▝", &[(true, false), (false, false), (true, false)]),
+        ];
+        for (row, seams) in rows {
+            let cells: Vec<Vec<u8>> = row.chars().map(|ch| coverage(ch, w, h).unwrap()).collect();
+            assert_eq!(cells.len() - 1, seams.len(), "{row}");
+            for (pair, &(top, bottom)) in cells.windows(2).zip(seams) {
+                let (a, b) = (&pair[0], &pair[1]);
+                for y in 0..h {
+                    let solid = px(a, w, w - 1, y) == 255 || px(b, w, 0, y) == 255;
+                    let want = if y < hh { top } else { bottom };
+                    assert_eq!(solid, want, "seam at row {y} in {row}");
                 }
             }
         }
-        // Full blocks next to each other leave no pixel at 0 anywhere.
-        let a = coverage('█', w, h).unwrap();
-        assert!(a.iter().all(|&v| v != 0));
     }
 
     #[test]
@@ -295,7 +357,12 @@ mod tests {
             }
             assert!(coverage(ch, 0, 5).is_none());
             assert!(coverage(ch, 5, 0).is_none());
+            // A cell whose pixel count does not fit in u32 is refused, not a panic.
+            assert!(coverage(ch, 70_000, 70_000).is_none());
         }
+        // No overflow in the eighths product either.
+        assert_eq!(eighths(u32::MAX, 8), u32::MAX);
+        assert_eq!(eighths(u32::MAX, 4), 1 << 31);
     }
 
     #[test]
