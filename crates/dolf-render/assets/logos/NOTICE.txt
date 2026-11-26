@@ -1,4 +1,9 @@
 Icons from @lobehub/icons-static-svg 1.106.0 (MIT License, https://github.com/lobehub/lobe-icons).
+Copyright (c) 2023 LobeHub
+(Copyright line taken from the LICENSE of the upstream repository, because the npm package ships no
+LICENSE file.)
+Permission is hereby granted, free of charge, to any person obtaining a copy of the icons, to deal in
+them without restriction, subject to the MIT License notice of the upstream repository being included.
 The marks are trademarks of their respective owners (Anthropic, OpenAI, Google, xAI, GitHub, opencode) and are used only to identify those products.
 
 antigravity-128.png is antigravity-color.svg rasterised offline at 128x128 with resvg 0.50.0

@@ -4,10 +4,10 @@ Terminal nativo de alto rendimiento para **Windows 11** (22H2+), escrito en Rust
 trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode)
 y con analítica de uso local.
 
-> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a y 3.2b de
-> la Fase 3 completados**: ventana con un terminal de una pestaña, selección con ratón,
-> portapapeles, scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Siguen el
-> chrome (pestañas, barra de título, sidebar) y la búsqueda en el 3.3.
+> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b y
+> 3.3a de la Fase 3 completados**: ventana con barra de título propia, pestañas, sidebar con las
+> sesiones y los agentes instalados, selección con ratón, portapapeles, scrollback, ratón para
+> TUIs, teclado completo, IME y emoji en color. Siguen los paneles divididos y la búsqueda (3.3b).
 > Ver el [roadmap](docs/roadmap.md).
 
 ## Requisitos
@@ -40,6 +40,10 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 
 | Acción | Cómo |
 |---|---|
+| Nueva pestaña | `Ctrl+Shift+T` o el botón `+` (hasta 32) |
+| Cerrar pestaña | `Ctrl+Shift+W` o su `×` (`Ctrl+W` sigue yendo a la shell) |
+| Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab`, o clic en la pestaña |
+| Sidebar | Botón de la izquierda de la barra: la muestra u oculta |
 | Copiar | `Ctrl+C` **con** selección; `Ctrl+Shift+C`; `Ctrl+Insert` |
 | Interrumpir (`^C`) | `Ctrl+C` **sin** selección |
 | Pegar | `Ctrl+V`; `Ctrl+Shift+V`; `Shift+Insert` |
@@ -50,6 +54,18 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 | Aplicación con ratón (TUI) | El ratón va a la aplicación; `Shift` fuerza la selección local |
 | Rueda | Desplaza el historial; con el ratón activado por la aplicación se le reporta a ella; en pantalla alternativa sin ratón (`less`, `vim`) se envían flechas |
 | Historial con teclado | `Shift+PageUp` / `Shift+PageDown`; `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (una línea); `Ctrl+Shift+Home` / `Ctrl+Shift+End` (inicio / final) |
+
+**Ventana, pestañas y sidebar** (hito 3.3a):
+
+- **Barra de título propia** con los botones de minimizar, maximizar y cerrar; al pasar sobre
+  maximizar aparecen los Snap Layouts de Windows 11. Se arrastra por la zona libre, el doble clic
+  maximiza y el clic derecho abre el menú del sistema.
+- **Pestañas**: cada una es una sesión con su shell; el título es el que fija la aplicación y se
+  recorta con «…». Se cierran con su `×` o con `Ctrl+Shift+W`.
+- **Sidebar**: lista las sesiones abiertas agrupadas por carpeta, con su título y su tiempo, y al
+  pie los logos de los agentes cuyo CLI está en el `PATH` (no se ejecuta nada para detectarlos).
+  Usage, actividad, el globo, la carpeta y la búsqueda se dibujan pero aún no hacen nada.
+- **Icono** de DolfTerm en la ventana, la barra de tareas y el `.exe`.
 
 **Teclado, IME y emoji** (hito 3.2b):
 

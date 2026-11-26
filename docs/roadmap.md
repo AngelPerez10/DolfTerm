@@ -9,7 +9,7 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 |---|---|---|---|
 | **1. Base técnica** | Workspace, toolchain fijado, lints, `cargo-deny`, `xtask ci`, configuración, logging, hardening, utilidades de plataforma | `cargo xtask ci` en verde; quoting y resolución de ejecutables probados | `2026-11-24-fase-1-2-nucleo-terminal.md` (tareas 1-6) — **completada** |
 | **2. Núcleo del terminal** | ConPTY, sesiones, emulación VT, teclado/pegado, scrollback/búsqueda/selección, multisesión, `dolf-probe`, benchmarks de sistema | cmd, PowerShell 5.1, PowerShell 7, Git Bash y WSL (los instalados) funcionan en `dolf-probe`; presupuestos de Fase 2 (§6) cumplidos; auditoría superada | mismo plan (tareas 7-18) — **completada** (tag `fase-2`, auditoría en `docs/audits/2026-fase-1-2.md`). Presupuestos revisados en D13/D14 |
-| **3. Interfaz** | Spike y decisión de framework UI (con la referencia visual), renderer GPU del grid, ventana, pestañas/paneles, selección con ratón, portapapeles, `win32-input-mode`, fidelidad a la referencia | Presupuestos de Fase 3 (arranque, latencia, memoria GUI); revisión visual contra la referencia aprobada por el usuario | `2026-11-25-fase-3-1-terminal-en-ventana.md` (hito 3.1) — **hito 3.1 completado**: terminal usable de una pestaña (D25). 3.2a y 3.2b hechos; sigue el 3.3 (abajo) |
+| **3. Interfaz** | Spike y decisión de framework UI (con la referencia visual), renderer GPU del grid, ventana, pestañas/paneles, selección con ratón, portapapeles, `win32-input-mode`, fidelidad a la referencia | Presupuestos de Fase 3 (arranque, latencia, memoria GUI); revisión visual contra la referencia aprobada por el usuario | `2026-11-25-fase-3-1-terminal-en-ventana.md` (hito 3.1) — **hito 3.1 completado**: terminal usable de una pestaña (D25). 3.2a, 3.2b y 3.3a hechos; sigue el 3.3b (abajo) |
 | **4. Agentes** | Inventario verificado de fuentes de datos por proveedor (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode), detección por árbol de procesos, adaptadores aislados, modelo de métricas con `source`/`confidence` | Cada adaptador con fixtures reales; sobrecoste ≤ 1 % CPU / 5 MiB; la app funciona igual sin agentes | por escribir |
 | **5. Analítica** | `dolf-store` (SQLite WAL), agregados diarios/mensuales, heatmap, estimación de costes con tabla de precios versionada, vistas de la UI | Exactitud verificada contra fixtures; la base de datos no se crea sin agentes | por escribir |
 | **6. Optimización y release** | Perfilado de memoria/CPU, auditoría de seguridad (incl. `unsafe`), matriz de compatibilidad (Windows 11 22H2, 23H2, 24H2 y 25H2; apps TUI: vim, htop vía WSL, ssh, python REPL, node, git), evaluación de `conpty.dll`/`OpenConsole.exe` redistribuible, empaquetado (MSIX o instalador), firma | Todos los presupuestos; sin hallazgos críticos; instalador probado en máquina limpia | por escribir |
@@ -28,12 +28,15 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   fuentes, `ExtensionPointDisable` y `longPathAware`. S12-S15 y D40-D46 en la arquitectura.
   **Aplazado a un plan posterior:** el *backlog* de ventana (temporizador modal y similares) y el
   del 3.2a.
-- **3.3 Chrome y búsqueda — siguiente.** Pestañas que se abren y cierran (el usuario eligió pestañas, no ventanas
-  separadas), barra de título propia con Snap Layouts, sidebar, paneles divididos, **icono de la
-  aplicación** (marca original de DolfTerm; el usuario elegirá entre varias opciones) para barra
-  de tareas, ventana, `.exe` y menú Inicio, iconos de la interfaz con Segoe Fluent Icons y
-  logos. Incluye la **búsqueda** en el scrollback (`Ctrl+Shift+F`, enmienda E2 de la spec: necesita
-  caja de texto). Después, el 3.4 (vistas New session y Agent usage).
+- **3.3a Chrome, pestañas y sidebar — completado.** Barra de título propia con Snap Layouts,
+  pestañas multi-sesión (hasta 32; `Ctrl+Shift+T`, `Ctrl+Shift+W`, `Ctrl+Tab`), sidebar con las
+  sesiones por carpeta y los agentes instalados, pipeline de logos, icono «Salto» y presupuesto
+  nuevo de memoria por pestaña (5,3 MiB frente a 8). Enmiendas E3-E6 de la spec, S16-S19 y
+  D47-D55 en la arquitectura. Memoria en reposo con el chrome: ~57 MiB (límite 60).
+- **3.3b Paneles y búsqueda — siguiente.** Paneles divididos, **búsqueda** en el scrollback
+  (`Ctrl+Shift+F`, enmienda E2: necesita caja de texto), campo de texto del buscador de la sidebar
+  y *tooltips*. Después, el 3.4 (vistas New session y Agent usage, donde `+` pasa a abrir New
+  session).
 
 ## Entradas pendientes del usuario
 

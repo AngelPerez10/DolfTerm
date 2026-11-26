@@ -186,10 +186,11 @@ otra.
   usage.
   - Al abrir la app, aparece una pestaña de terminal con la shell por defecto, en la carpeta
     `starting_directory` si está configurada (§6.4).
-  - El botón `+` o `Ctrl+Shift+T` abre una pestaña New session.
+  - El botón `+` o `Ctrl+Shift+T` abre una pestaña New session (en el 3.3a, una pestaña de
+    terminal, E5).
   - El icono de barras abre o activa **la** pestaña Agent usage y queda resaltado mientras está
     activa (comportamiento validado en el prototipo).
-  - `Ctrl+W` cierra la pestaña; el cierre de la sesión ya está acotado.
+  - `Ctrl+Shift+W` cierra la pestaña (E3); el cierre de la sesión ya está acotado.
 - Sidebar colapsable con:
   - el botón New session con su atajo y el botón de carpeta;
   - el buscador "Search agents" (`/`);
@@ -388,9 +389,12 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
    - **3.2b:** `win32-input-mode`, IME (IMM32, enmienda E1), emoji en color con respaldo de
      fuentes y la mitigación `ExtensionPointDisable`. La búsqueda pasa al 3.3 (E2). El
      *backlog* de ventana y del 3.2a queda aplazado a un plan posterior.
-3. **3.3 Chrome:** barra de título con Snap Layouts, pestañas multi-sesión, **paneles
-   divididos**, sidebar con las sesiones por proyecto, atajos, pipeline de logos y la
-   **búsqueda** en el scrollback (`Ctrl+Shift+F`, E2).
+3. **3.3 Chrome**, en dos planes (E4):
+   - **3.3a (completado):** barra de título propia con Snap Layouts, pestañas multi-sesión,
+     sidebar con las sesiones por carpeta y los agentes instalados, atajos de pestañas, pipeline
+     de logos e icono de la aplicación;
+   - **3.3b:** **paneles divididos**, **búsqueda** en el scrollback (`Ctrl+Shift+F`, E2), campo
+     de texto del buscador de la sidebar y *tooltips*.
 4. **3.4 Vistas:** New session y Agent usage (estado vacío + *fixture* de desarrollo).
 5. **3.5 Cabecera de proyecto:** integración de shell (PowerShell, Git Bash, cmd), OSC 7/9;9/133,
    lenguaje y `gix`.
@@ -405,6 +409,21 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
   propios (3.3/3.4).
 - **E2 — La búsqueda pasa al 3.3.** Necesita una caja de texto, que no existe hasta que el 3.3
   construya el `Canvas` de la UI. El motor ya tiene `Terminal::search` desde la Fase 2.
+
+**Enmiendas del hito 3.3a**
+
+- **E3 — Cerrar pestaña con `Ctrl+Shift+W`, no `Ctrl+W`.** `Ctrl+W` borra la palabra anterior
+  en bash/readline y en PSReadLine (modo Emacs) y es el prefijo de ventanas de vim; robarlo
+  rompería la edición en la shell. Windows Terminal usa `Ctrl+Shift+W` por el mismo motivo. Esto
+  sustituye lo dicho en §6.3 sobre `Ctrl+W`.
+- **E4 — El 3.3 se parte en dos planes**: 3.3a (chrome, pestañas, sidebar, logos e icono) y
+  3.3b (paneles divididos, búsqueda, campo de texto del buscador de la sidebar y *tooltips*).
+- **E5 — En el 3.3a, `+` y New session abren directamente una pestaña de terminal.** La vista
+  New session llega en el 3.4; entonces `+` pasa a abrirla (sustituye lo dicho en §6.3).
+- **E6 — El tiempo de cada fila de la sidebar se recalcula sólo cuando se dibuja un frame por
+  otro motivo.** No se añade ningún timer, para mantener 0 frames en reposo; un tiempo puede
+  quedarse atrasado mientras nada cambia. El 3.4 reevalúa un timer de minuto que sólo corra con
+  la ventana enfocada.
 
 ## 11. Decisiones del arquitecto (para revisar)
 

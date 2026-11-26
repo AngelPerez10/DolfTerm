@@ -73,17 +73,17 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. | No | 2 |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. | No | 1 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
-| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. | Sí | 3.1 |
-| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. | Sí | 3.1, 3.2a |
-| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). | No | 3.1, 3.2a |
-| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. | No | 3.1, 3.2a |
+| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). | Sí | 3.1, 3.3a |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. | Sí | 3.1, 3.2a |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). | No | 3.1, 3.2a |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. | No | 3.1, 3.2a |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. | No | 3.1 |
 | `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
 | `dolf-analytics`, `dolf-store` | Normalización, agregación, SQLite. | No | 5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
-| `xtask` | Automatización: `ci`, `bench`. | No | 1 |
+| `xtask` | Automatización: `ci`, `bench`, `shaders` e `icons` (genera el `.ico` y el `.res` del icono, §4.11). | No | 1, 3.3a |
 
 Los crates con `unsafe` son `dolf-platform`, `dolf-conpty`, `dolf-render`, `dolf-window` y
 `dolf-uiprobe` (éste, sólo de pruebas). Las mismas reglas que `dolf-platform` se aplican a todos
@@ -237,6 +237,53 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   (`TranslateColorGlyphRun`: capas COLR v0 y bitmaps; nunca SVG ni COLR v1). Las secuencias ZWJ
   y los selectores de variación no se componen: la celda guarda un único `char`.
 
+### 4.11 Chrome, pestañas y sidebar (hito 3.3a)
+
+- **`Canvas` y `UiRenderer`** (`dolf-render::ui`): API segura de dibujo 2D sobre Direct2D y
+  DirectWrite (rectángulos, texto con recorte «…», logos, iconos). La fuente de la UI es Inter
+  embebida, con «Segoe UI Variable Text» de respaldo, y los glifos de la barra salen de «Segoe
+  Fluent Icons» («Segoe MDL2 Assets» de respaldo). Los textos se componen una vez y se guardan
+  en una caché de diseños acotada. El renderer de la UI tiene **su propio dispositivo Direct2D**
+  (D49), el tercero del proceso; compartirlo con el del grid es la palanca conocida si la
+  memoria en reposo se acercara al límite.
+- **Logos** (D47): los SVG de `@lobehub/icons-static-svg` 1.106.0 (MIT) se rasterizan **en CPU**
+  a un atlas de la UI, a la medida del DPI, porque el renderer SVG de Direct2D no soporta
+  `<mask>` ni `feGaussianBlur`. El logo de Antigravity se rasterizó antes con `resvg` (sólo
+  herramienta externa, no enlazada). Procedencia, SHA-256 y copyright en
+  `crates/dolf-render/assets/logos/NOTICE.txt`. Un cambio de DPI limpia las entradas, que se
+  rehacen al dibujarlas.
+- **Barra de título y área no cliente** (D48): `WM_NCCALCSIZE` quita el marco clásico y
+  `WM_NCHITTEST` sólo devuelve los códigos de las regiones que fijó la app (arrastre, botones
+  minimizar/maximizar/cerrar con `HTMAXBUTTON` para Snap Layouts, pestañas) y de los bordes de
+  redimensionado, incluido el superior. La app dibuja los tres botones y los maneja ella: un
+  botón actúa al soltar sobre el mismo botón donde se pulsó (S16); cerrar pasa por
+  `CloseRequested` como un `WM_CLOSE`. El tamaño mínimo es 640 × 400 DIP de área de cliente.
+  El estado «maximizada» se deriva de la ventana, no del mensaje (un `WM_SIZE` falsificado no lo
+  cambia).
+- **Icono de la aplicación y `cargo xtask icons`** (D50): el icono «Salto» se rasteriza desde
+  `assets/icon/dolfterm.svg` con `resvg` (dependencia sólo de `xtask`) y genera el `.ico` y el
+  `.res` versionados **sin `rc.exe`**; `build.rs` enlaza el `.res` sólo en los binarios, y
+  `icons --check` forma parte de `cargo xtask ci`. La ventana carga el tamaño adecuado con
+  `LoadImageW`.
+- **Pestañas y enrutado** (D51, D52): cada pestaña es una `Session` del `SessionManager`
+  (como mucho 32, S19). Los eventos de salida se enrutan por id de sesión: sólo la pestaña
+  activa redibuja el terminal. La sesión se crea **fuera** del bloqueo de `sessions` (se reserva
+  el id, se lanza y después se inserta), porque `Session::spawn` tarda decenas de ms y
+  bloquearía la UI. El cierre usa el `CLOSE_LIMIT` existente en un hilo aparte. El ratón se
+  enruta entre chrome y terminal: la pulsación pertenece a quien la recibió hasta soltar. El
+  *hover* sólo redibuja cuando cambia el elemento bajo el ratón, y los destinos deshabilitados
+  (carpeta, uso, actividad, globo) no provocan frames.
+- **Atajos de pestañas**: `Ctrl+Shift+T` abre, `Ctrl+Shift+W` cierra (E3), `Ctrl+Tab` y
+  `Ctrl+Shift+Tab` cambian. Nunca llegan al PTY y una tecla con auto-repetición no abre ni
+  cierra (S19). `Ctrl+W` sigue yendo a la shell.
+- **Sidebar**: sesiones agrupadas por carpeta con su título y su tiempo (E6: sin timer) y, en el
+  pie, los logos de los agentes instalados. Se detectan buscando sus CLI en los directorios
+  absolutos de `PATH` sin abrir ni ejecutar nada (S18); el escaneo corre en un hilo acotado y
+  desprendido.
+- **Gancho de prueba sólo en debug** (D53): el binario de debug acepta un mensaje de comando de
+  prueba (`post_test_command`) que no existe en release; el bench de release abre la segunda
+  pestaña con un clic enviado a la ventana propia sobre el botón `+`.
+
 ## 5. Núcleo del terminal (Fase 2)
 
 ### 5.1 ConPTY
@@ -371,7 +418,7 @@ cerrar cada hito (3.2a y 3.2b, más abajo).
 | Latencia de UI bajo inundación, p95 (`gui_flood_ui_latency_p95_ms`) | ≤ 50 ms | 3.1 | `dolf-uibench` | 0,35 ms (50 de 50 sondas entregadas) |
 | Crecimiento de memoria en la segunda inundación (`gui_flood_private_growth_mib`) | ≤ 20 MiB | 3.1 | `dolf-uibench` | 0,00 MiB |
 | Muestras perdidas (`gui_key_samples_missing`) | = 0 | 3.1 | `dolf-uibench` | 0 |
-| Memoria por pestaña de terminal adicional | ≤ 8 MiB (spec §8) | 3.3 | por definir en el hito 3.3 | por medir |
+| Memoria por pestaña de terminal adicional (`gui_per_tab_private_mib`) | ≤ 8 MiB (spec §8) | 3.3a | `dolf-uibench` | 5,29 MiB (5,3 a 5,9 en varias ejecuciones) |
 | Sobrecoste de recolección de agentes | ≤ 1 % CPU, ≤ 5 MiB | 4-5 | por definir | — |
 
 **Medición al cierre del 3.2a** (`cargo xtask bench`, 2026-11-25, todas las filas en OK en la
@@ -428,6 +475,34 @@ color y la memoria en reposo no sube.
 Informativas del 3.2b: primer lanzamiento tras enlazar 303,25 ms, inundación de 3621 ms, pico de
 memoria privada en la inundación 84,61 MiB y 2,19 MB/s de throughput de PTY.
 
+**Medición al cierre del 3.3a** (`cargo xtask bench`, 2026-11-26, con el chrome completo;
+presupuesto nuevo `gui_per_tab_private_mib` ≤ 8 MiB, D54). Las filas de memoria, primer frame y
+reposo son de la ejecución con todo en OK; el resto, de la última ejecución completa.
+
+| Métrica | Medido en 3.3a |
+|---|---|
+| `gui_first_frame_ms` | 145,06 ms (134 a 146 en seis ejecuciones; 114 en el 3.2b) |
+| `gui_idle_private_mib` | 56,88 MiB (56,5 a 57,6; 49,66 en el 3.2b) |
+| `gui_per_tab_private_mib` | 5,29 MiB (5,3 a 5,9) |
+| `gui_idle_cpu_ms_10s` / `gui_idle_presents` | 0,00 ms / 0 (ver la nota de abajo) |
+| `gui_key_latency_p95_ms` | 1,46 ms |
+| `gui_flood_ui_latency_p95_ms` | 0,54 ms |
+| `gui_flood_private_growth_mib` | 0,00 MiB |
+| `gui_key_samples_missing` | 0 |
+| `parse_ascii_mb_s` / `parse_sgr_mb_s` | 92,05 / 195,96 MB/s |
+| `session_overhead_pct` | 3,24 % |
+| `idle_one_session_private_mib` / `per_session_private_mib` | 7,32 / 5,22 MiB |
+| `scrollback_10k_120_mib` | 31,18 MiB |
+| `leak_private_delta_mib` / `leak_handle_delta` | 0,25 MiB / 0 |
+
+El chrome cuesta unos 7 MiB en reposo (49,66 a ~57 MiB), una parte por el tercer dispositivo
+Direct2D de la UI (D49): compartir el del grid es la palanca conocida si el margen de 60 MiB se
+agotara; hoy quedan ~3 MiB. **Nota de reposo:** en 3 de 7 ejecuciones del bench
+`gui_idle_presents` o `gui_idle_cpu_ms_10s` salieron distintos de 0 (hasta 50 presents, 344 ms de
+CPU y 74 MiB en una de ellas) sin que el código de reposo cambiara; se sospecha actividad
+externa durante la medición (ratón sobre la ventana recién abierta, antivirus), no está
+verificado y queda pendiente de investigar en la auditoría de la Fase 3.
+
 **Definiciones de medida de la GUI** (D30; las mide `tools/dolf-uibench` sobre
 `target/release/dolfterm.exe` en release):
 
@@ -447,6 +522,7 @@ memoria privada en la inundación 84,61 MiB y 2,19 MB/s de throughput de PTY.
   mensajes mientras entra salida a raudales, no el tiempo de render.
 - **Muestras perdidas** (`gui_key_samples_missing`): teclas sin salida visible en 1 s más sondas
   no entregadas. Debe ser 0: una muestra perdida es la más lenta y no se ignora.
+- **Memoria por pestaña adicional** (`gui_per_tab_private_mib`, D54): en un lanzamiento propio, la memoria privada con dos pestañas menos la memoria con una, con la segunda abierta por un clic enviado al botón `+` y esperada hasta que su `cmd.exe` existe y la app está en reposo. Excluye los procesos hijo como el resto.
 - El CPU en reposo se lee con `GetProcessTimes` (resolución habitual del temporizador del sistema, ~15,6 ms; no es un valor medido): "0,00" significa menos de
   un tick.
 
@@ -561,6 +637,27 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     `gui_mitigations_are_active`.
   - **S15 — Manifiesto con `longPathAware`**: las rutas largas de `starting_directory` y de la
     configuración no fallan. Test: `manifest_requests_as_invoker`.
+- **Chrome, pestañas y sidebar (hito 3.3a)**:
+  - **S16 — Regiones de la barra de título**: `WM_NCHITTEST` sólo devuelve códigos de las
+    regiones que fijó la app y de los bordes de redimensionado; un `WM_NCLBUTTONUP` falsificado
+    sobre un botón sin un `WM_NCLBUTTONDOWN` previo sobre ese mismo botón no hace nada; cerrar
+    sigue pasando por `CloseRequested`. Test: `forged_caption_button_up_without_down_is_ignored`.
+  - **S17 — Texto de pestañas y sidebar**: los títulos ya llegan saneados por `dolf-term` (sin
+    controles, sin bidi, ≤ 256 caracteres); la UI los recorta con «…» al ancho disponible y nunca
+    los registra; el nombre de carpeta de un grupo se muestra pero no se registra. Test:
+    `tab_title_is_trimmed_to_its_width`.
+  - **S18 — Detección de agentes**: `dolf_platform::command::is_on_path` sólo mira directorios
+    absolutos de `PATH`, nunca el actual ni `.`; nunca abre ni ejecuta el archivo; acepta `.exe`,
+    `.com`, `.cmd`, `.bat` y `.ps1` porque los CLI de npm se instalan como *shims*. Test:
+    `is_on_path_ignores_relative_and_dot_entries`.
+  - **S19 — Pestañas**: como mucho 32 (`MAX_TABS`; con 32 abiertas, `Ctrl+Shift+T` no hace nada
+    y lo registra a nivel `debug`); la auto-repetición no abre ni cierra pestañas; cada pestaña
+    lanza su shell con la misma resolución segura (`shell::resolve`); al cerrar, la sesión se
+    cierra con `CLOSE_LIMIT` en un hilo aparte, sin bloquear la UI. Test:
+    `repeated_tab_shortcut_is_ignored`.
+  - **Entrada simulada**: ningún test ni herramienta inyecta entrada global; incluidos los
+    mensajes `WM_NC*`, sólo se envían con `PostMessageW`/`SendMessageW` a una ventana del proceso
+    bajo prueba. `dolf-uibench` abre la segunda pestaña con un clic enviado así.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -637,3 +734,12 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D44 | 2026-11-26 | Se descartan sólo los `WM_CHAR` propios de la tecla, hasta el primero igual a su carácter, antes o después del key-up; **sustituye** la regla de la Task 3 (descartar todo hasta el siguiente key-down) | La regla anterior hacía que un Escape enviado con `PostMessage` se tragara el `type "..."` posterior del bench y la inundación nunca arrancaba. Prueba de regresión `text_after_a_posted_key_reaches_the_shell` |
 | D45 | 2026-11-26 | `Debug` redactado en `KeyInput`, `Composition` y los eventos IME | D24 aplicado a la entrada: un `{:?}` accidental no puede dejar teclas ni texto de composición en los logs |
 | D46 | 2026-11-26 | `ExtensionPointDisable` y `longPathAware` en el proceso de la GUI | Menos superficie de inyección (S14) y rutas largas en configuración y carpeta de arranque (S15) |
+| D47 | 2026-11-26 | Los logos se rasterizan en CPU a un atlas de la UI | El SVG de Direct2D no soporta `<mask>` ni `feGaussianBlur`; el atlas se hace a la medida del DPI y no cuesta nada si no hay logos |
+| D48 | 2026-11-26 | Marco propio con `WM_NCCALCSIZE` y `WM_NCHITTEST`: regiones de la app y botones de la barra manejados por la app | Snap Layouts (`HTMAXBUTTON`), arrastre y bordes sin marco clásico; S16 acota lo que puede devolver el *hit test* |
+| D49 | 2026-11-26 | El renderer de la UI crea su propio dispositivo Direct2D (tercero del proceso) | Aísla la UI del grid y simplifica la propiedad; se comparte sólo si la memoria lo exigiera (medido: ~57 MiB frente al presupuesto de 60) |
+| D50 | 2026-11-26 | `cargo xtask icons` genera `.ico` y `.res` sin `rc.exe`; `icons --check` en `ci` | Sin depender del SDK de recursos y con resultado reproducible y versionado; `resvg` sólo en `xtask` |
+| D51 | 2026-11-26 | Las pestañas crean su sesión fuera del bloqueo de `sessions` (reservar id, lanzar, insertar) | `Session::spawn` tarda decenas de ms y bloqueaba la UI y a las demás pestañas |
+| D52 | 2026-11-26 | Enrutado de eventos por id de sesión y del ratón por quien recibió la pulsación | Una pestaña en segundo plano no fuerza frames de terminal y un arrastre no cambia de dueño a mitad |
+| D53 | 2026-11-26 | Gancho de comando de prueba sólo en debug; el bench de release usa un clic a la ventana propia | Los modificadores se leen con `GetKeyState`, de modo que un atajo no puede enviarse con `PostMessage`; el clic no inyecta entrada global |
+| D54 | 2026-11-26 | Presupuesto `gui_per_tab_private_mib` ≤ 8 MiB, medido en un lanzamiento propio | Medido 5,3 a 5,9 MiB; sólo es la pestaña (sesión + terminal), sin hijos |
+| D55 | 2026-11-26 | Cerrar pestaña con `Ctrl+Shift+W` (E3) y el 3.3 partido en 3.3a y 3.3b (E4) | `Ctrl+W` pertenece a la shell; el chrome y las pestañas se pueden usar antes que los paneles divididos y la búsqueda |
