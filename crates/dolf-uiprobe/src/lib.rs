@@ -287,6 +287,29 @@ pub fn window_dpi(hwnd: isize) -> u32 {
     }
 }
 
+/// The client area size of `hwnd` in physical pixels (after [`init_dpi_awareness`]). Read-only,
+/// but checks the owner like the posts do.
+///
+/// # Errors
+/// As [`post_char`]; [`PlatformError::Win32`] if the rectangle cannot be read.
+pub fn client_size(hwnd: isize, owner_pid: u32) -> Result<(i32, i32), PlatformError> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+
+    let hwnd = ensure_owned(hwnd, owner_pid)?;
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: valid out pointer; the window was just checked.
+    if unsafe { GetClientRect(hwnd, &raw mut rect) } == 0 {
+        return Err(last_error("GetClientRect"));
+    }
+    Ok((rect.right - rect.left, rect.bottom - rect.top))
+}
+
 /// The screen point of the client point `p` of `hwnd` (physical pixels only after
 /// [`init_dpi_awareness`]). Read-only, but checks the owner like the posts do.
 ///

@@ -36,3 +36,6 @@ gui_flood_ui_latency_p95_ms = { max = 50.0 }
 # Keys not measured (no output within 1 s) plus probes never delivered.
 gui_key_samples_missing = { max = 0.0 }
 gui_flood_private_growth_mib = { max = 20.0 }
+# Private bytes with two tabs minus with one (own launch, second tab opened by a posted click on
+# the + button, shells' own processes excluded).
+gui_per_tab_private_mib = { max = 8.0 }

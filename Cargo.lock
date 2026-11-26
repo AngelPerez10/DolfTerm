@@ -522,6 +522,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "dolf-platform",
+ "dolf-ui",
  "dolf-uiprobe",
  "serde_json",
  "tempfile",

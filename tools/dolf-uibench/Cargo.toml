@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 dolf-platform = { path = "../../crates/dolf-platform" }
+dolf-ui = { path = "../../crates/dolf-ui" }
 dolf-uiprobe = { path = "../../crates/dolf-uiprobe" }
 serde_json.workspace = true
 tempfile.workspace = true
