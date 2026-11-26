@@ -169,7 +169,7 @@ impl UiFonts {
                 .CreateTextLayout(&wide, format, max_width, LAYOUT_HEIGHT)?;
             layout.SetTypography(&self.typography, range)?;
             let tracking = style.tracking();
-            if tracking > 0.0 {
+            if tracking.abs() > f32::EPSILON {
                 layout
                     .cast::<IDWriteTextLayout1>()?
                     .SetCharacterSpacing(0.0, tracking, 0.0, range)?;
@@ -278,7 +278,7 @@ fn create_format(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
+    use windows::Win32::Graphics::DirectWrite::{DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE};
 
     use super::UiFonts;
     use crate::text::TextSystem;
@@ -301,29 +301,43 @@ mod tests {
         assert!((ones - zeros).abs() < 0.01, "{ones} vs {zeros}");
     }
 
-    #[test]
-    fn label_tracking_adds_spacing_after_each_character() {
+    /// Checks that `style` adds `per_char` DIPs after each character of `text`.
+    fn assert_tracking(style: TextStyle, text: &str, per_char: f32) {
         let f = fonts();
-        let text = "SESSIONS";
-        let tracked = f.layout(text, TextStyle::Label, 1000.0).unwrap().width;
+        let tracked = f.layout(text, style, 1000.0).unwrap().width;
         let wide: Vec<u16> = text.encode_utf16().collect();
         let mut metrics = DWRITE_TEXT_METRICS::default();
-        // SAFETY: the same format as `Label` (11.5 / 500), laid out without the tracking; every
-        // pointer refers to a live local.
+        // SAFETY: the same format and typography as `style`, laid out without the tracking;
+        // every pointer refers to a live local.
         let plain = unsafe {
             let layout = f
                 .factory
-                .CreateTextLayout(&wide, &f.formats[TextStyle::Label.index()], 1000.0, 100.0)
+                .CreateTextLayout(&wide, &f.formats[style.index()], 1000.0, 100.0)
                 .unwrap();
+            let range = DWRITE_TEXT_RANGE {
+                startPosition: 0,
+                length: u32::try_from(wide.len()).unwrap(),
+            };
+            layout.SetTypography(&f.typography, range).unwrap();
             layout.GetMetrics(&raw mut metrics).unwrap();
             metrics.widthIncludingTrailingWhitespace
         };
         #[expect(clippy::cast_precision_loss, reason = "a short test string")]
-        let expected = 0.6 * wide.len() as f32;
+        let expected = per_char * wide.len() as f32;
         assert!(
             (tracked - plain - expected).abs() < 0.05,
-            "tracked {tracked}, plain {plain}"
+            "{style:?}: tracked {tracked}, plain {plain}"
         );
+    }
+
+    #[test]
+    fn label_tracking_adds_spacing_after_each_character() {
+        assert_tracking(TextStyle::Label, "SESSIONS", 0.6);
+    }
+
+    #[test]
+    fn kpi_tracking_tightens_each_character() {
+        assert_tracking(TextStyle::Kpi, "61.3M", -0.32);
     }
 
     #[test]

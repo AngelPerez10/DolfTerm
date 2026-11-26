@@ -152,6 +152,7 @@ fn size(style: TextStyle) -> f32 {
         TextStyle::Small => 12.0,
         TextStyle::Label => 11.5,
         TextStyle::Tiny => 11.0,
+        TextStyle::Kpi => 32.0,
         TextStyle::Glyph => 10.0,
         TextStyle::GlyphLarge => 16.0,
     }

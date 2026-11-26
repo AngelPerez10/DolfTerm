@@ -76,6 +76,8 @@ pub enum TextStyle {
     Label,
     /// Inter 11 / 400.
     Tiny,
+    /// Inter 32 / 500, with -0.32 DIP of spacing after each character: the Agent usage KPIs.
+    Kpi,
     /// Segoe Fluent Icons (fallback Segoe MDL2 Assets) 10: caption button glyphs.
     Glyph,
     /// Segoe Fluent Icons (fallback Segoe MDL2 Assets) 16.
@@ -84,7 +86,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, in declaration order (the index of a style in this array is its format).
-    pub(crate) const ALL: [TextStyle; 9] = [
+    pub(crate) const ALL: [TextStyle; 10] = [
         TextStyle::Title,
         TextStyle::Body,
         TextStyle::BodySemi,
@@ -92,6 +94,7 @@ impl TextStyle {
         TextStyle::Small,
         TextStyle::Label,
         TextStyle::Tiny,
+        TextStyle::Kpi,
         TextStyle::Glyph,
         TextStyle::GlyphLarge,
     ];
@@ -110,6 +113,7 @@ impl TextStyle {
             TextStyle::Small => 12.0,
             TextStyle::Label => 11.5,
             TextStyle::Tiny => 11.0,
+            TextStyle::Kpi => 32.0,
             TextStyle::Glyph => 10.0,
             TextStyle::GlyphLarge => 16.0,
         }
@@ -119,7 +123,7 @@ impl TextStyle {
     pub(crate) fn weight(self) -> i32 {
         match self {
             TextStyle::Title | TextStyle::BodySemi | TextStyle::BodyMed => 600,
-            TextStyle::Label => 500,
+            TextStyle::Label | TextStyle::Kpi => 500,
             TextStyle::Body
             | TextStyle::Small
             | TextStyle::Tiny
@@ -128,9 +132,13 @@ impl TextStyle {
         }
     }
 
-    /// Extra spacing after each character, in DIPs.
+    /// Extra spacing after each character, in DIPs (negative: tighter).
     pub(crate) fn tracking(self) -> f32 {
-        if self == TextStyle::Label { 0.6 } else { 0.0 }
+        match self {
+            TextStyle::Label => 0.6,
+            TextStyle::Kpi => -0.32,
+            _ => 0.0,
+        }
     }
 
     /// Whether the style uses the icon font instead of Inter.
@@ -220,6 +228,11 @@ mod tests {
             (11.5, 500)
         );
         assert!((TextStyle::Label.tracking() - 0.6).abs() < f32::EPSILON);
+        assert_eq!(
+            (TextStyle::Kpi.size(), TextStyle::Kpi.weight()),
+            (32.0, 500)
+        );
+        assert!((TextStyle::Kpi.tracking() + 0.32).abs() < f32::EPSILON);
         assert_eq!(TextStyle::Body.tracking(), 0.0);
         assert!(TextStyle::Glyph.is_glyph() && TextStyle::GlyphLarge.is_glyph());
         assert!(!TextStyle::Tiny.is_glyph());

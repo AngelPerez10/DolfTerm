@@ -272,6 +272,29 @@ fn heavier_weights_are_wider() {
     .unwrap();
 }
 
+#[test]
+fn kpi_style_matches_golden() {
+    let img = render(240, 60, 96, |c| {
+        let kpi = c.measure("61.3M", TextStyle::Kpi);
+        let title = c.measure("61.3M", TextStyle::Title);
+        assert!(kpi > 2.0 * title, "Kpi {kpi} vs Title {title}");
+        let drawn = c.text(
+            RectF {
+                x: 10.0,
+                y: 5.0,
+                w: 220.0,
+                h: 50.0,
+            },
+            "61.3M 106 h",
+            TextStyle::Kpi,
+            TEXT,
+            Align::Start,
+        );
+        assert!(drawn > 100.0 && drawn <= 220.0, "{drawn}");
+    });
+    check_golden("ui_kpi", &img);
+}
+
 fn frame_of(cols: u16, rows: u16, bytes: &[u8]) -> RenderFrame {
     let mut t = Terminal::new(GridSize::new(cols, rows), &TerminalConfig::default());
     t.advance(bytes);
