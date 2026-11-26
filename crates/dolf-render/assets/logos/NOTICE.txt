@@ -1,17 +1,43 @@
-Icons from @lobehub/icons-static-svg 1.106.0 (MIT License, https://github.com/lobehub/lobe-icons).
-Copyright (c) 2023 LobeHub
-(Copyright line taken from the LICENSE of the upstream repository, because the npm package ships no
-LICENSE file.)
-Permission is hereby granted, free of charge, to any person obtaining a copy of the icons, to deal in
-them without restriction, subject to the MIT License notice of the upstream repository being included.
-The marks are trademarks of their respective owners (Anthropic, OpenAI, Google, xAI, GitHub, opencode) and are used only to identify those products.
+Icons from @lobehub/icons-static-svg 1.106.0 (https://github.com/lobehub/lobe-icons), under the
+MIT License below. The npm package ships no LICENSE file, so the text is the LICENSE of the
+upstream repository, verbatim
+(https://raw.githubusercontent.com/lobehub/lobe-icons/master/LICENSE,
+SHA-256 add9d7531d1b21646317a8958e38fc727506fa39d24bdecb44154d943c82753a).
+
+The marks are trademarks of their respective owners (Anthropic, OpenAI, Google, xAI, GitHub,
+JetBrains, opencode) and are used only to identify those products.
 
 antigravity-128.png is antigravity-color.svg rasterised offline at 128x128 with resvg 0.50.0
-(Apache-2.0 OR MIT; used only as an offline tool, not linked) because Direct2D's SVG renderer lacks <mask> and feGaussianBlur:
+(Apache-2.0 OR MIT; used only as an offline tool, not linked), because Direct2D's SVG renderer
+lacks <mask> and feGaussianBlur:
   resvg -w 128 -h 128 antigravity-color.svg antigravity-128.png
 The app embeds it and downscales it with WIC high-quality cubic interpolation.
 
 junie-color.svg was downloaded from
-https://unpkg.com/@lobehub/icons-static-svg@1.106.0/icons/junie-color.svg (MIT License; trademark of JetBrains).
+https://unpkg.com/@lobehub/icons-static-svg@1.106.0/icons/junie-color.svg (MIT License below).
 It is a single-path SVG with no script, foreignObject, external reference or @import.
 SHA-256: cec54c8be10ba733af250feb2bd78523d2aa2bab6b3599f0717faf1a740bb031
+
+-------------------------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
