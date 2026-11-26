@@ -11,6 +11,9 @@ workspace = true
 [features]
 # The recording `Canvas` (`chrome::recorder`) for tests of other crates.
 test-support = []
+# `views::usage::fixture()`: deterministic sample data for Agent usage. Only debug builds of
+# dolf-app reach it.
+usage-fixture = []
 
 [dependencies]
 dolf-term = { path = "../dolf-term" }
