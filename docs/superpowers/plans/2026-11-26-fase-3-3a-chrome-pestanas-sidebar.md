@@ -844,7 +844,7 @@ tools/dolf-uibench/*  benches/budgets.toml  docs/*                              
 **Files:**
 - Modify:
   - `tools/dolf-uibench/src/main.rs`: métrica `gui_per_tab_private_mib`. Abre una segunda
-    pestaña con `Ctrl+Shift+T` (PostMessage a la HWND propia), espera la reposo y calcula
+    pestaña con `Ctrl+Shift+T` (PostMessage a la HWND propia), espera un tiempo fijo y calcula
     memoria privada con 2 pestañas − con 1 pestaña;
   - `benches/budgets.toml`: `gui_per_tab_private_mib = { max = 8 }`;
   - `docs/superpowers/specs/2026-11-25-fase-3-interfaz-design.md`: E3-E6 y §10 con el 3.3
