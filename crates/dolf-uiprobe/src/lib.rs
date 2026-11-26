@@ -37,7 +37,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtualKeyW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GCLP_HICON, GW_OWNER, GetClassLongPtrW, GetDesktopWindow, GetWindow,
-    GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, ICON_SMALL2, IsWindowVisible, PostMessageW,
+    GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, IsWindowVisible, PostMessageW,
     RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_CLOSE, WM_GETICON,
     WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCOMMAND,
@@ -266,7 +266,7 @@ pub fn window_dpi(hwnd: isize) -> u32 {
     }
 }
 
-/// Whether `hwnd` has an icon: `WM_GETICON` (big, then small) or the class icon. Read-only, but
+/// Whether `hwnd` has an icon: `WM_GETICON` (big only: the small kind returns a system icon when the app set none) or the class icon. Read-only, but
 /// checks the owner like the posts do. The message is sent with a timeout so a hung app cannot
 /// block the test.
 ///
@@ -274,23 +274,21 @@ pub fn window_dpi(hwnd: isize) -> u32 {
 /// As [`post_char`].
 pub fn window_icon(hwnd: isize, owner_pid: u32) -> Result<bool, PlatformError> {
     let hwnd = ensure_owned(hwnd, owner_pid)?;
-    for kind in [ICON_BIG, ICON_SMALL2] {
-        let mut icon = 0usize;
-        // SAFETY: `icon` outlives the call; the message carries no other pointers.
-        let sent = unsafe {
-            SendMessageTimeoutW(
-                hwnd,
-                WM_GETICON,
-                kind as usize,
-                0,
-                SMTO_ABORTIFHUNG,
-                2000,
-                &raw mut icon,
-            )
-        };
-        if sent != 0 && icon != 0 {
-            return Ok(true);
-        }
+    let mut icon = 0usize;
+    // SAFETY: `icon` outlives the call; the message carries no other pointers.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_GETICON,
+            ICON_BIG as usize,
+            0,
+            SMTO_ABORTIFHUNG,
+            2000,
+            &raw mut icon,
+        )
+    };
+    if sent != 0 && icon != 0 {
+        return Ok(true);
     }
     // SAFETY: plain query on a window handle; an invalid one makes it return 0.
     Ok(unsafe { GetClassLongPtrW(hwnd, GCLP_HICON) } != 0)

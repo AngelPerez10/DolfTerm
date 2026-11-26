@@ -1,4 +1,4 @@
-//! Workspace automation: `cargo xtask ci`, `cargo xtask shaders`, `cargo xtask icons`, `cargo xtask bench`.
+//! Workspace automation: `cargo xtask ci`, `shaders`, `icons` and `bench`.
 #![forbid(unsafe_code)]
 
 mod budgets;
