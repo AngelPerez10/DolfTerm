@@ -67,6 +67,8 @@ pub const DELTA_FG: Color = Color(0x004a_de80);
 pub const TOOLTIP_BG: Color = Color(0x0016_1616);
 pub const TOOLTIP_STROKE: Color = Color(0x0026_2626);
 pub const ROW_HOVER: Color = Color(0x000f_0f0f);
+/// Fill of the New session Open terminal button under the pointer.
+pub const OPEN_HOVER: Color = Color(0x002a_2a2a);
 pub const PROVIDER_ANTHROPIC: Color = Color(0x00d9_775b);
 pub const PROVIDER_OPENAI: Color = Color(0x003a_a58f);
 pub const PROVIDER_GOOGLE: Color = Color(0x005b_8def);

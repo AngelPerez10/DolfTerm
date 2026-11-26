@@ -5,8 +5,8 @@
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use crate::chrome::theme::{
-    DISABLED, ICON_RADIUS, ROW_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3, TEXT,
-    TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE,
+    DISABLED, ICON_RADIUS, OPEN_HOVER, ROW_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3,
+    TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE,
 };
 
 const MAX_COLUMN_W: f32 = 720.0;
@@ -20,15 +20,13 @@ const LOGO: f32 = 16.0;
 const BTN_RADIUS: f32 = 8.0;
 const CHIP_RADIUS: f32 = 6.0;
 const PROMPT_RADIUS: f32 = 10.0;
+/// Width of the agent selector besides the name: padding, logo, gaps and chevron.
+const AGENT_CHROME_W: f32 = 10.0 + LOGO + 6.0 + 6.0 + 12.0 + 10.0;
 const GLYPH_FOLDER: char = '\u{E8B7}';
 const GLYPH_CHEVRON: char = '\u{E70D}';
-/// Fill of the Open terminal button while the pointer is on it.
-const OPEN_HOVER: Color = Color(0x002a_2a2a);
 
 /// What the view shows; the owner keeps it up to date.
 #[derive(Debug, Clone)]
-// Independent view flags; a state machine would not model them better.
-#[allow(clippy::struct_excessive_bools)]
 pub struct NewSessionModel {
     /// The folder as shown to the user.
     pub folder: String,
@@ -106,25 +104,35 @@ impl NewSessionLayout {
         let folder = rect(left, top, folder_w, ROW_H);
         let after_folder = left + folder_w + 8.0;
         let branch = m.branch.as_deref().and_then(|b| {
-            let left = open_terminal.x - GAP - after_folder;
-            let bw = (c.measure(b, TextStyle::Small) + 16.0).min(left);
+            let free = open_terminal.x - GAP - after_folder;
+            let bw = (c.measure(b, TextStyle::Small) + 16.0).min(free);
             (bw >= 40.0).then(|| rect(after_folder, top + 4.0, bw, ROW_H - 8.0))
         });
 
         // Bottom line.
+        // If it does not fit the column, drop Permissions first, then Model, then shrink the
+        // agent selector (its name is trimmed by `Canvas::text`).
         let name_w = c.measure(agent_name(m), TextStyle::Body);
-        let agent = rect(
-            left,
-            bottom_y,
-            10.0 + LOGO + 6.0 + name_w + 6.0 + 12.0 + 10.0,
-            ROW_H,
-        );
+        let agent_full = AGENT_CHROME_W + name_w;
         let model_w = c.measure("Default", TextStyle::Body) + 24.0;
-        let model = rect(agent.x + agent.w + 8.0, bottom_y, model_w, ROW_H);
         let perm_w = c.measure("Ask before changes", TextStyle::Body) + 24.0;
-        let permissions = rect(model.x + model.w + 8.0, bottom_y, perm_w, ROW_H);
+        let show_model = agent_full + 8.0 + model_w <= col_w;
+        let show_perm = show_model && agent_full + 8.0 + model_w + 8.0 + perm_w <= col_w;
+        let agent = rect(left, bottom_y, agent_full.min(col_w), ROW_H);
+        let model = rect(
+            agent.x + agent.w + 8.0,
+            bottom_y,
+            if show_model { model_w } else { 0.0 },
+            if show_model { ROW_H } else { 0.0 },
+        );
+        let permissions = rect(
+            model.x + model.w + 8.0,
+            bottom_y,
+            if show_perm { perm_w } else { 0.0 },
+            if show_perm { ROW_H } else { 0.0 },
+        );
 
-        let menu_w = agent.w.max(180.0);
+        let menu_w = agent.w.max(180.0).min(col_w);
         let menu = (0..m.agents.len().max(1))
             .map(|i| {
                 #[allow(clippy::cast_precision_loss)]
@@ -203,12 +211,14 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     if lit(m, NewSessionHit::Folder) {
         c.fill_round_rect(l.folder, BTN_RADIUS, SURFACE_2);
     }
-    glyph(
-        c,
-        rect(l.folder.x + 8.0, l.folder.y, LOGO, l.folder.h),
-        GLYPH_FOLDER,
-        TEXT_SECONDARY,
-    );
+    if l.folder.w >= 8.0 + LOGO + 6.0 + 8.0 {
+        glyph(
+            c,
+            rect(l.folder.x + 8.0, l.folder.y, LOGO, l.folder.h),
+            GLYPH_FOLDER,
+            TEXT_SECONDARY,
+        );
+    }
     let tx = l.folder.x + 8.0 + LOGO + 6.0;
     let tw = (l.folder.w - (tx - l.folder.x) - 8.0).max(0.0);
     c.text(
@@ -254,7 +264,9 @@ fn draw_prompt(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
         TEXT_SECONDARY,
         Align::Start,
     );
-    if let Some((_, logo)) = chosen {
+    if let Some((_, logo)) = chosen
+        && inner.w >= LOGO
+    {
         c.logo(*logo, rect(inner.x, inner.y + inner.h - LOGO, LOGO, LOGO));
     }
     c.text(
@@ -278,33 +290,45 @@ fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel
         c.fill_round_rect(l.agent, BTN_RADIUS, SURFACE_2);
     }
     let mut x = l.agent.x + 10.0;
-    if let Some((_, logo)) = chosen {
+    if let Some((_, logo)) = chosen
+        && l.agent.w >= 10.0 + LOGO
+    {
         c.logo(*logo, rect(x, l.agent.y + (ROW_H - LOGO) / 2.0, LOGO, LOGO));
     }
     x += LOGO + 6.0;
     let name = agent_name(m);
-    let name_w = c.measure(name, TextStyle::Body);
-    c.text(
-        rect(x, l.agent.y, name_w, ROW_H),
-        name,
-        TextStyle::Body,
-        TEXT,
-        Align::Start,
-    );
-    glyph(
-        c,
-        rect(x + name_w + 6.0, l.agent.y, 12.0, ROW_H),
-        GLYPH_CHEVRON,
-        TEXT_SECONDARY,
-    );
-    c.text(l.model, "Default", TextStyle::Body, DISABLED, Align::Center);
-    c.text(
-        l.permissions,
-        "Ask before changes",
-        TextStyle::Body,
-        DISABLED,
-        Align::Center,
-    );
+    let name_w = c
+        .measure(name, TextStyle::Body)
+        .min((l.agent.w - AGENT_CHROME_W).max(0.0));
+    if name_w > 0.0 {
+        c.text(
+            rect(x, l.agent.y, name_w, ROW_H),
+            name,
+            TextStyle::Body,
+            TEXT,
+            Align::Start,
+        );
+    }
+    if l.agent.w >= AGENT_CHROME_W {
+        glyph(
+            c,
+            rect(x + name_w + 6.0, l.agent.y, 12.0, ROW_H),
+            GLYPH_CHEVRON,
+            TEXT_SECONDARY,
+        );
+    }
+    if l.model.w > 0.0 {
+        c.text(l.model, "Default", TextStyle::Body, DISABLED, Align::Center);
+    }
+    if l.permissions.w > 0.0 {
+        c.text(
+            l.permissions,
+            "Ask before changes",
+            TextStyle::Body,
+            DISABLED,
+            Align::Center,
+        );
+    }
 }
 
 /// The agent menu, drawn last so it sits on top.
@@ -390,6 +414,57 @@ mod tests {
 
     fn center(r: RectF) -> (f32, f32) {
         (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    }
+
+    #[test]
+    fn bottom_row_stays_in_the_column_at_min_width() {
+        let mut m = model();
+        m.agents = vec![("antigravity".to_owned(), LogoId::Antigravity)];
+        m.selected = Some(0);
+        m.menu_open = true;
+        let (l, _) = drawn(&m, 360.0);
+        for r in [l.agent, l.model, l.permissions]
+            .into_iter()
+            .chain(l.menu.clone())
+        {
+            assert!(r.x >= l.column.x - 0.01 && r.x + r.w <= l.column.x + l.column.w + 0.01);
+        }
+        assert!(l.permissions.w == 0.0, "permissions dropped first");
+        let closed = NewSessionModel {
+            menu_open: false,
+            ..m.clone()
+        };
+        assert_eq!(l.hit(&closed, (l.permissions.x, l.permissions.y)), None);
+    }
+
+    #[test]
+    fn tiny_pane_draws_nothing_outside() {
+        let mut m = model();
+        m.branch = Some("main".to_owned());
+        m.menu_open = true;
+        let (l, _) = drawn(&m, 40.0);
+        let p = RectF {
+            x: 0.0,
+            y: 44.0,
+            w: 40.0,
+            h: 40.0,
+        };
+        let mut rects = vec![
+            l.column,
+            l.folder,
+            l.open_terminal,
+            l.prompt,
+            l.agent,
+            l.model,
+            l.permissions,
+        ];
+        rects.extend(l.branch);
+        rects.extend(l.menu.clone());
+        for r in rects {
+            assert!(r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite());
+            // Content is taller than a tiny pane, so only the horizontal extent is bounded.
+            assert!(r.x >= p.x - 0.01 && r.x + r.w <= p.x + p.w + 0.01, "{r:?}");
+        }
     }
 
     #[test]
