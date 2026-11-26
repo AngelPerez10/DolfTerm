@@ -58,10 +58,9 @@ use windows::core::Interface;
 
 use crate::RenderError;
 use crate::atlas::{
-    AtlasSlot, GlyphKey, Packer, create_d2d, create_texture, create_view, layout, map_d2d_error,
-    whole_px,
+    AtlasSlot, GlyphKey, Packer, create_d2d, create_texture, create_view, layout, whole_px,
 };
-use crate::gpu::{Gpu, map_err};
+use crate::gpu::{Gpu, map_d2d_error, map_err};
 use crate::target::{ensure_same_device, invalid_arg};
 use crate::text::{CellMetrics, FontSpec, TextSystem};
 
@@ -419,7 +418,7 @@ impl ColorAtlas {
         let result = self.rasterise_pending();
         // SAFETY: releases Direct2D's cached resources; no drawing is in progress.
         unsafe { self.d2d.ClearResources(0) };
-        result.map_err(|err| map_d2d_error(&err))?;
+        result.map_err(|err| map_d2d_error(&err, "colour glyph rasterisation"))?;
         self.pending.clear();
         Ok(())
     }

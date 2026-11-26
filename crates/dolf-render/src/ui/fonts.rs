@@ -278,6 +278,8 @@ fn create_format(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    use windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS;
+
     use super::UiFonts;
     use crate::text::TextSystem;
     use crate::ui::TextStyle;
@@ -297,6 +299,31 @@ mod tests {
         let ones = f.layout("1111", TextStyle::Body, 1000.0).unwrap().width;
         let zeros = f.layout("0000", TextStyle::Body, 1000.0).unwrap().width;
         assert!((ones - zeros).abs() < 0.01, "{ones} vs {zeros}");
+    }
+
+    #[test]
+    fn label_tracking_adds_spacing_after_each_character() {
+        let f = fonts();
+        let text = "SESSIONS";
+        let tracked = f.layout(text, TextStyle::Label, 1000.0).unwrap().width;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        // SAFETY: the same format as `Label` (11.5 / 500), laid out without the tracking; every
+        // pointer refers to a live local.
+        let plain = unsafe {
+            let layout = f
+                .factory
+                .CreateTextLayout(&wide, &f.formats[TextStyle::Label.index()], 1000.0, 100.0)
+                .unwrap();
+            layout.GetMetrics(&raw mut metrics).unwrap();
+            metrics.widthIncludingTrailingWhitespace
+        };
+        #[expect(clippy::cast_precision_loss, reason = "a short test string")]
+        let expected = 0.6 * wide.len() as f32;
+        assert!(
+            (tracked - plain - expected).abs() < 0.05,
+            "tracked {tracked}, plain {plain}"
+        );
     }
 
     #[test]

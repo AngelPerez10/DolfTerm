@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::fmt;
 
-use windows::Win32::Foundation::{HMODULE, S_OK};
+use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HMODULE, S_OK};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
     D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
@@ -175,9 +175,27 @@ pub(crate) fn map_hresult(hr: windows::core::HRESULT) -> RenderError {
     }
 }
 
+/// Maps a failed Direct2D call, logging its code with `what` (never any text being drawn):
+/// `D2DERR_RECREATE_TARGET` means the device is gone (`DeviceLost`); anything else is mapped as
+/// by `map_hresult`.
+pub(crate) fn map_d2d_error(err: &windows::core::Error, what: &'static str) -> RenderError {
+    let hr = err.code();
+    tracing::warn!(hresult = hresult_bits(hr), what, "Direct2D call failed");
+    map_d2d_hresult(hr)
+}
+
+/// The mapping of `map_d2d_error`, without logging.
+fn map_d2d_hresult(hr: windows::core::HRESULT) -> RenderError {
+    if hr == D2DERR_RECREATE_TARGET {
+        RenderError::DeviceLost
+    } else {
+        map_hresult(hr)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{hresult_bits, map_hresult};
+    use super::{hresult_bits, map_d2d_hresult, map_hresult};
     use crate::RenderError;
     use windows::Win32::Foundation::E_INVALIDARG;
     use windows::Win32::Graphics::Dxgi::{
@@ -208,5 +226,22 @@ mod tests {
             RenderError::DeviceLost
         ));
         assert_eq!(hresult_bits(DXGI_ERROR_DEVICE_REMOVED), 0x887A_0005);
+    }
+
+    #[test]
+    fn direct2d_recreate_target_maps_to_device_lost() {
+        assert!(matches!(
+            map_d2d_hresult(windows::Win32::Foundation::D2DERR_RECREATE_TARGET),
+            RenderError::DeviceLost
+        ));
+        // Device removal reported through Direct2D is still a device loss.
+        assert!(matches!(
+            map_d2d_hresult(DXGI_ERROR_DEVICE_REMOVED),
+            RenderError::DeviceLost
+        ));
+        assert!(matches!(
+            map_d2d_hresult(E_INVALIDARG),
+            RenderError::Hresult(0x8007_0057)
+        ));
     }
 }

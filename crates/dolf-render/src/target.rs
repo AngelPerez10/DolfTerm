@@ -118,7 +118,7 @@ impl UiBitmapCache {
         // SAFETY: `surface` is a B8G8R8A8 render target texture of the D3D device under the
         // context's Direct2D device (checked by the callers through `ensure_same_device`).
         let bitmap = unsafe { ctx.CreateBitmapFromDxgiSurface(&surface, Some(&raw const props)) }
-            .map_err(|err| crate::ui::map_d2d_error(&err))?;
+            .map_err(|err| crate::gpu::map_d2d_error(&err, "UI target bitmap creation"))?;
         *self.0.borrow_mut() = Some((device, bitmap.clone()));
         Ok(bitmap)
     }

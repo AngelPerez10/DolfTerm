@@ -10,7 +10,6 @@ mod fonts;
 mod text;
 
 pub use canvas::UiRenderer;
-pub(crate) use canvas::map_d2d_error;
 
 /// A rectangle in DIPs: top-left corner `(x, y)`, width `w` and height `h`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,8 +190,8 @@ pub trait Canvas {
     /// grid so a 1 DIP line at 96 DPI covers exactly one pixel row or column.
     fn line(&mut self, from: (f32, f32), to: (f32, f32), width: f32, c: Color);
     /// Draws `s` on one line, vertically centred in `r` and aligned horizontally by `align`; if
-    /// it is wider than `r`, it is cut with "…". Returns the width drawn, in DIPs (at most
-    /// `r.w`, rounded to whole DIPs).
+    /// it is wider than `r`, it is cut with "…" to fit in `r.w` rounded down to whole DIPs.
+    /// Returns the width drawn, in DIPs (never more than `r.w`).
     fn text(&mut self, r: RectF, s: &str, style: TextStyle, c: Color, align: Align) -> f32;
     /// The width `s` takes in `style`, untrimmed, in DIPs.
     fn measure(&mut self, s: &str, style: TextStyle) -> f32;

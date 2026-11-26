@@ -62,6 +62,52 @@ fn check_golden(name: &str, img: &Image) {
     }
 }
 
+/// Number of pixels inside `r` (DIPs, at `scale` pixels per DIP) brighter than the black
+/// background: small features the golden budget could miss must still be drawn.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "test rectangles are small positive DIP values"
+)]
+fn lit_pixels(img: &Image, r: RectF, scale: f32) -> usize {
+    let x0 = (r.x * scale).floor() as u32;
+    let y0 = (r.y * scale).floor() as u32;
+    let x1 = (((r.x + r.w) * scale).ceil() as u32).min(img.width);
+    let y1 = (((r.y + r.h) * scale).ceil() as u32).min(img.height);
+    let mut lit = 0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = ((y * img.width + x) * 4) as usize;
+            if img.rgba[i..i + 3].iter().any(|&v| v > 64) {
+                lit += 1;
+            }
+        }
+    }
+    lit
+}
+
+const GLYPH_BOX: RectF = RectF {
+    x: 170.0,
+    y: 50.0,
+    w: 30.0,
+    h: 30.0,
+};
+
+const LOGO_BOX: RectF = RectF {
+    x: 220.0,
+    y: 58.0,
+    w: 14.0,
+    h: 14.0,
+};
+
+/// The caption glyph and the terminal logo are really drawn (each well over a few pixels).
+fn assert_small_features_drawn(img: &Image, scale: f32) {
+    let glyph = lit_pixels(img, GLYPH_BOX, scale);
+    let logo = lit_pixels(img, LOGO_BOX, scale);
+    assert!(glyph >= 20, "E922 glyph box has {glyph} lit pixels");
+    assert!(logo >= 20, "terminal logo box has {logo} lit pixels");
+}
+
 fn ui(gpu: &Gpu) -> UiRenderer {
     UiRenderer::new(gpu, &TextSystem::new().unwrap()).unwrap()
 }
@@ -107,27 +153,8 @@ fn primitives(c: &mut dyn Canvas) {
     );
     assert!(drawn > 0.0 && drawn < 150.0, "{drawn}");
     // ChromeMaximize in Segoe Fluent Icons.
-    c.text(
-        RectF {
-            x: 170.0,
-            y: 50.0,
-            w: 30.0,
-            h: 30.0,
-        },
-        "\u{E922}",
-        TextStyle::Glyph,
-        TEXT,
-        Align::Center,
-    );
-    c.logo(
-        LogoId::Terminal,
-        RectF {
-            x: 220.0,
-            y: 58.0,
-            w: 14.0,
-            h: 14.0,
-        },
-    );
+    c.text(GLYPH_BOX, "\u{E922}", TextStyle::Glyph, TEXT, Align::Center);
+    c.logo(LogoId::Terminal, LOGO_BOX);
     c.text(
         RectF {
             x: 10.0,
@@ -144,7 +171,9 @@ fn primitives(c: &mut dyn Canvas) {
 
 #[test]
 fn ui_primitives_match_golden() {
-    check_golden("ui_primitives", &render(320, 120, 96, primitives));
+    let img = render(320, 120, 96, primitives);
+    assert_small_features_drawn(&img, 1.0);
+    check_golden("ui_primitives", &img);
 }
 
 #[test]
@@ -153,16 +182,18 @@ fn ui_scales_with_dpi() {
         assert!((c.scale() - 1.5).abs() < f32::EPSILON);
         primitives(c);
     });
+    assert_small_features_drawn(&img, 1.5);
     check_golden("ui_primitives_144", &img);
 }
 
 #[test]
 fn long_text_is_trimmed_with_ellipsis() {
+    let mut drawn = 0.0;
     let img = render(120, 40, 96, |c| {
         let full = c.measure("a very long tab title here", TextStyle::Body);
         assert!(full > 60.0, "{full}");
         assert!(c.measure("\u{2026}", TextStyle::Body) > 0.0);
-        let drawn = c.text(
+        drawn = c.text(
             RectF {
                 x: 10.0,
                 y: 5.0,
@@ -174,9 +205,71 @@ fn long_text_is_trimmed_with_ellipsis() {
             TEXT,
             Align::Start,
         );
-        assert!(drawn > 0.0 && drawn <= 60.0, "{drawn}");
     });
+    assert!(drawn > 8.0 && drawn <= 60.0, "{drawn}");
+    // The ellipsis at the end of the cut text is drawn.
+    let tail = RectF {
+        x: 10.0 + drawn - 8.0,
+        y: 5.0,
+        w: 8.0,
+        h: 30.0,
+    };
+    let lit = lit_pixels(&img, tail, 1.0);
+    assert!(
+        lit >= 2,
+        "last 8 DIPs of the trimmed text have {lit} lit pixels"
+    );
     check_golden("ui_trim", &img);
+}
+
+#[test]
+fn text_never_exceeds_a_fractional_width() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = ui(&gpu);
+    let target = Offscreen::new(&gpu, 200, 40).unwrap();
+    r.draw(&gpu, &target, 96, |c| {
+        let at = |w: f32| RectF {
+            x: 0.0,
+            y: 0.0,
+            w,
+            h: 30.0,
+        };
+        let title = "a very long tab title here";
+        let drawn = c.text(at(60.6), title, TextStyle::Body, TEXT, Align::Start);
+        assert!(drawn > 0.0 && drawn <= 60.6, "{drawn}");
+        // Widths just under the natural width of a string: rounding the width up would let
+        // the untrimmed text through, wider than the rectangle.
+        for s in [
+            "Tab",
+            "Tab 1",
+            "pwsh",
+            "Session 42",
+            "~/dev/DolfTerm",
+            "Agent usage",
+        ] {
+            let full = c.measure(s, TextStyle::Body);
+            for d in [0.05, 0.15, 0.25, 0.35, 0.45] {
+                let w = full - d;
+                let drawn = c.text(at(w), s, TextStyle::Body, TEXT, Align::Start);
+                assert!(drawn <= w, "width {w}: drew {drawn}");
+            }
+        }
+    })
+    .unwrap();
+}
+
+#[test]
+fn heavier_weights_are_wider() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = ui(&gpu);
+    let target = Offscreen::new(&gpu, 8, 8).unwrap();
+    r.draw(&gpu, &target, 96, |c| {
+        let s = "Session 42";
+        let body = c.measure(s, TextStyle::Body);
+        let semi = c.measure(s, TextStyle::BodySemi);
+        assert!(semi > body, "BodySemi {semi} vs Body {body}");
+    })
+    .unwrap();
 }
 
 fn frame_of(cols: u16, rows: u16, bytes: &[u8]) -> RenderFrame {

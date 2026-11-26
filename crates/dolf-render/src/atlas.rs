@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::mem::ManuallyDrop;
 
-use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, E_POINTER};
+use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_ALPHA_MODE_IGNORE, D2D1_COLOR_F, D2D1_PIXEL_FORMAT,
 };
@@ -52,7 +52,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 use windows::core::{Interface, w};
 
 use crate::RenderError;
-use crate::gpu::{Gpu, hresult_bits, map_err, map_hresult};
+use crate::gpu::{Gpu, hresult_bits, map_d2d_error, map_err};
 use crate::target::{ensure_same_device, invalid_arg};
 use crate::text::{CellMetrics, FontSpec, TextSystem};
 
@@ -255,7 +255,7 @@ impl GlyphAtlas {
         let result = self.rasterise_pending();
         // SAFETY: releases Direct2D's cached resources; no drawing is in progress.
         unsafe { self.d2d.ClearResources(0) };
-        result.map_err(|err| map_d2d_error(&err))?;
+        result.map_err(|err| map_d2d_error(&err, "glyph rasterisation"))?;
         self.pending.clear();
         Ok(())
     }
@@ -350,17 +350,6 @@ impl GlyphAtlas {
     pub fn read_rgba(&self, gpu: &Gpu) -> Result<Vec<u8>, RenderError> {
         ensure_same_device(&self.device, gpu)?;
         crate::target::read_texture_rgba(gpu, &self.texture, self.width_px, self.height_px)
-    }
-}
-
-/// Maps a failed Direct2D rasterisation to a `RenderError` (logging its code).
-pub(crate) fn map_d2d_error(err: &windows::core::Error) -> RenderError {
-    let hr = err.code();
-    tracing::warn!(hresult = hresult_bits(hr), "glyph rasterisation failed");
-    if hr == D2DERR_RECREATE_TARGET {
-        RenderError::DeviceLost
-    } else {
-        map_hresult(hr)
     }
 }
 

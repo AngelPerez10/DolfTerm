@@ -2,7 +2,6 @@
 
 use std::fmt;
 
-use windows::Win32::Foundation::D2DERR_RECREATE_TARGET;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
     D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ROUNDED_RECT,
@@ -12,7 +11,7 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 use crate::RenderError;
 use crate::atlas::create_d2d;
-use crate::gpu::{Gpu, hresult_bits, map_err, map_hresult};
+use crate::gpu::{Gpu, hresult_bits, map_d2d_error, map_err};
 use crate::target::{RenderTarget, ensure_same_device, invalid_arg};
 use crate::text::TextSystem;
 use crate::ui::fonts::{CachedLayout, UiFonts};
@@ -27,17 +26,6 @@ const MAX_LAYOUT_WIDTH: f32 = 65_536.0;
 
 /// Colour of `LogoId::Terminal`: the text colour of the chrome.
 const TERMINAL_LOGO: Color = Color(0x00ed_eded);
-
-/// Maps a failed Direct2D call: `D2DERR_RECREATE_TARGET` means the device is gone.
-pub(crate) fn map_d2d_error(err: &windows::core::Error) -> RenderError {
-    let hr = err.code();
-    tracing::warn!(hresult = hresult_bits(hr), "UI drawing failed");
-    if hr == D2DERR_RECREATE_TARGET {
-        RenderError::DeviceLost
-    } else {
-        map_hresult(hr)
-    }
-}
 
 /// Draws the UI canvas with Direct2D over a render target, on top of what the grid renderer
 /// drew there (it never clears).
@@ -162,7 +150,7 @@ impl UiRenderer {
             scale: dpi / 96.0,
         };
         f(&mut canvas);
-        scope.end().map_err(|err| map_d2d_error(&err))
+        scope.end().map_err(|err| map_d2d_error(&err, "UI drawing"))
     }
 
     /// Number of cached text layouts (test hook).
@@ -428,7 +416,9 @@ impl Canvas for D2dCanvas<'_> {
             clippy::cast_sign_loss,
             reason = "clamped to 1..=MAX_LAYOUT_WIDTH first"
         )]
-        let width = r.w.round().clamp(1.0, MAX_LAYOUT_WIDTH) as u32;
+        // Rounded down, so the text never reaches past `r.w` (callers rely on that to keep
+        // titles inside their tab).
+        let width = r.w.floor().clamp(1.0, MAX_LAYOUT_WIDTH) as u32;
         let Some(layout) = self.layout(s, style, width) else {
             return 0.0;
         };
