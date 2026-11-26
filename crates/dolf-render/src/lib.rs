@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 mod atlas;
+mod boxdraw;
 mod color_atlas;
 mod error;
 mod gpu;
