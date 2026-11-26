@@ -3,9 +3,11 @@
 //! Every launch gets its own temporary directory with a `config.toml` passed through `--config`
 //! (the user's configuration is never read) that selects the Command Prompt, and the directory is
 //! also the working directory of the app and its shell. Logs go to its `logs` subdirectory
-//! (`--log-dir`), never to the user's log directory. Input reaches the app only through
-//! `ui_probe`, which posts to the app's own window after checking that it owns it. Every wait is
-//! bounded, and a launched app that is still running when the test ends is killed.
+//! (`--log-dir`), never to the user's log directory, and `state.toml` to its `state`
+//! subdirectory (`--test-state-dir`, a debug-only flag: the suite runs on debug builds) or the
+//! test host's, never to the user's. Input reaches the app only through `ui_probe`, which posts
+//! to the app's own window after checking that it owns it. Every wait is bounded, and a launched
+//! app that is still running when the test ends is killed.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
@@ -34,6 +36,11 @@ pub(crate) fn toml_literal(path: &std::path::Path) -> String {
     format!("'{text}'")
 }
 
+/// The folder of the launch directory given with `--test-state-dir` (debug builds only): a
+/// launch without the test host keeps `state.toml` there, never in the user's
+/// `%LOCALAPPDATA%\DolfTerm` (with the test host it lives in the host's folder).
+const STATE_DIR: &str = "state";
+
 /// A running `dolfterm.exe`, killed on drop if it has not exited.
 pub(crate) struct Dolfterm {
     child: Child,
@@ -59,11 +66,15 @@ impl Dolfterm {
         std::fs::write(&config, config_text).unwrap();
         let logs = dir.path().join("logs");
         std::fs::create_dir(&logs).unwrap();
+        let state = dir.path().join(STATE_DIR);
+        std::fs::create_dir(&state).unwrap();
         let child = Command::new(exe())
             .arg("--config")
             .arg(&config)
             .arg("--log-dir")
             .arg(&logs)
+            .arg("--test-state-dir")
+            .arg(&state)
             .args(extra)
             .current_dir(dir.path())
             .stdin(Stdio::null())

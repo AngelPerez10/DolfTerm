@@ -334,8 +334,8 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   - Open terminal lanza la shell en la carpeta elegida si sigue siendo usable y, si no, en
     `starting_directory` o el perfil; después guarda la carpeta (si es válida) y el agente (si
     está detectado) en `state.toml`.
-- **`state.toml`** (D59, S21): `%LOCALAPPDATA%\DolfTerm\state.toml`, o `<test-host-dir>` en
-  debug. Se carga al arrancar. **Un único escritor**: el hilo `dolf-state`, que nace con el
+- **`state.toml`** (D59, S21): `%LOCALAPPDATA%\DolfTerm\state.toml`, o, en debug,
+  `<test-host-dir>` o `<test-state-dir>`. Se carga al arrancar. **Un único escritor**: el hilo `dolf-state`, que nace con el
   primer guardado, recibe instantáneas por un canal y se queda con la más reciente, así que una
   antigua nunca pisa a una nueva; se une al cerrar para que el último guardado termine. Un fallo
   sólo registra el código. Una ejecución con `--metrics-dir` no lo lee ni lo escribe (D66).
@@ -697,8 +697,8 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     <ruta>`, `--log-dir <carpeta>`, `--metrics-dir <carpeta>` (modo de medición de
     `dolf-uibench`) y `--test-panic-after-ms` (sólo en builds de depuración); las rutas son
     absolutas y validadas, de modo que ninguna prueba escribe en la configuración ni en los
-    logs reales del usuario. `--test-host-dir` (S10) y `--dev-usage-fixture` (S24) también
-    existen sólo en debug. Con `--metrics-dir` no se lee ni se escribe `state.toml` (D66).
+    logs reales del usuario. `--test-host-dir` (S10), `--test-state-dir` (S21) y `--dev-usage-fixture` (S24)
+    también existen sólo en debug. Con `--metrics-dir` no se lee ni se escribe `state.toml` (D66).
   - Sin inyección global de entrada en las pruebas (nada de `SendInput`, `keybd_event` ni
     `SetCursorPos`): sólo `PostMessageW` a una ventana del propio proceso bajo prueba, tras
     comprobar que el dueño de la HWND es ese pid (`dolf-uiprobe`).
@@ -799,9 +799,11 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     bidi) y hay como mucho 10. Si es inválido o corrupto se ignora y se reescribe en el siguiente
     guardado. Escritura atómica (temporal en la misma carpeta y `rename`) por un único escritor
     (D59). Nunca guarda contenido del terminal y su contenido nunca se registra. Los tests usan
-    carpetas temporales o `--test-host-dir`, y una ejecución con `--metrics-dir` no tiene
-    `state.toml` (D66). Tests: `state_rejects_unknown_agent_and_bad_folders`,
-    `state_over_64_kib_is_ignored`, `measurement_runs_have_no_state_file`.
+    carpetas temporales: cada lanzamiento de los tests de extremo a extremo pasa
+    `--test-state-dir` (sólo en debug) o `--test-host-dir`, así que ninguno lee ni escribe el
+    `state.toml` del usuario; una ejecución con `--metrics-dir` no tiene `state.toml` (D66).
+    Tests: `state_rejects_unknown_agent_and_bad_folders`, `state_over_64_kib_is_ignored`,
+    `measurement_runs_have_no_state_file`, `tests_never_use_the_users_state_file`.
   - **S22 — Selector de carpeta**: sólo lo abre un clic real con foco (S20); el selector sólo
     devuelve rutas `X:\…` (nunca UNC ni de dispositivo) y la carpeta inicial sólo se le pasa si
     tiene letra de unidad, para no contactar con un servidor antes de que el usuario haga nada;

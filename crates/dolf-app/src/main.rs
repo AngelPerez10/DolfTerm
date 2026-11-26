@@ -51,6 +51,11 @@ pub(crate) struct Options {
     /// are files in this directory (absolute, existing) instead of the real ones.
     #[cfg(debug_assertions)]
     pub(crate) test_host_dir: Option<PathBuf>,
+    /// Debug builds only (`--test-state-dir`): `state.toml` lives in this directory (absolute,
+    /// existing) instead of `%LOCALAPPDATA%\DolfTerm`, so the end-to-end tests that run without
+    /// the test host never read or write the user's file. Release builds reject the flag.
+    #[cfg(debug_assertions)]
+    pub(crate) test_state_dir: Option<PathBuf>,
     /// Debug builds only (`--dev-usage-fixture`, security rule S24): Agent usage shows sample
     /// data, for visual review and image tests. Release builds reject the flag.
     #[cfg(debug_assertions)]
@@ -88,6 +93,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Option
             #[cfg(debug_assertions)]
             "--test-host-dir" => set_dir(&mut options.test_host_dir, flag, it.next())?,
             #[cfg(debug_assertions)]
+            "--test-state-dir" => set_dir(&mut options.test_state_dir, flag, it.next())?,
+            #[cfg(debug_assertions)]
             "--dev-usage-fixture" => {
                 if options.dev_usage_fixture {
                     bail!("--dev-usage-fixture given more than once");
@@ -100,8 +107,9 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Option
     Ok(options)
 }
 
-/// Sets a directory option (`--metrics-dir`, `--log-dir`, `--test-host-dir`): given once, an absolute path to an
-/// existing directory (security rule S3). The usage error never repeats the path.
+/// Sets a directory option (`--metrics-dir`, `--log-dir`, `--test-host-dir`,
+/// `--test-state-dir`): given once, an absolute path to an existing directory (security rule
+/// S3). The usage error never repeats the path.
 fn set_dir(slot: &mut Option<PathBuf>, flag: &str, value: Option<OsString>) -> anyhow::Result<()> {
     if slot.is_some() {
         bail!("{flag} given more than once");
@@ -299,6 +307,23 @@ mod tests {
         {
             let dir = tempfile::tempdir().unwrap();
             assert!(parse(&["--test-host-dir", dir.path().to_str().unwrap()]).is_err());
+        }
+    }
+
+    /// The tests' own `state.toml` folder exists only in debug builds, and takes an absolute path
+    /// to an existing directory; a release build rejects the flag as unknown.
+    #[test]
+    fn test_state_dir_is_debug_only() {
+        #[cfg(debug_assertions)]
+        {
+            assert_eq!(parse(&[]).unwrap().test_state_dir, None);
+            check_dir_flag("--test-state-dir", |o| o.test_state_dir.as_deref());
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let err = parse(&["--test-state-dir", dir.path().to_str().unwrap()]).unwrap_err();
+            assert!(err.to_string().contains("unknown argument"), "{err}");
         }
     }
 

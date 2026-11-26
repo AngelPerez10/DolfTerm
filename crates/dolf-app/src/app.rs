@@ -299,7 +299,8 @@ fn host(options: &Options) -> Box<dyn Host> {
 /// `--test-host-dir` only) the test host's directory, so tests never touch the user's. A
 /// measurement run (`--metrics-dir`, which `dolf-uibench` drives on the release build) has none:
 /// it neither reads nor writes `state.toml`, so the bench never touches the user's and its runs
-/// do not depend on what an earlier session remembered.
+/// do not depend on what an earlier session remembered. Any other debug run given
+/// `--test-state-dir` (every end-to-end test launch) keeps it in that directory.
 fn state_path(options: &Options) -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(dir) = &options.test_host_dir {
@@ -307,6 +308,10 @@ fn state_path(options: &Options) -> Option<PathBuf> {
     }
     if options.metrics_dir.is_some() {
         return None;
+    }
+    #[cfg(debug_assertions)]
+    if let Some(dir) = &options.test_state_dir {
+        return Some(dir.join("state.toml"));
     }
     dolf_platform::paths::data_dir().map(|dir| dir.join("state.toml"))
 }
@@ -1198,6 +1203,29 @@ mod state_path_tests {
             ..Options::default()
         };
         assert_eq!(state_path(&both), Some(PathBuf::from(r"C:\h\state.toml")));
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn tests_never_use_the_users_state_file() {
+        let state = Options {
+            test_state_dir: Some(PathBuf::from(r"C:\s")),
+            ..Options::default()
+        };
+        assert_eq!(state_path(&state), Some(PathBuf::from(r"C:\s\state.toml")));
+        // The test host's folder wins, and a measurement run still has none.
+        let host = Options {
+            test_host_dir: Some(PathBuf::from(r"C:\h")),
+            test_state_dir: Some(PathBuf::from(r"C:\s")),
+            ..Options::default()
+        };
+        assert_eq!(state_path(&host), Some(PathBuf::from(r"C:\h\state.toml")));
+        let metrics = Options {
+            metrics_dir: Some(PathBuf::from(r"C:\m")),
+            test_state_dir: Some(PathBuf::from(r"C:\s")),
+            ..Options::default()
+        };
+        assert_eq!(state_path(&metrics), None);
     }
 }
 

@@ -315,13 +315,16 @@ fn metrics_mark_is_ignored_without_metrics_dir() {
     assert!(app.is_running());
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(6)).is_some());
-    // Only the test's own files are in the app's directory: no metrics were written anywhere.
-    let mut names: Vec<_> = std::fs::read_dir(app.log_dir().parent().unwrap())
+    // Only the test's own files are in the app's directory: no metrics were written anywhere
+    // (and nothing saved `state.toml`, whose folder stays empty).
+    let dir = app.log_dir().parent().unwrap().to_path_buf();
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["config.toml", "logs"]);
+    assert_eq!(names, ["config.toml", "logs", "state"]);
+    assert_eq!(std::fs::read_dir(dir.join("state")).unwrap().count(), 0);
 }
 
 // Selection, clipboard, paste and scrolling. These run with `--test-host-dir` (debug builds
