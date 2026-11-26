@@ -15,8 +15,9 @@
 //! and `COLRv1` paint-tree formats are never requested: Segoe UI Emoji also carries COLR v0 layers,
 //! and the GPU SVG path of Direct2D kept memory resident (phase 3.1).
 //!
-//! Rasterisation is the same as in `GlyphAtlas`: one Direct2D device on the atlas's D3D device,
-//! the device context and target live for one `flush`, then `ClearResources(0)`.
+//! Rasterisation is the same as in `GlyphAtlas`: on the Direct2D device of the `Gpu` (shared with
+//! the glyph atlas and the UI), the device context and target live for one `flush`, then
+//! `ClearResources(0)` (see `GlyphAtlas` for why that is kept on a shared device).
 #![cfg_attr(
     not(feature = "test-support"),
     allow(
@@ -57,9 +58,7 @@ use windows::Win32::Graphics::Dxgi::IDXGISurface;
 use windows::core::Interface;
 
 use crate::RenderError;
-use crate::atlas::{
-    AtlasSlot, GlyphKey, Packer, create_d2d, create_texture, create_view, layout, whole_px,
-};
+use crate::atlas::{AtlasSlot, GlyphKey, Packer, create_texture, create_view, layout, whole_px};
 use crate::gpu::{Gpu, map_d2d_error, map_err};
 use crate::target::{ensure_same_device, invalid_arg};
 use crate::text::{CellMetrics, FontSpec, TextSystem};
@@ -310,7 +309,7 @@ impl ColorAtlas {
 
         let texture = create_texture(gpu, width_px, height_px)?;
         let srv = create_view(gpu, &texture)?;
-        let d2d = create_d2d(gpu)?;
+        let d2d = gpu.d2d()?;
         tracing::debug!(
             width_px,
             height_px,
@@ -416,7 +415,8 @@ impl ColorAtlas {
             return Ok(());
         }
         let result = self.rasterise_pending();
-        // SAFETY: releases Direct2D's cached resources; no drawing is in progress.
+        // SAFETY: releases Direct2D's cached resources; no drawing is in progress (every user
+        // of the shared device draws on this thread, between its own BeginDraw and EndDraw).
         unsafe { self.d2d.ClearResources(0) };
         result.map_err(|err| map_d2d_error(&err, "colour glyph rasterisation"))?;
         self.pending.clear();

@@ -10,8 +10,12 @@
 //! after collecting the frame's glyphs and before sampling the atlas.
 //!
 //! Direct2D can keep device memory resident (glyph caches, text rendering resources). The atlas
-//! keeps only the `ID2D1Device`; the device context, the target bitmap and the brush live for one
-//! `flush`, after which the device's cached resources are released (`ClearResources(0)`).
+//! keeps only the `ID2D1Device` (the one `Gpu::d2d` shares with the colour atlas and the UI);
+//! the device context, the target bitmap and the brush live for one `flush`, after which the
+//! device's cached resources are released (`ClearResources(0)`). The device is shared, so this
+//! also drops the UI renderer's caches, which its next draw (in the same frame: the grid is drawn
+//! first) refills: that costs CPU only on frames that rasterise new glyphs, and keeps the idle
+//! memory at what the UI alone holds.
 #![cfg_attr(
     not(feature = "test-support"),
     allow(
@@ -33,8 +37,7 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET,
     D2D1_BITMAP_PROPERTIES1, D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory,
-    ID2D1Device, ID2D1Factory1,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Device,
 };
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION,
@@ -48,7 +51,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
-use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
+use windows::Win32::Graphics::Dxgi::IDXGISurface;
 use windows::core::{Interface, w};
 
 use crate::RenderError;
@@ -148,7 +151,7 @@ impl GlyphAtlas {
 
         let texture = create_texture(gpu, width_px, height_px)?;
         let srv = create_view(gpu, &texture)?;
-        let d2d = create_d2d(gpu)?;
+        let d2d = gpu.d2d()?;
 
         let formats = [
             text_format(text, font, &metrics, 0)?,
@@ -253,7 +256,8 @@ impl GlyphAtlas {
             return Ok(());
         }
         let result = self.rasterise_pending();
-        // SAFETY: releases Direct2D's cached resources; no drawing is in progress.
+        // SAFETY: releases Direct2D's cached resources; no drawing is in progress (every user
+        // of the shared device draws on this thread, between its own BeginDraw and EndDraw).
         unsafe { self.d2d.ClearResources(0) };
         result.map_err(|err| map_d2d_error(&err, "glyph rasterisation"))?;
         self.pending.clear();
@@ -367,17 +371,6 @@ pub(crate) fn create_view(
     }
     .map_err(map_err)?;
     srv.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))
-}
-
-/// A Direct2D device on the Direct3D device of `gpu`.
-pub(crate) fn create_d2d(gpu: &Gpu) -> Result<ID2D1Device, RenderError> {
-    // SAFETY: plain factory creation and COM queries on live objects of this device.
-    unsafe {
-        let factory: ID2D1Factory1 =
-            D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).map_err(map_err)?;
-        let dxgi_device: IDXGIDevice = gpu.device().cast().map_err(map_err)?;
-        factory.CreateDevice(&dxgi_device).map_err(map_err)
-    }
 }
 
 /// Index into `GlyphAtlas::formats`.

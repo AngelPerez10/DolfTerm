@@ -11,7 +11,6 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 use crate::RenderError;
-use crate::atlas::create_d2d;
 use crate::gpu::{Gpu, hresult_bits, map_d2d_error, map_err};
 use crate::target::{RenderTarget, ensure_same_device, invalid_arg};
 use crate::text::TextSystem;
@@ -60,15 +59,16 @@ impl fmt::Debug for UiRenderer {
 }
 
 impl UiRenderer {
-    /// Creates the renderer for `gpu`: a Direct2D device and context on it (grayscale text
-    /// antialiasing), and the UI fonts (Inter, Segoe Fluent Icons).
+    /// Creates the renderer for `gpu`: a device context (grayscale text antialiasing) on the
+    /// Direct2D device of `gpu`, shared with the glyph atlases, and the UI fonts (Inter, Segoe
+    /// Fluent Icons).
     ///
     /// # Errors
     /// `RenderError::DeviceLost` if the device is gone; `RenderError::Hresult` if a Direct2D or
     /// DirectWrite call fails.
     pub fn new(gpu: &Gpu, text: &TextSystem) -> Result<UiRenderer, RenderError> {
         gpu.check_device()?;
-        let d2d = create_d2d(gpu)?;
+        let d2d = gpu.d2d()?;
         let white = D2D1_COLOR_F {
             r: 1.0,
             g: 1.0,

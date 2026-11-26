@@ -1,9 +1,12 @@
-//! The Direct3D 11 device shared by every render target.
+//! The Direct3D 11 device shared by every render target, and the one Direct2D device on it.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::fmt;
 
 use windows::Win32::Foundation::{D2DERR_RECREATE_TARGET, HMODULE, S_OK};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1Device, ID2D1Factory1,
+};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
     D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1,
@@ -14,8 +17,9 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
-    DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+    DXGI_ERROR_DRIVER_INTERNAL_ERROR, IDXGIDevice,
 };
+use windows::core::Interface;
 
 use crate::RenderError;
 
@@ -31,9 +35,17 @@ pub enum GpuPreference {
 /// A Direct3D 11 device (with BGRA support for Direct2D interop) and its immediate context.
 ///
 /// Single-threaded: the immediate context is not thread-safe, so `Gpu` is `!Sync`.
+///
+/// It also owns the process's one Direct2D factory and device on this D3D device, created on
+/// first use (`d2d`) and shared by every Direct2D user: the glyph atlas, the colour atlas and
+/// the UI renderer, each with its own device context. A second factory and device cost about
+/// a MiB of resident memory at idle (D49). After a device loss the app drops this `Gpu` with
+/// everything created from it, so the users get the new device's Direct2D device.
 pub struct Gpu {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
+    /// The shared Direct2D device, created by the first `d2d` call.
+    d2d: OnceCell<ID2D1Device>,
     warp: bool,
     /// Set by `simulate_device_lost` (feature `test-support`); otherwise always `false`.
     lost: Cell<bool>,
@@ -97,6 +109,7 @@ impl Gpu {
         Ok(Gpu {
             device,
             context,
+            d2d: OnceCell::new(),
             warp: driver == D3D_DRIVER_TYPE_WARP,
             lost: Cell::new(false),
         })
@@ -140,6 +153,28 @@ impl Gpu {
 
     pub(crate) fn context(&self) -> &ID3D11DeviceContext {
         &self.context
+    }
+
+    /// The Direct2D device on this D3D device (single-threaded factory), created by the first
+    /// call; every later call returns the same device. Its users create their own device
+    /// contexts on it.
+    ///
+    /// # Errors
+    /// `RenderError::DeviceLost` or `RenderError::Hresult` if creating the factory or the
+    /// device fails (a later call tries again).
+    pub(crate) fn d2d(&self) -> Result<ID2D1Device, RenderError> {
+        if let Some(d2d) = self.d2d.get() {
+            return Ok(d2d.clone());
+        }
+        // SAFETY: plain factory creation and COM queries on the live D3D device.
+        let d2d = unsafe {
+            let factory: ID2D1Factory1 =
+                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).map_err(map_err)?;
+            let dxgi_device: IDXGIDevice = self.device.cast().map_err(map_err)?;
+            factory.CreateDevice(&dxgi_device).map_err(map_err)?
+        };
+        tracing::debug!("Direct2D device created");
+        Ok(self.d2d.get_or_init(|| d2d).clone())
     }
 }
 
@@ -226,6 +261,22 @@ mod tests {
             RenderError::DeviceLost
         ));
         assert_eq!(hresult_bits(DXGI_ERROR_DEVICE_REMOVED), 0x887A_0005);
+    }
+
+    #[test]
+    fn direct2d_device_is_created_once_and_shared() {
+        use windows::core::Interface as _;
+        let gpu = super::Gpu::new(super::GpuPreference::Warp).unwrap();
+        let first = gpu.d2d().unwrap();
+        let second = gpu.d2d().unwrap();
+        assert_eq!(
+            first.as_raw(),
+            second.as_raw(),
+            "a second Direct2D device was created"
+        );
+        // Another `Gpu` (as after a device loss) has its own.
+        let other = super::Gpu::new(super::GpuPreference::Warp).unwrap();
+        assert_ne!(other.d2d().unwrap().as_raw(), first.as_raw());
     }
 
     #[test]
