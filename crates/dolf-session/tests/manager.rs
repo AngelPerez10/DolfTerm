@@ -192,3 +192,27 @@ fn reserved_sessions_are_spawned_outside_and_inserted() {
     assert!(m.spawn(spec(cmd(), &["/c", "exit 0"], 80, 24)).unwrap() > c);
     m.close_all();
 }
+
+#[test]
+fn insert_refuses_ids_never_reserved() {
+    let (tx, _rx) = mpsc::channel();
+    let mut m = SessionManager::new(tx.clone());
+    let (a, _) = m.reserve();
+    // 0 is never handed out, and the next id has not been reserved yet.
+    for id in [SessionId(0), SessionId(a.0 + 1), SessionId(u64::MAX)] {
+        let session =
+            Session::spawn(id, spec(cmd(), &["/c", "exit 0"], 80, 24), tx.clone()).unwrap();
+        let back = m
+            .insert(session)
+            .expect_err("an id never reserved was taken");
+        assert_eq!(back.id(), id);
+        let _ = back.close();
+    }
+    assert!(m.is_empty());
+    // The next spawn still gets the next id, which no refused session holds.
+    assert_eq!(
+        m.spawn(spec(cmd(), &["/c", "exit 0"], 80, 24)).unwrap(),
+        SessionId(a.0 + 1)
+    );
+    m.close_all();
+}

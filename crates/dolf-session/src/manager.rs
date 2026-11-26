@@ -55,14 +55,15 @@ impl SessionManager {
         (id, self.events.clone())
     }
 
-    /// Takes over `session` (spawned with an id from [`SessionManager::reserve`]). If its id is
-    /// already held, the session is handed back unchanged.
+    /// Takes over `session` (spawned with an id from [`SessionManager::reserve`]). If its id
+    /// was never reserved (0, or not handed out yet) or is already held, the session is handed
+    /// back unchanged, so ids stay unique and [`SessionManager::spawn`] never meets a taken one.
     ///
     /// # Errors
-    /// The session itself, when its id is already held.
+    /// The session itself, when its id was never reserved or is already held.
     pub fn insert(&mut self, session: Session) -> Result<SessionId, Box<Session>> {
         let id = session.id();
-        if self.sessions.contains_key(&id) {
+        if id.0 == 0 || id.0 >= self.next_id || self.sessions.contains_key(&id) {
             return Err(Box::new(session));
         }
         self.sessions.insert(id, session);
