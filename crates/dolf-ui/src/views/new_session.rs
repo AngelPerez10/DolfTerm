@@ -16,6 +16,8 @@ const GAP: f32 = 12.0;
 const PROMPT_H: f32 = 120.0;
 const PROMPT_PAD: f32 = 14.0;
 const MENU_ROW_H: f32 = 32.0;
+/// Space between the agent menu and its selector, and between the menu and the pane's edges.
+const MENU_GAP: f32 = 4.0;
 const LOGO: f32 = 16.0;
 const BTN_RADIUS: f32 = 8.0;
 const CHIP_RADIUS: f32 = 6.0;
@@ -77,6 +79,25 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> RectF {
     RectF { x, y, w, h }
 }
 
+/// The top of the agent menu of `rows` rows: below the selector `agent` if it fits in `pane`,
+/// else above it, else as low as the pane allows (over the selector), so every row stays on
+/// screen and can be picked. Rows keep their height; only a pane shorter than the whole menu
+/// (never at the minimum window size with the eight known agents) lets the last rows out.
+fn menu_top(pane: RectF, agent: RectF, rows: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let h = rows as f32 * MENU_ROW_H;
+    let (top, bottom) = (pane.y + MENU_GAP, pane.y + pane.h - MENU_GAP);
+    let below = agent.y + agent.h + MENU_GAP;
+    let above = agent.y - MENU_GAP - h;
+    if below + h <= bottom {
+        below
+    } else if above >= top {
+        above
+    } else {
+        (bottom - h).max(top)
+    }
+}
+
 /// The name shown in the agent selector.
 fn agent_name(m: &NewSessionModel) -> &str {
     m.selected
@@ -133,11 +154,13 @@ impl NewSessionLayout {
         );
 
         let menu_w = agent.w.max(180.0).min(col_w);
-        let menu = (0..m.agents.len().max(1))
+        let rows = m.agents.len().max(1);
+        let menu_y = menu_top(pane, agent, rows);
+        let menu = (0..rows)
             .map(|i| {
                 #[allow(clippy::cast_precision_loss)]
                 let off = i as f32 * MENU_ROW_H;
-                rect(agent.x, agent.y + agent.h + 4.0 + off, menu_w, MENU_ROW_H)
+                rect(agent.x, menu_y + off, menu_w, MENU_ROW_H)
             })
             .collect();
 
@@ -154,19 +177,21 @@ impl NewSessionLayout {
         }
     }
 
-    /// The element under `p`. With the menu open only its rows and the selector answer.
+    /// The element under `p`. With the menu open only its rows and the selector answer; the
+    /// rows first, since in a short pane the menu is drawn over the selector.
     #[must_use]
     pub fn hit(&self, m: &NewSessionModel, p: (f32, f32)) -> Option<NewSessionHit> {
         if m.menu_open {
-            if self.agent.contains(p) {
-                return Some(NewSessionHit::AgentSelector);
-            }
-            return self
+            let row = self
                 .menu
                 .iter()
                 .take(m.agents.len())
                 .position(|r| r.contains(p))
                 .map(NewSessionHit::AgentItem);
+            if row.is_none() && self.agent.contains(p) {
+                return Some(NewSessionHit::AgentSelector);
+            }
+            return row;
         }
         [
             (self.folder, NewSessionHit::Folder),
@@ -521,6 +546,53 @@ mod tests {
         );
         m.menu_open = false;
         assert_eq!(l.hit(&m, center(l.prompt)), Some(NewSessionHit::Prompt));
+    }
+
+    fn eight_agents() -> NewSessionModel {
+        let mut m = model();
+        m.agents = (0..8)
+            .map(|i| (format!("agent{i}"), LogoId::Claude))
+            .collect();
+        m.selected = Some(7);
+        m.menu_open = true;
+        m
+    }
+
+    /// Every menu row lies inside `pane` and answers its own hit.
+    fn menu_fits(l: &NewSessionLayout, m: &NewSessionModel, pane: RectF) {
+        assert_eq!(l.menu.len(), m.agents.len());
+        for (i, r) in l.menu.iter().enumerate() {
+            assert!(
+                r.y >= pane.y - 0.01 && r.y + r.h <= pane.y + pane.h + 0.01,
+                "row {i} {r:?} outside {pane:?}"
+            );
+            assert_eq!(l.hit(m, center(*r)), Some(NewSessionHit::AgentItem(i)));
+        }
+    }
+
+    #[test]
+    fn agent_menu_stays_in_the_pane_at_the_minimum_height() {
+        let m = eight_agents();
+        let mut c = RecordingCanvas::new(1.0);
+        // The smallest client area is 640 x 400 DIP: a pane of 356 DIP under the title bar.
+        let small = RectF {
+            x: 0.0,
+            y: 44.0,
+            w: 640.0,
+            h: 356.0,
+        };
+        let l = NewSessionLayout::compute(small, &m, &mut c);
+        menu_fits(&l, &m, small);
+        // At 600 DIP it does not fit below the selector, but it does above.
+        let mid = RectF { h: 556.0, ..small };
+        let l = NewSessionLayout::compute(mid, &m, &mut c);
+        menu_fits(&l, &m, mid);
+        assert!(l.menu[7].y + l.menu[7].h <= l.agent.y, "opens upward");
+        // With room below it opens below, as before.
+        let tall = RectF { h: 900.0, ..small };
+        let l = NewSessionLayout::compute(tall, &m, &mut c);
+        menu_fits(&l, &m, tall);
+        assert!(l.menu[0].y >= l.agent.y + l.agent.h, "opens downward");
     }
 
     #[test]
