@@ -6,13 +6,15 @@ mod format;
 mod layout;
 mod model;
 
-#[cfg(any(test, feature = "usage-fixture"))]
+// S24: never compiled into a release build, even with the feature on.
+#[cfg(any(test, all(feature = "usage-fixture", debug_assertions)))]
 mod fixture;
 #[cfg(test)]
 mod tests;
 
 pub use draw::draw_usage;
-#[cfg(any(test, feature = "usage-fixture"))]
+// S24: never compiled into a release build, even with the feature on.
+#[cfg(any(test, all(feature = "usage-fixture", debug_assertions)))]
 pub use fixture::fixture;
 pub use format::{format_count, format_delta, format_duration, format_tokens};
 pub use layout::{Section, UsageHit, UsageLayout, UsageViewState, clamp_scroll, view_summary};

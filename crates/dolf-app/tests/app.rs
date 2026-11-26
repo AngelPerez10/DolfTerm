@@ -1415,11 +1415,24 @@ fn usage_range_click_and_wheel_change_the_view() {
         .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
         .unwrap_or(ranged);
     assert!(changed_inside(hwnd, &before, &ranged, lay.kpis[0]));
-    // The wheel over the pane scrolls the view.
+    // The wheel over the pane scrolls the view, even in the background: it is exempt from the
+    // focus gate (it only moves the scroll offset; Windows 11 scrolls inactive windows).
+    // In the background a click on "All" still does nothing (S20)...
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, lay.segments[3].1));
+    thread::sleep(Duration::from_millis(800));
+    let unfocused = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        !changed_inside(hwnd, &ranged, &unfocused, lay.kpis[0]),
+        "an unfocused click changed the range"
+    );
+    // ...but the wheel scrolls.
     app.wheel(hwnd, -120);
     assert!(
-        app.wait_capture_change(hwnd, &ranged, Duration::from_secs(5)),
-        "the wheel did not scroll"
+        app.wait_capture_change(hwnd, &unfocused, Duration::from_secs(5)),
+        "an unfocused wheel did not scroll"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());

@@ -215,6 +215,18 @@ impl UsageState {
     }
 }
 
+/// The data Agent usage shows: none until Phase 5 (the empty state). Only a debug build
+/// launched with `--dev-usage-fixture` (`fixture`) shows the sample data (S24); a release build
+/// does not even compile it.
+fn usage_data(fixture: bool) -> UsageData {
+    #[cfg(debug_assertions)]
+    if fixture {
+        return dolf_ui::views::usage::fixture();
+    }
+    let _ = fixture;
+    UsageData::default()
+}
+
 /// The Agent usage tab: the open one if there is one (there is never more than one), else a new
 /// one at the end with `data()` (not activated). `None` when the tab limit is reached.
 pub(crate) fn usage_tab(tabs: &mut Tabs, data: impl FnOnce() -> UsageData) -> Option<TabId> {
@@ -591,8 +603,9 @@ impl Terminal {
         }
     }
 
-    /// A key-down while a view is active: the tab shortcuts work, Enter and Esc act on New
-    /// session, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing. The key's
+    /// A key-down while a view is active: the tab shortcuts work, Enter (New session: Open
+    /// terminal) and Esc (New session: close the menu, else the tab; Agent usage: close the tab)
+    /// act, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing. The key's
     /// character and release never reach a session, even when the key made a terminal tab
     /// active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
@@ -664,7 +677,7 @@ impl Terminal {
     }
 
     /// A pointer event in the pane of a view (the router gave it to the pane): hover, press
-    /// and click on New session's elements.
+    /// and click on New session's elements, or on Agent usage's (plus its wheel).
     pub(super) fn view_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
         let (WindowEvent::MouseDown { x, y, .. }
         | WindowEvent::MouseUp { x, y, .. }
@@ -705,8 +718,8 @@ impl Terminal {
     }
 
     /// A pointer event in Agent usage's pane at `p` (DIPs): hover (a model's tooltip), press,
-    /// click (range, agent filter, esc) and the wheel. Clicks and the wheel need the focus
-    /// (S20); a hover redraws only when it changes.
+    /// click (range, agent filter, esc) and the wheel. Clicks need the focus (S20); the hover
+    /// and the wheel do not. A hover redraws only when it changes.
     fn usage_pointer(&mut self, window: &Window, event: &WindowEvent, p: (f32, f32)) -> Control {
         let pane = self.chrome.layout().pane;
         let focused = chrome_click_accepted(self.focused);
@@ -724,7 +737,9 @@ impl Terminal {
                 button: MouseButton::Left,
                 ..
             } => usage.on_up(hit),
-            WindowEvent::Wheel { delta, mods, .. } if focused && !mods.ctrl => {
+            // The wheel is exempt from the S20 focus gate, like the hover: it only moves the
+            // scroll offset and runs nothing, and Windows 11 scrolls inactive windows.
+            WindowEvent::Wheel { delta, mods, .. } if !mods.ctrl => {
                 // Read on every wheel event, so a change of the Windows setting applies at once.
                 let scrolled = usage.on_wheel(delta, wheel_scroll_lines(), pane);
                 // What is under the pointer moved with the content.
@@ -760,8 +775,12 @@ impl Terminal {
     /// there is none (S20 was checked by the chrome).
     pub(super) fn open_usage(&mut self, window: &Window) -> Control {
         let existed = self.tabs.iter().any(|tab| tab.usage().is_some());
-        let data = self.usage_data();
-        let Some(id) = usage_tab(&mut self.tabs, || data) else {
+        #[cfg(debug_assertions)]
+        let fixture = self.usage_fixture;
+        #[cfg(not(debug_assertions))]
+        let fixture = false;
+        // The data is built only for a new tab, never when the icon activates the open one.
+        let Some(id) = usage_tab(&mut self.tabs, || usage_data(fixture)) else {
             debug!(
                 max = super::tabs::MAX_TABS,
                 "agent usage ignored: the tab limit is reached"
@@ -779,17 +798,6 @@ impl Terminal {
             Some(index) => self.show_tab(window, index),
             None => Control::Idle,
         }
-    }
-
-    /// The data Agent usage shows: none until Phase 5 (the empty state). Only a debug build
-    /// launched with `--dev-usage-fixture` shows the sample data (S24); a release build never
-    /// references it.
-    fn usage_data(&self) -> UsageData {
-        #[cfg(debug_assertions)]
-        if self.usage_fixture {
-            return dolf_ui::views::usage::fixture();
-        }
-        UsageData::default()
     }
 
     /// The pointer left the view's pane: its hover ends; `true` if it was shown.
@@ -1076,6 +1084,7 @@ mod tests {
         assert_eq!((tabs.len(), usage_tabs), (2, 1));
     }
 
+    #[cfg(debug_assertions)]
     fn pane() -> RectF {
         RectF {
             x: 281.0,
@@ -1085,6 +1094,8 @@ mod tests {
         }
     }
 
+    // The fixture exists only in debug builds (S24).
+    #[cfg(debug_assertions)]
     #[test]
     fn summary_is_recomputed_only_on_filter_change() {
         let mut u = UsageState::new(dolf_ui::views::usage::fixture());
@@ -1116,6 +1127,8 @@ mod tests {
         assert_eq!((u.summaries, u.view.agent), (n + 3, None));
     }
 
+    // The fixture exists only in debug builds (S24).
+    #[cfg(debug_assertions)]
     #[test]
     fn usage_clicks_act_on_release_and_models_only_hover() {
         let mut u = UsageState::new(dolf_ui::views::usage::fixture());
@@ -1142,6 +1155,8 @@ mod tests {
         assert!(!u.apply(UsageAction::Agent(99)));
     }
 
+    // The fixture exists only in debug builds (S24).
+    #[cfg(debug_assertions)]
     #[test]
     fn usage_wheel_scrolls_lines_of_20_dip_and_keeps_partial_deltas() {
         let mut u = UsageState::new(dolf_ui::views::usage::fixture());
@@ -1182,6 +1197,7 @@ mod tests {
         let u = UsageState::new(UsageData::default());
         assert!(u.view.empty);
         assert_eq!(u.view.range, Range::Days7);
+        #[cfg(debug_assertions)]
         assert!(!UsageState::new(dolf_ui::views::usage::fixture()).view.empty);
     }
 }
