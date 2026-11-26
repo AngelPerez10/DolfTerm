@@ -163,7 +163,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         client_dip: CLIENT_DIP,
         visible: true,
         custom_frame: false,
-        icon_resource: None,
+        icon_resource: Some(1),
     })?;
     let waker = window.waker();
     let dpi = window.dpi();

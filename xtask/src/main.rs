@@ -1,7 +1,8 @@
-//! Workspace automation: `cargo xtask ci`, `cargo xtask shaders`, `cargo xtask bench`.
+//! Workspace automation: `cargo xtask ci`, `cargo xtask shaders`, `cargo xtask icons`, `cargo xtask bench`.
 #![forbid(unsafe_code)]
 
 mod budgets;
+mod icons;
 mod shaders;
 
 use std::process::{Command, ExitCode};
@@ -44,6 +45,16 @@ fn main() -> anyhow::Result<ExitCode> {
             }
         }
         Ok(ExitCode::SUCCESS)
+    } else if command.as_deref() == Some("icons") {
+        match std::env::args().nth(2).as_deref() {
+            None => icons::run(false)?,
+            Some("--check") => icons::run(true)?,
+            Some(_) => {
+                eprintln!("usage: cargo xtask icons [--check]");
+                return Ok(ExitCode::from(2));
+            }
+        }
+        Ok(ExitCode::SUCCESS)
     } else if command.as_deref() == Some("bench") {
         bench()
     } else {
@@ -51,8 +62,10 @@ fn main() -> anyhow::Result<ExitCode> {
             "usage: cargo xtask <command>
 
 commands:
-  ci                 run fmt, clippy, test, deny and shaders --check
+  ci                 run fmt, clippy, test, deny, shaders --check and icons --check
   shaders [--check]  compile the dolf-render HLSL into the versioned .cso files
+                     (--check: fail if they are out of date)
+  icons [--check]    rasterise assets/icon/dolfterm.svg into the versioned .ico and .res
                      (--check: fail if they are out of date)
   bench              run the benchmarks and enforce benches/budgets.toml"
         );
@@ -74,7 +87,9 @@ fn ci() -> anyhow::Result<()> {
     }
     // In-process, not a nested `cargo xtask` run.
     println!("==> cargo xtask shaders --check");
-    shaders::compile(true)
+    shaders::compile(true)?;
+    println!("==> cargo xtask icons --check");
+    icons::run(true)
 }
 
 /// Criterion groups of `dolf-term`'s `parse` bench and the report metric each one feeds.

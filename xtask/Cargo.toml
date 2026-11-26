@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+resvg = { version = "0.50", default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

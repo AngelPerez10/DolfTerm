@@ -544,3 +544,17 @@ fn text_after_a_posted_key_reaches_the_shell() {
         "text after Escape was dropped: title stayed {t:?}"
     );
 }
+
+#[test]
+fn exe_window_has_the_app_icon() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(ui_probe::window_icon(hwnd, app.pid).unwrap());
+    // A foreign owner is refused before anything is sent.
+    assert!(matches!(
+        ui_probe::window_icon(hwnd, std::process::id()),
+        Err(PlatformError::WindowNotOwned { .. })
+    ));
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+}
