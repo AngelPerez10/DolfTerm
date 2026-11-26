@@ -228,6 +228,10 @@ pub enum WindowEvent {
     /// The mouse capture or the focus was lost with buttons held: every held button is
     /// released without a `MouseUp`.
     MouseCancel,
+    /// The pointer left the client area (into the window's own title bar or frame, or out of
+    /// the window); no `MouseMove` reports it. Sent once per stay of a real pointer in the
+    /// client area.
+    MouseLeave,
     /// The IME's provisional text changed: draw it at the cursor in place of the system
     /// composition window. `text` holds at most [`crate::MAX_COMPOSITION_CHARS`] characters
     /// (an empty one clears it) and `cursor` is the caret's position in it, in characters.
@@ -328,6 +332,7 @@ impl std::fmt::Debug for WindowEvent {
                 .field("delta", delta)
                 .finish(),
             Self::MouseCancel => f.write_str("MouseCancel"),
+            Self::MouseLeave => f.write_str("MouseLeave"),
             Self::ImeComposition { text, cursor } => f
                 .debug_struct("ImeComposition")
                 .field("chars", &text.chars().count())

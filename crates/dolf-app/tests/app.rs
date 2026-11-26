@@ -8,6 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use common::{CLOSE_TAB, Dolfterm, NEW_TAB, NEXT_TAB, PREV_TAB, SC_MINIMIZE, SC_RESTORE};
+use dolf_render::RectF;
+use dolf_ui::chrome::theme::{SIDEBAR_W, SURFACE_2, TAB_ACTIVE};
 use dolf_uiprobe::{self as ui_probe, PlatformError};
 
 const SHELL_START: Duration = Duration::from_secs(10);
@@ -710,4 +712,276 @@ fn close_tab_command_closes_only_the_active() {
         .wait_exit(Duration::from_secs(8))
         .expect("closing the last tab did not close the window");
     assert_eq!(status.code(), Some(0));
+}
+
+// The window chrome: title bar, tabs and sidebar drawn around the terminal, and the mouse routed
+// between them. Clicks are posted to the app's own window; nothing takes the focus.
+
+/// The colour (`0xRRGGBB`) of the client pixel `p` in `shot`.
+fn pixel(shot: &ui_probe::Capture, p: (i32, i32)) -> u32 {
+    let column = usize::try_from(p.0).unwrap();
+    let row = usize::try_from(p.1).unwrap();
+    let at = (row * shot.width as usize + column) * 4;
+    let bgra = &shot.bgra[at..at + 4];
+    (u32::from(bgra[2]) << 16) | (u32::from(bgra[1]) << 8) | u32::from(bgra[0])
+}
+
+/// Whether the colours `a` and `b` (`0xRRGGBB`) differ by at most 2 on every channel.
+fn near_color(a: u32, b: u32) -> bool {
+    (0..3).all(|k| ((a >> (8 * k)) & 0xFF).abs_diff((b >> (8 * k)) & 0xFF) <= 2)
+}
+
+/// Whether any pixel inside the client rectangle `r` (DIPs) differs between `a` and `b`.
+fn changed_inside(hwnd: isize, a: &ui_probe::Capture, b: &ui_probe::Capture, r: RectF) -> bool {
+    let s = common::scale(hwnd);
+    let (x0, y0) = (common::px(r.x * s), common::px(r.y * s));
+    let x1 = common::px((r.x + r.w) * s).min(i32::try_from(a.width).unwrap());
+    let y1 = common::px((r.y + r.h) * s).min(i32::try_from(a.height).unwrap());
+    (y0..y1).any(|y| (x0..x1).any(|x| pixel(a, (x, y)) != pixel(b, (x, y))))
+}
+
+#[test]
+fn chrome_is_drawn_around_the_terminal() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    let before = app
+        .wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
+        .expect("the window did not settle");
+    let l = app.chrome(hwnd, 1, true);
+    let s = common::scale(hwnd);
+    // Just right of the sidebar separator, near the top: the fill of the active tab, which the
+    // terminal (black) never draws.
+    let tab = (common::px(SIDEBAR_W * s) + 1, 10);
+    assert!(
+        near_color(pixel(&before, tab), TAB_ACTIVE.0),
+        "{:06x}",
+        pixel(&before, tab)
+    );
+    // The New session button of the sidebar.
+    let parts = l.sidebar_parts.expect("the sidebar starts open");
+    let button = (
+        common::px((parts.new_session.x + 4.0) * s),
+        common::px((parts.new_session.y + parts.new_session.h / 2.0) * s),
+    );
+    assert!(
+        near_color(pixel(&before, button), SURFACE_2.0),
+        "{:06x}",
+        pixel(&before, button)
+    );
+    // The prompt is drawn in the pane: typing changes it there, and only there.
+    app.type_text(hwnd, "echo x");
+    let after = app
+        .wait_capture_other_than(hwnd, &before, Duration::from_secs(5))
+        .expect("typing changed nothing");
+    let after = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap_or(after);
+    assert!(changed_inside(hwnd, &before, &after, l.pane));
+    let sidebar = l.sidebar.expect("the sidebar starts open");
+    assert!(
+        !changed_inside(hwnd, &before, &after, sidebar),
+        "the terminal drew over the sidebar"
+    );
+    app.type_text(hwnd, "\rexit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[test]
+fn clicking_plus_opens_a_tab() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    let l = app.chrome(hwnd, 1, true);
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+/// Opens a second tab with the `+` button; the first is titled `uno` and the second `dos`.
+fn two_titled_tabs(app: &Dolfterm, hwnd: isize) {
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    app.type_text(hwnd, "title uno\r");
+    let got = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "uno");
+    assert!(got.is_ok(), "{got:?}");
+    let l = app.chrome(hwnd, 1, true);
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    app.type_text(hwnd, "title dos\r");
+    let got = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "dos");
+    assert!(got.is_ok(), "{got:?}");
+}
+
+#[test]
+fn clicking_a_tab_activates_it() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    two_titled_tabs(&app, hwnd);
+    let l = app.chrome(hwnd, 2, true);
+    // The left half: a hovered tab shows its close square on the right.
+    let first = RectF {
+        w: l.tabs[0].w / 2.0,
+        ..l.tabs[0]
+    };
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, first));
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "uno");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    assert_eq!(app.count_children("cmd.exe"), 2);
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[test]
+fn clicking_tab_close_closes_it() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    two_titled_tabs(&app, hwnd);
+    let l = app.chrome(hwnd, 2, true);
+    // The active tab (the second) shows its close glyph.
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.tab_close[1]));
+    assert_eq!(
+        app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
+        Ok(())
+    );
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "uno");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    assert!(app.is_running());
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+/// Runs `select` (posts to the app) until the test host's clipboard satisfies `ok`, for up to
+/// 5 s; returns the last clipboard text.
+#[cfg(debug_assertions)]
+fn select_until(
+    app: &Dolfterm,
+    select: impl Fn(),
+    ok: impl Fn(Option<&str>) -> bool,
+) -> Option<String> {
+    let clip = app.host_dir().join("clipboard.txt");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        select();
+        thread::sleep(Duration::from_millis(250));
+        let text = std::fs::read_to_string(&clip).ok();
+        if ok(text.as_deref()) || std::time::Instant::now() >= deadline {
+            return text;
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn sidebar_toggle_moves_the_pane() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let l = app.chrome(hwnd, 1, true);
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.sidebar_toggle));
+    app.type_text(hwnd, "cls&echo DOLFMARK\r");
+    // With the sidebar closed, the first cell is where the sidebar was.
+    let at = Dolfterm::first_cell_with(hwnd, false);
+    let copied = select_until(
+        &app,
+        || {
+            for _ in 0..3 {
+                app.left_click(hwnd, at);
+            }
+        },
+        |t| t == Some("DOLFMARK"),
+    );
+    assert_eq!(copied.as_deref(), Some("DOLFMARK"));
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn drag_from_pane_into_chrome_keeps_selecting() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.type_text(hwnd, "cls&echo DOLFMARK\r");
+    let at = Dolfterm::first_cell(hwnd);
+    // Above the pane, in the title bar, over the active tab.
+    let bar = (at.0 + 120, 10);
+    let copied = select_until(
+        &app,
+        || {
+            app.left_down(hwnd, at);
+            app.mouse_move(hwnd, (at.0 + 40, at.1), common::MK_LBUTTON);
+            app.mouse_move(hwnd, bar, common::MK_LBUTTON);
+            app.left_up(hwnd, bar);
+        },
+        |t| t.is_some_and(|t| !t.is_empty()),
+    );
+    assert!(
+        copied.as_deref().is_some_and(|t| !t.is_empty()),
+        "{copied:?}"
+    );
+    // The release over the tab was the drag's, not a click on the chrome.
+    assert_eq!(app.count_children("cmd.exe"), 1);
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}
+
+#[test]
+fn caption_buttons_hit_test_through_the_app() {
+    const HTCAPTION: u32 = 2;
+    const HTMAXBUTTON: u32 = 9;
+    const HTCLOSE: u32 = 20;
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    let l = app.chrome(hwnd, 1, true);
+    let hit = |r: RectF| {
+        let p = ui_probe::client_to_screen(hwnd, app.pid, Dolfterm::center_px(hwnd, r)).unwrap();
+        ui_probe::nc_hit_test(hwnd, app.pid, p).unwrap()
+    };
+    assert_eq!(hit(l.caption[1]), HTMAXBUTTON);
+    assert_eq!(hit(l.caption[2]), HTCLOSE);
+    // The free space between the new-tab button and the right icons drags the window.
+    let free = RectF {
+        x: l.new_tab.x + l.new_tab.w + 20.0,
+        w: 4.0,
+        ..l.new_tab
+    };
+    assert_eq!(hit(free), HTCAPTION);
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+}
+
+#[test]
+fn hover_does_not_redraw_when_unchanged() {
+    const MARK: &str = "DolfTerm.MetricsMark";
+    let metrics = tempfile::tempdir().unwrap();
+    let mut app = Dolfterm::launch(&["--metrics-dir", metrics.path().to_str().unwrap()]);
+    let hwnd = app.window();
+    assert!(
+        wait_file(&metrics.path().join("ready"), SHELL_START),
+        "no ready file"
+    );
+    app.wait_stable_capture(hwnd, Duration::from_millis(700), Duration::from_secs(10))
+        .expect("the window did not settle");
+    let tab = app.chrome(hwnd, 1, true).tabs[0];
+    ui_probe::post_registered(hwnd, app.pid, MARK, 0).unwrap();
+    for i in 0..20_u8 {
+        // Over the left half of the tab, away from its close square: the same element.
+        let x = tab.x + 6.0 + 4.0 * f32::from(i);
+        let at = Dolfterm::center_px(hwnd, RectF { x, w: 0.0, ..tab });
+        app.mouse_move(hwnd, at, 0);
+    }
+    thread::sleep(Duration::from_millis(500));
+    ui_probe::post_registered(hwnd, app.pid, MARK, 1).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    let text = std::fs::read_to_string(metrics.path().join("metrics.json")).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let presents = v["idle_presents"].as_u64().unwrap();
+    assert!(
+        presents <= 1,
+        "{presents} presents for one hover change: {v}"
+    );
 }

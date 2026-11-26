@@ -14,6 +14,7 @@
 //! close every session even after a panic in the UI thread (security rule S7).
 
 use std::collections::VecDeque;
+use std::ffi::OsStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,11 +23,14 @@ use std::time::Instant;
 
 use dolf_config::{ClipboardSetting, Config};
 use dolf_render::{
-    CellMetrics, FontSpec, Gpu, GpuPreference, GridRenderer, RenderError, Surface, TextSystem,
+    CellMetrics, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, RenderError, Surface,
+    TextSystem, UiRenderer,
 };
 use dolf_session::{ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager};
 use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
-use dolf_ui::{Command, grid_for, overlay_composition, padding_px};
+use dolf_ui::{
+    AGENTS, Command, draw_sidebar, draw_title_bar, grid_for, overlay_composition, padding_px,
+};
 use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions};
 use tracing::{debug, info, warn};
 
@@ -36,11 +40,14 @@ use crate::metrics::Recorder;
 use crate::shell::ShellError;
 
 // Children of this module, so that they reach the private state of [`Terminal`].
+#[path = "chrome.rs"]
+mod chrome;
 #[path = "input.rs"]
 mod input;
 #[path = "tabs.rs"]
 mod tabs;
 
+use chrome::Chrome;
 use tabs::{Launched, TabId, Tabs};
 
 /// Window title while the active tab has none; also the suffix of a tab's title.
@@ -93,6 +100,8 @@ pub(crate) struct Shared {
     started: Mutex<VecDeque<(TabId, Result<Launched, StartError>)>>,
     /// Session events waiting for the UI thread.
     events: Mutex<VecDeque<SessionEvent>>,
+    /// The agents found on `PATH`, once the `dolf-agents` thread looked.
+    agents: Mutex<Option<Vec<LogoId>>>,
     /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The closer thread finished closing every session.
@@ -142,6 +151,8 @@ struct Gfx {
     gpu: Gpu,
     surface: Surface,
     renderer: GridRenderer,
+    /// The chrome, drawn with Direct2D over the grid.
+    ui: UiRenderer,
 }
 
 impl Gfx {
@@ -149,10 +160,13 @@ impl Gfx {
         let gpu = Gpu::new(GpuPreference::Hardware)?;
         let surface = Surface::for_window(&gpu, hwnd, size.0, size.1)?;
         let renderer = GridRenderer::new(&gpu, text, FontSpec::terminal(dpi))?;
+        let mut ui = UiRenderer::new(&gpu, text)?;
+        ui.set_dpi(dpi);
         Ok(Gfx {
             gpu,
             surface,
             renderer,
+            ui,
         })
     }
 
@@ -168,7 +182,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         title: TITLE.to_owned(),
         client_dip: CLIENT_DIP,
         visible: true,
-        custom_frame: false,
+        custom_frame: true,
         icon_resource: Some(1),
         test_commands: test_commands(options),
     })?;
@@ -176,12 +190,15 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     let dpi = window.dpi();
     let client = window.client_size_px();
     let text = TextSystem::new().map_err(Fatal::Graphics)?;
+    let mut chrome = Chrome::new();
+    chrome.maximized = window.is_maximized();
+    window.set_chrome_regions(chrome.relayout(client, dpi, 1));
     // DirectWrite metrics are cheap; the GPU device is the slow part and is created while the
     // shell starts.
     let grid = text
         .cell_metrics(&FontSpec::terminal(dpi))
         .ok()
-        .and_then(|cell| grid_for(client, cell, padding_px(dpi)))
+        .and_then(|cell| grid_for(chrome.pane_size(), cell, padding_px(dpi)))
         .unwrap_or_else(|| GridSize::new(FALLBACK_GRID.0, FALLBACK_GRID.1));
 
     let (tx, rx) = mpsc::channel();
@@ -198,6 +215,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     if let Some(first) = tabs.new_tab(grid) {
         tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid)?;
     }
+    spawn_agent_scan(shared, &waker)?;
     #[cfg(debug_assertions)]
     if let Some(after) = options.test_panic_after {
         arm_test_panic(shared, &waker, after)?;
@@ -217,6 +235,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         text,
         gfx: Some(gfx),
         tabs,
+        chrome,
         ime_anchor: None,
         ime_area_due: false,
         host: host(options),
@@ -236,7 +255,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         fatal: None,
         metrics: options.metrics_dir.clone().map(Recorder::new),
     };
-    app.relayout(client);
+    app.relayout(&window, client);
     // The first frame (the empty grid) is drawn without waiting for the session.
     waker.wake();
     dolf_window::run(&window, &mut app)?;
@@ -296,6 +315,30 @@ fn spawn_forwarder(
     Ok(())
 }
 
+/// Looks for the agent CLIs on `PATH` on a `dolf-agents` thread (only whether the files exist,
+/// S18: nothing is run), hands the list to the UI through [`Shared::agents`] and ends. Only the
+/// number found is logged, never names or paths.
+fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) -> Result<(), Fatal> {
+    let shared_ = Arc::clone(shared);
+    let waker = waker.clone();
+    let scan = thread::Builder::new()
+        .name("dolf-agents".into())
+        .spawn(move || {
+            let system = dolf_platform::RealSystem;
+            let found: Vec<LogoId> = AGENTS
+                .iter()
+                .filter(|(name, _)| dolf_platform::is_on_path(OsStr::new(name), &system))
+                .map(|&(_, logo)| logo)
+                .collect();
+            info!(found = found.len(), "agents detected");
+            *lock(&shared_.agents) = Some(found);
+            waker.wake();
+        })
+        .map_err(|e| thread_error(&e))?;
+    shared.keep(scan);
+    Ok(())
+}
+
 /// `--test-panic-after-ms` (debug builds only): after `after`, the UI thread panics on its next
 /// wake, so the test can check that `main` still closes the sessions.
 #[cfg(debug_assertions)]
@@ -327,8 +370,10 @@ struct Terminal {
     text: TextSystem,
     /// `None` after a device loss until the recreation succeeds.
     gfx: Option<Gfx>,
-    /// The terminal tabs; the active one fills the client area and gets the input.
+    /// The terminal tabs; the active one fills the pane and gets the input.
     tabs: Tabs,
+    /// The title bar and the sidebar around the pane.
+    chrome: Chrome,
     /// The cell (`row`, `col`) where the active tab's composition is drawn, once rendered.
     ime_anchor: Option<(u16, u16)>,
     /// The IME windows must be moved to `ime_anchor` (done on the next frame).
@@ -412,39 +457,38 @@ impl Terminal {
         }
     }
 
-    /// Client pixel of the top-left corner of the first cell: for now the terminal pane is the
-    /// whole client area, so it is the padding on both axes.
+    /// Client pixel of the top-left corner of the first cell: the pane's origin plus the
+    /// padding.
     fn terminal_origin(&self) -> (f32, f32) {
         let pad = padding_px(self.dpi);
-        (pad, pad)
+        let (x, y) = self.chrome.pane_origin();
+        (x + pad, y + pad)
     }
 
-    /// Recomputes the active tab's grid for `client_px` (for now the terminal pane is the whole
-    /// client area) and resizes its session if it changed. Background tabs follow when they
-    /// are activated.
-    fn relayout(&mut self, client_px: (u32, u32)) {
+    /// Lays the chrome out for `client_px` and the current tabs, gives the window its regions,
+    /// and recomputes the grid of every tab for the pane, resizing each session whose grid
+    /// changed.
+    fn relayout(&mut self, window: &Window, client_px: (u32, u32)) {
         self.client = client_px;
-        self.relayout_active();
-    }
-
-    /// [`Terminal::relayout`] of the active tab for the last client size.
-    fn relayout_active(&mut self) {
+        if client_px.0 == 0 || client_px.1 == 0 {
+            return;
+        }
+        window.set_chrome_regions(self.chrome.relayout(client_px, self.dpi, self.tabs.len()));
         let Some(cell) = self.metrics() else {
             return;
         };
-        let (client, dpi) = (self.client, self.dpi);
-        let Some(tab) = self.tabs.active_mut() else {
-            return;
-        };
-        if let Some(grid) = tab.pane.on_layout(client, cell, dpi) {
-            debug!(
-                tab = tab.id.0,
-                cols = grid.cols,
-                rows = grid.rows,
-                "grid changed"
-            );
-            if let Some(Err(err)) = with_session(&self.shared, tab.session, |s| s.resize(grid)) {
-                debug!(error = %err, "session resize not applied");
+        let (pane, dpi, shared) = (self.chrome.pane_size(), self.dpi, &self.shared);
+        for tab in self.tabs.iter_mut() {
+            if let Some(grid) = tab.pane.on_layout(pane, cell, dpi) {
+                debug!(
+                    tab = tab.id.0,
+                    cols = grid.cols,
+                    rows = grid.rows,
+                    "grid changed"
+                );
+                if let Some(Err(err)) = with_session(shared, tab.session, |s| s.resize(grid)) {
+                    debug!(error = %err, "session resize not applied");
+                }
             }
         }
     }
@@ -516,6 +560,15 @@ impl Terminal {
         window.set_ime_area(x, y, h);
     }
 
+    /// `Redraw` if the chrome `changed`, else whatever frame is owed.
+    fn chrome_changed(&mut self, changed: bool) -> Control {
+        if changed {
+            self.redraw()
+        } else {
+            self.pending_frame()
+        }
+    }
+
     /// `Redraw` while a frame is owed (some handler changed what is shown), else `Idle`.
     fn pending_frame(&self) -> Control {
         if self.needs_frame {
@@ -554,7 +607,7 @@ impl Terminal {
                 self.gfx = Some(gfx);
                 // A new swap chain starts with its frame token available.
                 self.frame_token = false;
-                self.relayout(size);
+                self.relayout(window, size);
                 self.redraw()
             }
             Err(err) if self.recoveries >= MAX_GPU_RECOVERIES => {
@@ -569,7 +622,7 @@ impl Terminal {
         }
     }
 
-    fn on_resize(&mut self, client_px: (u32, u32)) -> Control {
+    fn on_resize(&mut self, window: &Window, client_px: (u32, u32)) -> Control {
         self.minimized = false;
         let result = match &mut self.gfx {
             Some(gfx) => gfx.surface.resize(&gfx.gpu, client_px.0, client_px.1),
@@ -578,7 +631,7 @@ impl Terminal {
         if let Err(err) = result {
             self.on_render_error(&err);
         }
-        self.relayout(client_px);
+        self.relayout(window, client_px);
         self.redraw()
     }
 
@@ -594,7 +647,7 @@ impl Terminal {
         if let Err(err) = result {
             self.on_render_error(&err);
         }
-        self.relayout(window.client_size_px());
+        self.relayout(window, window.client_size_px());
         self.redraw()
     }
 
@@ -653,6 +706,15 @@ impl Terminal {
             control = merge(control, self.on_started(window, tab, result));
             if control == Control::Exit {
                 return control;
+            }
+        }
+        let agents = lock(&self.shared.agents).take();
+        if let Some(agents) = agents
+            && agents != self.chrome.agents
+        {
+            self.chrome.agents = agents;
+            if self.chrome.sidebar_open {
+                control = merge(control, self.redraw());
             }
         }
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
@@ -715,13 +777,15 @@ impl Terminal {
                 if active {
                     self.show_title(window);
                 }
-                Control::Idle
+                // The tab and its sidebar row show it.
+                self.redraw()
             }
             SessionEvent::Bell(_) => {
                 // Acknowledge so later bells are reported; a background tab keeps a mark.
                 let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
-                if !active {
+                if !active && !tab.bell {
                     tab.bell = true;
+                    return self.redraw();
                 }
                 Control::Idle
             }
@@ -800,7 +864,7 @@ impl App for Terminal {
             WindowEvent::Resized {
                 width_px,
                 height_px,
-            } => self.on_resize((width_px, height_px)),
+            } => self.on_resize(window, (width_px, height_px)),
             WindowEvent::Minimized => {
                 // Nothing is drawn and the grid is kept until the window is restored.
                 self.minimized = true;
@@ -826,6 +890,7 @@ impl App for Terminal {
             // press): forget the press, whose release the window drops, and release the buttons
             // the application saw pressed.
             WindowEvent::MouseCancel => {
+                self.chrome.on_cancel();
                 let releases = match self.tabs.active_mut() {
                     Some(tab) => tab.pointer.cancel(),
                     None => Vec::new(),
@@ -836,10 +901,22 @@ impl App for Terminal {
             WindowEvent::ImeComposition { text, cursor } => self.on_ime_composition(text, cursor),
             WindowEvent::ImeCommit(text) => self.on_ime_commit(&text),
             WindowEvent::ImeEnd => self.end_composition(),
-            // Only a custom-frame window sends these, and this one has the system frame.
-            WindowEvent::CaptionHover(_)
-            | WindowEvent::CaptionPressed(_)
-            | WindowEvent::Maximized(_) => Control::Idle,
+            WindowEvent::MouseLeave => {
+                let changed = self.chrome.on_leave().redraw;
+                self.chrome_changed(changed)
+            }
+            WindowEvent::CaptionHover(button) => {
+                let changed = self.chrome.on_caption_hover(button);
+                self.chrome_changed(changed)
+            }
+            WindowEvent::CaptionPressed(button) => {
+                let changed = self.chrome.on_caption_pressed(button);
+                self.chrome_changed(changed)
+            }
+            WindowEvent::Maximized(maximized) => {
+                let changed = self.chrome.on_maximized(maximized);
+                self.chrome_changed(changed)
+            }
         }
     }
 
@@ -857,19 +934,29 @@ impl App for Terminal {
             return Control::Idle;
         }
         let origin = self.terminal_origin();
+        let (dpi, focused) = (self.dpi, self.focused);
+        let state = self.chrome_state();
         let Some(gfx) = self.gfx.as_mut() else {
             return self.recover(window);
         };
         let Some(tab) = self.tabs.active() else {
             return Control::Idle;
         };
-        let (frame, focused) = (tab.pane.frame(), self.focused);
+        let frame = tab.pane.frame();
+        let layout = self.chrome.layout();
         let result = draw_and_present(
             &mut self.frame_token,
             gfx,
             |gfx| {
                 gfx.renderer
-                    .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)
+                    .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)?;
+                // The chrome over the grid; the target is never cleared in between.
+                gfx.ui.draw(&gfx.gpu, &gfx.surface, dpi, |c| {
+                    draw_title_bar(c, layout, &state);
+                    if state.sidebar_open {
+                        draw_sidebar(c, layout, &state);
+                    }
+                })
             },
             |gfx| gfx.surface.present(),
         );

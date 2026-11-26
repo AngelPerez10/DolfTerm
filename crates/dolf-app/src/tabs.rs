@@ -180,6 +180,10 @@ impl Tabs {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Tab> {
         self.list.iter()
     }
+
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
+        self.list.iter_mut()
+    }
 }
 
 /// What a starter thread delivers for its tab.
@@ -409,10 +413,10 @@ impl Terminal {
         control
     }
 
-    /// The tab just activated: resized if the pane changed while it was in the background,
-    /// rendered, its bell cleared and its title shown.
+    /// The tab just activated: the chrome laid out again (the tab count may have changed), the
+    /// tab rendered, its bell cleared and its title shown.
     fn enter_active(&mut self, window: &Window) -> Control {
-        self.relayout_active();
+        self.relayout(window, self.client);
         if let Some(tab) = self.tabs.active_mut() {
             tab.bell = false;
             tab.dirty = false;
@@ -442,6 +446,10 @@ impl Terminal {
         }
         if was_active && !self.closing {
             control = merge(control, self.enter_active(window));
+        } else {
+            // One tab fewer in the title bar and the sidebar.
+            self.relayout(window, self.client);
+            control = merge(control, self.redraw());
         }
         control
     }
@@ -556,7 +564,8 @@ impl Terminal {
         if self.tabs.active().is_some_and(|t| t.id == tab) {
             return self.enter_active(window);
         }
-        Control::Idle
+        // Its tab and sidebar row show the shell's name and folder now.
+        self.redraw()
     }
 }
 

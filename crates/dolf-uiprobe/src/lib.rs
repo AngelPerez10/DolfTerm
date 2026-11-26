@@ -73,7 +73,17 @@ fn window_pid(hwnd: isize) -> Option<u32> {
 }
 
 /// Fails unless `hwnd` is a live window of `owner_pid`.
+///
+/// Also makes the calling thread per-monitor DPI aware, so that client sizes, captures and
+/// coordinate mappings are in the window's physical pixels (the ones its mouse messages and
+/// `GetDpiForWindow` use), not in values the system scales for a DPI-unaware test process.
 fn ensure_owned(hwnd: isize, owner_pid: u32) -> Result<HWND, PlatformError> {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    // SAFETY: only changes the awareness of the calling thread; the previous context it
+    // returns is not needed.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     match window_pid(hwnd) {
         Some(pid) if pid == owner_pid => Ok(as_hwnd(hwnd)),
         Some(_) => Err(PlatformError::WindowNotOwned { hwnd, owner_pid }),
@@ -264,6 +274,62 @@ pub fn window_dpi(hwnd: isize) -> u32 {
         0 => 96,
         dpi => dpi,
     }
+}
+
+/// The screen point of the client point `p` of `hwnd`. Read-only, but checks the owner like the
+/// posts do.
+///
+/// # Errors
+/// As [`post_char`]; [`PlatformError::Win32`] if the point cannot be mapped.
+pub fn client_to_screen(
+    hwnd: isize,
+    owner_pid: u32,
+    p: (i32, i32),
+) -> Result<(i32, i32), PlatformError> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    let hwnd = ensure_owned(hwnd, owner_pid)?;
+    let mut point = POINT { x: p.0, y: p.1 };
+    // SAFETY: valid in/out pointer that outlives the call; the window was just checked.
+    if unsafe { ClientToScreen(hwnd, &raw mut point) } == 0 {
+        return Err(last_error("ClientToScreen"));
+    }
+    Ok((point.x, point.y))
+}
+
+/// The answer of `hwnd` to `WM_NCHITTEST` at the screen point `p` (an `HT*` code). The message
+/// is sent (it changes no state) with a timeout, so a hung app cannot block the test; the owner
+/// is checked first.
+///
+/// # Errors
+/// As [`post_char`]; [`PlatformError::Win32`] if the send fails or times out.
+pub fn nc_hit_test(hwnd: isize, owner_pid: u32, p: (i32, i32)) -> Result<u32, PlatformError> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::WM_NCHITTEST;
+    let hwnd = ensure_owned(hwnd, owner_pid)?;
+    let (Ok(x), Ok(y)) = (i16::try_from(p.0), i16::try_from(p.1)) else {
+        return Err(PlatformError::Win32 {
+            call: "nc_hit_test",
+            code: ERROR_INVALID_PARAMETER,
+        });
+    };
+    let bits = u32::from(x.cast_unsigned()) | (u32::from(y.cast_unsigned()) << 16);
+    let mut result = 0usize;
+    // SAFETY: `result` outlives the call; the message carries no pointers.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_NCHITTEST,
+            0,
+            isize::try_from(bits.cast_signed()).unwrap_or(0),
+            SMTO_ABORTIFHUNG,
+            2000,
+            &raw mut result,
+        )
+    };
+    if sent == 0 {
+        return Err(last_error("SendMessageTimeoutW"));
+    }
+    Ok(u32::try_from(result).unwrap_or(0))
 }
 
 /// Whether `hwnd` has an icon: `WM_GETICON` (big only: the small kind returns a system icon when the app set none) or the class icon. Read-only, but

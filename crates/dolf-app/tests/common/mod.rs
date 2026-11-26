@@ -13,6 +13,8 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use dolf_render::RectF;
+use dolf_ui::ChromeLayout;
 use dolf_uiprobe as ui_probe;
 use tempfile::TempDir;
 
@@ -211,7 +213,8 @@ pub(crate) const WM_LBUTTONUP: u32 = 0x0202;
 pub(crate) const WM_RBUTTONDOWN: u32 = 0x0204;
 pub(crate) const WM_RBUTTONUP: u32 = 0x0205;
 pub(crate) const WM_MOUSEWHEEL: u32 = 0x020A;
-const MK_LBUTTON: usize = 0x0001;
+pub(crate) const WM_MOUSEMOVE: u32 = 0x0200;
+pub(crate) const MK_LBUTTON: usize = 0x0001;
 const MK_RBUTTON: usize = 0x0002;
 
 /// The test host's directory inside the launch directory (`--test-host-dir`).
@@ -243,11 +246,36 @@ impl Dolfterm {
     }
 
     /// A point (physical client pixels) a few pixels inside the first cell of the first row,
-    /// past the padding of 10 DIP at the window's DPI.
+    /// with the sidebar open (as the app starts): the pane origin of the chrome layout plus the
+    /// padding of 10 DIP, at the window's DPI.
     pub(crate) fn first_cell(hwnd: isize) -> (i32, i32) {
-        let dpi = i32::try_from(ui_probe::window_dpi(hwnd)).unwrap();
-        let pad = 10 * dpi / 96;
-        (pad + 3, pad + 3)
+        Self::first_cell_with(hwnd, true)
+    }
+
+    /// [`Dolfterm::first_cell`] with the sidebar open or closed.
+    pub(crate) fn first_cell_with(hwnd: isize, sidebar_open: bool) -> (i32, i32) {
+        let scale = scale(hwnd);
+        // The pane origin does not depend on the client size or the tab count.
+        let pane = ChromeLayout::compute((1280.0, 800.0), 1, sidebar_open).pane;
+        let pad = 10.0 * scale;
+        let x = (pane.x * scale).round() + pad;
+        let y = (pane.y * scale).round() + pad;
+        (px(x) + 3, px(y) + 3)
+    }
+
+    /// The chrome layout of the window now, for `tabs` tabs, and its scale (pixels per DIP).
+    pub(crate) fn chrome(&self, hwnd: isize, tabs: usize, sidebar_open: bool) -> ChromeLayout {
+        let scale = scale(hwnd);
+        let capture = ui_probe::capture_client(hwnd, self.pid).unwrap();
+        #[allow(clippy::cast_precision_loss)]
+        let client = (capture.width as f32 / scale, capture.height as f32 / scale);
+        ChromeLayout::compute(client, tabs, sidebar_open)
+    }
+
+    /// The client pixel at the centre of the DIP rectangle `r`.
+    pub(crate) fn center_px(hwnd: isize, r: RectF) -> (i32, i32) {
+        let scale = scale(hwnd);
+        (px((r.x + r.w / 2.0) * scale), px((r.y + r.h / 2.0) * scale))
     }
 
     /// Posts a left click (press and release) at `at`.
@@ -266,11 +294,28 @@ impl Dolfterm {
         ui_probe::post_mouse(hwnd, self.pid, WM_RBUTTONUP, 0, at.0, at.1).unwrap();
     }
 
-    /// Posts one wheel message of `delta` (120 per notch, positive is up). The point is in
-    /// screen coordinates; it only matters for mouse reporting, which the tests do not enable.
+    /// Posts one wheel message of `delta` (120 per notch, positive is up) over the first cell
+    /// (the app scrolls only for a wheel over the terminal pane); the message carries the point
+    /// in screen coordinates.
     pub(crate) fn wheel(&self, hwnd: isize, delta: i16) {
         let wparam = usize::from(delta.cast_unsigned()) << 16;
-        ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEWHEEL, wparam, 0, 0).unwrap();
+        let (x, y) = ui_probe::client_to_screen(hwnd, self.pid, Self::first_cell(hwnd)).unwrap();
+        ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEWHEEL, wparam, x, y).unwrap();
+    }
+
+    /// Posts a pointer move to the client point `at`, with `buttons` (`MK_*`) held.
+    pub(crate) fn mouse_move(&self, hwnd: isize, at: (i32, i32), buttons: usize) {
+        ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEMOVE, buttons, at.0, at.1).unwrap();
+    }
+
+    /// Posts a left press at `at`.
+    pub(crate) fn left_down(&self, hwnd: isize, at: (i32, i32)) {
+        ui_probe::post_mouse(hwnd, self.pid, WM_LBUTTONDOWN, MK_LBUTTON, at.0, at.1).unwrap();
+    }
+
+    /// Posts a left release at `at`.
+    pub(crate) fn left_up(&self, hwnd: isize, at: (i32, i32)) {
+        ui_probe::post_mouse(hwnd, self.pid, WM_LBUTTONUP, 0, at.0, at.1).unwrap();
     }
 
     /// Waits up to `timeout` for a capture that stays identical for `quiet`; returns it.
@@ -341,6 +386,20 @@ impl Dolfterm {
             thread::sleep(Duration::from_millis(50));
         }
     }
+}
+
+/// Pixels per DIP of `hwnd`.
+pub(crate) fn scale(hwnd: isize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let dpi = ui_probe::window_dpi(hwnd) as f32;
+    dpi / 96.0
+}
+
+/// `v` rounded to a whole pixel.
+pub(crate) fn px(v: f32) -> i32 {
+    #[allow(clippy::cast_possible_truncation)]
+    let p = v.round() as i32;
+    p
 }
 
 impl Drop for Dolfterm {

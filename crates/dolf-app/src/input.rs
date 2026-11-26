@@ -16,6 +16,7 @@ use dolf_ui::{
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
 use tracing::{debug, info};
 
+use super::chrome::Chrome;
 use super::tabs::Tabs;
 use super::{Terminal, merge, with_session};
 use crate::host::{ClipboardRead, clears_selection_after_copy, right_click_accepted};
@@ -517,8 +518,47 @@ impl Terminal {
         }
     }
 
-    /// Handles a mouse button, move or wheel event.
+    /// Handles a mouse button, move or wheel event: the chrome decides whether it goes to the
+    /// active tab's terminal (see `chrome`), redraws or carries out a click.
     pub(super) fn on_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
+        let (WindowEvent::MouseDown { x, y, .. }
+        | WindowEvent::MouseUp { x, y, .. }
+        | WindowEvent::MouseMove { x, y, .. }
+        | WindowEvent::Wheel { x, y, .. }) = *event
+        else {
+            return Control::Idle;
+        };
+        let in_pane = self.chrome.in_pane(x, y);
+        // The element under the pointer matters only to the chrome: outside the pane and with
+        // no terminal drag.
+        let hit = if in_pane || self.chrome.terminal_held() {
+            None
+        } else {
+            let state = self.chrome_state();
+            self.chrome.hit_at(&state, x, y)
+        };
+        let routed = match *event {
+            WindowEvent::MouseDown { button, .. } => self.chrome.on_down(button, in_pane, hit),
+            WindowEvent::MouseUp { button, .. } => self.chrome.on_up(button, in_pane, hit),
+            WindowEvent::MouseMove { .. } => self.chrome.on_move(in_pane, hit),
+            _ => Chrome::on_wheel(in_pane),
+        };
+        let mut control = if routed.redraw {
+            self.redraw()
+        } else {
+            Control::Idle
+        };
+        if let Some(action) = routed.action {
+            control = merge(control, self.run_chrome_action(window, action));
+        }
+        if routed.terminal {
+            control = merge(control, self.terminal_pointer(window, event));
+        }
+        merge(control, self.pending_frame())
+    }
+
+    /// A pointer event of the active tab's terminal.
+    fn terminal_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
         let ctx = self.pointer_context();
         let at = match *event {
             WindowEvent::MouseDown { x, y, .. }

@@ -65,6 +65,8 @@
 //! - `WM_CAPTURECHANGED`, `WM_KILLFOCUS`: with buttons held, cancel the press (`MouseCancel`)
 //!   and release the capture (the app then reports the release of every button the
 //!   application saw pressed); a spoof only interrupts a drag.
+//! - `WM_MOUSELEAVE`: queues `MouseLeave`, which only clears what the app highlights under the
+//!   pointer; a spoof clears a hover until the next move.
 //! - `WM_TIMER` with the drag timer's id: repeats the last pointer move, and only while that
 //!   timer runs and a button is held; otherwise it is ignored.
 //! - `WM_SETCURSOR`: only sets the I-beam cursor (over the client area).
@@ -158,6 +160,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::chrome::{self, CaptionButton, ChromeRegions};
+
+/// `WM_MOUSELEAVE` (winuser.h); the `windows` crate does not export it.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 use crate::events::{ControlKeys, EventQueue, KeyLparam, Utf16Decoder, low_word};
 use crate::mouse::{ClickCounter, ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::waker::{WM_WAKE, WakeShared};
@@ -352,6 +357,8 @@ pub(crate) struct State {
     pressed: Cell<Option<CaptionButton>>,
     /// A `TME_NONCLIENT | TME_LEAVE` request is pending (until `WM_NCMOUSELEAVE`).
     nc_tracking: Cell<bool>,
+    /// A client `TME_LEAVE` request is pending (until `WM_MOUSELEAVE`).
+    client_tracking: Cell<bool>,
     /// Maximized, as last reported by `Maximized`.
     maximized: Cell<bool>,
     /// The icon resource id and the icons loaded from it.
@@ -575,6 +582,7 @@ impl Window {
             hover: Cell::new(None),
             pressed: Cell::new(None),
             nc_tracking: Cell::new(false),
+            client_tracking: Cell::new(false),
             maximized: Cell::new(false),
             icon_resource: opts.icon_resource,
             icons: RefCell::new(Icons::default()),
@@ -1202,6 +1210,42 @@ fn track_nc_leave(state: &State, hwnd: HWND) {
     }
 }
 
+/// Asks for the `WM_MOUSELEAVE` that reports the pointer leaving the client area, unless one
+/// is pending. Only while the real pointer is in the client area: for a move posted while it is
+/// elsewhere, the system would report a leave at once.
+fn track_client_leave(state: &State, hwnd: HWND) {
+    if state.client_tracking.get() {
+        return;
+    }
+    let mut point = POINT::default();
+    // SAFETY: valid out pointers; a window owned by this thread.
+    let inside = unsafe { GetCursorPos(&raw mut point) }.is_ok()
+        // SAFETY: as above.
+        && unsafe { ScreenToClient(hwnd, &raw mut point) }.as_bool()
+        && client_contains(hwnd, point.x, point.y);
+    if !inside {
+        return;
+    }
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: u32::try_from(size_of::<TRACKMOUSEEVENT>()).unwrap_or(u32::MAX),
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: a window owned by this thread and a fully initialised TRACKMOUSEEVENT. A
+    // failure only means the next move asks again.
+    let tracking = unsafe { TrackMouseEvent(&raw mut track) }.is_ok();
+    state.client_tracking.set(tracking);
+}
+
+/// `WM_MOUSELEAVE`: the pointer left the client area.
+fn mouse_leave(state: &State) {
+    state.client_tracking.set(false);
+    // A move back to the same point after the leave is a new one.
+    state.last_move.set(None);
+    state.push(WindowEvent::MouseLeave);
+}
+
 /// `WM_NCLBUTTONUP` over a caption button: acts only if this window recorded a press of that
 /// same button (S16), then ends the press.
 fn nc_button_up(state: &State, hwnd: HWND, button: CaptionButton) {
@@ -1459,6 +1503,7 @@ fn mouse_move(state: &State, hwnd: HWND, wp: usize, lp: isize) {
     let mods = mouse_mods(wp);
     state.pointer.set(Pointer { x, y, mods });
     track_pointer(state, hwnd, x, y);
+    track_client_leave(state, hwnd);
     let event = MoveEvent {
         x,
         y,
@@ -1595,6 +1640,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
         }
         WM_MOUSEMOVE => mouse_move(state, hwnd, wp, lparam.0),
+        WM_MOUSELEAVE => mouse_leave(state),
         WM_MOUSEWHEEL => mouse_wheel(state, hwnd, wp, lparam.0),
         WM_CAPTURECHANGED => {
             cancel_press(state, hwnd);
