@@ -22,11 +22,27 @@ const fn is_invisible_format(c: char) -> bool {
     )
 }
 
+/// What `path` itself is, without following it; `None` if it is a link (a symbolic link, a
+/// junction or a mount point: a name-surrogate reparse point, whose target could be
+/// `\\server\share`, which the drive-letter rule exists to avoid) or cannot be read.
+///
+/// Other reparse points, such as `OneDrive`'s cloud files, redirect to no other path and are
+/// read as usual. Only the last component is checked: a link among the ancestors of `path` is
+/// still followed, and so is one swapped in between this check and the open (see D61).
+fn not_link(path: &Path) -> Option<std::fs::Metadata> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    (!meta.file_type().is_symlink()).then_some(meta)
+}
+
 /// Resolves the git directory of `folder`: `.git` itself when it is a folder, or the target of its
-/// `gitdir:` line when it is a file (exactly one indirection, absolute result required).
+/// `gitdir:` line when it is a file (exactly one indirection, absolute result required). The
+/// folder, `.git` and the `gitdir:` target must not be links.
 fn git_dir(folder: &Path) -> Option<PathBuf> {
+    if !not_link(folder)?.is_dir() {
+        return None;
+    }
     let dot_git = folder.join(".git");
-    let meta = std::fs::metadata(&dot_git).ok()?;
+    let meta = not_link(&dot_git)?;
     if meta.is_dir() {
         return Some(dot_git);
     }
@@ -52,7 +68,10 @@ fn git_dir(folder: &Path) -> Option<PathBuf> {
         resolved.components().next(),
         Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
     );
-    (resolved.is_absolute() && is_drive).then_some(resolved)
+    if !(resolved.is_absolute() && is_drive) {
+        return None;
+    }
+    not_link(&resolved)?.is_dir().then_some(resolved)
 }
 
 fn sanitise(raw: &str) -> Option<String> {
@@ -66,10 +85,15 @@ fn sanitise(raw: &str) -> Option<String> {
 }
 
 /// The current branch of the repository in `folder`, or the first 7 characters of the commit for a
-/// detached `HEAD`. Returns `None` for anything else, including any read failure.
+/// detached `HEAD`. Returns `None` for anything else, including any read failure and a
+/// folder, `.git`, `gitdir:` target or `HEAD` that is a link (a symbolic link or a junction).
 #[must_use]
 pub fn branch_of(folder: &Path) -> Option<String> {
-    let head = read_bounded(&git_dir(folder)?.join("HEAD"), GIT_HEAD_MAX_BYTES).ok()??;
+    let head_path = git_dir(folder)?.join("HEAD");
+    if !not_link(&head_path)?.is_file() {
+        return None;
+    }
+    let head = read_bounded(&head_path, GIT_HEAD_MAX_BYTES).ok()??;
     let line = head.lines().next()?.trim();
     if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
         return sanitise(branch);
@@ -165,6 +189,64 @@ mod tests {
             let d = tempfile::tempdir().unwrap();
             std::fs::write(d.path().join(".git"), format!("gitdir: {target}\n")).unwrap();
             assert_eq!(branch_of(d.path()), None, "{target}");
+        }
+    }
+
+    /// Creates the directory junction `link` → `target` (`mklink /J` needs no privilege);
+    /// `false` if the system refused.
+    fn junction(link: &Path, target: &Path) -> bool {
+        std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    #[test]
+    fn reparse_points_are_never_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::write(repo.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert_eq!(branch_of(&repo).as_deref(), Some("main"));
+
+        // The folder itself is a junction (it could point at `\\server\share`).
+        let linked_folder = root.path().join("linked_folder");
+        assert!(junction(&linked_folder, &repo), "mklink /J failed");
+        assert_eq!(branch_of(&linked_folder), None, "folder junction followed");
+
+        // `.git` is a junction.
+        let dot_git_link = root.path().join("dot_git_link");
+        std::fs::create_dir(&dot_git_link).unwrap();
+        assert!(junction(&dot_git_link.join(".git"), &repo.join(".git")));
+        assert_eq!(branch_of(&dot_git_link), None, ".git junction followed");
+
+        // The `gitdir:` target is a junction.
+        let target_link = root.path().join("target_link");
+        assert!(junction(&target_link, &repo.join(".git")));
+        let wt = root.path().join("wt");
+        std::fs::create_dir(&wt).unwrap();
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}\n", target_link.display()),
+        )
+        .unwrap();
+        assert_eq!(branch_of(&wt), None, "gitdir junction followed");
+
+        // `HEAD` (or a `.git` file) as a file symlink needs Developer Mode or admin rights:
+        // checked only where the system lets the test create one.
+        let head_link = root.path().join("head_link");
+        std::fs::create_dir_all(head_link.join(".git")).unwrap();
+        let real_head = repo.join(".git").join("HEAD");
+        if std::os::windows::fs::symlink_file(&real_head, head_link.join(".git").join("HEAD"))
+            .is_ok()
+        {
+            assert_eq!(branch_of(&head_link), None, "HEAD symlink followed");
         }
     }
 
