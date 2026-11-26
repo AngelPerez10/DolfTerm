@@ -20,9 +20,11 @@
 //!    wParam 2..=51, timed from the post (`QueryPerformanceCounter` here) to the delivery to the
 //!    app (the same system-wide counter, read by the app); growth is the peak of private bytes
 //!    during the second flood minus the baseline;
-//! 0. second tab (own launch): a left click posted on the `+` button (the release build has
-//!    no test-command hook, and modifiers are read with `GetKeyState`, so a shortcut cannot be
-//!    posted); the metric is private bytes with two tabs minus with one;
+//! 0. second tab (own launch): a left click posted on the `+` button, after the `WM_SETFOCUS`
+//!    of a real activation (the app ignores chrome clicks without the focus, S20; the release
+//!    build has no test-command hook, and modifiers are read with `GetKeyState`, so a shortcut
+//!    cannot be posted); the metric is private bytes with two tabs minus with one, read a fixed
+//!    settle time after the new shell appears;
 //! 4. close (`WM_CLOSE`), exit within 6 s, then `metrics.json` is read.
 #![forbid(unsafe_code)]
 
@@ -169,8 +171,10 @@ impl Target {
         Ok(ui_probe::post_close(self.hwnd, self.pid)?)
     }
 
-    /// A left click at the client pixel `(x, y)`.
-    fn click(self, (x, y): (i32, i32)) -> Result<()> {
+    /// A left click at the client pixel `(x, y)` on the chrome, preceded by the `WM_SETFOCUS` a
+    /// real activation delivers (the post does not take the system focus).
+    fn chrome_click(self, (x, y): (i32, i32)) -> Result<()> {
+        ui_probe::post_focus(self.hwnd, self.pid)?;
         ui_probe::post_mouse(self.hwnd, self.pid, WM_LBUTTONDOWN, MK_LBUTTON, x, y)?;
         ui_probe::post_mouse(self.hwnd, self.pid, WM_LBUTTONUP, 0, x, y)?;
         Ok(())
@@ -408,7 +412,7 @@ fn second_tab(app: &App, target: Target) -> Result<f64> {
     thread::sleep(SETTLE);
     let one = app.private_mib()?;
     let before = cmd_children(app.pid)?;
-    target.click(new_tab_centre(target)?)?;
+    target.chrome_click(new_tab_centre(target)?)?;
     let deadline = Instant::now() + SECOND_TAB_TIMEOUT;
     while cmd_children(app.pid)? <= before {
         ensure!(

@@ -286,6 +286,14 @@ impl Dolfterm {
         ui_probe::post_mouse(hwnd, self.pid, WM_LBUTTONUP, 0, at.0, at.1).unwrap();
     }
 
+    /// Posts a left click on the chrome at `at`. The app acts on chrome clicks only while it
+    /// believes it has the focus (security rule S20), so the click is preceded by the
+    /// `WM_SETFOCUS` a real activation delivers; the post does not take the system focus.
+    pub(crate) fn chrome_click(&self, hwnd: isize, at: (i32, i32)) {
+        ui_probe::post_focus(hwnd, self.pid).unwrap();
+        self.left_click(hwnd, at);
+    }
+
     /// Posts a right click (press and release) at `at`. The app copies or pastes on a right
     /// click only while it believes it has the focus (security rule S11), so the click is
     /// preceded by the `WM_SETFOCUS` a real activation delivers. The post does not take the

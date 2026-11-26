@@ -59,7 +59,9 @@
 //!   pastes multi-line text without asking, as bracketed data with ESC stripped, so it cannot
 //!   close the bracket early. UIPI still blocks lower integrity levels. A spoofed press also
 //!   takes the mouse capture until the matching release, the next capture or focus loss
-//!   (denial of service).
+//!   (denial of service). A spoofed left click on the app's chrome would open, close or
+//!   activate a tab or fold the sidebar; the app acts on chrome clicks only while it has the
+//!   focus (S20), which refuses them on a background window in the same way.
 //!   Double-click messages are never produced (the class has no `CS_DBLCLKS`), so spoofed ones
 //!   go to `DefWindowProcW`.
 //! - `WM_CAPTURECHANGED`, `WM_KILLFOCUS`: with buttons held, cancel the press (`MouseCancel`)

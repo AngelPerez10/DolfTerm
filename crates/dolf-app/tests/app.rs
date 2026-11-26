@@ -53,6 +53,10 @@ fn ui_probe_refuses_foreign_window() {
         ui_probe::post_focus(ui_probe::desktop_window(), app.pid),
         Err(PlatformError::WindowNotOwned { .. })
     ));
+    assert!(matches!(
+        ui_probe::post_kill_focus(hwnd, me),
+        Err(PlatformError::WindowNotOwned { .. })
+    ));
     // A window of another process, named with the app's pid.
     assert!(matches!(
         ui_probe::post_char(ui_probe::desktop_window(), app.pid, 'x'),
@@ -793,7 +797,30 @@ fn clicking_plus_opens_a_tab() {
     let hwnd = app.window();
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
     let l = app.chrome(hwnd, 1, true);
-    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[test]
+fn unfocused_click_on_plus_opens_nothing() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    let l = app.chrome(hwnd, 1, true);
+    let plus = Dolfterm::center_px(hwnd, l.new_tab);
+    // As if the window were in the background (security rule S20): the click is refused.
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, plus);
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(
+        app.count_children("cmd.exe"),
+        1,
+        "an unfocused click opened a tab"
+    );
+    // The same click with the focus opens one, so the focus was what refused it.
+    app.chrome_click(hwnd, plus);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
@@ -806,7 +833,7 @@ fn two_titled_tabs(app: &Dolfterm, hwnd: isize) {
     let got = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "uno");
     assert!(got.is_ok(), "{got:?}");
     let l = app.chrome(hwnd, 1, true);
-    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     app.type_text(hwnd, "title dos\r");
     let got = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "dos");
@@ -824,7 +851,7 @@ fn clicking_a_tab_activates_it() {
         w: l.tabs[0].w / 2.0,
         ..l.tabs[0]
     };
-    app.left_click(hwnd, Dolfterm::center_px(hwnd, first));
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, first));
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "uno");
     assert!(title.is_ok(), "title stayed {title:?}");
     assert_eq!(app.count_children("cmd.exe"), 2);
@@ -839,7 +866,7 @@ fn clicking_tab_close_closes_it() {
     two_titled_tabs(&app, hwnd);
     let l = app.chrome(hwnd, 2, true);
     // The active tab (the second) shows its close glyph.
-    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.tab_close[1]));
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.tab_close[1]));
     assert_eq!(
         app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
         Ok(())
@@ -878,7 +905,7 @@ fn sidebar_toggle_moves_the_pane() {
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
     let l = app.chrome(hwnd, 1, true);
-    app.left_click(hwnd, Dolfterm::center_px(hwnd, l.sidebar_toggle));
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.sidebar_toggle));
     app.type_text(hwnd, "cls&echo DOLFMARK\r");
     // With the sidebar closed, the first cell is where the sidebar was.
     let at = Dolfterm::first_cell_with(hwnd, false);

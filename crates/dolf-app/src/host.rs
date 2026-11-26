@@ -51,6 +51,14 @@ pub(crate) fn right_click_accepted(focused: bool) -> bool {
     focused
 }
 
+/// Security rule S20: a click on the chrome (open or close a tab, activate one, fold the
+/// sidebar) acts only while the window has the focus. As with S11, a real click on an inactive
+/// window activates it before the press arrives, so this refuses only clicks that another
+/// process posts to a background window.
+pub(crate) fn chrome_click_accepted(focused: bool) -> bool {
+    focused
+}
+
 /// Whether an explicit copy (a shortcut or a right-click) clears the selection: yes once the
 /// text is on the clipboard, and also when the selected text is empty (blank cells are trimmed),
 /// since nothing can be copied and a kept selection would turn every right-click and `Ctrl+C`
@@ -202,6 +210,8 @@ mod tests {
     fn right_click_needs_focus() {
         assert!(right_click_accepted(true));
         assert!(!right_click_accepted(false));
+        assert!(chrome_click_accepted(true));
+        assert!(!chrome_click_accepted(false));
     }
 
     #[test]

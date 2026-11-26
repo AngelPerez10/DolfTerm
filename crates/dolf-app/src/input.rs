@@ -19,7 +19,9 @@ use tracing::{debug, info};
 use super::chrome::Chrome;
 use super::tabs::Tabs;
 use super::{Terminal, merge, with_session};
-use crate::host::{ClipboardRead, clears_selection_after_copy, right_click_accepted};
+use crate::host::{
+    ClipboardRead, chrome_click_accepted, clears_selection_after_copy, right_click_accepted,
+};
 use dolf_window::Control;
 
 /// Keys typed before the session runs are kept, up to this many.
@@ -549,7 +551,13 @@ impl Terminal {
             Control::Idle
         };
         if let Some(action) = routed.action {
-            control = merge(control, self.run_chrome_action(window, action));
+            // Security rule S20: only a click posted to a background window arrives without
+            // the focus.
+            if chrome_click_accepted(self.focused) {
+                control = merge(control, self.run_chrome_action(window, action));
+            } else {
+                debug!("chrome click ignored: window not focused");
+            }
         }
         if routed.terminal {
             control = merge(control, self.terminal_pointer(window, event));
