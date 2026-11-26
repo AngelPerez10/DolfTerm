@@ -31,6 +31,7 @@ use dolf_render::{
 use dolf_session::{ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager};
 use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
 use dolf_ui::chrome::theme::BG;
+use dolf_ui::views::usage::{UsageLayout, draw_usage};
 use dolf_ui::{
     AGENTS, Command, NewSessionLayout, draw_new_session, draw_sidebar, draw_title_bar, grid_for,
     overlay_composition, padding_px,
@@ -273,6 +274,8 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state_path,
         state_tx: None,
         view_key: None,
+        #[cfg(debug_assertions)]
+        usage_fixture: options.dev_usage_fixture,
     };
     app.relayout(&window, client);
     // The first frame (the empty grid) is drawn without waiting for the session.
@@ -463,6 +466,9 @@ struct Terminal {
     state_tx: Option<Sender<State>>,
     /// The virtual key of the last key-down a view handled: its release is dropped too.
     view_key: Option<u16>,
+    /// Debug builds only (`--dev-usage-fixture`, S24): Agent usage shows the sample data.
+    #[cfg(debug_assertions)]
+    usage_fixture: bool,
 }
 
 /// Draws one frame with `draw` and presents it with `present`, keeping `token` (the frame
@@ -560,6 +566,11 @@ impl Terminal {
             regions.text_area = None;
         }
         window.set_chrome_regions(regions);
+        // The pane changed size: Agent usage's scroll stays within its content.
+        let pane = self.chrome.layout().pane;
+        if let Some(usage) = self.tabs.active_mut().and_then(Tab::usage_mut) {
+            let _ = usage.layout(pane);
+        }
         let Some(cell) = self.metrics() else {
             return;
         };
@@ -996,11 +1007,15 @@ impl App for Terminal {
             WindowEvent::MouseCancel => {
                 self.chrome.on_cancel();
                 // A view's pressed button is drawn: it goes back to normal on the next frame.
-                let view_pressed = self
-                    .tabs
-                    .active_mut()
-                    .and_then(Tab::new_session_mut)
-                    .is_some_and(|view| view.pressed.take().is_some());
+                let view_pressed = self.tabs.active_mut().is_some_and(|tab| {
+                    let usage = tab
+                        .usage_mut()
+                        .is_some_and(|usage| usage.view.pressed.take().is_some());
+                    let view = tab
+                        .new_session_mut()
+                        .is_some_and(|view| view.pressed.take().is_some());
+                    usage || view
+                });
                 let releases = match self.tabs.active_terminal_mut() {
                     Some(tab) => tab.pointer.cancel(),
                     None => Vec::new(),
@@ -1058,12 +1073,21 @@ impl App for Terminal {
             .active()
             .and_then(Tab::new_session)
             .map(|v| v.model(&self.chrome.agents, focused));
+        // Agent usage's layout, with its scroll clamped; its summary was computed when the range
+        // or the filter changed, never here.
+        let pane = self.chrome.layout().pane;
+        let usage_layout: Option<UsageLayout> = self
+            .tabs
+            .active_mut()
+            .and_then(Tab::usage_mut)
+            .map(|usage| usage.layout(pane));
         let Some(gfx) = self.gfx.as_mut() else {
             return self.recover(window);
         };
         let Some(tab) = self.tabs.active() else {
             return Control::Idle;
         };
+        let usage = tab.usage().zip(usage_layout.as_ref());
         // A terminal's grid, or nothing for a view (its pane is drawn by the UI layer).
         let frame = tab.terminal().map(|t| t.pane.frame());
         let layout = self.chrome.layout();
@@ -1085,6 +1109,9 @@ impl App for Terminal {
                             let l = NewSessionLayout::compute(layout.pane, model, c);
                             draw_new_session(c, &l, model);
                             laid = Some(l);
+                        }
+                        if let Some((u, l)) = usage {
+                            draw_usage(c, l, &u.summary, &u.data, &u.view);
                         }
                     }
                     draw_title_bar(c, layout, &state);

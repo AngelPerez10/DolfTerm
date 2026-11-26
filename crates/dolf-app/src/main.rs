@@ -51,6 +51,10 @@ pub(crate) struct Options {
     /// are files in this directory (absolute, existing) instead of the real ones.
     #[cfg(debug_assertions)]
     pub(crate) test_host_dir: Option<PathBuf>,
+    /// Debug builds only (`--dev-usage-fixture`, security rule S24): Agent usage shows sample
+    /// data, for visual review and image tests. Release builds reject the flag.
+    #[cfg(debug_assertions)]
+    pub(crate) dev_usage_fixture: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
@@ -83,6 +87,13 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Option
             }
             #[cfg(debug_assertions)]
             "--test-host-dir" => set_dir(&mut options.test_host_dir, flag, it.next())?,
+            #[cfg(debug_assertions)]
+            "--dev-usage-fixture" => {
+                if options.dev_usage_fixture {
+                    bail!("--dev-usage-fixture given more than once");
+                }
+                options.dev_usage_fixture = true;
+            }
             other => bail!("unknown argument `{other}`"),
         }
     }
@@ -300,5 +311,22 @@ mod tests {
             Some(std::time::Duration::from_millis(250))
         );
         assert!(parse(&["--test-panic-after-ms", "x"]).is_err());
+    }
+
+    /// Security rule S24: the sample data of Agent usage exists only in debug builds, behind
+    /// `--dev-usage-fixture`; a release build rejects the flag as unknown.
+    #[test]
+    fn fixture_flag_is_debug_only() {
+        #[cfg(debug_assertions)]
+        {
+            assert!(!parse(&[]).unwrap().dev_usage_fixture);
+            assert!(parse(&["--dev-usage-fixture"]).unwrap().dev_usage_fixture);
+            assert!(parse(&["--dev-usage-fixture", "--dev-usage-fixture"]).is_err());
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let err = parse(&["--dev-usage-fixture"]).unwrap_err();
+            assert!(err.to_string().contains("unknown argument"), "{err}");
+        }
     }
 }

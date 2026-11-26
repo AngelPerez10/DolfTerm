@@ -227,6 +227,12 @@ impl Dolfterm {
     /// are files in [`Dolfterm::host_dir`], so the user's clipboard is never touched and no
     /// dialog is ever shown. `clipboard`, if given, is written to `clipboard.txt` first.
     pub(crate) fn launch_with_test_host(clipboard: Option<&str>) -> Dolfterm {
+        Self::launch_with_test_host_and(clipboard, &[])
+    }
+
+    /// [`Dolfterm::launch_with_test_host`] plus `extra` arguments (debug-only flags such as
+    /// `--dev-usage-fixture`).
+    pub(crate) fn launch_with_test_host_and(clipboard: Option<&str>, extra: &[&str]) -> Dolfterm {
         let dir = tempfile::tempdir().unwrap();
         let host = dir.path().join(HOST_DIR);
         std::fs::create_dir(&host).unwrap();
@@ -235,11 +241,9 @@ impl Dolfterm {
         }
         let start = toml_literal(dir.path());
         let host = host.to_str().unwrap().to_owned();
-        Self::launch_in(
-            dir,
-            &format!("starting_directory = {start}\n"),
-            &["--test-host-dir", &host],
-        )
+        let mut args = vec!["--test-host-dir", host.as_str()];
+        args.extend_from_slice(extra);
+        Self::launch_in(dir, &format!("starting_directory = {start}\n"), &args)
     }
 
     /// The directory given to the app with `--test-host-dir`.

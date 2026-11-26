@@ -12,8 +12,13 @@
 //! - Open terminal (or Enter) saves the folder and the agent in `state.toml` on the single
 //!   `dolf-state` writer thread and turns the tab into a terminal tab in the folder.
 //!
+//! Agent usage (spec §6.5) is the one tab the title bar's chart icon opens or activates. It shows
+//! the empty state until Phase 5 brings real data; only a debug build launched with
+//! `--dev-usage-fixture` shows the sample data (S24). Its summary is computed when the range or
+//! the agent filter change, never on a hover, a scroll or a frame.
+//!
 //! Every view action goes through the focus gate of S20. Folder paths, branches and agent names
-//! are drawn, never logged (D24).
+//! (and every name and number of the usage data) are drawn, never logged (D24).
 
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::Arc;
@@ -22,9 +27,15 @@ use std::thread;
 
 use dolf_config::state::State;
 use dolf_config::validate_starting_directory;
-use dolf_render::LogoId;
+use dolf_render::{LogoId, RectF};
+use dolf_ui::views::usage::{
+    Range, UsageData, UsageHit, UsageLayout, UsageSummary, UsageViewState, clamp_scroll,
+    view_summary,
+};
 use dolf_ui::{AGENTS, NewSessionHit, NewSessionLayout, NewSessionModel};
-use dolf_window::{Control, KeyInput, MouseButton, Window, WindowEvent};
+use dolf_window::{
+    Control, KeyInput, MouseButton, WheelLines, Window, WindowEvent, wheel_scroll_lines,
+};
 use tracing::{debug, info, warn};
 
 use super::tabs::{Tab, TabContent, TabId, Tabs};
@@ -60,9 +71,158 @@ pub(crate) struct NewSessionState {
     pub(crate) drawn: Option<(NewSessionLayout, NewSessionModel)>,
 }
 
-/// The state of the Agent usage tab (Task 9).
-#[derive(Debug, Default)]
-pub(crate) struct UsageState;
+/// DIPs one wheel line scrolls Agent usage.
+const USAGE_LINE_DIP: f32 = 20.0;
+/// `WHEEL_DELTA`: one notch of the wheel.
+const WHEEL_NOTCH: f32 = 120.0;
+
+/// The state of the Agent usage tab: its data, what the view shows besides it, and the summary
+/// drawn, kept until the range or the agent filter change.
+#[derive(Debug)]
+pub(crate) struct UsageState {
+    pub(crate) data: UsageData,
+    pub(crate) view: UsageViewState,
+    /// `view_summary(&data, &view)`, computed again only when the range or the filter change.
+    pub(crate) summary: UsageSummary,
+    /// How many times the summary was computed (a count, for the log and the tests).
+    pub(crate) summaries: u64,
+}
+
+/// A click on Agent usage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UsageAction {
+    Range(Range),
+    /// Filter by this agent (index into `UsageData::agents`), or clear the filter if it is the
+    /// one already chosen.
+    Agent(usize),
+    /// "esc": close the tab.
+    Close,
+}
+
+fn usage_action(hit: UsageHit) -> Option<UsageAction> {
+    match hit {
+        UsageHit::Range(range) => Some(UsageAction::Range(range)),
+        UsageHit::Agent(i) => Some(UsageAction::Agent(i)),
+        UsageHit::Esc => Some(UsageAction::Close),
+        // A model row only shows its tooltip.
+        UsageHit::Model(_) => None,
+    }
+}
+
+impl UsageState {
+    /// The view of `data` over the last 7 days, unfiltered; with no records, the empty state.
+    pub(crate) fn new(data: UsageData) -> UsageState {
+        let view = UsageViewState {
+            range: Range::Days7,
+            agent: None,
+            hover: None,
+            pressed: None,
+            scroll: 0.0,
+            empty: data.records.is_empty(),
+        };
+        UsageState {
+            summary: view_summary(&data, &view),
+            data,
+            view,
+            summaries: 1,
+        }
+    }
+
+    /// Computes the summary again (after a change of range or filter).
+    fn summarise(&mut self) {
+        self.summary = view_summary(&self.data, &self.view);
+        self.summaries += 1;
+        debug!(count = self.summaries, "usage summary computed");
+    }
+
+    /// The layout in `pane` (DIPs), with the scroll first clamped to the content (a resize or a
+    /// filter may have shortened it).
+    pub(crate) fn layout(&mut self, pane: RectF) -> UsageLayout {
+        let lay = UsageLayout::compute(pane, &self.summary, &self.view);
+        let scroll = clamp_scroll(self.view.scroll, lay.content_h, pane.h);
+        if scroll.to_bits() == self.view.scroll.to_bits() {
+            return lay;
+        }
+        self.view.scroll = scroll;
+        UsageLayout::compute(pane, &self.summary, &self.view)
+    }
+
+    /// The pointer moved over `hit`; `true` if the hover changed (a model's tooltip shows).
+    pub(crate) fn on_move(&mut self, hit: Option<UsageHit>) -> bool {
+        std::mem::replace(&mut self.view.hover, hit) != hit
+    }
+
+    /// The left button went down on `hit`; `true` if what is shown changed.
+    pub(crate) fn on_down(&mut self, hit: Option<UsageHit>) -> bool {
+        let pressed = hit.filter(|h| usage_action(*h).is_some());
+        std::mem::replace(&mut self.view.pressed, pressed) != pressed
+    }
+
+    /// The left button went up on `hit`: whether what is shown changed, and the click's action
+    /// when it is released over the element it was pressed on.
+    pub(crate) fn on_up(&mut self, hit: Option<UsageHit>) -> (bool, Option<UsageAction>) {
+        let Some(pressed) = self.view.pressed.take() else {
+            return (false, None);
+        };
+        let action = (hit == Some(pressed))
+            .then(|| usage_action(pressed))
+            .flatten();
+        (true, action)
+    }
+
+    /// Carries out a range or agent click; `true` if the view changed. `Close` is the owner's.
+    pub(crate) fn apply(&mut self, action: UsageAction) -> bool {
+        match action {
+            UsageAction::Range(range) if range != self.view.range => self.view.range = range,
+            UsageAction::Agent(i) if i < self.data.agents.len() => {
+                self.view.agent = if self.view.agent == Some(i) {
+                    None
+                } else {
+                    Some(i)
+                };
+            }
+            UsageAction::Range(_) | UsageAction::Agent(_) | UsageAction::Close => return false,
+        }
+        self.summarise();
+        true
+    }
+
+    /// The wheel turned by `delta` over the view in `pane`: `lines` lines of 20 DIP per notch
+    /// (a page for `WheelLines::Page`), in proportion to the delta, so the partial notches of a
+    /// high-resolution wheel add up. `true` if the scroll changed.
+    pub(crate) fn on_wheel(&mut self, delta: i16, lines: WheelLines, pane: RectF) -> bool {
+        let per_notch = match lines {
+            WheelLines::Lines(n) => {
+                #[allow(clippy::cast_precision_loss)]
+                let n = n.min(1000) as f32;
+                n * USAGE_LINE_DIP
+            }
+            WheelLines::Page => pane.h.max(0.0),
+        };
+        let before = self.view.scroll;
+        // Up (a positive delta) scrolls towards the top.
+        self.view.scroll -= f32::from(delta) / WHEEL_NOTCH * per_notch;
+        let _ = self.layout(pane);
+        self.view.scroll.to_bits() != before.to_bits()
+    }
+
+    /// Forgets the hover and the press; `true` if either was shown.
+    pub(crate) fn forget_pointer(&mut self) -> bool {
+        let shown = self.view.hover.is_some() || self.view.pressed.is_some();
+        self.view.hover = None;
+        self.view.pressed = None;
+        shown
+    }
+}
+
+/// The Agent usage tab: the open one if there is one (there is never more than one), else a new
+/// one at the end with `data()` (not activated). `None` when the tab limit is reached.
+pub(crate) fn usage_tab(tabs: &mut Tabs, data: impl FnOnce() -> UsageData) -> Option<TabId> {
+    if let Some(tab) = tabs.iter().find(|tab| tab.usage().is_some()) {
+        return Some(tab.id);
+    }
+    tabs.new_view(TabContent::Usage(Box::new(UsageState::new(data()))))
+}
 
 /// What Esc does in New session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -508,11 +668,15 @@ impl Terminal {
     pub(super) fn view_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
         let (WindowEvent::MouseDown { x, y, .. }
         | WindowEvent::MouseUp { x, y, .. }
-        | WindowEvent::MouseMove { x, y, .. }) = *event
+        | WindowEvent::MouseMove { x, y, .. }
+        | WindowEvent::Wheel { x, y, .. }) = *event
         else {
             return Control::Idle;
         };
         let p = self.chrome.to_dip(x, y);
+        if self.tabs.active().and_then(Tab::usage).is_some() {
+            return self.usage_pointer(window, event, p);
+        }
         let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) else {
             return Control::Idle;
         };
@@ -540,11 +704,103 @@ impl Terminal {
         control
     }
 
+    /// A pointer event in Agent usage's pane at `p` (DIPs): hover (a model's tooltip), press,
+    /// click (range, agent filter, esc) and the wheel. Clicks and the wheel need the focus
+    /// (S20); a hover redraws only when it changes.
+    fn usage_pointer(&mut self, window: &Window, event: &WindowEvent, p: (f32, f32)) -> Control {
+        let pane = self.chrome.layout().pane;
+        let focused = chrome_click_accepted(self.focused);
+        let Some(usage) = self.tabs.active_mut().and_then(Tab::usage_mut) else {
+            return Control::Idle;
+        };
+        let hit = usage.layout(pane).hit(p);
+        let (redraw, action) = match *event {
+            WindowEvent::MouseMove { .. } => (usage.on_move(hit), None),
+            WindowEvent::MouseDown {
+                button: MouseButton::Left,
+                ..
+            } => (usage.on_down(hit), None),
+            WindowEvent::MouseUp {
+                button: MouseButton::Left,
+                ..
+            } => usage.on_up(hit),
+            WindowEvent::Wheel { delta, mods, .. } if focused && !mods.ctrl => {
+                // Read on every wheel event, so a change of the Windows setting applies at once.
+                let scrolled = usage.on_wheel(delta, wheel_scroll_lines(), pane);
+                // What is under the pointer moved with the content.
+                let hover = usage.layout(pane).hit(p);
+                (usage.on_move(hover) || scrolled, None)
+            }
+            _ => (false, None),
+        };
+        let mut control = if redraw { self.redraw() } else { Control::Idle };
+        let Some(action) = action else {
+            return control;
+        };
+        if !focused {
+            debug!("view click ignored: window not focused");
+            return control;
+        }
+        debug!(?action, "usage click");
+        if action == UsageAction::Close {
+            return merge(control, self.close_active_tab(window));
+        }
+        if self
+            .tabs
+            .active_mut()
+            .and_then(Tab::usage_mut)
+            .is_some_and(|usage| usage.apply(action))
+        {
+            control = merge(control, self.redraw());
+        }
+        control
+    }
+
+    /// The title bar's Agent usage icon: activates the Agent usage tab, opening it first if
+    /// there is none (S20 was checked by the chrome).
+    pub(super) fn open_usage(&mut self, window: &Window) -> Control {
+        let existed = self.tabs.iter().any(|tab| tab.usage().is_some());
+        let data = self.usage_data();
+        let Some(id) = usage_tab(&mut self.tabs, || data) else {
+            debug!(
+                max = super::tabs::MAX_TABS,
+                "agent usage ignored: the tab limit is reached"
+            );
+            return Control::Idle;
+        };
+        if !existed {
+            info!(
+                tab = id.0,
+                tabs = self.tabs.len(),
+                "agent usage view opened"
+            );
+        }
+        match self.tabs.index_of(id) {
+            Some(index) => self.show_tab(window, index),
+            None => Control::Idle,
+        }
+    }
+
+    /// The data Agent usage shows: none until Phase 5 (the empty state). Only a debug build
+    /// launched with `--dev-usage-fixture` shows the sample data (S24); a release build never
+    /// references it.
+    fn usage_data(&self) -> UsageData {
+        #[cfg(debug_assertions)]
+        if self.usage_fixture {
+            return dolf_ui::views::usage::fixture();
+        }
+        UsageData::default()
+    }
+
     /// The pointer left the view's pane: its hover ends; `true` if it was shown.
     pub(super) fn view_pointer_left(&mut self) -> bool {
-        self.tabs
-            .active_mut()
-            .and_then(Tab::new_session_mut)
+        let Some(tab) = self.tabs.active_mut() else {
+            return false;
+        };
+        if let Some(usage) = tab.usage_mut() {
+            return std::mem::take(&mut usage.view.hover).is_some();
+        }
+        tab.new_session_mut()
             .is_some_and(|view| std::mem::take(&mut view.hover).is_some())
     }
 
@@ -798,5 +1054,134 @@ mod tests {
         // A press outside the open menu closes it.
         assert!(s.on_down(None));
         assert!(!s.menu_open);
+    }
+
+    #[test]
+    fn usage_icon_opens_one_tab_and_reactivates_it() {
+        let mut tabs = Tabs::default();
+        let _ = tabs.new_tab(grid());
+        let first = usage_tab(&mut tabs, UsageData::default).unwrap();
+        assert!(tabs.activate(tabs.index_of(first).unwrap()));
+        assert!(tabs.active().and_then(Tab::usage).is_some());
+        // Back on the terminal, the icon again: the same tab, no new one.
+        assert!(tabs.activate(0));
+        let again = usage_tab(&mut tabs, || panic!("a second Agent usage tab")).unwrap();
+        assert_eq!(again, first);
+        assert!(tabs.activate(tabs.index_of(again).unwrap()));
+        assert!(tabs.active().and_then(Tab::usage).is_some());
+        let usage_tabs = tabs
+            .iter()
+            .filter(|t| matches!(t.content, TabContent::Usage(_)))
+            .count();
+        assert_eq!((tabs.len(), usage_tabs), (2, 1));
+    }
+
+    fn pane() -> RectF {
+        RectF {
+            x: 281.0,
+            y: 44.0,
+            w: 999.0,
+            h: 756.0,
+        }
+    }
+
+    #[test]
+    fn summary_is_recomputed_only_on_filter_change() {
+        let mut u = UsageState::new(dolf_ui::views::usage::fixture());
+        let n = u.summaries;
+        // Hover, press, scroll and frames never summarise again.
+        assert!(u.on_move(Some(UsageHit::Model(0))));
+        assert!(!u.on_move(Some(UsageHit::Model(0))), "unchanged hover");
+        let _ = u.on_down(Some(UsageHit::Model(0)));
+        let _ = u.on_up(Some(UsageHit::Model(0)));
+        assert!(u.on_wheel(-120, WheelLines::Lines(3), pane()));
+        for _ in 0..5 {
+            let _ = u.layout(pane());
+        }
+        assert_eq!(u.summaries, n);
+        // A range click does.
+        let _ = u.on_down(Some(UsageHit::Range(Range::Days30)));
+        let (_, action) = u.on_up(Some(UsageHit::Range(Range::Days30)));
+        assert_eq!(action, Some(UsageAction::Range(Range::Days30)));
+        assert!(u.apply(UsageAction::Range(Range::Days30)));
+        assert_eq!((u.summaries, u.view.range), (n + 1, Range::Days30));
+        // The same range again changes nothing.
+        assert!(!u.apply(UsageAction::Range(Range::Days30)));
+        assert_eq!(u.summaries, n + 1);
+        // An agent filters; the same agent again clears the filter.
+        assert!(u.apply(UsageAction::Agent(1)));
+        assert_eq!((u.summaries, u.view.agent), (n + 2, Some(1)));
+        assert_eq!(u.summary, view_summary(&u.data, &u.view));
+        assert!(u.apply(UsageAction::Agent(1)));
+        assert_eq!((u.summaries, u.view.agent), (n + 3, None));
+    }
+
+    #[test]
+    fn usage_clicks_act_on_release_and_models_only_hover() {
+        let mut u = UsageState::new(dolf_ui::views::usage::fixture());
+        for hit in [
+            UsageHit::Range(Range::All),
+            UsageHit::Agent(0),
+            UsageHit::Esc,
+        ] {
+            assert!(u.on_down(Some(hit)), "{hit:?}");
+            assert!(u.on_up(Some(hit)).1.is_some(), "{hit:?}");
+        }
+        let _ = u.on_down(Some(UsageHit::Agent(0)));
+        assert_eq!(
+            u.on_up(Some(UsageHit::Agent(1))).1,
+            None,
+            "released elsewhere"
+        );
+        let _ = u.on_down(Some(UsageHit::Esc));
+        assert_eq!(u.on_up(Some(UsageHit::Esc)).1, Some(UsageAction::Close));
+        // A model row shows its tooltip on hover but is no button.
+        assert!(!u.on_down(Some(UsageHit::Model(0))));
+        assert_eq!(u.on_up(Some(UsageHit::Model(0))).1, None);
+        // An agent index outside the data filters nothing.
+        assert!(!u.apply(UsageAction::Agent(99)));
+    }
+
+    #[test]
+    fn usage_wheel_scrolls_lines_of_20_dip_and_keeps_partial_deltas() {
+        let mut u = UsageState::new(dolf_ui::views::usage::fixture());
+        assert!(u.on_wheel(-120, WheelLines::Lines(3), pane()));
+        assert!((u.view.scroll - 60.0).abs() < 1e-3, "{}", u.view.scroll);
+        // A high-resolution wheel: three thirds of a notch are one notch.
+        for _ in 0..3 {
+            let _ = u.on_wheel(-40, WheelLines::Lines(3), pane());
+        }
+        assert!((u.view.scroll - 120.0).abs() < 1e-3, "{}", u.view.scroll);
+        // Up past the top stops at 0; wheel scrolling turned off does nothing.
+        assert!(u.on_wheel(1200, WheelLines::Lines(3), pane()));
+        assert!(u.view.scroll.abs() < 1e-3);
+        assert!(!u.on_wheel(1200, WheelLines::Lines(3), pane()));
+        assert!(!u.on_wheel(-120, WheelLines::Lines(0), pane()));
+        // A page per notch, and never past the end of the content.
+        let short = RectF { h: 300.0, ..pane() };
+        assert!(u.on_wheel(-120, WheelLines::Page, short));
+        assert!((u.view.scroll - 300.0).abs() < 1e-3, "{}", u.view.scroll);
+        let _ = u.on_wheel(-120 * 100, WheelLines::Page, pane());
+        let end = UsageLayout::compute(pane(), &u.summary, &u.view).content_h - pane().h;
+        assert!(
+            (u.view.scroll - end).abs() < 1e-3,
+            "{} vs {end}",
+            u.view.scroll
+        );
+        // A taller pane (a resize) clamps the scroll again.
+        let tall = RectF {
+            h: 5000.0,
+            ..pane()
+        };
+        let _ = u.layout(tall);
+        assert!(u.view.scroll.abs() < 1e-3);
+    }
+
+    #[test]
+    fn usage_starts_empty_without_data() {
+        let u = UsageState::new(UsageData::default());
+        assert!(u.view.empty);
+        assert_eq!(u.view.range, Range::Days7);
+        assert!(!UsageState::new(dolf_ui::views::usage::fixture()).view.empty);
     }
 }

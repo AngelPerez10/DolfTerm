@@ -54,8 +54,8 @@ pub(crate) struct Tab {
 pub(crate) enum TabContent {
     Terminal(TerminalTab),
     NewSession(NewSessionState),
-    #[allow(dead_code, reason = "the Agent usage view opens in Task 9")]
-    Usage(UsageState),
+    // Boxed: its summary is much larger than the other variants.
+    Usage(Box<UsageState>),
 }
 
 /// The terminal of a terminal tab: its pane, its input state and (once its starter thread
@@ -142,6 +142,20 @@ impl Tab {
     pub(crate) fn new_session_mut(&mut self) -> Option<&mut NewSessionState> {
         match &mut self.content {
             TabContent::NewSession(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn usage(&self) -> Option<&UsageState> {
+        match &self.content {
+            TabContent::Usage(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn usage_mut(&mut self) -> Option<&mut UsageState> {
+        match &mut self.content {
+            TabContent::Usage(s) => Some(s),
             _ => None,
         }
     }
@@ -570,8 +584,13 @@ impl Terminal {
             Some(term) => term.pointer.cancel(),
             None => Vec::new(),
         };
-        if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
-            view.forget_pointer();
+        if let Some(tab) = self.tabs.active_mut() {
+            if let Some(view) = tab.new_session_mut() {
+                view.forget_pointer();
+            }
+            if let Some(usage) = tab.usage_mut() {
+                usage.forget_pointer();
+            }
         }
         // The buttons the old tab's terminal owned are no one's now.
         self.chrome.on_terminal_cancel();

@@ -20,7 +20,11 @@ dolf-platform = { path = "../dolf-platform" }
 dolf-render = { path = "../dolf-render" }
 dolf-session = { path = "../dolf-session" }
 dolf-term = { path = "../dolf-term" }
-dolf-ui = { path = "../dolf-ui" }
+# `usage-fixture`: Agent usage's sample data (S24). A Cargo feature cannot depend on
+# `debug_assertions`, so it is always enabled here, but every use of it in dolf-app (the
+# `--dev-usage-fixture` flag and the call of `fixture()`) is `#[cfg(debug_assertions)]`: a release
+# build never references it.
+dolf-ui = { path = "../dolf-ui", features = ["usage-fixture"] }
 dolf-window = { path = "../dolf-window" }
 thiserror.workspace = true
 tracing.workspace = true

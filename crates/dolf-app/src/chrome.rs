@@ -10,8 +10,9 @@
 //!   pressed on;
 //! - the wheel scrolls the terminal only over the pane.
 //!
-//! The hover redraws only when it changes, and the disabled targets (usage, activity, globe,
-//! folder) never count as a hover, so passing over them draws nothing.
+//! The hover redraws only when it changes, and the disabled targets (activity, globe, folder)
+//! never count as a hover, so passing over them draws nothing. The Agent usage icon opens or
+//! activates the one Agent usage tab.
 //!
 //! Titles and folder names are drawn, never logged (S17).
 
@@ -62,6 +63,8 @@ pub(crate) enum Action {
     Close(usize),
     /// `+` or New session: the New session view (E9).
     NewTab,
+    /// The title bar's chart icon: the Agent usage tab (spec §6.3).
+    Usage,
     ToggleSidebar,
 }
 
@@ -115,11 +118,7 @@ pub(crate) struct Chrome {
 fn as_hover(hit: Option<ChromeHit>) -> Option<ChromeHit> {
     match hit {
         Some(
-            ChromeHit::Usage
-            | ChromeHit::Activity
-            | ChromeHit::Globe
-            | ChromeHit::Folder
-            | ChromeHit::Caption(_),
+            ChromeHit::Activity | ChromeHit::Globe | ChromeHit::Folder | ChromeHit::Caption(_),
         )
         | None => None,
         Some(hit) => Some(hit),
@@ -137,6 +136,7 @@ fn action(hit: ChromeHit, button: MouseButton) -> Option<Action> {
         }
         (MouseButton::Left, ChromeHit::NewTab | ChromeHit::NewSession) => Some(Action::NewTab),
         (MouseButton::Left, ChromeHit::SidebarToggle) => Some(Action::ToggleSidebar),
+        (MouseButton::Left, ChromeHit::Usage) => Some(Action::Usage),
         _ => None,
     }
 }
@@ -431,6 +431,7 @@ impl Terminal {
             Action::Activate(index) => self.show_tab(window, index),
             Action::Close(index) => self.close_tab_at(window, index),
             Action::NewTab => self.open_new_session(window),
+            Action::Usage => self.open_usage(window),
             Action::ToggleSidebar => {
                 self.chrome.sidebar_open = !self.chrome.sidebar_open;
                 self.relayout(window, self.client);
@@ -506,7 +507,8 @@ mod tests {
             (LEFT, ChromeHit::NewSession, Some(Action::NewTab)),
             (LEFT, ChromeHit::SidebarToggle, Some(Action::ToggleSidebar)),
             (LEFT, ChromeHit::SessionRow(4), Some(Action::Activate(4))),
-            (LEFT, ChromeHit::Usage, None),
+            (LEFT, ChromeHit::Usage, Some(Action::Usage)),
+            (MIDDLE, ChromeHit::Usage, None),
             (LEFT, ChromeHit::Activity, None),
             (LEFT, ChromeHit::Globe, None),
             (LEFT, ChromeHit::Folder, None),
@@ -538,17 +540,15 @@ mod tests {
     #[test]
     fn disabled_targets_are_no_hover() {
         let mut c = Chrome::new();
-        for hit in [
-            ChromeHit::Usage,
-            ChromeHit::Activity,
-            ChromeHit::Globe,
-            ChromeHit::Folder,
-        ] {
+        for hit in [ChromeHit::Activity, ChromeHit::Globe, ChromeHit::Folder] {
             assert!(!c.on_move(false, Some(hit)).redraw, "{hit:?}");
         }
         assert!(c.on_move(false, Some(ChromeHit::NewTab)).redraw);
         // Off the button onto a disabled one: the hover ends once.
         assert!(c.on_move(false, Some(ChromeHit::Globe)).redraw);
+        assert!(!c.on_move(false, Some(ChromeHit::Activity)).redraw);
+        // The Agent usage icon is enabled: it hovers.
+        assert!(c.on_move(false, Some(ChromeHit::Usage)).redraw);
         assert!(!c.on_move(false, Some(ChromeHit::Usage)).redraw);
     }
 

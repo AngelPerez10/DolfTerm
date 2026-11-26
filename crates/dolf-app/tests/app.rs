@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{CLOSE_TAB, Dolfterm, NEW_TAB, NEXT_TAB, PREV_TAB, SC_MINIMIZE, SC_RESTORE};
 use dolf_render::RectF;
-use dolf_ui::chrome::theme::{SIDEBAR_W, SURFACE_2, TAB_ACTIVE};
+use dolf_ui::chrome::theme::{OUTPUT_BAR, SIDEBAR_W, SURFACE_2, TAB_ACTIVE};
 use dolf_uiprobe::{self as ui_probe, PlatformError};
 
 const SHELL_START: Duration = Duration::from_secs(10);
@@ -1259,6 +1259,167 @@ fn unfocused_click_on_folder_opens_no_picker() {
     assert!(
         log.is_ok(),
         "a focused click did not open the picker: {log:?}"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+// Agent usage: the title bar's chart icon opens the one Agent usage tab. Real runs show the
+// empty state; the sample data exists only in debug builds with `--dev-usage-fixture` (S24).
+
+/// How many 3 x 3 blocks of solid `OUTPUT_BAR` colour `shot` has inside the DIP rectangle `r`:
+/// the output bars of TOKENS BY DAY (text in that colour is too thin for a solid block).
+fn output_bar_blocks(hwnd: isize, shot: &ui_probe::Capture, r: RectF) -> usize {
+    let s = common::scale(hwnd);
+    let (x0, y0) = (common::px(r.x * s), common::px(r.y * s));
+    let x1 = common::px((r.x + r.w) * s).min(i32::try_from(shot.width).unwrap()) - 2;
+    let y1 = common::px((r.y + r.h) * s).min(i32::try_from(shot.height).unwrap()) - 2;
+    let bar = |p| near_color(pixel(shot, p), OUTPUT_BAR.0);
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| (0..3).all(|dy| (0..3).all(|dx| bar((x + dx, y + dy)))))
+        .count()
+}
+
+/// Clicks the title bar's Agent usage icon (`tabs` tabs open) and waits for its tab; returns the
+/// settled capture.
+#[cfg(debug_assertions)]
+fn open_usage_view(app: &Dolfterm, hwnd: isize, tabs: usize) -> ui_probe::Capture {
+    let icon = app.chrome(hwnd, tabs, true).right_icons[0];
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, icon));
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "Agent usage");
+    assert!(title.is_ok(), "the Agent usage tab did not open: {title:?}");
+    app.wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
+        .expect("the Agent usage view did not settle")
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_view_shows_the_empty_state_in_real_runs() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let terminal = app
+        .wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
+        .expect("the window did not settle");
+    let icon = app.chrome(hwnd, 1, true).right_icons[0];
+    // As if the window were in the background (S20): the click opens nothing.
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, icon));
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(
+        common::tab_title(&ui_probe::window_text(hwnd)),
+        "DOLFREADY",
+        "an unfocused click opened Agent usage"
+    );
+    let usage = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    assert!(
+        changed_inside(hwnd, &terminal, &usage, pane),
+        "the pane still shows the terminal"
+    );
+    assert_eq!(
+        output_bar_blocks(hwnd, &usage, pane),
+        0,
+        "the empty state drew output bars"
+    );
+    // Clicking the icon again activates the same tab: still two tabs, so closing one leaves the
+    // window open.
+    app.tab_command(hwnd, PREV_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    open_usage_view(&app, hwnd, 2);
+    app.tab_command(hwnd, CLOSE_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    assert!(app.is_running(), "a second Agent usage tab was opened");
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert!(
+        app.wait_exit(Duration::from_secs(8)).is_some(),
+        "more than one tab was left"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_view_with_fixture_draws_data() {
+    let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let usage = open_usage_view(&app, hwnd, 1);
+    let l = app.chrome(hwnd, 2, true);
+    assert!(
+        output_bar_blocks(hwnd, &usage, l.pane) > 20,
+        "no output bars in the pane"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn escape_closes_the_usage_tab() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    open_usage_view(&app, hwnd, 1);
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_ESCAPE).unwrap();
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "Esc did not close Agent usage: {title:?}");
+    // One tab is left: closing it closes the window.
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert!(
+        app.wait_exit(Duration::from_secs(8)).is_some(),
+        "the Agent usage tab is still open"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_range_click_and_wheel_change_the_view() {
+    use dolf_ui::views::usage::{Range, UsageLayout, UsageViewState, fixture, view_summary};
+    let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let before = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    let st = UsageViewState {
+        range: Range::Days7,
+        agent: None,
+        hover: None,
+        pressed: None,
+        scroll: 0.0,
+        empty: false,
+    };
+    let lay = UsageLayout::compute(pane, &view_summary(&fixture(), &st), &st);
+    let (_, days30) = lay.segments[1];
+    // An unfocused click on the segment changes nothing (S20)...
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, days30));
+    thread::sleep(Duration::from_millis(800));
+    let unfocused = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap();
+    // (the press shows; only the range text and data would differ, so compare the KPI row)
+    assert!(
+        !changed_inside(hwnd, &before, &unfocused, lay.kpis[0]),
+        "an unfocused click changed the range"
+    );
+    // ...a focused one shows 30 days.
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, days30));
+    let ranged = app
+        .wait_capture_other_than(hwnd, &unfocused, Duration::from_secs(5))
+        .expect("the range click changed nothing");
+    let ranged = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap_or(ranged);
+    assert!(changed_inside(hwnd, &before, &ranged, lay.kpis[0]));
+    // The wheel over the pane scrolls the view.
+    app.wheel(hwnd, -120);
+    assert!(
+        app.wait_capture_change(hwnd, &ranged, Duration::from_secs(5)),
+        "the wheel did not scroll"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
