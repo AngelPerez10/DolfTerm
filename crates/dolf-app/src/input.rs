@@ -11,7 +11,7 @@ use dolf_term::{
 };
 use dolf_ui::{
     CellHit, Command, Composition, KeyTranslator, PastePlan, PointerAction, PointerContext,
-    Win32KeyTranslator, cell_at, padding_px, plan_paste, shortcut,
+    Win32KeyTranslator, cell_at, plan_paste, shortcut,
 };
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
 use tracing::{debug, info};
@@ -455,7 +455,7 @@ impl Terminal {
     /// The cell under the client point (`x`, `y`).
     fn hit(&self, x: i32, y: i32) -> CellHit {
         match self.metrics() {
-            Some(cell) => cell_at((x, y), cell, padding_px(self.dpi), self.pane.grid()),
+            Some(cell) => cell_at((x, y), cell, self.terminal_origin(), self.pane.grid()),
             None => CellHit {
                 row: 0,
                 col: 0,

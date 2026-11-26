@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The recording `Canvas` (`chrome::recorder`) for tests of other crates.
+test-support = []
+
 [dependencies]
 dolf-term = { path = "../dolf-term" }
 dolf-window = { path = "../dolf-window" }

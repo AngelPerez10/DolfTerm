@@ -1,4 +1,4 @@
-//! Grid layout: how many cells fit in the client area.
+//! Grid layout: how many cells fit in the terminal pane, and which cell is under a point.
 
 use dolf_render::CellMetrics;
 use dolf_term::{GridSize, MAX_COLS, MAX_ROWS, Side};
@@ -11,11 +11,12 @@ pub fn padding_px(dpi: u32) -> f32 {
     10.0 * dpi / 96.0
 }
 
-/// Cells that fit in `client_px` after removing `padding_px` on every side; `None` when the
-/// client area is empty on any axis (minimised).
+/// Cells that fit in the terminal pane `area_px` (its size in physical pixels, not the whole
+/// client area) after removing `padding_px` on every side; `None` when the pane is empty on any
+/// axis (minimised).
 #[must_use]
-pub fn grid_for(client_px: (u32, u32), cell: CellMetrics, padding_px: f32) -> Option<GridSize> {
-    let (w, h) = client_px;
+pub fn grid_for(area_px: (u32, u32), cell: CellMetrics, padding_px: f32) -> Option<GridSize> {
+    let (w, h) = area_px;
     if w == 0 || h == 0 {
         return None;
     }
@@ -40,15 +41,21 @@ pub struct CellHit {
     pub side: Side,
 }
 
-/// Maps a client-area pixel position to the cell under it.
+/// Maps a client-area pixel position to the cell under it, for a grid whose top-left cell
+/// starts at the client pixel `origin_px` (the pane origin plus the padding).
 #[must_use]
-pub fn cell_at(pos_px: (i32, i32), cell: CellMetrics, padding_px: f32, grid: GridSize) -> CellHit {
+pub fn cell_at(
+    pos_px: (i32, i32),
+    cell: CellMetrics,
+    origin_px: (f32, f32),
+    grid: GridSize,
+) -> CellHit {
     let cw = cell.width_px.max(1.0);
     let ch = cell.height_px.max(1.0);
     #[allow(clippy::cast_precision_loss)]
     let (x, y) = (
-        (pos_px.0 as f32 - padding_px) / cw,
-        (pos_px.1 as f32 - padding_px) / ch,
+        (pos_px.0 as f32 - origin_px.0) / cw,
+        (pos_px.1 as f32 - origin_px.1) / ch,
     );
     let cols = grid.cols.max(1);
     let (col, side) = if x.is_nan() || x < 0.0 {
@@ -113,7 +120,7 @@ mod tests {
     fn cell_at_maps_pixels_to_cells() {
         let g = GridSize::new(80, 24);
         let c = cell(10.0, 20.0);
-        let hit = |x, y| cell_at((x, y), c, 10.0, g);
+        let hit = |x, y| cell_at((x, y), c, (10.0, 10.0), g);
         assert_eq!(
             hit(15, 15),
             CellHit {
@@ -141,14 +148,34 @@ mod tests {
     }
 
     #[test]
+    fn cell_at_uses_the_pane_origin() {
+        let g = GridSize::new(80, 24);
+        let c = cell(10.0, 20.0);
+        let origin = (291.0, 54.0);
+        assert_eq!(
+            cell_at((291, 54), c, origin, g),
+            CellHit {
+                row: 0,
+                col: 0,
+                side: Side::Left
+            }
+        );
+        let left = cell_at((290, 54), c, origin, g);
+        assert_eq!((left.row, left.col, left.side), (0, 0, Side::Left));
+        assert_eq!(cell_at((301, 74), c, origin, g).col, 1);
+        assert_eq!(cell_at((301, 74), c, origin, g).row, 1);
+        assert_eq!(cell_at((301, 53), c, origin, g).row, -1);
+    }
+
+    #[test]
     fn cell_at_outside_the_grid() {
         let g = GridSize::new(80, 24);
         let c = cell(10.0, 20.0);
-        assert!(cell_at((15, -30), c, 10.0, g).row < 0);
-        assert_eq!(cell_at((15, 5000), c, 10.0, g).row, 249);
-        let far = cell_at((100_000, 15), c, 10.0, g);
+        assert!(cell_at((15, -30), c, (10.0, 10.0), g).row < 0);
+        assert_eq!(cell_at((15, 5000), c, (10.0, 10.0), g).row, 249);
+        let far = cell_at((100_000, 15), c, (10.0, 10.0), g);
         assert_eq!((far.col, far.side), (79, Side::Right));
-        assert_eq!(cell_at((-50, 15), c, 10.0, g).col, 0);
+        assert_eq!(cell_at((-50, 15), c, (10.0, 10.0), g).col, 0);
     }
 
     #[test]

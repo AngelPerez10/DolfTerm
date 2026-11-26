@@ -1,0 +1,72 @@
+//! The window chrome: the title bar with the tabs, the caption buttons and the sidebar.
+//!
+//! [`ChromeLayout`] places every element in DIPs for a client size, answers which element is
+//! under a point and gives the window the title-bar regions in physical pixels;
+//! [`draw_title_bar`] draws the bar onto a [`dolf_render::Canvas`]. Nothing here touches the GPU
+//! or the window, so all of it is tested with a recording canvas.
+//!
+//! Tab titles are drawn, never logged (S17).
+
+mod draw;
+mod layout;
+#[cfg(any(test, feature = "test-support"))]
+pub mod recorder;
+pub mod sidebar;
+pub mod theme;
+mod titlebar;
+
+pub use layout::ChromeLayout;
+pub use sidebar::{SessionRow, SidebarView};
+pub use titlebar::{draw_title_bar, tab_label};
+
+use dolf_render::LogoId;
+use dolf_window::CaptionButton;
+
+/// What a tab shows.
+#[derive(Debug, Clone)]
+pub struct TabView {
+    /// Already sanitised by `dolf-term`; see [`tab_label`] for an empty title.
+    pub title: String,
+    /// Always [`LogoId::Terminal`] for now.
+    pub logo: LogoId,
+    /// The tab rang its bell while it was not active.
+    pub bell: bool,
+}
+
+/// Everything the chrome needs to draw a frame besides its layout.
+#[derive(Debug, Clone, Default)]
+pub struct ChromeState {
+    pub tabs: Vec<TabView>,
+    /// Index of the active tab in `tabs`.
+    pub active: usize,
+    pub sidebar_open: bool,
+    pub maximized: bool,
+    /// The window has the keyboard focus.
+    pub focused: bool,
+    /// The element under the pointer.
+    pub hover: Option<ChromeHit>,
+    /// The element the pointer went down on, until it goes up.
+    pub pressed: Option<ChromeHit>,
+    pub sidebar: SidebarView,
+}
+
+/// An element of the chrome the pointer can act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChromeHit {
+    SidebarToggle,
+    /// A tab, by its index in [`ChromeState::tabs`].
+    Tab(usize),
+    /// The close glyph of a tab.
+    TabClose(usize),
+    NewTab,
+    /// Right icons: agent usage, activity and the globe (disabled for now).
+    Usage,
+    Activity,
+    Globe,
+    Caption(CaptionButton),
+    /// Sidebar controls.
+    NewSession,
+    Folder,
+    /// A session row of the sidebar, by tab index.
+    SessionRow(usize),
+}

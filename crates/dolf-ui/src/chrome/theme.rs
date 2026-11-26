@@ -1,0 +1,97 @@
+//! Colours, sizes and glyphs of the window chrome, from the prototype. Every size is in DIPs.
+
+use dolf_render::Color;
+
+// --- Colours -------------------------------------------------------------------------------
+
+/// Background of the window, the title bar and the sidebar.
+pub const BG: Color = Color(0x0000_0000);
+/// Raised surfaces, from the lowest to the highest.
+pub const SURFACE_1: Color = Color(0x000d_0d0d);
+pub const SURFACE_2: Color = Color(0x0014_1414);
+pub const SURFACE_3: Color = Color(0x001f_1f1f);
+/// Hairlines and separators.
+pub const HAIRLINE: Color = Color(0x001a_1a1a);
+/// Primary text.
+pub const TEXT: Color = Color(0x00ed_eded);
+/// Secondary text.
+pub const TEXT_SECONDARY: Color = Color(0x008a_8a8a);
+/// Icons and the text of an inactive tab.
+pub const ICON: Color = Color(0x009a_9a9a);
+/// The `DolfTerm` label next to the sidebar button.
+pub const LABEL: Color = Color(0x00cf_cfcf);
+/// A disabled control: [`ICON`] at 45 % opacity over [`BG`].
+pub const DISABLED: Color = Color(0x0045_4545);
+/// Fill of the active tab.
+pub const TAB_ACTIVE: Color = Color(0x000f_0f0f);
+/// Fill of a tab under the pointer.
+pub const TAB_HOVER: Color = Color(0x000a_0a0a);
+/// Fill of a caption button under the pointer.
+pub const CAPTION_HOVER: Color = Color(0x001a_1a1a);
+/// Fill of the close button under the pointer.
+pub const CLOSE_HOVER: Color = Color(0x00c4_2b1c);
+/// Glyph of the close button under the pointer.
+pub const CLOSE_GLYPH_HOVER: Color = Color(0x00ff_ffff);
+/// Caption glyphs while the window is not focused.
+pub const CAPTION_UNFOCUSED: Color = Color(0x005a_5a5a);
+/// Accent: the bell dot of a tab.
+pub const ACCENT: Color = Color(0x004c_9ffe);
+
+// --- Sizes ---------------------------------------------------------------------------------
+
+/// Height of the title bar.
+pub const TITLE_BAR_H: f32 = 44.0;
+/// Width of the open sidebar; a 1 DIP separator follows it.
+pub const SIDEBAR_W: f32 = 280.0;
+/// Width of a caption button (its height is [`TITLE_BAR_H`]).
+pub const CAPTION_BTN_W: f32 = 46.0;
+/// Widest a tab gets.
+pub const TAB_MAX_W: f32 = 200.0;
+/// Narrowest a tab gets; tabs that do not fit at this width are not drawn.
+pub const TAB_MIN_W: f32 = 100.0;
+/// Width of the new-tab button (its height is [`TITLE_BAR_H`]).
+pub const PLUS_W: f32 = 36.0;
+/// Side of a square icon button (the right icons and the sidebar button).
+pub const RIGHT_ICON: f32 = 32.0;
+/// Distance between the left edges of two right icons.
+pub const RIGHT_ICON_STRIDE: f32 = 36.0;
+
+/// Width of the vertical separators (after each tab and after the sidebar).
+pub const SEPARATOR_W: f32 = 1.0;
+/// Left edge of the sidebar button.
+pub const SIDEBAR_TOGGLE_X: f32 = 12.0;
+/// Left edge of the `DolfTerm` label, and of the tabs with the sidebar closed.
+pub const AFTER_TOGGLE_X: f32 = 52.0;
+/// Free space between the new-tab button and the right icons, and between the right icons and
+/// the caption buttons (it drags the window).
+pub const RIGHT_GAP: f32 = 8.0;
+/// Offset of the tab logo from the left edge of the tab.
+pub const TAB_LOGO_X: f32 = 14.0;
+/// Side of the tab logo.
+pub const TAB_LOGO: f32 = 16.0;
+/// Offset of the tab title from the left edge of the tab.
+pub const TAB_TITLE_X: f32 = 38.0;
+/// Side of the square that holds a tab's close glyph.
+pub const TAB_CLOSE: f32 = 24.0;
+/// Space between the close square and the right edge of the tab.
+pub const TAB_CLOSE_PAD: f32 = 8.0;
+/// Diameter of the bell dot, and the space after it.
+pub const BELL_DOT: f32 = 6.0;
+/// Side of the hover fill of the new-tab button.
+pub const PLUS_HOVER: f32 = 28.0;
+/// Corner radius of the hover fill of the icon buttons.
+pub const ICON_RADIUS: f32 = 6.0;
+/// Corner radius of the hover fill of a tab's close square.
+pub const TAB_CLOSE_RADIUS: f32 = 4.0;
+
+// --- Glyphs (Segoe Fluent Icons) -----------------------------------------------------------
+
+pub const GLYPH_MINIMIZE: char = '\u{E921}';
+pub const GLYPH_MAXIMIZE: char = '\u{E922}';
+pub const GLYPH_RESTORE: char = '\u{E923}';
+pub const GLYPH_CLOSE: char = '\u{E8BB}';
+pub const GLYPH_ADD: char = '\u{E710}';
+pub const GLYPH_SIDEBAR: char = '\u{E700}';
+pub const GLYPH_CHART: char = '\u{E9D2}';
+pub const GLYPH_PULSE: char = '\u{E95E}';
+pub const GLYPH_GLOBE: char = '\u{E774}';

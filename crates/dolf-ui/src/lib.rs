@@ -1,7 +1,9 @@
-//! Safe UI logic of `DolfTerm`: key translation, grid layout and terminal pane state.
+//! Safe UI logic of `DolfTerm`: key translation, grid layout, terminal pane state and the window
+//! chrome (layout, hit testing and drawing onto a `Canvas`).
 //! No GPU, windows or sessions live here.
 #![forbid(unsafe_code)]
 
+pub mod chrome;
 mod composition;
 mod keys;
 mod layout;
@@ -11,6 +13,10 @@ mod pointer;
 mod shortcuts;
 mod win32_keys;
 
+pub use chrome::{
+    ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabView, draw_title_bar,
+    tab_label,
+};
 pub use composition::{Composition, overlay_composition};
 pub use keys::KeyTranslator;
 pub use layout::{CellHit, cell_at, grid_for, padding_px};

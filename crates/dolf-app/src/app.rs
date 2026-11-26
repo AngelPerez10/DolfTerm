@@ -422,7 +422,15 @@ impl Terminal {
         }
     }
 
-    /// Recomputes the grid for `client_px` and resizes the session if it changed.
+    /// Client pixel of the top-left corner of the first cell: for now the terminal pane is the
+    /// whole client area, so it is the padding on both axes.
+    fn terminal_origin(&self) -> (f32, f32) {
+        let pad = padding_px(self.dpi);
+        (pad, pad)
+    }
+
+    /// Recomputes the grid for `client_px` (for now the terminal pane is the whole client area)
+    /// and resizes the session if it changed.
     fn relayout(&mut self, client_px: (u32, u32)) {
         let Some(cell) = self.metrics() else {
             return;
@@ -479,9 +487,9 @@ impl Terminal {
         let (Some((row, col)), Some(cell)) = (self.ime_anchor, self.metrics()) else {
             return;
         };
-        let pad = padding_px(self.dpi);
-        let x = pad + cell.width_px * f32::from(col);
-        let y = pad + cell.height_px * f32::from(row);
+        let origin = self.terminal_origin();
+        let x = origin.0 + cell.width_px * f32::from(col);
+        let y = origin.1 + cell.height_px * f32::from(row);
         // Client coordinates are far inside the `i32` range.
         #[allow(clippy::cast_possible_truncation)]
         let (x, y, h) = (
@@ -777,7 +785,7 @@ impl App for Terminal {
         if self.minimized {
             return Control::Idle;
         }
-        let pad = padding_px(self.dpi);
+        let origin = self.terminal_origin();
         let Some(gfx) = self.gfx.as_mut() else {
             return self.recover(window);
         };
@@ -787,7 +795,7 @@ impl App for Terminal {
             gfx,
             |gfx| {
                 gfx.renderer
-                    .draw(&gfx.gpu, &gfx.surface, frame, (pad, pad), focused)
+                    .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)
             },
             |gfx| gfx.surface.present(),
         );
