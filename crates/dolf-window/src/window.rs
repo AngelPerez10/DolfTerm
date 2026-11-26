@@ -88,7 +88,8 @@
 //!   synchronous send (the system refuses to post either, see the test
 //!   `posted_pointer_messages_are_refused`, and marshals a cross-process send), and never when
 //!   null. A spoof from this process could only pass a bad pointer through code that already
-//!   has the window.
+//!   has the window. Maximized, `WM_NCCALCSIZE` also asks the shell which monitor edges hold
+//!   an auto-hide taskbar (`SHAppBarMessage`); a spoof only repeats those queries.
 //! - `WM_NCHITTEST`: answers with the app's regions inside the client area and, outside it,
 //!   with `DefWindowProcW`'s answer only if it is a resize edge (anything else becomes
 //!   `HTNOWHERE`). It changes no state.
@@ -123,7 +124,8 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{
-    BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient, ValidateRect,
+    BLACK_BRUSH, GetMonitorInfoW, GetStockObject, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+    MonitorFromWindow, ScreenToClient, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
@@ -135,6 +137,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
     ToUnicodeEx, TrackMouseEvent, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL, VK_F4, VK_LCONTROL,
     VK_LMENU, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_SCROLL, VK_SHIFT, VK_SPACE,
+};
+use windows::Win32::UI::Shell::{
+    ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE, ABS_AUTOHIDE,
+    APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, GWLP_USERDATA,
@@ -1116,8 +1122,47 @@ fn client_extent(hwnd: HWND) -> (i32, i32) {
     (rect.right - rect.left, rect.bottom - rect.top)
 }
 
+/// Which edges of the monitor of `hwnd` hold an auto-hide taskbar, as (left, top, right,
+/// bottom). Asks the shell (`SHAppBarMessage`) only when some taskbar auto-hides; all `false`
+/// if the monitor cannot be read.
+fn autohide_edges(hwnd: HWND) -> (bool, bool, bool, bool) {
+    let none = (false, false, false, false);
+    let size = u32::try_from(std::mem::size_of::<APPBARDATA>()).unwrap_or(0);
+    let mut query = APPBARDATA {
+        cbSize: size,
+        ..Default::default()
+    };
+    // SAFETY: a valid, sized APPBARDATA alive for the call.
+    let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &raw mut query) };
+    if state & ABS_AUTOHIDE as usize == 0 {
+        return none;
+    }
+    // SAFETY: any window handle; the default makes the call never fail.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO {
+        cbSize: u32::try_from(std::mem::size_of::<MONITORINFO>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: a valid, sized out pointer; an invalid monitor only makes the call fail.
+    if !unsafe { GetMonitorInfoW(monitor, &raw mut info) }.as_bool() {
+        return none;
+    }
+    let on = |edge: u32| {
+        let mut data = APPBARDATA {
+            cbSize: size,
+            uEdge: edge,
+            rc: info.rcMonitor,
+            ..Default::default()
+        };
+        // SAFETY: as above; the result is the bar's window handle, or 0 if there is none.
+        unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &raw mut data) != 0 }
+    };
+    (on(ABE_LEFT), on(ABE_TOP), on(ABE_RIGHT), on(ABE_BOTTOM))
+}
+
 /// `WM_NCCALCSIZE` of a custom frame: takes [`chrome::client_insets`] off the proposed window
-/// rectangle. With wParam TRUE lParam points to `NCCALCSIZE_PARAMS`, whose first member is
+/// rectangle, and maximized also [`chrome::autohide_insets`] (so an auto-hide taskbar can still
+/// come up). With wParam TRUE lParam points to `NCCALCSIZE_PARAMS`, whose first member is
 /// that rectangle; with FALSE it points to the rectangle itself. Either way the first `RECT`
 /// becomes the client area.
 fn nc_calc_size(state: &State, hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
@@ -1126,7 +1171,13 @@ fn nc_calc_size(state: &State, hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
         return None;
     }
     let frame = frame_px(state.frame_dpi(hwnd));
-    let (l, t, r, b) = chrome::client_insets(is_zoomed(hwnd), frame);
+    let maximized = is_zoomed(hwnd);
+    let (mut l, mut t, mut r, mut b) = chrome::client_insets(maximized, frame);
+    if maximized {
+        let (left, top, right, bottom) = autohide_edges(hwnd);
+        let gap = chrome::autohide_insets(left, top, right, bottom);
+        (l, t, r, b) = (l + gap.0, t + gap.1, r + gap.2, b + gap.3);
+    }
     // SAFETY: WM_NCCALCSIZE always arrives through a synchronous send (the system refuses to
     // post it, see the test `posted_pointer_messages_are_refused`, and marshals it across
     // processes) whose non-null lParam points to a writable RECT (alone or first in

@@ -87,6 +87,33 @@ pub(crate) fn client_insets(maximized: bool, frame: i32) -> (i32, i32, i32, i32)
     }
 }
 
+/// Pixels a maximized window leaves uncovered on each monitor edge that holds an auto-hide
+/// taskbar, as Windows Terminal and Chromium do.
+pub(crate) const AUTOHIDE_GAP: i32 = 2;
+
+/// What `WM_NCCALCSIZE` of a maximized window also takes off the client area, as (left, top,
+/// right, bottom), given which edges of its monitor hold an auto-hide taskbar: [`AUTOHIDE_GAP`]
+/// on each of those edges.
+///
+/// Maximized, [`client_insets`] makes the client area exactly the monitor's work area, and with
+/// an auto-hide taskbar the work area is the whole monitor: Windows then treats the window as
+/// fullscreen and the taskbar no longer comes up when the pointer reaches that edge. The gap
+/// keeps the edge free for it.
+#[must_use]
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "one independent flag per monitor edge, in RECT order"
+)]
+pub(crate) fn autohide_insets(
+    left: bool,
+    top: bool,
+    right: bool,
+    bottom: bool,
+) -> (i32, i32, i32, i32) {
+    let gap = |on: bool| if on { AUTOHIDE_GAP } else { 0 };
+    (gap(left), gap(top), gap(right), gap(bottom))
+}
+
 /// The hit-test code of the client point `p` in a client area of size `client`, for the
 /// regions `r` and a resize frame `frame` pixels thick (S16: only the app's regions and the
 /// resize edge produce codes). In order:
@@ -191,6 +218,16 @@ mod tests {
     #[test]
     fn maximized_client_insets_by_frame() {
         assert_eq!(client_insets(true, 8), (8, 8, 8, 8));
+    }
+
+    #[test]
+    fn autohide_taskbar_edges_keep_a_gap() {
+        assert_eq!(autohide_insets(false, false, false, false), (0, 0, 0, 0));
+        assert_eq!(autohide_insets(false, false, false, true), (0, 0, 0, 2));
+        assert_eq!(autohide_insets(true, false, false, false), (2, 0, 0, 0));
+        assert_eq!(autohide_insets(false, true, false, false), (0, 2, 0, 0));
+        assert_eq!(autohide_insets(false, false, true, false), (0, 0, 2, 0));
+        assert_eq!(autohide_insets(true, true, true, true), (2, 2, 2, 2));
     }
 
     #[test]
