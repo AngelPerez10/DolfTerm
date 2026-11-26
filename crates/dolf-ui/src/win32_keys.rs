@@ -17,9 +17,11 @@ const VK_PROCESSKEY: u16 = 0xE5;
 /// committed IME text) is sent as `vk` 0 down/up pairs, one per UTF-16 unit.
 #[derive(Debug, Default)]
 pub struct Win32KeyTranslator {
-    /// The last key-down carried a character: every `WM_CHAR` is dropped until the next
-    /// key-down, so the down's character stands and nothing is sent twice.
-    drop_chars: bool,
+    /// The character of the last key-down. Its own `WM_CHAR`s are dropped, up to and including
+    /// the first one equal to it (a dead key can add a `WM_CHAR` before it), so the down's
+    /// character stands and nothing is sent twice. Later text with no key of its own (posted
+    /// `WM_CHAR`, accessibility tools) is sent. Reset by the next key-down.
+    drop_until: Option<char>,
     /// A shortcut ran for the current key-down: its control character is dropped. Survives
     /// [`Win32KeyTranslator::reset`] (same rules as `KeyTranslator`).
     shortcut: bool,
@@ -31,7 +33,7 @@ pub struct Win32KeyTranslator {
 impl Win32KeyTranslator {
     /// Handles a key-down.
     pub fn on_key_down(&mut self, k: &KeyInput) -> Vec<Win32Key> {
-        self.drop_chars = false;
+        self.drop_until = None;
         self.shortcut = false;
         if k.vk == VK_PROCESSKEY || is_alt_numpad_digit(k) {
             return Vec::new();
@@ -40,7 +42,7 @@ impl Win32KeyTranslator {
             .unicode
             .and_then(|c| u16::try_from(u32::from(c)).ok())
             .unwrap_or(0);
-        self.drop_chars = unit != 0;
+        self.drop_until = (unit != 0).then_some(k.unicode).flatten();
         self.sent_down.insert((k.vk, k.scan, k.extended));
         vec![Self::record(k, unit, true)]
     }
@@ -58,7 +60,10 @@ impl Win32KeyTranslator {
         if std::mem::take(&mut self.shortcut) && ch.is_control() {
             return Vec::new();
         }
-        if self.drop_chars {
+        if let Some(own) = self.drop_until {
+            if ch == own {
+                self.drop_until = None;
+            }
             return Vec::new();
         }
         let mut units = [0u16; 2];
@@ -81,13 +86,13 @@ impl Win32KeyTranslator {
     /// Marks the current key-down as consumed by a shortcut: its control character is dropped,
     /// also after a [`Win32KeyTranslator::reset`].
     pub fn consumed(&mut self) {
-        self.drop_chars = false;
+        self.drop_until = None;
         self.shortcut = true;
     }
 
     /// Clears the pending drop (call on focus loss), except that of a consumed shortcut key.
     pub fn reset(&mut self) {
-        self.drop_chars = false;
+        self.drop_until = None;
     }
 
     fn record(k: &KeyInput, unicode: u16, down: bool) -> Win32Key {
@@ -211,6 +216,17 @@ mod tests {
             1
         );
         assert_eq!(t.on_key_down(&key(0x61, None, 0)).len(), 1);
+    }
+
+    #[test]
+    fn text_after_the_keys_own_char_is_sent() {
+        // A posted key's WM_CHAR comes after its key-up; text with no key of its own follows.
+        let mut t = Win32KeyTranslator::default();
+        let esc = key(0x1B, Some('\u{1b}'), 0);
+        t.on_key_down(&esc);
+        t.on_key_up(&esc);
+        assert_eq!(t.on_text('\u{1b}'), Vec::new());
+        assert_eq!(t.on_text('t').len(), 2);
     }
 
     #[test]

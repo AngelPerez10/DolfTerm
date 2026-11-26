@@ -499,9 +499,8 @@ fn win32_mode_typing_reaches_the_shell() {
     let mut app = Dolfterm::launch(&[]);
     let hwnd = app.window();
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
-    // Characters without a key of their own (as an IME or Alt+numpad sends them). They come
-    // first: a posted key's WM_CHAR arrives after its WM_KEYUP, so text posted after a key is
-    // still taken for that key's character and dropped.
+    // Characters without a key of their own (as an IME or Alt+numpad sends them), then keys.
+    // A posted key's WM_CHAR arrives after its WM_KEYUP and is dropped as the key's own.
     app.type_text(hwnd, "title DOLFREADY\r");
     let ready = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "DOLFREADY");
     assert!(ready.is_ok(), "the shell did not answer: {ready:?}");
@@ -520,4 +519,28 @@ fn win32_mode_typing_reaches_the_shell() {
         "win32-input-mode was never used"
     );
     assert!(!log.contains("dolfw32"), "typed text reached the log");
+}
+
+#[test]
+/// The bench's sequence: plain text, a posted Escape, then text with no key of its own. The
+/// Escape's own `WM_CHAR` must be dropped, and the text after it must reach the shell.
+fn text_after_a_posted_key_reaches_the_shell() {
+    let app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    app.type_text(hwnd, "title READY\r");
+    let ready = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "READY");
+    assert!(ready.is_ok(), "shell did not answer: {ready:?}");
+    for _ in 0..20 {
+        app.type_text(hwnd, "x");
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    ui_probe::post_key(hwnd, app.pid, 0x1B).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    app.type_text(hwnd, "title BENCH\r");
+    let t = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "BENCH");
+    assert!(
+        t.is_ok(),
+        "text after Escape was dropped: title stayed {t:?}"
+    );
 }
