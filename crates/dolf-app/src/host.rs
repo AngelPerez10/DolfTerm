@@ -1,11 +1,14 @@
-//! What the app needs from the desktop around the terminal: the clipboard and modal dialogs.
+//! What the app needs from the desktop around the terminal: the clipboard, modal dialogs and the
+//! folder picker.
 //!
 //! [`RealHost`] uses the Windows clipboard (opened with the app's window as owner) and message
 //! boxes owned by the window. Debug builds can replace it with [`TestHost`]
 //! (`--test-host-dir`, security rule S10), which keeps the clipboard and the dialog answers in
 //! files, so automatic tests never touch the user's clipboard or show a dialog.
 //!
-//! Nothing here logs clipboard text or dialog bodies; only lengths and error codes.
+//! Nothing here logs clipboard text, dialog bodies or folder paths; only lengths and error codes.
+
+use std::path::{Path, PathBuf};
 
 use dolf_platform::clipboard::{self, ClipboardError};
 use dolf_ui::MAX_PASTE_BYTES;
@@ -36,6 +39,9 @@ pub(crate) trait Host: std::fmt::Debug {
     fn confirm(&mut self, window: &Window, title: &str, body: &str) -> bool;
     /// Informs the user.
     fn notify(&mut self, window: &Window, title: &str, body: &str);
+    /// Asks the user for a folder, starting in `initial`; `None` if cancelled. The caller
+    /// validates what it gets (S22).
+    fn pick_folder(&self, window: &Window, initial: Option<&Path>) -> Option<PathBuf>;
 }
 
 /// Security rule S9: an application's OSC 52 copy reaches the clipboard only while the window
@@ -105,6 +111,10 @@ impl Host for RealHost {
     fn notify(&mut self, window: &Window, title: &str, body: &str) {
         window.notify(title, body);
     }
+
+    fn pick_folder(&self, window: &Window, initial: Option<&Path>) -> Option<PathBuf> {
+        window.pick_folder(initial)
+    }
 }
 
 /// Debug builds only (`--test-host-dir`): the clipboard and the dialogs are files in `dir`.
@@ -113,8 +123,10 @@ impl Host for RealHost {
 ///   an unreadable one (not UTF-8, say) an unavailable clipboard. A copy overwrites it.
 /// - `confirm-answer` answers every confirmation: `yes` is OK, anything else (or no file) is
 ///   Cancel.
+/// - `pick-folder.txt` answers every folder picker with the path it holds (trimmed); no file, or
+///   an empty one, is a cancelled picker. It is not validated here: the app does that (S22).
 /// - Each dialog appends a line to `dialogs.log`: `confirm <lines>` (the line count the paste
-///   confirmation names) or `notify`.
+///   confirmation names), `notify` or `pick`.
 #[cfg(debug_assertions)]
 #[derive(Debug)]
 pub(crate) struct TestHost {
@@ -150,6 +162,23 @@ impl TestHost {
             .is_ok_and(|answer| answer.trim() == "yes")
     }
 
+    /// The folder `pick-folder.txt` names (read bounded), recording the picker.
+    pub(crate) fn picked(&self) -> Option<PathBuf> {
+        self.record("pick");
+        let answer = self.dir.join("pick-folder.txt");
+        match dolf_platform::fsutil::read_bounded(&answer, PICK_MAX_BYTES) {
+            Ok(Some(text)) => {
+                let text = text.trim();
+                (!text.is_empty()).then(|| PathBuf::from(text))
+            }
+            Ok(None) => None,
+            Err(err) => {
+                debug!(kind = ?err.kind(), "test folder answer not readable");
+                None
+            }
+        }
+    }
+
     /// Appends `line` to `dialogs.log`.
     pub(crate) fn record(&self, line: &str) {
         use std::io::Write;
@@ -163,6 +192,10 @@ impl TestHost {
         }
     }
 }
+
+/// Largest `pick-folder.txt` the test host reads.
+#[cfg(debug_assertions)]
+const PICK_MAX_BYTES: u64 = 65_536;
 
 /// The line count a paste confirmation names: 1 for "Paste this line?", `n` for
 /// "Paste n lines?", 0 for any other text.
@@ -193,6 +226,10 @@ impl Host for TestHost {
 
     fn notify(&mut self, _window: &Window, _title: &str, _body: &str) {
         self.record("notify");
+    }
+
+    fn pick_folder(&self, _window: &Window, _initial: Option<&Path>) -> Option<PathBuf> {
+        self.picked()
     }
 }
 
@@ -243,7 +280,16 @@ mod tests {
         std::fs::write(dir.path().join("confirm-answer"), "yes\n").unwrap();
         assert!(host.answer("Paste this line? It ends with a line break."));
         host.record("notify");
+        // No answer file: a cancelled picker; the answer is trimmed, not validated.
+        assert_eq!(host.picked(), None);
+        std::fs::write(dir.path().join("pick-folder.txt"), " C:/dev/x \r\n").unwrap();
+        assert_eq!(host.picked(), Some(PathBuf::from("C:/dev/x")));
+        std::fs::write(dir.path().join("pick-folder.txt"), "relative").unwrap();
+        assert_eq!(host.picked(), Some(PathBuf::from("relative")));
         let log = std::fs::read_to_string(dir.path().join("dialogs.log")).unwrap();
-        assert_eq!(log, "confirm 2\nconfirm 3\nconfirm 1\nnotify\n");
+        assert_eq!(
+            log,
+            "confirm 2\nconfirm 3\nconfirm 1\nnotify\npick\npick\npick\n"
+        );
     }
 }

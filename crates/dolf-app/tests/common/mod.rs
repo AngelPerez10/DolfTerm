@@ -421,3 +421,66 @@ impl Drop for Dolfterm {
         let _ = &self.dir;
     }
 }
+
+/// `VK_RETURN` and `VK_ESCAPE`.
+pub(crate) const VK_RETURN: u16 = 0x0D;
+pub(crate) const VK_ESCAPE: u16 = 0x1B;
+
+/// Where the New session view's buttons are, in client pixels.
+pub(crate) struct NewSessionPoints {
+    /// Inside the folder button, at the left of the view's column.
+    pub(crate) folder: (i32, i32),
+    /// Inside Open terminal, at the right of the column.
+    pub(crate) open_terminal: (i32, i32),
+}
+
+impl Dolfterm {
+    /// The New session view's buttons with `tabs` tabs and the sidebar open. The column is
+    /// centred in the pane (720 DIP at most, 32 DIP side margins) and its top row starts at
+    /// `max(48, (pane height - 260) / 3)` below the pane's top; the folder button starts at the
+    /// column's left and Open terminal ends at its right, whatever the text widths.
+    pub(crate) fn new_session_points(&self, hwnd: isize, tabs: usize) -> NewSessionPoints {
+        let pane = self.chrome(hwnd, tabs, true).pane;
+        let col_w = 720.0_f32.min((pane.w - 64.0).max(0.0));
+        let left = pane.x + (pane.w - col_w) / 2.0;
+        let top = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
+        let at = |x: f32| {
+            Self::center_px(
+                hwnd,
+                RectF {
+                    x,
+                    y: top,
+                    w: 0.0,
+                    h: 32.0,
+                },
+            )
+        };
+        NewSessionPoints {
+            folder: at(left + 20.0),
+            open_terminal: at(left + col_w - 14.0),
+        }
+    }
+
+    /// Opens a terminal tab the way a user does: `NewTab` opens the New session view, and Enter
+    /// (after the `WM_SETFOCUS` a real activation delivers: view actions need the focus, S20)
+    /// opens a terminal in its folder. Returns once the view showed; the shell starts later.
+    pub(crate) fn open_terminal_tab(&self, hwnd: isize) {
+        self.tab_command(hwnd, NEW_TAB);
+        let title = Self::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+        assert!(
+            title.is_ok(),
+            "the New session view did not open: {title:?}"
+        );
+        ui_probe::post_focus(hwnd, self.pid).unwrap();
+        ui_probe::post_key(hwnd, self.pid, VK_RETURN).unwrap();
+    }
+
+    /// Writes the folder the test host's picker answers with (`pick-folder.txt`).
+    pub(crate) fn set_picked_folder(&self, folder: &std::path::Path) {
+        std::fs::write(
+            self.host_dir().join("pick-folder.txt"),
+            folder.to_str().unwrap(),
+        )
+        .unwrap();
+    }
+}

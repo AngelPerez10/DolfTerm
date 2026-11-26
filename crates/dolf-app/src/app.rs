@@ -15,12 +15,14 @@
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use dolf_config::state::State;
 use dolf_config::{ClipboardSetting, Config};
 use dolf_render::{
     CellMetrics, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, RenderError, Surface,
@@ -28,8 +30,10 @@ use dolf_render::{
 };
 use dolf_session::{ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager};
 use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
+use dolf_ui::chrome::theme::BG;
 use dolf_ui::{
-    AGENTS, Command, draw_sidebar, draw_title_bar, grid_for, overlay_composition, padding_px,
+    AGENTS, Command, NewSessionLayout, draw_new_session, draw_sidebar, draw_title_bar, grid_for,
+    overlay_composition, padding_px,
 };
 use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions};
 use tracing::{debug, info, warn};
@@ -46,9 +50,12 @@ mod chrome;
 mod input;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "views.rs"]
+mod views;
 
 use chrome::Chrome;
-use tabs::{Launched, TabId, Tabs};
+use tabs::{Launched, Tab, TabId, Tabs};
+use views::BranchRead;
 
 /// Window title while the active tab has none; also the suffix of a tab's title.
 const TITLE: &str = "DolfTerm";
@@ -102,6 +109,8 @@ pub(crate) struct Shared {
     events: Mutex<VecDeque<SessionEvent>>,
     /// The agents found on `PATH`, once the `dolf-agents` thread looked.
     agents: Mutex<Option<Vec<LogoId>>>,
+    /// Branches read by the `dolf-git` threads for New session tabs, in arrival order.
+    branches: Mutex<VecDeque<BranchRead>>,
     /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The closer thread finished closing every session.
@@ -213,13 +222,18 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     };
     let mut tabs = Tabs::default();
     if let Some(first) = tabs.new_tab(grid) {
-        tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid)?;
+        tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid, None)?;
     }
     spawn_agent_scan(shared, &waker);
     #[cfg(debug_assertions)]
     if let Some(after) = options.test_panic_after {
         arm_test_panic(shared, &waker, after)?;
     }
+
+    let state_path = state_path(options);
+    let state = state_path
+        .as_deref()
+        .map_or_else(State::default, load_state);
 
     let gfx = Gfx::new(window.hwnd(), client, &text, dpi).map_err(Fatal::Graphics)?;
     info!(
@@ -254,6 +268,11 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         frame_token: false,
         fatal: None,
         metrics: options.metrics_dir.clone().map(Recorder::new),
+        last_shell_tab: None,
+        state,
+        state_path,
+        state_tx: None,
+        view_key: None,
     };
     app.relayout(&window, client);
     // The first frame (the empty grid) is drawn without waiting for the session.
@@ -271,6 +290,28 @@ fn host(options: &Options) -> Box<dyn Host> {
     }
     let _ = options;
     Box::new(RealHost)
+}
+
+/// Where `state.toml` lives: `%LOCALAPPDATA%\DolfTerm\state.toml`, or (debug builds with
+/// `--test-host-dir` only) the test host's directory, so tests never touch the user's.
+fn state_path(options: &Options) -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    if let Some(dir) = &options.test_host_dir {
+        return Some(dir.join("state.toml"));
+    }
+    let _ = options;
+    dolf_platform::paths::data_dir().map(|dir| dir.join("state.toml"))
+}
+
+/// Loads `state.toml` (S21: bounded, validated); an invalid one is ignored and rewritten on the
+/// next save. Nothing of its content is logged.
+fn load_state(path: &std::path::Path) -> State {
+    let names: Vec<&str> = AGENTS.iter().map(|(name, _)| *name).collect();
+    let (state, rewrite) = State::load(path, &names);
+    if rewrite {
+        info!("state.toml ignored; it is rewritten on the next save");
+    }
+    state
 }
 
 /// Whether the window acts on `"DolfTerm.TestCommand"`: debug builds launched with
@@ -412,6 +453,16 @@ struct Terminal {
     fatal: Option<Fatal>,
     /// `--metrics-dir` only: the measurement contract of `dolf-uibench` (see [`crate::metrics`]).
     metrics: Option<Recorder>,
+    /// The terminal tab that was active last: a new New session starts in its folder.
+    last_shell_tab: Option<TabId>,
+    /// `state.toml` as loaded and updated; saved by the `dolf-state` writer.
+    state: State,
+    /// Where `state.toml` is saved; `None` without a data folder.
+    state_path: Option<PathBuf>,
+    /// The `dolf-state` writer, started on the first save.
+    state_tx: Option<Sender<State>>,
+    /// The virtual key of the last key-down a view handled: its release is dropped too.
+    view_key: Option<u16>,
 }
 
 /// Draws one frame with `draw` and presents it with `present`, keeping `token` (the frame
@@ -503,29 +554,39 @@ impl Terminal {
         if client_px.0 == 0 || client_px.1 == 0 {
             return;
         }
-        window.set_chrome_regions(self.chrome.relayout(client_px, self.dpi, self.tabs.len()));
+        let mut regions = self.chrome.relayout(client_px, self.dpi, self.tabs.len());
+        if !self.terminal_active() {
+            // A view's pane holds buttons, not text: the arrow cursor there.
+            regions.text_area = None;
+        }
+        window.set_chrome_regions(regions);
         let Some(cell) = self.metrics() else {
             return;
         };
         let (pane, dpi, shared) = (self.chrome.pane_size(), self.dpi, &self.shared);
-        for tab in self.tabs.iter_mut() {
-            if let Some(grid) = tab.pane.on_layout(pane, cell, dpi) {
+        for (id, term) in self.tabs.terminals_mut() {
+            if let Some(grid) = term.pane.on_layout(pane, cell, dpi) {
                 debug!(
-                    tab = tab.id.0,
+                    tab = id.0,
                     cols = grid.cols,
                     rows = grid.rows,
                     "grid changed"
                 );
-                if let Some(Err(err)) = with_session(shared, tab.session, |s| s.resize(grid)) {
+                if let Some(Err(err)) = with_session(shared, term.session, |s| s.resize(grid)) {
                     debug!(error = %err, "session resize not applied");
                 }
             }
         }
     }
 
-    /// The session of the active tab, once started.
+    /// The session of the active tab, once started (never for a view).
     fn session(&self) -> Option<SessionId> {
-        self.tabs.active().and_then(|tab| tab.session)
+        self.tabs.active().and_then(Tab::session)
+    }
+
+    /// Whether the active tab is a terminal (not a view).
+    fn terminal_active(&self) -> bool {
+        self.tabs.active().is_some_and(Tab::is_terminal)
     }
 
     /// Runs `f` on the terminal of the active tab's session, if there is one.
@@ -535,7 +596,7 @@ impl Terminal {
 
     /// Shows the active tab's title in the window's title bar (never logged, S17).
     fn show_title(&self, window: &Window) {
-        let title = self.tabs.active().map_or("", |tab| tab.title.as_str());
+        let title = self.tabs.active().map_or("", views::window_label);
         window.set_title(&window_title(title));
     }
 
@@ -549,7 +610,7 @@ impl Terminal {
     /// Renders the active tab's terminal into its pane's frame, with the IME composition (if
     /// any) drawn at the cursor on top.
     fn render(&mut self) {
-        let Some(tab) = self.tabs.active_mut() else {
+        let Some(tab) = self.tabs.active_terminal_mut() else {
             return;
         };
         let frame = tab.pane.frame_mut();
@@ -667,7 +728,10 @@ impl Terminal {
 
     fn on_dpi(&mut self, window: &Window, dpi: u32) -> Control {
         self.dpi = dpi;
-        self.ime_area_due = self.tabs.active().is_some_and(|t| t.composition.is_some());
+        self.ime_area_due = self
+            .tabs
+            .active_terminal()
+            .is_some_and(|t| t.composition.is_some());
         let result = match &mut self.gfx {
             Some(gfx) => gfx
                 .renderer
@@ -691,7 +755,7 @@ impl Terminal {
         {
             warn!(kind = ?err.kind(), "metrics not written");
         }
-        if self.tabs.iter().all(|tab| tab.session.is_none()) {
+        if self.tabs.iter().all(|tab| tab.session().is_none()) {
             // Nothing started yet: `main` waits for the starters and closes what they started.
             return Control::Exit;
         }
@@ -700,7 +764,7 @@ impl Terminal {
             "close requested; closing the sessions"
         );
         for tab in self.tabs.iter() {
-            let _ = with_session(&self.shared, tab.session, Session::begin_close);
+            let _ = with_session(&self.shared, tab.session(), Session::begin_close);
         }
         let shared = Arc::clone(&self.shared);
         let waker = self.waker.clone();
@@ -740,7 +804,10 @@ impl Terminal {
         }
         let agents = lock(&self.shared.agents).take();
         if let Some(agents) = agents {
-            let redraw = agents != self.chrome.agents && self.chrome.sidebar_open;
+            // The sidebar's footer and New session's agent picker show them.
+            let shown =
+                self.chrome.sidebar_open || self.tabs.active().and_then(Tab::new_session).is_some();
+            let redraw = agents != self.chrome.agents && shown;
             self.chrome.agents = agents;
             if redraw {
                 control = merge(control, self.redraw());
@@ -751,6 +818,7 @@ impl Terminal {
                 warn!(kind = ?err.kind(), "metrics ready file not written");
             }
         }
+        control = merge(control, self.on_branches());
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
         while let Some(event) = self.inbox.pop_front() {
             control = merge(control, self.on_session_event(window, event));
@@ -796,7 +864,9 @@ impl Terminal {
                 // A background tab: acknowledge (or its session sends no more output events)
                 // without rendering, and render it when it is activated.
                 let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
-                tab.dirty = true;
+                if let Some(term) = tab.terminal_mut() {
+                    term.dirty = true;
+                }
                 Control::Idle
             }
             SessionEvent::TitleChanged(..) | SessionEvent::TitleReset(_) => {
@@ -861,7 +931,7 @@ impl Terminal {
     /// A tab command from a shortcut or the test hook.
     fn run_tab_command(&mut self, window: &Window, command: Command) -> Control {
         match command {
-            Command::NewTab => self.open_tab(window),
+            Command::NewTab => self.open_new_session(window),
             Command::CloseTab => self.close_active_tab(window),
             Command::NextTab => self.cycle_tab(window, true),
             Command::PrevTab => self.cycle_tab(window, false),
@@ -870,7 +940,7 @@ impl Terminal {
     }
 
     /// `"DolfTerm.TestCommand"` (debug builds with `--test-host-dir` only): wParam 1 =
-    /// `NewTab`, 2 = `CloseTab`, 3 = `NextTab`, 4 = `PrevTab`; anything else is ignored.
+    /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`, 4 = `PrevTab`; anything else is ignored.
     fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -925,7 +995,10 @@ impl App for Terminal {
             // the application saw pressed.
             WindowEvent::MouseCancel => {
                 self.chrome.on_cancel();
-                let releases = match self.tabs.active_mut() {
+                if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
+                    view.pressed = None;
+                }
+                let releases = match self.tabs.active_terminal_mut() {
                     Some(tab) => tab.pointer.cancel(),
                     None => Vec::new(),
                 };
@@ -937,7 +1010,8 @@ impl App for Terminal {
             WindowEvent::ImeEnd => self.end_composition(),
             WindowEvent::MouseLeave => {
                 let changed = self.chrome.on_leave().redraw;
-                self.chrome_changed(changed)
+                let view = self.view_pointer_left();
+                self.chrome_changed(changed || view)
             }
             WindowEvent::CaptionHover(button) => {
                 let changed = self.chrome.on_caption_hover(button);
@@ -970,22 +1044,41 @@ impl App for Terminal {
         let origin = self.terminal_origin();
         let (dpi, focused) = (self.dpi, self.focused);
         let state = self.chrome_state();
+        // New session's model; its layout is computed while drawing (it measures text).
+        let view = self
+            .tabs
+            .active()
+            .and_then(Tab::new_session)
+            .map(|v| v.model(&self.chrome.agents, focused));
         let Some(gfx) = self.gfx.as_mut() else {
             return self.recover(window);
         };
         let Some(tab) = self.tabs.active() else {
             return Control::Idle;
         };
-        let frame = tab.pane.frame();
+        // A terminal's grid, or nothing for a view (its pane is drawn by the UI layer).
+        let frame = tab.terminal().map(|t| t.pane.frame());
         let layout = self.chrome.layout();
+        let mut laid: Option<NewSessionLayout> = None;
         let result = draw_and_present(
             &mut self.frame_token,
             gfx,
             |gfx| {
-                gfx.renderer
-                    .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)?;
+                if let Some(frame) = frame {
+                    gfx.renderer
+                        .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)?;
+                }
                 // The chrome over the grid; the target is never cleared in between.
                 let ui = gfx.ui.draw(&gfx.gpu, &gfx.surface, dpi, |c| {
+                    if frame.is_none() {
+                        // A view: no grid was drawn, so the UI layer covers the whole target.
+                        c.fill_rect(layout.client, BG);
+                        if let Some(model) = &view {
+                            let l = NewSessionLayout::compute(layout.pane, model, c);
+                            draw_new_session(c, &l, model);
+                            laid = Some(l);
+                        }
+                    }
                     draw_title_bar(c, layout, &state);
                     if state.sidebar_open {
                         draw_sidebar(c, layout, &state);
@@ -995,6 +1088,11 @@ impl App for Terminal {
             },
             |gfx| gfx.surface.present(),
         );
+        if let (Some(l), Some(model)) = (laid, view)
+            && let Some(v) = self.tabs.active_mut().and_then(Tab::new_session_mut)
+        {
+            v.drawn = Some((l, model));
+        }
         match result {
             Ok(()) => {
                 self.needs_frame = false;

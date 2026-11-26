@@ -216,8 +216,14 @@ fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-/// The messages never contain the path (it is user data).
-pub(crate) fn validate_starting_directory(dir: &Path) -> Result<(), ConfigError> {
+/// Checks `dir` as a `starting_directory` (also used for the recent folders of `state.toml` and
+/// the folder chosen in New session): valid Unicode, at most
+/// [`MAX_STARTING_DIRECTORY_CHARS`] characters, no control or bidirectional characters, and
+/// absolute. The messages never contain the path (it is user data).
+///
+/// # Errors
+/// [`ConfigError::Invalid`] naming the rule `dir` breaks.
+pub fn validate_starting_directory(dir: &Path) -> Result<(), ConfigError> {
     let invalid = |why: &str| Err(ConfigError::Invalid(format!("starting_directory {why}")));
     let Some(text) = dir.to_str() else {
         return invalid("must be valid Unicode");

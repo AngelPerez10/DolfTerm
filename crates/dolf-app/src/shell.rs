@@ -39,8 +39,28 @@ pub(crate) fn starting_directory(config: &Config) -> Option<PathBuf> {
     choose_cwd(config.starting_directory.as_deref(), paths::home_dir())
 }
 
+/// Working directory for a tab opened from New session in `chosen`: `chosen` if it is still an
+/// existing directory that `CreateProcessW` accepts (it may have been removed since it was
+/// picked), else the fallback of [`starting_directory`].
+pub(crate) fn launch_directory(chosen: Option<&Path>, config: &Config) -> Option<PathBuf> {
+    if let Some(dir) = chosen {
+        if usable(dir) {
+            return Some(dir.to_path_buf());
+        }
+        // The path is user data: only its length is logged (D24).
+        tracing::info!(
+            path_len = dir.as_os_str().encode_wide().count(),
+            "the chosen folder is not usable any more; using the fallback"
+        );
+    }
+    starting_directory(config)
+}
+
+fn usable(p: &Path) -> bool {
+    fits_create_process(p) && p.is_absolute() && p.is_dir()
+}
+
 fn choose_cwd(configured: Option<&Path>, home: Option<PathBuf>) -> Option<PathBuf> {
-    let usable = |p: &Path| fits_create_process(p) && p.is_absolute() && p.is_dir();
     if let Some(dir) = configured {
         if usable(dir) {
             return Some(dir.to_path_buf());
@@ -53,6 +73,34 @@ fn choose_cwd(configured: Option<&Path>, home: Option<PathBuf>) -> Option<PathBu
         );
     }
     home.filter(|h| usable(h))
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn a_vanished_chosen_folder_falls_back_to_the_starting_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = tempfile::tempdir().unwrap();
+        let config = Config {
+            starting_directory: Some(start.path().to_path_buf()),
+            ..Config::default()
+        };
+        assert_eq!(
+            launch_directory(Some(dir.path()), &config),
+            Some(dir.path().to_path_buf())
+        );
+        let gone = dir.path().join("gone");
+        assert_eq!(
+            launch_directory(Some(&gone), &config),
+            Some(start.path().to_path_buf())
+        );
+        assert_eq!(
+            launch_directory(None, &config),
+            Some(start.path().to_path_buf())
+        );
+    }
 }
 
 fn fits_create_process(dir: &Path) -> bool {

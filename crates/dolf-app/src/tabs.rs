@@ -8,7 +8,7 @@
 //! (`dolf_ui::shortcut`); every tab resolves its shell with `shell::resolve`; a closed tab's
 //! session closes on a thread of its own, within `CLOSE_LIMIT`, without blocking the UI.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -19,11 +19,12 @@ use dolf_session::{
     Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec, SessionState,
 };
 use dolf_term::{GridSize, KeyEvent, TerminalConfig};
-use dolf_ui::{Composition, PointerController, TerminalPane};
+use dolf_ui::{Composition, PointerController, TerminalPane, grid_for, padding_px};
 use dolf_window::{Control, Waker, Window, wheel_scroll_lines};
 use tracing::{debug, info, warn};
 
 use super::input::Keyboard;
+use super::views::{self, NewSessionState, UsageState};
 use super::{Fatal, Shared, StartError, Terminal, lock, merge, thread_error, with_session};
 use crate::shell;
 
@@ -34,10 +35,33 @@ pub(crate) const MAX_TABS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TabId(pub(crate) u64);
 
-/// One terminal tab.
+/// One tab: a terminal, or a view (New session, Agent usage) that runs nothing.
 #[derive(Debug)]
 pub(crate) struct Tab {
     pub(crate) id: TabId,
+    /// The title the shell set (sanitised by `dolf-term`); empty if none, and always for a
+    /// view (its label is fixed). Never logged (S17).
+    pub(crate) title: String,
+    /// When the title last changed (or the tab opened).
+    pub(crate) changed_at: Instant,
+    /// The shell rang the bell while the tab was in the background; cleared on activation.
+    pub(crate) bell: bool,
+    pub(crate) content: TabContent,
+}
+
+/// What a tab holds.
+#[derive(Debug)]
+pub(crate) enum TabContent {
+    Terminal(TerminalTab),
+    NewSession(NewSessionState),
+    #[allow(dead_code, reason = "the Agent usage view opens in Task 9")]
+    Usage(UsageState),
+}
+
+/// The terminal of a terminal tab: its pane, its input state and (once its starter thread
+/// delivered it) its session.
+#[derive(Debug)]
+pub(crate) struct TerminalTab {
     /// Set once the starter thread delivered the session.
     pub(crate) session: Option<SessionId>,
     pub(crate) pane: TerminalPane,
@@ -50,17 +74,14 @@ pub(crate) struct Tab {
     pub(crate) composition: Option<Composition>,
     /// Keys typed before the session existed.
     pub(crate) pending_keys: Vec<KeyEvent>,
-    /// The title the shell set (sanitised by `dolf-term`); empty if none. Never logged (S17).
-    pub(crate) title: String,
     /// The shell's program name without extension (`cmd`, `pwsh`); empty until started.
     pub(crate) shell_name: String,
     /// The last component of the folder the shell started in; empty until started. Never
     /// logged (S17).
     pub(crate) folder: String,
-    /// When the title last changed (or the tab opened).
-    pub(crate) changed_at: Instant,
-    /// The shell rang the bell while the tab was in the background; cleared on activation.
-    pub(crate) bell: bool,
+    /// The folder the shell really started in (`None` until started, or when it inherited the
+    /// app's). Never logged.
+    pub(crate) cwd: Option<PathBuf>,
     /// Output arrived while the tab was in the background: its frame is rendered again when
     /// it is activated.
     pub(crate) dirty: bool,
@@ -68,24 +89,70 @@ pub(crate) struct Tab {
     pub(crate) spawn_grid: GridSize,
 }
 
-impl Tab {
-    fn new(id: TabId, grid: GridSize) -> Tab {
-        Tab {
-            id,
+impl TerminalTab {
+    fn new(grid: GridSize) -> TerminalTab {
+        TerminalTab {
             session: None,
             pane: TerminalPane::new(grid),
             keyboard: Keyboard::default(),
             pointer: PointerController::new(wheel_scroll_lines()),
             composition: None,
             pending_keys: Vec::new(),
-            title: String::new(),
             shell_name: String::new(),
             folder: String::new(),
-            changed_at: Instant::now(),
-            bell: false,
+            cwd: None,
             dirty: false,
             spawn_grid: grid,
         }
+    }
+}
+
+impl Tab {
+    fn new(id: TabId, content: TabContent) -> Tab {
+        Tab {
+            id,
+            title: String::new(),
+            changed_at: Instant::now(),
+            bell: false,
+            content,
+        }
+    }
+
+    pub(crate) fn terminal(&self) -> Option<&TerminalTab> {
+        match &self.content {
+            TabContent::Terminal(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn terminal_mut(&mut self) -> Option<&mut TerminalTab> {
+        match &mut self.content {
+            TabContent::Terminal(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn new_session(&self) -> Option<&NewSessionState> {
+        match &self.content {
+            TabContent::NewSession(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn new_session_mut(&mut self) -> Option<&mut NewSessionState> {
+        match &mut self.content {
+            TabContent::NewSession(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The session of a terminal tab, once started.
+    pub(crate) fn session(&self) -> Option<SessionId> {
+        self.terminal().and_then(|t| t.session)
+    }
+
+    pub(crate) fn is_terminal(&self) -> bool {
+        matches!(self.content, TabContent::Terminal(_))
     }
 }
 
@@ -99,16 +166,38 @@ pub(crate) struct Tabs {
 }
 
 impl Tabs {
-    /// Adds a tab at the end (not activated) and returns its id; `None` when [`MAX_TABS`] are
-    /// open.
+    /// Adds a terminal tab at the end (not activated) and returns its id; `None` when
+    /// [`MAX_TABS`] are open.
     pub(crate) fn new_tab(&mut self, grid: GridSize) -> Option<TabId> {
+        self.push(TabContent::Terminal(TerminalTab::new(grid)))
+    }
+
+    /// Adds a view tab at the end (not activated); `None` when [`MAX_TABS`] are open.
+    pub(crate) fn new_view(&mut self, content: TabContent) -> Option<TabId> {
+        self.push(content)
+    }
+
+    fn push(&mut self, content: TabContent) -> Option<TabId> {
         if self.list.len() >= MAX_TABS {
             return None;
         }
         self.next_id += 1;
         let id = TabId(self.next_id);
-        self.list.push(Tab::new(id, grid));
+        self.list.push(Tab::new(id, content));
         Some(id)
+    }
+
+    /// Turns the tab `id` into a terminal tab with `grid`, in the same place and with the same
+    /// id (Open terminal in New session). Returns what it held; `None` if there is no such tab.
+    pub(crate) fn make_terminal(&mut self, id: TabId, grid: GridSize) -> Option<TabContent> {
+        let tab = self.by_id(id)?;
+        tab.title.clear();
+        tab.changed_at = Instant::now();
+        tab.bell = false;
+        Some(std::mem::replace(
+            &mut tab.content,
+            TabContent::Terminal(TerminalTab::new(grid)),
+        ))
     }
 
     /// Removes the tab `id` and returns its session, if it had one. When it was active, the
@@ -119,7 +208,7 @@ impl Tabs {
         if index < self.active || self.active >= self.list.len() {
             self.active = self.active.saturating_sub(1);
         }
-        tab.session
+        tab.session()
     }
 
     pub(crate) fn active(&self) -> Option<&Tab> {
@@ -128,6 +217,15 @@ impl Tabs {
 
     pub(crate) fn active_mut(&mut self) -> Option<&mut Tab> {
         self.list.get_mut(self.active)
+    }
+
+    /// The active tab's terminal; `None` when the active tab is a view.
+    pub(crate) fn active_terminal(&self) -> Option<&TerminalTab> {
+        self.active().and_then(Tab::terminal)
+    }
+
+    pub(crate) fn active_terminal_mut(&mut self) -> Option<&mut TerminalTab> {
+        self.active_mut().and_then(Tab::terminal_mut)
     }
 
     pub(crate) fn active_index(&self) -> usize {
@@ -157,12 +255,17 @@ impl Tabs {
         }
     }
 
+    /// The terminal tab whose session is `session`.
     pub(crate) fn by_session(&mut self, session: SessionId) -> Option<&mut Tab> {
-        self.list.iter_mut().find(|t| t.session == Some(session))
+        self.list.iter_mut().find(|t| t.session() == Some(session))
     }
 
     pub(crate) fn by_id(&mut self, id: TabId) -> Option<&mut Tab> {
         self.list.iter_mut().find(|t| t.id == id)
+    }
+
+    pub(crate) fn get(&self, id: TabId) -> Option<&Tab> {
+        self.list.iter().find(|t| t.id == id)
     }
 
     pub(crate) fn index_of(&self, id: TabId) -> Option<usize> {
@@ -181,8 +284,12 @@ impl Tabs {
         self.list.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Tab> {
-        self.list.iter_mut()
+    /// The terminals of the terminal tabs, with their tab ids.
+    pub(crate) fn terminals_mut(&mut self) -> impl Iterator<Item = (TabId, &mut TerminalTab)> {
+        self.list.iter_mut().filter_map(|t| match &mut t.content {
+            TabContent::Terminal(term) => Some((t.id, term)),
+            _ => None,
+        })
     }
 }
 
@@ -192,6 +299,8 @@ pub(crate) struct Launched {
     pub(crate) session: SessionId,
     pub(crate) shell_name: String,
     pub(crate) folder: String,
+    /// The folder the shell started in (`None`: it inherited the app's).
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 /// The program name of `program` without directory or extension (`cmd` for `cmd.exe`).
@@ -222,21 +331,24 @@ fn folder_name(cwd: Option<&Path>) -> String {
 }
 
 /// Resolves the shell (S19: the same `shell::resolve` for every tab) and spawns its session
-/// in the shared manager. `SessionError::Closed` once the window's closer took the manager.
+/// in the shared manager, in `cwd` (the folder chosen in New session) when it is still a usable
+/// directory, else in the configured starting directory or the profile. `SessionError::Closed`
+/// once the window's closer took the manager.
 fn start_session(
     shared: &Shared,
     config: &Config,
     grid: GridSize,
     terminal: TerminalConfig,
+    cwd: Option<&Path>,
 ) -> Result<Launched, StartError> {
     let (program, args) = shell::resolve(config)?;
-    let cwd = shell::starting_directory(config);
+    let cwd = shell::launch_directory(cwd, config);
     let shell_name = shell_name(&program);
     let folder = folder_name(cwd.as_deref());
     let spec = SessionSpec {
         program,
         args,
-        cwd,
+        cwd: cwd.clone(),
         size: grid,
         terminal,
     };
@@ -247,6 +359,7 @@ fn start_session(
         session,
         shell_name,
         folder,
+        cwd,
     })
 }
 
@@ -276,8 +389,8 @@ fn spawn_unlocked(
     Err(SessionError::Closed)
 }
 
-/// Starts the shell of `tab` on a `dolf-start` thread, which queues the result in
-/// [`Shared::started`] and wakes the UI.
+/// Starts the shell of `tab` on a `dolf-start` thread, in `cwd` if given (see
+/// [`start_session`]), which queues the result in [`Shared::started`] and wakes the UI.
 pub(crate) fn spawn_starter(
     shared: &Arc<Shared>,
     waker: &Waker,
@@ -285,6 +398,7 @@ pub(crate) fn spawn_starter(
     terminal: TerminalConfig,
     tab: TabId,
     grid: GridSize,
+    cwd: Option<PathBuf>,
 ) -> Result<(), Fatal> {
     let shared_ = Arc::clone(shared);
     let waker = waker.clone();
@@ -292,7 +406,7 @@ pub(crate) fn spawn_starter(
     let starter = thread::Builder::new()
         .name("dolf-start".into())
         .spawn(move || {
-            let result = start_session(&shared_, &config, grid, terminal);
+            let result = start_session(&shared_, &config, grid, terminal, cwd.as_deref());
             lock(&shared_.started).push_back((tab, result));
             waker.wake();
         })
@@ -331,21 +445,62 @@ fn start_outcome(tabs: &Tabs, tab: TabId, closing: bool, exited: Option<bool>) -
 }
 
 impl Terminal {
-    /// The grid a new tab starts with: the active pane's.
+    /// The grid a new terminal tab starts with: the active pane's, else the pane's from the
+    /// cell metrics (a view is active), else the first tab's.
     fn new_tab_grid(&self) -> GridSize {
-        self.tabs
-            .active()
-            .map_or(self.spawn_grid, |tab| tab.pane.grid())
+        if let Some(term) = self.tabs.active_terminal() {
+            return term.pane.grid();
+        }
+        self.metrics()
+            .and_then(|cell| grid_for(self.chrome.pane_size(), cell, padding_px(self.dpi)))
+            .unwrap_or(self.spawn_grid)
     }
 
-    /// `NewTab`: opens a tab at the end, starts its shell and activates it. With
+    /// `NewTab` (`+`, `Ctrl+Shift+T` and the sidebar's New session, E9): opens the New session
+    /// view at the end and activates it; its branch is read on a thread of its own. With
     /// [`MAX_TABS`] open it does nothing.
-    pub(super) fn open_tab(&mut self, window: &Window) -> Control {
-        let grid = self.new_tab_grid();
-        let Some(id) = self.tabs.new_tab(grid) else {
-            debug!(max = MAX_TABS, "new tab ignored: the tab limit is reached");
+    pub(super) fn open_new_session(&mut self, window: &Window) -> Control {
+        // Without the file system: a check on the UI thread could block on a network path. The
+        // shell's start checks the folder again (`shell::launch_directory`).
+        let configured = self.config.starting_directory.clone();
+        let folder = views::initial_folder(&self.tabs, self.last_shell_tab, || {
+            configured.or_else(dolf_platform::paths::home_dir)
+        });
+        let mut view = NewSessionState::new(folder);
+        view.selected_agent = views::agent_index(self.state.last_agent.as_deref());
+        let Some(id) = self.tabs.new_view(TabContent::NewSession(view)) else {
+            debug!(
+                max = MAX_TABS,
+                "new session ignored: the tab limit is reached"
+            );
             return Control::Idle;
         };
+        self.read_branch(id);
+        info!(
+            tab = id.0,
+            tabs = self.tabs.len(),
+            "new session view opened"
+        );
+        match self.tabs.index_of(id) {
+            Some(index) => self.show_tab(window, index),
+            None => Control::Idle,
+        }
+    }
+
+    /// Open terminal (or Enter) in the New session tab `id`: the folder and agent are saved in
+    /// `state.toml` (off the UI thread), and the tab becomes a terminal tab in the same place,
+    /// whose shell starts in the folder (or the fallback, if it is gone by then). Nothing is
+    /// typed into the shell.
+    pub(super) fn open_terminal_from(&mut self, window: &Window, id: TabId) -> Control {
+        if self.tabs.get(id).and_then(Tab::new_session).is_none() {
+            return Control::Idle;
+        }
+        let grid = self.new_tab_grid();
+        let Some(TabContent::NewSession(view)) = self.tabs.make_terminal(id, grid) else {
+            return Control::Idle;
+        };
+        self.remember(&view);
+        let cwd = views::acceptable_folder(&view.folder).then_some(view.folder);
         let started = spawn_starter(
             &self.shared,
             &self.waker,
@@ -353,17 +508,23 @@ impl Terminal {
             self.session_config.clone(),
             id,
             grid,
+            cwd,
         );
         if let Err(err) = started {
-            warn!(error = %err, "new tab not opened");
-            let _ = self.tabs.close(id);
-            return Control::Idle;
+            warn!(error = %err, "terminal not opened");
+            return self.remove_tab(window, id);
         }
-        info!(tab = id.0, tabs = self.tabs.len(), "tab opened");
-        match self.tabs.index_of(id) {
-            Some(index) => self.show_tab(window, index),
-            None => Control::Idle,
+        info!(
+            tab = id.0,
+            tabs = self.tabs.len(),
+            "terminal opened from new session"
+        );
+        if self.tabs.active().is_some_and(|tab| tab.id == id) {
+            // The pane is a terminal's now: the grid, the text cursor area and the title.
+            return self.enter_active(window);
         }
+        self.relayout(window, self.client);
+        self.redraw()
     }
 
     /// `CloseTab`: closes the active tab; the last one closes the window.
@@ -402,12 +563,16 @@ impl Terminal {
     }
 
     /// Before the active tab stops being active: its pointer press is cancelled (releasing the
-    /// buttons the application saw pressed) and its composition is cleared.
+    /// buttons the application saw pressed) and its composition is cleared; a view forgets its
+    /// hover and press.
     fn leave_active(&mut self, window: &Window) -> Control {
-        let releases = match self.tabs.active_mut() {
-            Some(tab) => tab.pointer.cancel(),
+        let releases = match self.tabs.active_terminal_mut() {
+            Some(term) => term.pointer.cancel(),
             None => Vec::new(),
         };
+        if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
+            view.forget_pointer();
+        }
         // The buttons the old tab's terminal owned are no one's now.
         self.chrome.on_terminal_cancel();
         let control = self.apply_pointer(window, releases);
@@ -416,12 +581,16 @@ impl Terminal {
     }
 
     /// The tab just activated: the chrome laid out again (the tab count may have changed), the
-    /// tab rendered, its bell cleared and its title shown.
+    /// tab rendered, its bell cleared and its title shown. A terminal tab becomes the one whose
+    /// folder the next New session starts in.
     fn enter_active(&mut self, window: &Window) -> Control {
         self.relayout(window, self.client);
         if let Some(tab) = self.tabs.active_mut() {
             tab.bell = false;
-            tab.dirty = false;
+            if let Some(term) = tab.terminal_mut() {
+                term.dirty = false;
+                self.last_shell_tab = Some(tab.id);
+            }
         }
         self.render();
         self.show_title(window);
@@ -530,14 +699,24 @@ impl Terminal {
             }
         };
         let id = launched.session;
+        if !self.tabs.get(tab).is_some_and(Tab::is_terminal) {
+            // Only a terminal tab starts a shell; never reached, but a session is never left
+            // running without a tab.
+            self.close_session(id);
+            return Control::Idle;
+        }
         let shared = &self.shared;
-        let Some(t) = self.tabs.by_id(tab) else {
+        let Some(entry) = self.tabs.by_id(tab) else {
+            return Control::Idle;
+        };
+        let Some(t) = entry.terminal_mut() else {
             return Control::Idle;
         };
         debug!(tab = tab.0, session = id.0, "session started");
         t.session = Some(id);
         t.shell_name = launched.shell_name;
         t.folder = launched.folder;
+        t.cwd = launched.cwd;
         let grid = t.pane.grid();
         if grid != t.spawn_grid
             && let Some(Err(err)) = with_session(shared, Some(id), |s| s.resize(grid))
@@ -562,9 +741,9 @@ impl Terminal {
             s.with_terminal(|t| t.title().map(str::to_owned))
         })
         .flatten();
-        t.title = title.unwrap_or_default();
-        t.changed_at = Instant::now();
         t.dirty = true;
+        entry.title = title.unwrap_or_default();
+        entry.changed_at = Instant::now();
         if self.tabs.active().is_some_and(|t| t.id == tab) {
             return self.enter_active(window);
         }
@@ -621,7 +800,7 @@ mod tests {
     #[test]
     fn close_returns_the_session() {
         let (mut tabs, [a, ..]) = three();
-        tabs.by_id(a).unwrap().session = Some(SessionId(7));
+        tabs.by_id(a).unwrap().terminal_mut().unwrap().session = Some(SessionId(7));
         assert!(tabs.by_session(SessionId(7)).is_some());
         assert_eq!(tabs.close(a), Some(SessionId(7)));
         assert!(tabs.by_session(SessionId(7)).is_none());

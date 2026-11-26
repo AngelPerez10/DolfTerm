@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
@@ -587,7 +588,7 @@ fn new_tab_command_starts_a_second_shell() {
     let mut app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
-    app.tab_command(hwnd, NEW_TAB);
+    app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     // The new tab is active: the first one's title is no longer shown.
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t != "DOLFREADY");
@@ -622,7 +623,7 @@ fn exit_in_one_tab_keeps_the_others() {
     let mut app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
-    app.tab_command(hwnd, NEW_TAB);
+    app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     wait_tab_ready(&app, hwnd, "DOLFTWO");
     app.type_text(hwnd, "exit\r");
@@ -649,7 +650,7 @@ fn window_title_follows_the_active_tab() {
     wait_shell_ready(&app, hwnd);
     wait_tab_ready(&app, hwnd, "uno");
     assert_eq!(ui_probe::window_text(hwnd), "uno — DolfTerm");
-    app.tab_command(hwnd, NEW_TAB);
+    app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     wait_tab_ready(&app, hwnd, "dos");
     app.tab_command(hwnd, NEXT_TAB);
@@ -676,7 +677,7 @@ fn background_tab_output_is_acknowledged() {
         hwnd,
         "(for /l %i in (1,1,3000) do @echo %i)&echo finished>bg-done.txt\r",
     );
-    app.tab_command(hwnd, NEW_TAB);
+    app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     wait_tab_ready(&app, hwnd, "DOLFTWO");
     let finished = wait_line(&done, Duration::from_secs(30));
@@ -699,7 +700,7 @@ fn close_tab_command_closes_only_the_active() {
     let mut app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
-    app.tab_command(hwnd, NEW_TAB);
+    app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     wait_tab_ready(&app, hwnd, "DOLFTWO");
     app.tab_command(hwnd, CLOSE_TAB);
@@ -791,13 +792,21 @@ fn chrome_is_drawn_around_the_terminal() {
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
 }
 
+// Open terminal saves state.toml: only with the test host, which keeps it in its directory.
+#[cfg(debug_assertions)]
 #[test]
 fn clicking_plus_opens_a_tab() {
-    let mut app = Dolfterm::launch(&[]);
+    let mut app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
     let l = app.chrome(hwnd, 1, true);
     app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    // `+` opens the New session view (E9), which starts no shell by itself.
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(title.is_ok(), "{title:?}");
+    assert_eq!(app.count_children("cmd.exe"), 1);
+    let view = app.new_session_points(hwnd, 2);
+    app.chrome_click(hwnd, view.open_terminal);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
@@ -814,19 +823,22 @@ fn unfocused_click_on_plus_opens_nothing() {
     ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
     app.left_click(hwnd, plus);
     thread::sleep(Duration::from_millis(1500));
-    assert_eq!(
-        app.count_children("cmd.exe"),
-        1,
+    assert_ne!(
+        common::tab_title(&ui_probe::window_text(hwnd)),
+        "New session",
         "an unfocused click opened a tab"
     );
     // The same click with the focus opens one, so the focus was what refused it.
     app.chrome_click(hwnd, plus);
-    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(title.is_ok(), "{title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
 
-/// Opens a second tab with the `+` button; the first is titled `uno` and the second `dos`.
+/// Opens a second tab with `+` and Open terminal; the first is titled `uno` and the second
+/// `dos`. Needs the test host (Open terminal saves state.toml).
+#[cfg(debug_assertions)]
 fn two_titled_tabs(app: &Dolfterm, hwnd: isize) {
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
     app.type_text(hwnd, "title uno\r");
@@ -834,15 +846,19 @@ fn two_titled_tabs(app: &Dolfterm, hwnd: isize) {
     assert!(got.is_ok(), "{got:?}");
     let l = app.chrome(hwnd, 1, true);
     app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    let got = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(got.is_ok(), "{got:?}");
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     app.type_text(hwnd, "title dos\r");
     let got = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "dos");
     assert!(got.is_ok(), "{got:?}");
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn clicking_a_tab_activates_it() {
-    let mut app = Dolfterm::launch(&[]);
+    let mut app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     two_titled_tabs(&app, hwnd);
     let l = app.chrome(hwnd, 2, true);
@@ -859,9 +875,10 @@ fn clicking_a_tab_activates_it() {
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
 
+#[cfg(debug_assertions)]
 #[test]
 fn clicking_tab_close_closes_it() {
-    let mut app = Dolfterm::launch(&[]);
+    let mut app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     two_titled_tabs(&app, hwnd);
     let l = app.chrome(hwnd, 2, true);
@@ -1011,4 +1028,137 @@ fn hover_does_not_redraw_when_unchanged() {
         presents <= 1,
         "{presents} presents for one hover change: {v}"
     );
+}
+
+// The New session view (3.4): `+` opens it, Open terminal replaces it with a terminal tab in the
+// chosen folder. The folder picker of the test host answers from `pick-folder.txt`, and
+// state.toml lives in the test host's directory, never in the user's.
+
+/// Opens the New session view with a click on `+` (one tab open) and waits for it.
+#[cfg(debug_assertions)]
+fn open_new_session_view(app: &Dolfterm, hwnd: isize) {
+    let l = app.chrome(hwnd, 1, true);
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, l.new_tab));
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(
+        title.is_ok(),
+        "the New session view did not open: {title:?}"
+    );
+}
+
+/// Clicks the view's folder button, whose picker answers `folder`, and waits until the view
+/// shows the new folder (the capture changes).
+#[cfg(debug_assertions)]
+fn pick_folder_in_view(app: &Dolfterm, hwnd: isize, folder: &std::path::Path) {
+    app.set_picked_folder(folder);
+    let before = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .expect("the window did not settle");
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).folder);
+    assert!(
+        app.wait_capture_change(hwnd, &before, Duration::from_secs(5)),
+        "the view did not show the picked folder"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn plus_opens_new_session_and_open_terminal_starts_a_shell() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let picked = tempfile::tempdir().unwrap();
+    std::fs::write(picked.path().join("marker.txt"), "x").unwrap();
+    open_new_session_view(&app, hwnd);
+    assert_eq!(app.count_children("cmd.exe"), 1, "the view started a shell");
+    pick_folder_in_view(&app, hwnd, picked.path());
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    // The new terminal runs in the picked folder.
+    app.type_text(hwnd, "if exist marker.txt title OK\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "OK");
+    assert!(
+        title.is_ok(),
+        "the shell is not in the picked folder: {title:?}"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn open_terminal_in_a_vanished_folder_uses_the_fallback() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let parent = tempfile::tempdir().unwrap();
+    let gone = parent.path().join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    open_new_session_view(&app, hwnd);
+    pick_folder_in_view(&app, hwnd, &gone);
+    std::fs::remove_dir(&gone).unwrap();
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    assert!(app.is_running());
+    // The shell fell back to the configured starting directory (the launch directory).
+    let out = app.work_dir().join("fallback-cwd.txt");
+    app.type_text(hwnd, &format!("cd> \"{}\"\r", out.display()));
+    let cwd = wait_line(&out, SHELL_START).expect("the new shell did not run the command");
+    assert_eq!(Some(cwd.as_str()), app.work_dir().to_str());
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn keys_in_a_view_tab_never_reach_a_session() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.type_text(hwnd, "title before\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "before");
+    assert!(title.is_ok(), "{title:?}");
+    app.tab_command(hwnd, NEW_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(title.is_ok(), "{title:?}");
+    // Typed text and a key with the view active: had they reached the first tab's shell, it
+    // would have created leak.txt and changed its title.
+    app.type_text(hwnd, "echo leak>leak.txt&title leak\r");
+    ui_probe::post_key(hwnd, app.pid, u16::from(b'A')).unwrap();
+    // A shell command that would leak runs within a second; give it time.
+    thread::sleep(Duration::from_millis(1500));
+    assert_eq!(app.count_children("cmd.exe"), 1);
+    app.tab_command(hwnd, PREV_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "before");
+    assert!(title.is_ok(), "the first tab's title changed: {title:?}");
+    app.type_text(hwnd, "title ok\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "ok");
+    assert!(title.is_ok(), "{title:?}");
+    assert!(
+        !app.work_dir().join("leak.txt").exists(),
+        "keys typed in the view reached the shell"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn state_is_saved_after_open_terminal() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let picked = tempfile::tempdir().unwrap();
+    open_new_session_view(&app, hwnd);
+    pick_folder_in_view(&app, hwnd, picked.path());
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    let names: Vec<&str> = dolf_ui::AGENTS.iter().map(|(name, _)| *name).collect();
+    let saved = wait_host_file(&app, "state.toml", Duration::from_secs(5), |t| {
+        t.and_then(|t| dolf_config::state::State::from_toml_str(t, &names).ok())
+            .is_some_and(|s| s.recent_folders.first().map(PathBuf::as_path) == Some(picked.path()))
+    });
+    assert!(saved.is_ok(), "state.toml: {saved:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }

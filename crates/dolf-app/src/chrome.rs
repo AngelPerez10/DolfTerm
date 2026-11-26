@@ -18,12 +18,12 @@
 use std::time::Instant;
 
 use dolf_render::LogoId;
-use dolf_ui::{
-    ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabKind, TabView, tab_label,
-};
+use dolf_ui::{ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabKind, TabView};
 use dolf_window::{CaptionButton, ChromeRegions, Control, MouseButton, RectPx, Window};
 use tracing::debug;
 
+use super::tabs::{TabContent, Tabs};
+use super::views;
 use super::{Terminal, merge};
 
 /// What the chrome makes of a pointer event.
@@ -60,7 +60,7 @@ pub(crate) enum Action {
     Activate(usize),
     /// Close the tab at this index (its close glyph, or a middle click on it).
     Close(usize),
-    /// `+` or New session: a terminal tab for now (E5).
+    /// `+` or New session: the New session view (E9).
     NewTab,
     ToggleSidebar,
 }
@@ -221,6 +221,13 @@ impl Chrome {
         self.terminal.any()
     }
 
+    /// The client pixel (`x`, `y`) in DIPs.
+    pub(crate) fn to_dip(&self, x: i32, y: i32) -> (f32, f32) {
+        #[allow(clippy::cast_precision_loss)]
+        let p = (x as f32 / self.scale, y as f32 / self.scale);
+        p
+    }
+
     /// The element of `state` under the client pixel (`x`, `y`).
     pub(crate) fn hit_at(&self, state: &ChromeState, x: i32, y: i32) -> Option<ChromeHit> {
         #[allow(clippy::cast_precision_loss)]
@@ -363,30 +370,39 @@ impl Chrome {
     }
 }
 
+/// The sidebar's session rows: one per terminal tab, with its index among all the tabs (what a
+/// click on the row activates) and its folder as the group. Views have no row.
+pub(crate) fn session_rows(tabs: &Tabs, now: Instant) -> Vec<SessionRow> {
+    tabs.iter()
+        .enumerate()
+        .filter_map(|(i, tab)| {
+            let term = tab.terminal()?;
+            Some(SessionRow {
+                tab: i,
+                title: views::tab_label(tab).to_owned(),
+                logo: LogoId::Terminal,
+                group: term.folder.clone(),
+                age: now.saturating_duration_since(tab.changed_at),
+            })
+        })
+        .collect()
+}
+
 impl Terminal {
     /// What the chrome draws now, rebuilt from the tabs (the sidebar ages are measured now, E6).
     pub(super) fn chrome_state(&self) -> ChromeState {
-        let now = Instant::now();
         let tabs = self
             .tabs
             .iter()
             .map(|tab| TabView {
-                title: tab_label(&tab.title, &tab.shell_name).to_owned(),
+                title: views::tab_label(tab).to_owned(),
                 logo: LogoId::Terminal,
                 bell: tab.bell,
-                kind: TabKind::Terminal,
-            })
-            .collect();
-        let rows = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, tab)| SessionRow {
-                tab: i,
-                title: tab_label(&tab.title, &tab.shell_name).to_owned(),
-                logo: LogoId::Terminal,
-                group: tab.folder.clone(),
-                age: now.saturating_duration_since(tab.changed_at),
+                kind: match tab.content {
+                    TabContent::Terminal(_) => TabKind::Terminal,
+                    TabContent::NewSession(_) => TabKind::NewSession,
+                    TabContent::Usage(_) => TabKind::Usage,
+                },
             })
             .collect();
         ChromeState {
@@ -398,10 +414,13 @@ impl Terminal {
             hover: self.chrome.hover,
             pressed: self.chrome.pressed_hit(),
             sidebar: SidebarView {
-                rows,
+                rows: session_rows(&self.tabs, Instant::now()),
                 agents: self.chrome.agents.clone(),
             },
-            usage_active: false,
+            usage_active: self
+                .tabs
+                .active()
+                .is_some_and(|tab| matches!(tab.content, TabContent::Usage(_))),
         }
     }
 
@@ -411,7 +430,7 @@ impl Terminal {
         match action {
             Action::Activate(index) => self.show_tab(window, index),
             Action::Close(index) => self.close_tab_at(window, index),
-            Action::NewTab => self.open_tab(window),
+            Action::NewTab => self.open_new_session(window),
             Action::ToggleSidebar => {
                 self.chrome.sidebar_open = !self.chrome.sidebar_open;
                 self.relayout(window, self.client);
@@ -583,6 +602,22 @@ mod tests {
             Routed::default()
         );
         assert!(c.on_move(false, Some(ChromeHit::NewTab)).redraw);
+    }
+
+    #[test]
+    fn sidebar_rows_only_for_terminal_tabs() {
+        use super::super::tabs::{TabContent, Tabs};
+        use super::super::views::NewSessionState;
+        let grid = dolf_term::GridSize::new(80, 24);
+        let mut tabs = Tabs::default();
+        let _ = tabs.new_tab(grid);
+        let _ = tabs.new_view(TabContent::NewSession(NewSessionState::new(
+            std::path::PathBuf::from(r"C:\dev"),
+        )));
+        let _ = tabs.new_tab(grid);
+        let rows = session_rows(&tabs, Instant::now());
+        let indices: Vec<usize> = rows.iter().map(|r| r.tab).collect();
+        assert_eq!(indices, [0, 2]);
     }
 
     #[test]
