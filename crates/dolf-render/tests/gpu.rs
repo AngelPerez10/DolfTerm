@@ -3,7 +3,10 @@
 #![allow(unsafe_code)]
 
 use dolf_render::testing::{images_match, read_png, write_png};
-use dolf_render::{Gpu, GpuPreference, Offscreen, RenderError, RenderTarget, Surface};
+use dolf_render::{
+    Color, Gpu, GpuPreference, Offscreen, RectF, RenderError, RenderTarget, Surface, TextSystem,
+    UiRenderer,
+};
 use dolf_term::Rgb;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -249,4 +252,36 @@ fn resize_recovers_a_lost_target_view_at_the_same_size() {
     s.simulate_lost_target_view();
     s.resize(&g, 0, 0).unwrap();
     assert!(!s.has_target_view());
+}
+
+#[test]
+fn surface_resizes_after_ui_draw() {
+    let win = TestWindow::new("DolfRenderTestUiResize");
+    let g = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut ui = UiRenderer::new(&g, &TextSystem::new().unwrap()).unwrap();
+    let mut s = Surface::for_window(&g, win.raw(), 64, 64).unwrap();
+    let rect = RectF {
+        x: 0.0,
+        y: 0.0,
+        w: 8.0,
+        h: 8.0,
+    };
+    for (w, h) in [(80, 48), (120, 90)] {
+        ui.draw(&g, &s, 96, |c| c.fill_rect(rect, Color(0x00ff_ffff)))
+            .unwrap();
+        s.present().unwrap();
+        // The UI's Direct2D bitmap on the back buffer must not block `ResizeBuffers`.
+        s.resize(&g, w, h).unwrap();
+        assert_eq!(s.size_px(), (w, h));
+    }
+    // Drawing after a resize targets the new buffers.
+    ui.draw(&g, &s, 144, |c| c.fill_rect(rect, Color(0x00ff_ffff)))
+        .unwrap();
+    s.present().unwrap();
+    // A surface without a render target view is rejected, as by the grid renderer.
+    s.simulate_lost_target_view();
+    assert!(matches!(
+        ui.draw(&g, &s, 96, |_| {}),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
 }

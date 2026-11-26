@@ -1,0 +1,300 @@
+//! UI canvas (Direct2D) tests on WARP: primitives, DPI scaling, ellipsis trimming, drawing over
+//! the grid and the bounded text layout cache.
+//!
+//! `DOLF_UPDATE_GOLDENS=1` rewrites `tests/golden/ui_*.png`; otherwise every image is compared
+//! with its golden with a per-channel tolerance of 8 and at most 0.5 % bad pixels (as
+//! `tests/grid.rs`).
+#![allow(clippy::unwrap_used)]
+
+use std::path::PathBuf;
+
+use dolf_render::testing::{images_match, read_png, write_png};
+use dolf_render::{
+    Align, Canvas, Color, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, Offscreen, RectF,
+    RenderError, TextStyle, TextSystem, UiRenderer,
+};
+use dolf_term::{GridSize, RenderFrame, Rgb, Terminal, TerminalConfig};
+
+const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
+const TEXT: Color = Color(0x00ed_eded);
+const ACCENT: Color = Color(0x004c_9ffe);
+const SURFACE: Color = Color(0x001f_1f1f);
+const CLOSE_HOVER: Color = Color(0x00c4_2b1c);
+const E_INVALIDARG_BITS: u32 = 0x8007_0057;
+
+struct Image {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+fn golden_path(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden")
+        .join(format!("{name}.png"))
+}
+
+fn updating_goldens() -> bool {
+    std::env::var_os("DOLF_UPDATE_GOLDENS").is_some_and(|v| v == "1")
+}
+
+/// Writes the golden (`DOLF_UPDATE_GOLDENS=1`) or compares `img` with it.
+fn check_golden(name: &str, img: &Image) {
+    let path = golden_path(name);
+    if updating_goldens() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_png(&path, img.width, img.height, &img.rgba).unwrap();
+        return;
+    }
+    let (w, h, golden) = read_png(&path)
+        .unwrap_or_else(|e| panic!("missing golden {name} ({e}); run with DOLF_UPDATE_GOLDENS=1"));
+    assert_eq!(
+        (w, h),
+        (img.width, img.height),
+        "golden {name}: size differs"
+    );
+    let max_bad = (img.width as usize * img.height as usize) / 200;
+    if !images_match(&img.rgba, &golden, 8, max_bad) {
+        let actual = std::env::temp_dir().join(format!("dolf-ui-{name}.actual.png"));
+        write_png(&actual, img.width, img.height, &img.rgba).unwrap();
+        panic!("golden {name} differs; actual image written to the temp directory");
+    }
+}
+
+fn ui(gpu: &Gpu) -> UiRenderer {
+    UiRenderer::new(gpu, &TextSystem::new().unwrap()).unwrap()
+}
+
+/// Clears a `width` x `height` target to black, runs `f` on the canvas at `dpi` and reads it.
+fn render(width: u32, height: u32, dpi: u32, f: impl FnOnce(&mut dyn Canvas)) -> Image {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = ui(&gpu);
+    let target = Offscreen::new(&gpu, width, height).unwrap();
+    target.clear(&gpu, BLACK).unwrap();
+    r.draw(&gpu, &target, dpi, f).unwrap();
+    Image {
+        width,
+        height,
+        rgba: target.read_rgba(&gpu).unwrap(),
+    }
+}
+
+/// Every primitive once, in DIPs of a 320 x 120 canvas.
+fn primitives(c: &mut dyn Canvas) {
+    let row = |x: f32| RectF {
+        x,
+        y: 10.0,
+        w: 60.0,
+        h: 30.0,
+    };
+    c.fill_rect(row(10.0), ACCENT);
+    c.fill_round_rect(row(80.0), 8.0, SURFACE);
+    c.stroke_round_rect(row(150.0), 6.0, 1.0, TEXT);
+    c.line((220.0, 25.0), (310.0, 25.0), 1.0, CLOSE_HOVER);
+    c.line((265.0, 12.0), (265.0, 38.0), 1.0, CLOSE_HOVER);
+    let drawn = c.text(
+        RectF {
+            x: 10.0,
+            y: 50.0,
+            w: 150.0,
+            h: 30.0,
+        },
+        "DolfTerm",
+        TextStyle::Body,
+        TEXT,
+        Align::Start,
+    );
+    assert!(drawn > 0.0 && drawn < 150.0, "{drawn}");
+    // ChromeMaximize in Segoe Fluent Icons.
+    c.text(
+        RectF {
+            x: 170.0,
+            y: 50.0,
+            w: 30.0,
+            h: 30.0,
+        },
+        "\u{E922}",
+        TextStyle::Glyph,
+        TEXT,
+        Align::Center,
+    );
+    c.logo(
+        LogoId::Terminal,
+        RectF {
+            x: 220.0,
+            y: 58.0,
+            w: 14.0,
+            h: 14.0,
+        },
+    );
+    c.text(
+        RectF {
+            x: 10.0,
+            y: 85.0,
+            w: 300.0,
+            h: 25.0,
+        },
+        "0123456789",
+        TextStyle::Small,
+        TEXT,
+        Align::End,
+    );
+}
+
+#[test]
+fn ui_primitives_match_golden() {
+    check_golden("ui_primitives", &render(320, 120, 96, primitives));
+}
+
+#[test]
+fn ui_scales_with_dpi() {
+    let img = render(480, 180, 144, |c| {
+        assert!((c.scale() - 1.5).abs() < f32::EPSILON);
+        primitives(c);
+    });
+    check_golden("ui_primitives_144", &img);
+}
+
+#[test]
+fn long_text_is_trimmed_with_ellipsis() {
+    let img = render(120, 40, 96, |c| {
+        let full = c.measure("a very long tab title here", TextStyle::Body);
+        assert!(full > 60.0, "{full}");
+        assert!(c.measure("\u{2026}", TextStyle::Body) > 0.0);
+        let drawn = c.text(
+            RectF {
+                x: 10.0,
+                y: 5.0,
+                w: 60.0,
+                h: 30.0,
+            },
+            "a very long tab title here",
+            TextStyle::Body,
+            TEXT,
+            Align::Start,
+        );
+        assert!(drawn > 0.0 && drawn <= 60.0, "{drawn}");
+    });
+    check_golden("ui_trim", &img);
+}
+
+fn frame_of(cols: u16, rows: u16, bytes: &[u8]) -> RenderFrame {
+    let mut t = Terminal::new(GridSize::new(cols, rows), &TerminalConfig::default());
+    t.advance(bytes);
+    let mut f = RenderFrame::default();
+    t.render_into(&mut f);
+    f
+}
+
+#[test]
+fn ui_draws_over_the_grid_without_clearing() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let text = TextSystem::new().unwrap();
+    let mut grid = GridRenderer::new(&gpu, &text, FontSpec::terminal(96)).unwrap();
+    let mut r = UiRenderer::new(&gpu, &text).unwrap();
+    let (width, height) = (200, 60);
+    let target = Offscreen::new(&gpu, width, height).unwrap();
+    let frame = frame_of(20, 2, b"\x1b[42mPS C:\\> echo hola");
+    grid.draw(&gpu, &target, &frame, (10.0, 10.0), true)
+        .unwrap();
+    let before = target.read_rgba(&gpu).unwrap();
+    // The grid drew something besides the black background.
+    assert!(
+        before
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[..3] != [0, 0, 0])
+    );
+
+    let corner = RectF {
+        x: 0.0,
+        y: 0.0,
+        w: 8.0,
+        h: 8.0,
+    };
+    r.draw(&gpu, &target, 96, |c| c.fill_rect(corner, CLOSE_HOVER))
+        .unwrap();
+    let after = target.read_rgba(&gpu).unwrap();
+    for y in 0..height {
+        for x in 0..width {
+            let i = ((y * width + x) * 4) as usize;
+            let px = &after[i..i + 4];
+            if x < 8 && y < 8 {
+                assert_eq!(px, [0xc4, 0x2b, 0x1c, 0xff], "corner pixel ({x}, {y})");
+            } else {
+                assert_eq!(px, &before[i..i + 4], "grid pixel ({x}, {y}) changed");
+            }
+        }
+    }
+}
+
+#[test]
+fn text_cache_is_bounded() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = ui(&gpu);
+    let target = Offscreen::new(&gpu, 16, 16).unwrap();
+    r.draw(&gpu, &target, 96, |c| {
+        for i in 0..2000 {
+            assert!(c.measure(&format!("tab {i}"), TextStyle::Body) > 0.0);
+        }
+    })
+    .unwrap();
+    let len = r.cache_len();
+    assert!(len > 0 && len <= 512, "{len}");
+}
+
+#[test]
+fn ui_draw_rejects_bad_arguments_and_reports_device_loss() {
+    let a = Gpu::new(GpuPreference::Warp).unwrap();
+    let b = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = ui(&a);
+    let on_a = Offscreen::new(&a, 8, 8).unwrap();
+    let on_b = Offscreen::new(&b, 8, 8).unwrap();
+    assert!(matches!(
+        r.draw(&b, &on_b, 96, |_| {}),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+    assert!(matches!(
+        r.draw(&a, &on_b, 96, |_| {}),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+    assert!(matches!(
+        r.draw(&a, &on_a, 0, |_| {}),
+        Err(RenderError::Hresult(E_INVALIDARG_BITS))
+    ));
+    r.draw(&a, &on_a, 96, |_| {}).unwrap();
+    a.simulate_device_lost();
+    assert!(matches!(
+        r.draw(&a, &on_a, 96, |_| {}),
+        Err(RenderError::DeviceLost)
+    ));
+}
+
+#[test]
+fn rect_helpers() {
+    let r = RectF {
+        x: 10.0,
+        y: 20.0,
+        w: 30.0,
+        h: 40.0,
+    };
+    assert!(r.contains((10.0, 20.0)));
+    assert!(r.contains((39.9, 59.9)));
+    assert!(!r.contains((40.0, 30.0)));
+    assert!(!r.contains((20.0, 60.0)));
+    assert!(!r.contains((9.9, 30.0)));
+    assert_eq!(
+        r.inset(5.0),
+        RectF {
+            x: 15.0,
+            y: 25.0,
+            w: 20.0,
+            h: 30.0
+        }
+    );
+    // Insetting past the centre gives an empty rectangle, never a negative size.
+    let empty = r.inset(100.0);
+    assert!(empty.w == 0.0 && empty.h == 0.0, "{empty:?}");
+}

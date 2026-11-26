@@ -1,4 +1,5 @@
-//! GPU rendering of the terminal grid (Direct3D 11, DXGI, DirectWrite).
+//! GPU rendering of the terminal grid (Direct3D 11, DXGI, DirectWrite) and of the UI canvas
+//! (Direct2D).
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
@@ -11,12 +12,14 @@ mod target;
 #[cfg(feature = "test-support")]
 pub mod testing;
 mod text;
+mod ui;
 
 pub use error::RenderError;
 pub use gpu::{Gpu, GpuPreference};
 pub use grid::{GridRenderer, SELECTION_BG};
 pub use target::{Offscreen, RenderTarget, Surface};
 pub use text::{CellMetrics, FontSpec, TextSystem};
+pub use ui::{Align, Canvas, Color, LogoId, RectF, TextStyle, UiRenderer};
 
 /// The glyph atlas is crate-private; integration tests reach it through `test-support`.
 #[cfg(feature = "test-support")]

@@ -3,9 +3,16 @@
 //! Both use `DXGI_FORMAT_B8G8R8A8_UNORM` render target views: non-sRGB, as the grid shader
 //! contract requires (`shaders/grid.hlsl`), and BGRA so Direct2D can draw into them.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
+use std::mem::ManuallyDrop;
 
 use windows::Win32::Foundation::{CloseHandle, E_INVALIDARG, E_POINTER, HANDLE, HWND};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_BITMAP_OPTIONS_CANNOT_DRAW, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext,
+};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Device,
@@ -19,7 +26,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_MWA_NO_ALT_ENTER, DXGI_PRESENT, DXGI_SCALING_NONE, DXGI_SWAP_CHAIN_DESC1,
     DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
     DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGISwapChain2,
+    IDXGISurface, IDXGISwapChain2,
 };
 use windows::core::Interface;
 
@@ -42,6 +49,7 @@ pub trait RenderTarget: sealed::Sealed {
 }
 
 pub(crate) mod sealed {
+    use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap1, ID2D1DeviceContext};
     use windows::Win32::Graphics::Direct3D11::ID3D11RenderTargetView;
 
     use crate::{Gpu, RenderError};
@@ -55,6 +63,69 @@ pub(crate) mod sealed {
         /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the
         /// target, or if the target has no view (a `Surface` after a failed resize).
         fn render_view(&self, gpu: &Gpu) -> Result<&ID3D11RenderTargetView, RenderError>;
+
+        /// The Direct2D bitmap over the same texture, for a device context `ctx` of a Direct2D
+        /// device on `gpu` (the UI renderer's). Created on first use and cached by the target
+        /// until its buffers change (`Surface::resize`), so the UI renderer itself never keeps
+        /// a reference to the back buffer between frames.
+        ///
+        /// # Errors
+        /// As `render_view`; `RenderError::DeviceLost` or `RenderError::Hresult` if the bitmap
+        /// cannot be created.
+        fn ui_bitmap(
+            &self,
+            gpu: &Gpu,
+            ctx: &ID2D1DeviceContext,
+        ) -> Result<ID2D1Bitmap1, RenderError>;
+    }
+}
+
+/// The Direct2D target bitmap of a render target (see `Sealed::ui_bitmap`), with the Direct2D
+/// device it belongs to: a bitmap can only be drawn by contexts of that device.
+///
+/// Holding the bitmap holds a reference to the texture, so `Surface::resize` clears this cache
+/// before `ResizeBuffers`. Single-threaded, like the immediate context the targets are used with.
+#[derive(Default)]
+struct UiBitmapCache(RefCell<Option<(ID2D1Device, ID2D1Bitmap1)>>);
+
+impl UiBitmapCache {
+    /// The cached bitmap if it belongs to the device of `ctx`, else a new one over `surface`
+    /// (which replaces it in the cache).
+    fn get_or_create(
+        &self,
+        ctx: &ID2D1DeviceContext,
+        surface: impl FnOnce() -> Result<IDXGISurface, RenderError>,
+    ) -> Result<ID2D1Bitmap1, RenderError> {
+        // SAFETY: plain getter on a live context.
+        let device: ID2D1Device = unsafe { ctx.GetDevice() }.map_err(map_err)?;
+        if let Some((owner, bitmap)) = &*self.0.borrow()
+            && *owner == device
+        {
+            return Ok(bitmap.clone());
+        }
+        let surface = surface()?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: TARGET_FORMAT,
+                alphaMode: D2D1_ALPHA_MODE_IGNORE,
+            },
+            // The UI renderer sets the context's DPI after selecting the bitmap.
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            colorContext: ManuallyDrop::new(None),
+        };
+        // SAFETY: `surface` is a B8G8R8A8 render target texture of the D3D device under the
+        // context's Direct2D device (checked by the callers through `ensure_same_device`).
+        let bitmap = unsafe { ctx.CreateBitmapFromDxgiSurface(&surface, Some(&raw const props)) }
+            .map_err(|err| crate::ui::map_d2d_error(&err))?;
+        *self.0.borrow_mut() = Some((device, bitmap.clone()));
+        Ok(bitmap)
+    }
+
+    /// Drops the cached bitmap (and with it the reference to the texture).
+    fn clear(&self) {
+        self.0.borrow_mut().take();
     }
 }
 
@@ -104,6 +175,7 @@ pub struct Offscreen {
     device: ID3D11Device,
     texture: ID3D11Texture2D,
     rtv: ID3D11RenderTargetView,
+    ui_bitmap: UiBitmapCache,
     width: u32,
     height: u32,
 }
@@ -142,6 +214,7 @@ impl Offscreen {
             device: gpu.device().clone(),
             texture,
             rtv,
+            ui_bitmap: UiBitmapCache::default(),
             width,
             height,
         })
@@ -186,6 +259,12 @@ impl sealed::Sealed for Offscreen {
     fn render_view(&self, gpu: &Gpu) -> Result<&ID3D11RenderTargetView, RenderError> {
         ensure_same_device(&self.device, gpu)?;
         Ok(&self.rtv)
+    }
+
+    fn ui_bitmap(&self, gpu: &Gpu, ctx: &ID2D1DeviceContext) -> Result<ID2D1Bitmap1, RenderError> {
+        ensure_same_device(&self.device, gpu)?;
+        self.ui_bitmap
+            .get_or_create(ctx, || self.texture.cast().map_err(map_err))
     }
 }
 
@@ -281,6 +360,8 @@ pub struct Surface {
     device: ID3D11Device,
     swap_chain: IDXGISwapChain2,
     rtv: Option<ID3D11RenderTargetView>,
+    /// The UI renderer's Direct2D bitmap over buffer 0; cleared before `ResizeBuffers`.
+    ui_bitmap: UiBitmapCache,
     waitable: HANDLE,
     width: u32,
     height: u32,
@@ -356,6 +437,7 @@ impl Surface {
             device: gpu.device().clone(),
             swap_chain,
             rtv: None,
+            ui_bitmap: UiBitmapCache::default(),
             waitable,
             width,
             height,
@@ -393,8 +475,10 @@ impl Surface {
         if (width, height) == (self.width, self.height) && self.rtv.is_some() {
             return Ok(());
         }
-        // Every reference to the back buffers must be released before `ResizeBuffers`.
+        // Every reference to the back buffers must be released before `ResizeBuffers`: the view
+        // and the UI renderer's Direct2D bitmap (the renderer itself keeps none between frames).
         self.rtv = None;
+        self.ui_bitmap.clear();
         // SAFETY: unbinding render targets and flushing are always valid on the immediate
         // context of this device (checked above); afterwards no view of the old buffers is
         // alive, as `ResizeBuffers` requires.
@@ -462,6 +546,17 @@ impl sealed::Sealed for Surface {
     fn render_view(&self, gpu: &Gpu) -> Result<&ID3D11RenderTargetView, RenderError> {
         ensure_same_device(&self.device, gpu)?;
         self.rtv.as_ref().ok_or_else(invalid_arg)
+    }
+
+    fn ui_bitmap(&self, gpu: &Gpu, ctx: &ID2D1DeviceContext) -> Result<ID2D1Bitmap1, RenderError> {
+        // No view means the buffers are not usable (a failed resize): refuse, like the grid.
+        self.render_view(gpu)?;
+        self.ui_bitmap.get_or_create(ctx, || {
+            // SAFETY: buffer 0 of a flip-model chain is always a valid 2D texture; in D3D11 it
+            // always designates the current back buffer, so the bitmap stays valid across
+            // `Present` until the buffers are resized.
+            unsafe { self.swap_chain.GetBuffer(0) }.map_err(map_err)
+        })
     }
 }
 

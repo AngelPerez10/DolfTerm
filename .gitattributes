@@ -3,3 +3,4 @@
 *.screen -text
 *.cso binary
 *.png binary
+*.ttf binary
