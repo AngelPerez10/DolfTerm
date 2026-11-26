@@ -35,6 +35,9 @@ const RIGHT_ICONS: [ChromeHit; 3] = [ChromeHit::Usage, ChromeHit::Activity, Chro
 /// not fit at [`TAB_MIN_W`], only the first slots are shown, and an active tab past them takes
 /// the last slot. [`ChromeLayout::tab_in_slot`] and [`ChromeLayout::slot_of`] map between the
 /// two.
+///
+/// Each tab slot owns the 1 DIP separator after it for hit testing and for the window regions,
+/// so there is no draggable gap between two tabs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChromeLayout {
     /// The whole client area, at the origin.
@@ -54,6 +57,8 @@ pub struct ChromeLayout {
     /// Minimise, maximise and close.
     pub caption: [RectF; 3],
     pub sidebar_toggle: RectF,
+    /// The number of tabs the layout was computed for (visible or not).
+    pub tab_count: usize,
 }
 
 impl ChromeLayout {
@@ -133,14 +138,17 @@ impl ChromeLayout {
             right_icons,
             caption,
             sidebar_toggle: icon(SIDEBAR_TOGGLE_X),
+            tab_count,
         }
     }
 
-    /// The tab shown in the visible slot `slot` when `active` is the active tab: the slot's own
-    /// tab, except for the last slot, which shows `active` when it would not fit otherwise.
+    /// The tab shown in the visible slot `slot` (`< tabs.len()`) when `active` is the active tab:
+    /// the slot's own tab, except for the last slot, which shows `active` when it would not fit
+    /// otherwise. A stale `active` (`>= tab_count`) is ignored, so the result is always below
+    /// `tab_count`.
     #[must_use]
     pub fn tab_in_slot(&self, slot: usize, active: usize) -> usize {
-        if slot + 1 == self.tabs.len() && active >= self.tabs.len() {
+        if slot + 1 == self.tabs.len() && active >= self.tabs.len() && active < self.tab_count {
             active
         } else {
             slot
@@ -155,14 +163,23 @@ impl ChromeLayout {
 
     /// The element under the client point `p` (DIPs); `None` for free title bar (it drags the
     /// window), the pane and the sidebar body. A tab's close square only counts on the active
-    /// tab and on the tab under the pointer; elsewhere it is part of the tab.
+    /// tab and on the tab under the pointer; elsewhere it is part of the tab. The separator after
+    /// a tab belongs to that tab. A tab index is never `>= tab_count` nor past `state.tabs`:
+    /// such a slot hits nothing.
     #[must_use]
     pub fn hit(&self, state: &ChromeState, p: (f32, f32)) -> Option<ChromeHit> {
         if let Some(i) = self.caption.iter().position(|r| r.contains(p)) {
             return Some(ChromeHit::Caption(CAPTION_BUTTONS[i]));
         }
-        if let Some(slot) = self.tabs.iter().position(|r| r.contains(p)) {
+        if let Some(slot) = self
+            .tabs
+            .iter()
+            .position(|&r| with_separator(r).contains(p))
+        {
             let tab = self.tab_in_slot(slot, state.active);
+            if tab >= state.tabs.len() {
+                return None;
+            }
             return Some(
                 if close_shown(state, tab) && self.tab_close[slot].contains(p) {
                     ChromeHit::TabClose(tab)
@@ -191,7 +208,8 @@ impl ChromeLayout {
     #[must_use]
     pub fn regions(&self, scale: f32) -> ChromeRegions {
         let px = |r: RectF| to_px(r, scale);
-        let mut interactive: Vec<RectPx> = self.tabs.iter().map(|&r| px(r)).collect();
+        let mut interactive: Vec<RectPx> =
+            self.tabs.iter().map(|&r| px(with_separator(r))).collect();
         interactive.push(px(self.new_tab));
         interactive.push(px(self.sidebar_toggle));
         interactive.extend(self.right_icons.iter().map(|&r| px(r)));
@@ -207,6 +225,14 @@ impl ChromeLayout {
     }
 }
 
+/// A tab slot together with the separator after it.
+fn with_separator(r: RectF) -> RectF {
+    RectF {
+        w: r.w + SEPARATOR_W,
+        ..r
+    }
+}
+
 /// Whether the close glyph of `tab` is shown (and can be hit): on the active tab and on the
 /// tab under the pointer.
 pub(super) fn close_shown(state: &ChromeState, tab: usize) -> bool {
@@ -216,8 +242,9 @@ pub(super) fn close_shown(state: &ChromeState, tab: usize) -> bool {
 
 /// How many tab slots are shown in `avail` DIPs for `n` tabs, and their width.
 ///
-/// The width is `avail / n` (minus the separator) clamped to `TAB_MIN_W..=TAB_MAX_W`; when the
-/// tabs do not all fit at `TAB_MIN_W`, only as many as fit are shown. At least one slot is
+/// The width is `avail / n` (minus the separator) capped at `TAB_MAX_W`; when that is below
+/// `TAB_MIN_W`, only as many tabs as fit at `TAB_MIN_W` are shown. The decision is taken on the
+/// per-tab width itself, never on a product that rounding could push past `avail`. At least one slot is
 /// shown whenever there are tabs (the active tab is always visible): if not even one fits at
 /// `TAB_MIN_W`, it takes the whole free space.
 fn fit_tabs(avail: f32, n: usize) -> (usize, f32) {
@@ -226,9 +253,9 @@ fn fit_tabs(avail: f32, n: usize) -> (usize, f32) {
     }
     #[allow(clippy::cast_precision_loss)]
     let n_f = n as f32;
-    let tab_w = (avail / n_f - SEPARATOR_W).clamp(TAB_MIN_W, TAB_MAX_W);
-    if (tab_w + SEPARATOR_W) * n_f <= avail {
-        return (n, tab_w);
+    let per = avail / n_f - SEPARATOR_W;
+    if per >= TAB_MIN_W {
+        return (n, per.min(TAB_MAX_W));
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let fit = (avail / (TAB_MIN_W + SEPARATOR_W)).floor() as usize;
@@ -445,10 +472,11 @@ mod tests {
         let r = l.regions(1.0);
         let inside = |p: (i32, i32)| r.interactive.iter().any(|rect| rect.contains(p));
         for t in &l.tabs {
+            // Each slot covers its separator too.
             let px = RectPx {
                 x: t.x as i32,
                 y: t.y as i32,
-                w: t.w as i32,
+                w: t.w as i32 + 1,
                 h: t.h as i32,
             };
             assert!(r.interactive.contains(&px), "{px:?} in {:?}", r.interactive);
@@ -482,6 +510,86 @@ mod tests {
             }
         );
         assert_eq!(r.caption_h, 44);
+    }
+
+    #[test]
+    fn separators_belong_to_the_tab_on_their_left() {
+        let l = ChromeLayout::compute(CLIENT, 3, true);
+        let s = state(3, 0, true);
+        for i in 0..3 {
+            let sep = (l.tabs[i].x + l.tabs[i].w + 0.5, 22.0);
+            assert_eq!(l.hit(&s, sep), Some(ChromeHit::Tab(i)));
+        }
+        // No pixel between two tabs drags the window, at any scale.
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let l = ChromeLayout::compute((1280.0 / scale, 800.0 / scale), 5, true);
+            let r = l.regions(scale);
+            let first = r.interactive[0];
+            let last = r.interactive[l.tabs.len() - 1];
+            for x in first.x..last.x + last.w {
+                assert!(
+                    r.interactive.iter().any(|rect| rect.contains((x, 10))),
+                    "gap at x {x}, scale {scale}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stale_active_never_yields_a_missing_tab() {
+        // The active index is past the tabs (stale state): every slot shows its own tab.
+        let l = ChromeLayout::compute(CLIENT, 40, true);
+        let last = l.tabs.len() - 1;
+        assert_eq!(l.tab_in_slot(last, 50), last);
+        assert_eq!(l.tab_in_slot(last, 39), 39);
+        let s = state(40, 50, true);
+        assert_eq!(l.hit(&s, center(l.tabs[last])), Some(ChromeHit::Tab(last)));
+        // State with fewer tabs than the layout: slots past them hit nothing.
+        let l = ChromeLayout::compute(CLIENT, 3, true);
+        let s = state(2, 7, true);
+        assert_eq!(l.hit(&s, center(l.tabs[1])), Some(ChromeHit::Tab(1)));
+        assert_eq!(l.hit(&s, center(l.tabs[2])), None);
+        for p in l.tabs.iter().chain(&l.tab_close).map(|&r| center(r)) {
+            if let Some(ChromeHit::Tab(t) | ChromeHit::TabClose(t)) = l.hit(&s, p) {
+                assert!(t < 2);
+            }
+        }
+    }
+
+    #[test]
+    fn tab_width_is_not_lost_to_rounding() {
+        let l = ChromeLayout::compute((1920.0 / 1.25, 1080.0 / 1.25), 7, true);
+        assert_eq!(l.tabs.len(), 7);
+        assert!(
+            l.tabs.iter().all(|t| (t.w - 136.29).abs() < 0.01),
+            "{:?}",
+            l.tabs
+        );
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn tabs_that_fit_are_all_shown_at_every_size() {
+        for scale in [1.0_f32, 1.25, 1.5, 2.0] {
+            for px in 600..4001_u32 {
+                let w = px as f32 / scale;
+                for open in [true, false] {
+                    for n in 1..33_usize {
+                        let l = ChromeLayout::compute((w, 800.0), n, open);
+                        let start = if open { 281.0 } else { 52.0 };
+                        let avail = l.right_icons[0].x - 8.0 - 36.0 - start;
+                        let per = avail / n as f32 - 1.0;
+                        if per >= TAB_MIN_W {
+                            assert_eq!(l.tabs.len(), n, "px {px} scale {scale} n {n}");
+                            let want = per.min(200.0);
+                            assert!(l.tabs.iter().all(|t| near(t.w, want)));
+                        } else {
+                            assert!(l.tabs.len() < n || n == 1, "px {px} scale {scale} n {n}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

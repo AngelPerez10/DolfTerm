@@ -30,8 +30,8 @@ pub fn tab_label<'a>(title: &'a str, fallback: &'a str) -> &'a str {
 /// Draws the title bar of `l` in the state `s`.
 ///
 /// The right icons (usage, activity, globe) are drawn disabled and never show a hover: they
-/// have no behaviour yet. A caption button shows its hover fill while it is under the pointer;
-/// pressing does not change its look.
+/// have no behaviour yet. A caption button shows its hover fill (and a brighter glyph) while it
+/// is under the pointer; pressing does not change its look.
 pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
     c.fill_rect(l.title_bar, BG);
 
@@ -78,7 +78,8 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
 
     draw_caption_buttons(c, l, s);
 
-    hline(c, 0.0, l.title_bar.w, TITLE_BAR_H - 1.0, HAIRLINE);
+    // The hairline stops at the caption buttons, so their hover fills are full height.
+    hline(c, 0.0, l.caption[0].x, TITLE_BAR_H - 1.0, HAIRLINE);
     if s.sidebar_open {
         vline(c, SIDEBAR_W, 0.0, TITLE_BAR_H, HAIRLINE);
     }
@@ -157,7 +158,8 @@ fn draw_caption_buttons(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
         (CaptionButton::Maximize, maximize),
         (CaptionButton::Close, GLYPH_CLOSE),
     ];
-    let idle = if s.focused { TEXT } else { CAPTION_UNFOCUSED };
+    // Idle glyphs are icons like the rest of the bar; the hovered one brightens to text.
+    let idle = if s.focused { ICON } else { CAPTION_UNFOCUSED };
     for (r, (button, g)) in l.caption.iter().zip(buttons) {
         let hot = s.hover == Some(ChromeHit::Caption(button));
         let color: Color = match (hot, button) {
@@ -371,7 +373,18 @@ mod tests {
         s.hover = Some(ChromeHit::Caption(CaptionButton::Minimize));
         let (l, c) = draw(&s);
         assert_eq!(fill_in(&c, l.caption[0]), vec![CAPTION_HOVER]);
+        assert_eq!(
+            text_color_in(&c, &glyph('\u{E921}'), l.caption[0]),
+            Some(TEXT)
+        );
         assert!(no_fill_in(&c, l.caption[2]));
+
+        // Focused and idle: the glyphs are icons, like the rest of the bar.
+        s.hover = None;
+        let (l, c) = draw(&s);
+        for (r, g) in l.caption.iter().zip(['\u{E921}', '\u{E922}', '\u{E8BB}']) {
+            assert_eq!(text_color_in(&c, &glyph(g), *r), Some(ICON));
+        }
 
         s.hover = None;
         s.focused = false;
@@ -379,6 +392,25 @@ mod tests {
         for (r, g) in l.caption.iter().zip(['\u{E921}', '\u{E922}', '\u{E8BB}']) {
             assert_eq!(text_color_in(&c, &glyph(g), *r), Some(CAPTION_UNFOCUSED));
         }
+    }
+
+    #[test]
+    fn bottom_hairline_stops_at_the_caption_buttons() {
+        let s = state(&["a"], 0, true);
+        let (l, c) = draw(&s);
+        let hairlines: Vec<(f32, f32)> = c
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Line { from, to, .. } if near(from.1, 43.5) && near(to.1, 43.5) => {
+                    Some((from.0, to.0))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hairlines.len(), 1);
+        let (x0, x1) = hairlines[0];
+        assert!(near(x0, 0.0) && near(x1, l.caption[0].x), "{hairlines:?}");
     }
 
     #[test]
