@@ -571,4 +571,20 @@ mod tests {
             .expect("folder text");
         assert!(text.x + text.w <= l.open_terminal.x);
     }
+
+    #[test]
+    fn short_folder_and_no_agent_are_drawn_whole() {
+        let mut m = model();
+        m.folder = "C:/a".to_owned();
+        m.selected = None;
+        let (_, mut c) = drawn(&m, 1000.0);
+        for s in ["C:/a", "No agent", "Open terminal"] {
+            let op = c.texts_of(s).next().cloned().expect(s);
+            let Op::Text { drawn, style, .. } = op else {
+                unreachable!()
+            };
+            let full = c.measure(s, style);
+            assert!((drawn - full).abs() < 0.01, "{s}: drew {drawn} of {full}");
+        }
+    }
 }

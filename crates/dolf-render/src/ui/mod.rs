@@ -201,7 +201,8 @@ pub trait Canvas {
     /// it is wider than `r`, it is cut with "…" to fit in `r.w` rounded down to whole DIPs.
     /// Returns the width drawn, in DIPs (never more than `r.w`).
     fn text(&mut self, r: RectF, s: &str, style: TextStyle, c: Color, align: Align) -> f32;
-    /// The width `s` takes in `style`, untrimmed, in DIPs.
+    /// The width `s` takes in `style`, untrimmed, rounded up to whole DIPs: `text` in a
+    /// rectangle at least that wide draws `s` whole.
     fn measure(&mut self, s: &str, style: TextStyle) -> f32;
     /// Draws the logo `id` fitted to the square of `r` (its smaller side), centred and aligned to
     /// device pixels. Monochrome logos and the terminal glyph use the text colour `#ededed`.

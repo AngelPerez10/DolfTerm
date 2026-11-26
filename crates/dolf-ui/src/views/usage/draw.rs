@@ -49,14 +49,6 @@ impl Clip<'_> {
     }
 }
 
-impl Clip<'_> {
-    /// Width of a rectangle that holds `s` untrimmed: `Canvas::text` cuts text wider than the
-    /// rectangle width rounded down, so the measured width is rounded up.
-    fn fit(&mut self, s: &str, style: TextStyle) -> f32 {
-        self.c.measure(s, style).ceil() + 1.0
-    }
-}
-
 impl Canvas for Clip<'_> {
     fn fill_rect(&mut self, r: RectF, c: Color) {
         if visible(self.pane, r) {
@@ -282,7 +274,7 @@ fn draw_head(c: &mut Clip<'_>, pane: RectF, r: RectF, label: &str, summary: &str
     if !visible(pane, r) {
         return;
     }
-    let lw = c.fit(label, TextStyle::Label).min(r.w);
+    let lw = c.measure(label, TextStyle::Label).min(r.w);
     c.text(
         rect(r.x, r.y, lw, r.h),
         label,
@@ -291,7 +283,7 @@ fn draw_head(c: &mut Clip<'_>, pane: RectF, r: RectF, label: &str, summary: &str
         Align::Start,
     );
     let sw = c
-        .fit(summary, TextStyle::Small)
+        .measure(summary, TextStyle::Small)
         .min((r.w - lw - 24.0).max(0.0));
     if sw > 0.0 {
         c.text(
@@ -609,8 +601,8 @@ fn draw_heat(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empty: bool) {
 
     // Legend, right-aligned: less ■■■■■■ more.
     let legend = rect(b.x, b.y + HEAT_LEGEND_Y, b.w, 14.0);
-    let less_w = c.fit("less", TextStyle::Tiny);
-    let more_w = c.fit("more", TextStyle::Tiny);
+    let less_w = c.measure("less", TextStyle::Tiny);
+    let more_w = c.measure("more", TextStyle::Tiny);
     let squares_w = 6.0 * LEGEND_SQUARE + 5.0 * HEAT_GAP;
     let total = less_w + 6.0 + squares_w + 6.0 + more_w;
     if visible(pane, legend) && total <= b.w {
@@ -792,7 +784,7 @@ fn draw_providers(c: &mut Clip<'_>, pane: RectF, b: RectF, sum: &UsageSummary, e
         let mut x = legend.x;
         for &(p, share) in &parts {
             let txt = format!("{} {}%", provider_name(p), (share + 5) / 10);
-            let tw = c.fit(&txt, TextStyle::Small);
+            let tw = c.measure(&txt, TextStyle::Small);
             if x + 14.0 + tw > legend.x + legend.w {
                 break;
             }
@@ -991,8 +983,8 @@ fn draw_tooltip(
         format_count(tasks)
     );
     let text_w = c
-        .fit(&line1, TextStyle::BodySemi)
-        .max(c.fit(&line2, TextStyle::Small));
+        .measure(&line1, TextStyle::BodySemi)
+        .max(c.measure(&line2, TextStyle::Small));
     let tip_w = (text_w + 24.0).min(360.0).min(pane.w - 8.0);
     let tip_h = 60.0;
     if tip_w <= 24.0 || tip_h > pane.h - 8.0 {

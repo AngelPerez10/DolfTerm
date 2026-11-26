@@ -529,7 +529,10 @@ impl Canvas for D2dCanvas<'_> {
         if s.is_empty() {
             return 0.0;
         }
-        self.layout(s, style, UNBOUNDED).map_or(0.0, |l| l.width)
+        // Rounded up: `text` rounds the rectangle width down, so a rectangle exactly as wide
+        // as the measure must still hold the whole text.
+        self.layout(s, style, UNBOUNDED)
+            .map_or(0.0, |l| l.width.ceil())
     }
 
     fn logo(&mut self, id: LogoId, r: RectF) {

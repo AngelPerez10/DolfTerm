@@ -258,6 +258,46 @@ fn text_never_exceeds_a_fractional_width() {
     .unwrap();
 }
 
+/// A rectangle exactly as wide as `measure` draws the text whole: the same pixels as an
+/// unbounded rectangle, no "…".
+#[test]
+fn text_fits_a_rectangle_of_its_measured_width() {
+    let cases = [
+        ("No agent", TextStyle::Body),
+        ("C:/a", TextStyle::Body),
+        ("Open terminal", TextStyle::BodySemi),
+        ("TOKENS BY DAY", TextStyle::Label),
+        ("6 models", TextStyle::Small),
+        ("Agent usage", TextStyle::Title),
+        ("61.3M", TextStyle::Kpi),
+    ];
+    for (s, style) in cases {
+        let mut fitted = 0.0;
+        let tight = render(300, 60, 96, |c| {
+            let w = c.measure(s, style);
+            assert!((w - w.round()).abs() < f32::EPSILON, "{s}: {w} not whole");
+            let r = RectF {
+                x: 10.0,
+                y: 5.0,
+                w,
+                h: 50.0,
+            };
+            fitted = c.text(r, s, style, TEXT, Align::Start);
+        });
+        let wide = render(300, 60, 96, |c| {
+            let r = RectF {
+                x: 10.0,
+                y: 5.0,
+                w: 280.0,
+                h: 50.0,
+            };
+            c.text(r, s, style, TEXT, Align::Start);
+        });
+        assert!(fitted > 0.0, "{s}");
+        assert!(tight.rgba == wide.rgba, "{s} ({style:?}) was trimmed");
+    }
+}
+
 #[test]
 fn heavier_weights_are_wider() {
     let gpu = Gpu::new(GpuPreference::Warp).unwrap();

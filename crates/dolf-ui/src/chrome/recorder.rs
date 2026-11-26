@@ -1,7 +1,8 @@
 //! A [`Canvas`] that records what is drawn, to test the chrome without a GPU.
 //!
 //! Text is measured deterministically: every character is 7 DIP wide at 13 DIP (the `Body`
-//! size), scaled by the size of the style. `text` returns the measured width capped at the
+//! size), scaled by the size of the style, and the total is rounded up to whole DIPs as the
+//! real canvas does. `text` returns the measured width capped at the
 //! rectangle width rounded down, like the real canvas.
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
@@ -131,7 +132,8 @@ impl Canvas for RecordingCanvas {
     fn measure(&mut self, s: &str, style: TextStyle) -> f32 {
         #[allow(clippy::cast_precision_loss)]
         let n = s.chars().count() as f32;
-        n * Self::char_width(style)
+        // Rounded up to whole DIPs, like the real canvas.
+        (n * Self::char_width(style)).ceil()
     }
 
     fn logo(&mut self, id: LogoId, r: RectF) {
