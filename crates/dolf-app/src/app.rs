@@ -995,14 +995,22 @@ impl App for Terminal {
             // the application saw pressed.
             WindowEvent::MouseCancel => {
                 self.chrome.on_cancel();
-                if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
-                    view.pressed = None;
-                }
+                // A view's pressed button is drawn: it goes back to normal on the next frame.
+                let view_pressed = self
+                    .tabs
+                    .active_mut()
+                    .and_then(Tab::new_session_mut)
+                    .is_some_and(|view| view.pressed.take().is_some());
                 let releases = match self.tabs.active_terminal_mut() {
                     Some(tab) => tab.pointer.cancel(),
                     None => Vec::new(),
                 };
-                self.apply_pointer(window, releases)
+                let control = self.apply_pointer(window, releases);
+                if view_pressed {
+                    merge(control, self.redraw())
+                } else {
+                    control
+                }
             }
             WindowEvent::KeyUp(key) => self.on_key_up(&key),
             WindowEvent::ImeComposition { text, cursor } => self.on_ime_composition(text, cursor),

@@ -1096,6 +1096,11 @@ fn open_terminal_in_a_vanished_folder_uses_the_fallback() {
     std::fs::create_dir(&gone).unwrap();
     open_new_session_view(&app, hwnd);
     pick_folder_in_view(&app, hwnd, &gone);
+    // The picker really ran (the fallback below must not come from a click that did nothing).
+    let picked = wait_host_file(&app, "dialogs.log", Duration::from_secs(5), |t| {
+        t.is_some_and(|t| t.lines().any(|l| l == "pick"))
+    });
+    assert!(picked.is_ok(), "the folder picker did not run: {picked:?}");
     std::fs::remove_dir(&gone).unwrap();
     app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
@@ -1159,6 +1164,102 @@ fn state_is_saved_after_open_terminal() {
             .is_some_and(|s| s.recent_folders.first().map(PathBuf::as_path) == Some(picked.path()))
     });
     assert!(saved.is_ok(), "state.toml: {saved:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn escape_back_to_a_terminal_sends_nothing_to_its_shell() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    // A partial command line that Esc must leave intact. Note: cmd behind ConPTY shows no
+    // visible effect for a stray ESC byte (checked with the swallow removed), so the key-level
+    // guarantee is unit-tested too (`views::tests::escape_back_to_a_terminal_swallows_its_char`);
+    // this test covers the rest of the path: the view closes and the first tab gets the line.
+    app.type_text(hwnd, "title ESCO");
+    app.tab_command(hwnd, NEW_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(title.is_ok(), "{title:?}");
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_ESCAPE).unwrap();
+    // Esc closed the view: the first tab is active again, its line still pending.
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    app.type_text(hwnd, "[DK\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "ESCO[DK");
+    assert!(
+        title.is_ok(),
+        "the line was erased: Esc reached the shell ({title:?})"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn enter_opens_a_terminal_without_typing_into_it() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.open_terminal_tab(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "ENTEROK");
+    // Copy the screen from the first cell down: a carriage return that reached the new shell
+    // would have printed a bare prompt before the `title ENTEROK` line.
+    let at = Dolfterm::first_cell(hwnd);
+    let below = (at.0 + 600, at.1 + 400);
+    let copied = select_until(
+        &app,
+        || {
+            app.left_down(hwnd, at);
+            app.mouse_move(hwnd, (at.0 + 40, at.1 + 40), common::MK_LBUTTON);
+            app.mouse_move(hwnd, below, common::MK_LBUTTON);
+            app.left_up(hwnd, below);
+        },
+        |t| t.is_some_and(|t| t.contains("title ENTEROK")),
+    )
+    .unwrap_or_default();
+    let first_prompt = copied
+        .lines()
+        .find(|l| l.contains(":\\") && l.contains('>'));
+    assert!(
+        first_prompt.is_some_and(|l| l.trim_end().ends_with(">title ENTEROK")),
+        "the new shell got input before the test typed: {copied:?}"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn unfocused_click_on_folder_opens_no_picker() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let picked = tempfile::tempdir().unwrap();
+    app.set_picked_folder(picked.path());
+    open_new_session_view(&app, hwnd);
+    let folder = app.new_session_points(hwnd, 2).folder;
+    // As if the window were in the background (S20/S22): the click is refused.
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, folder);
+    thread::sleep(Duration::from_millis(1500));
+    let log = std::fs::read_to_string(app.host_dir().join("dialogs.log")).unwrap_or_default();
+    assert!(
+        !log.lines().any(|l| l == "pick"),
+        "an unfocused click opened the picker"
+    );
+    // The same click with the focus opens it.
+    app.chrome_click(hwnd, folder);
+    let log = wait_host_file(&app, "dialogs.log", Duration::from_secs(5), |t| {
+        t.is_some_and(|t| t.lines().any(|l| l == "pick"))
+    });
+    assert!(
+        log.is_ok(),
+        "a focused click did not open the picker: {log:?}"
+    );
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }

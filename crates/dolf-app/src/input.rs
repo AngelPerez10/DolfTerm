@@ -193,6 +193,12 @@ impl Terminal {
         if !self.terminal_active() {
             return self.on_view_key(window, key);
         }
+        if super::views::repeats_view_key(self.view_key, key) {
+            // Enter or Esc held in a view opened this terminal (or went back to it): its
+            // auto-repeat, and the repeat's character, never reach the shell.
+            self.consume_key();
+            return self.pending_frame();
+        }
         self.view_key = None;
         let typed = self.metrics.is_some().then(Instant::now);
         let (win32, selected) = self.keyboard_state();

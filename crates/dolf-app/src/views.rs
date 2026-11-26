@@ -73,6 +73,36 @@ pub(crate) enum Escape {
     CloseTab,
 }
 
+/// What a key-down does in a view (besides the tab shortcuts).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ViewKey {
+    /// Enter: Open terminal.
+    Enter,
+    /// Esc: close the menu, else the tab.
+    Escape,
+}
+
+/// The view action of `key`: only a first press (not an auto-repeat) of Enter or Esc without
+/// `Ctrl`, `Alt` or `AltGr`. Holding the key never repeats the action.
+pub(crate) fn view_key(key: &KeyInput) -> Option<ViewKey> {
+    let m = key.mods;
+    if m.ctrl || m.alt || m.alt_gr || key.repeat {
+        return None;
+    }
+    match key.vk {
+        VK_RETURN => Some(ViewKey::Enter),
+        VK_ESCAPE => Some(ViewKey::Escape),
+        _ => None,
+    }
+}
+
+/// Whether `key`, arriving at a terminal, is the auto-repeat of the key a view handled last
+/// (`view_key`, until its release): Enter held after Open terminal, or Esc held after the view
+/// closed. It is dropped, so it never reaches the shell.
+pub(crate) fn repeats_view_key(view_key: Option<u16>, key: &KeyInput) -> bool {
+    key.repeat && view_key == Some(key.vk)
+}
+
 /// A click on New session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ViewAction {
@@ -407,8 +437,6 @@ impl Terminal {
     /// active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         self.view_key = Some(key.vk);
-        let m = key.mods;
-        let plain = !m.ctrl && !m.alt && !m.alt_gr && !key.repeat;
         let control = if let Some(command) = dolf_ui::shortcut(key, false) {
             match command {
                 dolf_ui::Command::NewTab
@@ -420,12 +448,12 @@ impl Terminal {
                     Control::Idle
                 }
             }
-        } else if plain && key.vk == VK_RETURN {
-            self.view_enter(window)
-        } else if plain && key.vk == VK_ESCAPE {
-            self.view_escape(window)
         } else {
-            Control::Idle
+            match view_key(key) {
+                Some(ViewKey::Enter) => self.view_enter(window),
+                Some(ViewKey::Escape) => self.view_escape(window),
+                None => Control::Idle,
+            }
         };
         super::input::consume_active(&mut self.tabs);
         merge(control, self.pending_frame())
@@ -639,6 +667,83 @@ mod tests {
         assert_eq!(s.folder, Path::new(r"D:\work"));
         assert_ne!(s.branch_gen, generation, "the branch is read again");
         assert_eq!(s.branch, None);
+    }
+
+    fn key(vk: u16, repeat: bool, ctrl: bool) -> KeyInput {
+        KeyInput {
+            vk,
+            scan: 0,
+            mods: dolf_window::KeyMods {
+                ctrl,
+                ..dolf_window::KeyMods::default()
+            },
+            repeat,
+            base_char: None,
+            extended: false,
+            control: 0,
+            unicode: None,
+        }
+    }
+
+    #[test]
+    fn escape_back_to_a_terminal_swallows_its_char() {
+        use super::super::input::{Encoded, KeyboardEvent, consume_active};
+        for win32 in [false, true] {
+            let mut tabs = Tabs::default();
+            let _ = tabs.new_tab(grid());
+            let view = tabs
+                .new_view(TabContent::NewSession(NewSessionState::new(PathBuf::new())))
+                .unwrap();
+            assert!(tabs.activate(1));
+            // Esc closes the view (its neighbour, the terminal, becomes active), then
+            // `on_view_key` consumes the key in whatever terminal is active now.
+            let _ = tabs.close(view);
+            consume_active(&mut tabs);
+            let term = tabs.active_terminal_mut().unwrap();
+            let sent = term
+                .keyboard
+                .translate(win32, KeyboardEvent::Text('\u{1b}'));
+            let nothing = if win32 {
+                Encoded::Win32(Vec::new())
+            } else {
+                Encoded::Vt(Vec::new())
+            };
+            assert_eq!(sent, nothing, "win32 = {win32}");
+            // The swallow ends there: the next typed character goes through.
+            assert_ne!(
+                term.keyboard.translate(win32, KeyboardEvent::Text('a')),
+                nothing
+            );
+        }
+    }
+
+    #[test]
+    fn held_enter_or_escape_acts_once() {
+        assert_eq!(
+            view_key(&key(VK_RETURN, false, false)),
+            Some(ViewKey::Enter)
+        );
+        assert_eq!(
+            view_key(&key(VK_ESCAPE, false, false)),
+            Some(ViewKey::Escape)
+        );
+        // Auto-repeats (lParam bit 30) do nothing in the view...
+        assert_eq!(view_key(&key(VK_RETURN, true, false)), None);
+        assert_eq!(view_key(&key(VK_ESCAPE, true, false)), None);
+        assert_eq!(view_key(&key(VK_RETURN, false, true)), None, "Ctrl+Enter");
+        assert_eq!(view_key(&key(0x41, false, false)), None);
+        // ...and, once Enter opened a terminal, are dropped there until Enter is released.
+        let held = Some(VK_RETURN);
+        assert!(repeats_view_key(held, &key(VK_RETURN, true, false)));
+        assert!(
+            !repeats_view_key(held, &key(VK_RETURN, false, false)),
+            "a new press"
+        );
+        assert!(
+            !repeats_view_key(held, &key(0x41, true, false)),
+            "another key"
+        );
+        assert!(!repeats_view_key(None, &key(VK_RETURN, true, false)));
     }
 
     #[test]
