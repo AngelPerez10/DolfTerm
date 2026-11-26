@@ -500,12 +500,17 @@ fn draw_and_present<G, E>(
 /// The result of a frame's UI layer (the chrome over the grid) as the frame's result: a lost
 /// device fails the frame, so the app recreates the graphics; any other failure loses only the
 /// chrome of this frame, logged by its code, and the grid underneath is still presented.
+///
+/// Without a grid (`grid_drawn` is false: a view is active, and the UI layer draws the whole
+/// target) a failure fails the frame too: nothing of it was drawn, so it is not presented. The
+/// window keeps the last frame, `needs_frame` stays set and the next frame draws it again.
 fn ui_layer_result(
     result: Result<(), RenderError>,
+    grid_drawn: bool,
     lost: impl FnOnce(&RenderError) -> bool,
 ) -> Result<(), RenderError> {
     match result {
-        Err(err) if !lost(&err) => {
+        Err(err) if grid_drawn && !lost(&err) => {
             let hresult = match err {
                 RenderError::Hresult(code) => Some(code),
                 _ => None,
@@ -1125,7 +1130,7 @@ impl App for Terminal {
                         draw_sidebar(c, layout, &state);
                     }
                 });
-                ui_layer_result(ui, |err| gfx.is_lost(err))
+                ui_layer_result(ui, frame.is_some(), |err| gfx.is_lost(err))
             },
             |gfx| gfx.surface.present(),
         );
@@ -1202,18 +1207,35 @@ mod frame_token_tests {
 
     #[test]
     fn a_failed_ui_layer_still_presents_the_grid_unless_the_device_is_lost() {
-        assert!(ui_layer_result(Ok(()), |_| unreachable!()).is_ok());
+        assert!(ui_layer_result(Ok(()), true, |_| unreachable!()).is_ok());
         // Not a device loss: the frame goes on, so the grid is presented.
-        assert!(ui_layer_result(Err(RenderError::Hresult(0x8007_000E)), |_| false).is_ok());
-        assert!(ui_layer_result(Err(RenderError::FontUnavailable), |_| false).is_ok());
+        assert!(ui_layer_result(Err(RenderError::Hresult(0x8007_000E)), true, |_| false).is_ok());
+        assert!(ui_layer_result(Err(RenderError::FontUnavailable), true, |_| false).is_ok());
         // A device loss still fails the frame, so the graphics are recreated.
+        for grid in [true, false] {
+            assert!(matches!(
+                ui_layer_result(Err(RenderError::DeviceLost), grid, |_| true),
+                Err(RenderError::DeviceLost)
+            ));
+            assert!(matches!(
+                ui_layer_result(Err(RenderError::Hresult(0x887A_0005)), grid, |_| true),
+                Err(RenderError::Hresult(0x887A_0005))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_failed_ui_layer_over_a_view_presents_nothing() {
+        // A view has no grid: the back buffer holds nothing of this frame, so it is not
+        // presented (the window keeps the last frame, and the next one draws again).
+        assert!(ui_layer_result(Ok(()), false, |_| unreachable!()).is_ok());
         assert!(matches!(
-            ui_layer_result(Err(RenderError::DeviceLost), |_| true),
-            Err(RenderError::DeviceLost)
+            ui_layer_result(Err(RenderError::Hresult(0x8007_000E)), false, |_| false),
+            Err(RenderError::Hresult(0x8007_000E))
         ));
         assert!(matches!(
-            ui_layer_result(Err(RenderError::Hresult(0x887A_0005)), |_| true),
-            Err(RenderError::Hresult(0x887A_0005))
+            ui_layer_result(Err(RenderError::FontUnavailable), false, |_| false),
+            Err(RenderError::FontUnavailable)
         ));
     }
 
