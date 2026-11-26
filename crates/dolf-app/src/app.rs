@@ -434,6 +434,29 @@ fn draw_and_present<G, E>(
     presented
 }
 
+/// The result of a frame's UI layer (the chrome over the grid) as the frame's result: a lost
+/// device fails the frame, so the app recreates the graphics; any other failure loses only the
+/// chrome of this frame, logged by its code, and the grid underneath is still presented.
+fn ui_layer_result(
+    result: Result<(), RenderError>,
+    lost: impl FnOnce(&RenderError) -> bool,
+) -> Result<(), RenderError> {
+    match result {
+        Err(err) if !lost(&err) => {
+            let hresult = match err {
+                RenderError::Hresult(code) => Some(code),
+                _ => None,
+            };
+            warn!(
+                ?hresult,
+                "UI layer not drawn; presenting the grid without it"
+            );
+            Ok(())
+        }
+        result => result,
+    }
+}
+
 /// `Exit` wins over `Redraw`, which wins over `Idle`.
 fn merge(a: Control, b: Control) -> Control {
     match (a, b) {
@@ -962,12 +985,13 @@ impl App for Terminal {
                 gfx.renderer
                     .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)?;
                 // The chrome over the grid; the target is never cleared in between.
-                gfx.ui.draw(&gfx.gpu, &gfx.surface, dpi, |c| {
+                let ui = gfx.ui.draw(&gfx.gpu, &gfx.surface, dpi, |c| {
                     draw_title_bar(c, layout, &state);
                     if state.sidebar_open {
                         draw_sidebar(c, layout, &state);
                     }
-                })
+                });
+                ui_layer_result(ui, |err| gfx.is_lost(err))
             },
             |gfx| gfx.surface.present(),
         );
@@ -1007,7 +1031,24 @@ impl App for Terminal {
 
 #[cfg(test)]
 mod frame_token_tests {
-    use super::draw_and_present;
+    use super::{RenderError, draw_and_present, ui_layer_result};
+
+    #[test]
+    fn a_failed_ui_layer_still_presents_the_grid_unless_the_device_is_lost() {
+        assert!(ui_layer_result(Ok(()), |_| unreachable!()).is_ok());
+        // Not a device loss: the frame goes on, so the grid is presented.
+        assert!(ui_layer_result(Err(RenderError::Hresult(0x8007_000E)), |_| false).is_ok());
+        assert!(ui_layer_result(Err(RenderError::FontUnavailable), |_| false).is_ok());
+        // A device loss still fails the frame, so the graphics are recreated.
+        assert!(matches!(
+            ui_layer_result(Err(RenderError::DeviceLost), |_| true),
+            Err(RenderError::DeviceLost)
+        ));
+        assert!(matches!(
+            ui_layer_result(Err(RenderError::Hresult(0x887A_0005)), |_| true),
+            Err(RenderError::Hresult(0x887A_0005))
+        ));
+    }
 
     #[test]
     fn a_presented_frame_gives_the_token_back() {
