@@ -90,31 +90,31 @@ impl NewSessionLayout {
     /// Places the view in `pane`; `c` measures the text.
     #[must_use]
     pub fn compute(pane: RectF, m: &NewSessionModel, c: &mut dyn Canvas) -> NewSessionLayout {
-        let w = MAX_COLUMN_W.min((pane.w - 2.0 * SIDE_MARGIN).max(0.0));
-        let x = pane.x + (pane.w - w) / 2.0;
-        let y = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
-        let prompt_y = y + ROW_H + GAP;
+        let col_w = MAX_COLUMN_W.min((pane.w - 2.0 * SIDE_MARGIN).max(0.0));
+        let left = pane.x + (pane.w - col_w) / 2.0;
+        let top = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
+        let prompt_y = top + ROW_H + GAP;
         let bottom_y = prompt_y + PROMPT_H + GAP;
-        let column = rect(x, y, w, ROW_H + GAP + PROMPT_H + GAP + ROW_H);
+        let column = rect(left, top, col_w, ROW_H + GAP + PROMPT_H + GAP + ROW_H);
 
         // Top line: Open terminal on the right, folder and branch share the rest.
-        let open_w = (c.measure("Open terminal", TextStyle::BodySemi) + 32.0).min(w);
-        let open_terminal = rect(x + w - open_w, y, open_w, ROW_H);
-        let room = (open_terminal.x - GAP - x).max(0.0);
+        let open_w = (c.measure("Open terminal", TextStyle::BodySemi) + 32.0).min(col_w);
+        let open_terminal = rect(left + col_w - open_w, top, open_w, ROW_H);
+        let room = (open_terminal.x - GAP - left).max(0.0);
         let chrome_w = 8.0 + LOGO + 6.0 + 8.0;
         let folder_w = (chrome_w + c.measure(&m.folder, TextStyle::Body)).min(room);
-        let folder = rect(x, y, folder_w, ROW_H);
-        let after_folder = x + folder_w + 8.0;
+        let folder = rect(left, top, folder_w, ROW_H);
+        let after_folder = left + folder_w + 8.0;
         let branch = m.branch.as_deref().and_then(|b| {
             let left = open_terminal.x - GAP - after_folder;
             let bw = (c.measure(b, TextStyle::Small) + 16.0).min(left);
-            (bw >= 40.0).then(|| rect(after_folder, y + 4.0, bw, ROW_H - 8.0))
+            (bw >= 40.0).then(|| rect(after_folder, top + 4.0, bw, ROW_H - 8.0))
         });
 
         // Bottom line.
         let name_w = c.measure(agent_name(m), TextStyle::Body);
         let agent = rect(
-            x,
+            left,
             bottom_y,
             10.0 + LOGO + 6.0 + name_w + 6.0 + 12.0 + 10.0,
             ROW_H,
@@ -138,7 +138,7 @@ impl NewSessionLayout {
             folder,
             branch,
             open_terminal,
-            prompt: rect(x, prompt_y, w, PROMPT_H),
+            prompt: rect(left, prompt_y, col_w, PROMPT_H),
             agent,
             model,
             permissions,
@@ -191,8 +191,14 @@ fn lit(m: &NewSessionModel, h: NewSessionHit) -> bool {
 
 /// Draws the view.
 pub fn draw_new_session(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
-    let chosen = m.selected.and_then(|i| m.agents.get(i));
+    draw_top_row(c, l, m);
+    draw_prompt(c, l, m);
+    draw_bottom_row(c, l, m);
+    draw_menu(c, l, m);
+}
 
+/// Folder button, branch chip and Open terminal.
+fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     // Folder button.
     if lit(m, NewSessionHit::Folder) {
         c.fill_round_rect(l.folder, BTN_RADIUS, SURFACE_2);
@@ -233,8 +239,11 @@ pub fn draw_new_session(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSession
         TEXT,
         Align::Center,
     );
+}
 
-    // Prompt box (not editable until 3.3b).
+/// The prompt box (not editable until 3.3b).
+fn draw_prompt(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
+    let chosen = m.selected.and_then(|i| m.agents.get(i));
     c.fill_round_rect(l.prompt, PROMPT_RADIUS, SURFACE_1);
     c.stroke_round_rect(l.prompt, PROMPT_RADIUS, 1.0, SEARCH_BORDER);
     let inner = l.prompt.inset(PROMPT_PAD);
@@ -260,8 +269,11 @@ pub fn draw_new_session(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSession
         DISABLED,
         Align::End,
     );
+}
 
-    // Bottom row.
+/// Agent selector and the disabled model and permission selectors.
+fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
+    let chosen = m.selected.and_then(|i| m.agents.get(i));
     if lit(m, NewSessionHit::AgentSelector) || m.menu_open {
         c.fill_round_rect(l.agent, BTN_RADIUS, SURFACE_2);
     }
@@ -293,8 +305,10 @@ pub fn draw_new_session(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSession
         DISABLED,
         Align::Center,
     );
+}
 
-    // Agent menu, on top of everything.
+/// The agent menu, drawn last so it sits on top.
+fn draw_menu(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     if m.menu_open {
         let first = l.menu.first().copied().unwrap_or(l.agent);
         let last = l.menu.last().copied().unwrap_or(first);
