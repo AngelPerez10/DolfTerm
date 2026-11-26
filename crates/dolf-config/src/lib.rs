@@ -5,6 +5,8 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+pub mod state;
+
 use serde::Deserialize;
 
 /// Scrollback length used when the configuration does not set one.
@@ -119,7 +121,7 @@ impl ConfigError {
         }
     }
 
-    fn from_toml(err: &toml::de::Error, input: &str) -> Self {
+    pub(crate) fn from_toml(err: &toml::de::Error, input: &str) -> Self {
         let (line, column) =
             err.span()
                 .and_then(|span| input.get(..span.start))
@@ -215,7 +217,7 @@ fn is_bidi_control(c: char) -> bool {
 }
 
 /// The messages never contain the path (it is user data).
-fn validate_starting_directory(dir: &Path) -> Result<(), ConfigError> {
+pub(crate) fn validate_starting_directory(dir: &Path) -> Result<(), ConfigError> {
     let invalid = |why: &str| Err(ConfigError::Invalid(format!("starting_directory {why}")));
     let Some(text) = dir.to_str() else {
         return invalid("must be valid Unicode");

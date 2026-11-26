@@ -423,6 +423,7 @@ dependencies = [
 name = "dolf-config"
 version = "0.1.0"
 dependencies = [
+ "dolf-platform",
  "serde",
  "tempfile",
  "thiserror",
