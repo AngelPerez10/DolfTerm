@@ -7,7 +7,7 @@ mod common;
 use std::thread;
 use std::time::Duration;
 
-use common::{Dolfterm, SC_MINIMIZE, SC_RESTORE};
+use common::{CLOSE_TAB, Dolfterm, NEW_TAB, NEXT_TAB, PREV_TAB, SC_MINIMIZE, SC_RESTORE};
 use dolf_uiprobe::{self as ui_probe, PlatformError};
 
 const SHELL_START: Duration = Duration::from_secs(10);
@@ -39,6 +39,10 @@ fn ui_probe_refuses_foreign_window() {
         ));
     }
     assert!(ui_probe::post_close(hwnd, me).is_err());
+    assert!(matches!(
+        ui_probe::post_test_command(hwnd, me, CLOSE_TAB),
+        Err(PlatformError::WindowNotOwned { .. })
+    ));
     assert!(matches!(
         ui_probe::post_focus(hwnd, me),
         Err(PlatformError::WindowNotOwned { .. })
@@ -557,4 +561,153 @@ fn exe_window_has_the_app_icon() {
     ));
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+}
+
+// Tabs. The tab shortcuts cannot be posted (the modifiers are read with `GetKeyState`, which a
+// post does not change), so these use the debug-only `"DolfTerm.TestCommand"` hook, which the app
+// honours only with `--test-host-dir`.
+
+/// Waits until the shell of the active tab runs a typed command: its title becomes `title`.
+#[cfg(debug_assertions)]
+fn wait_tab_ready(app: &Dolfterm, hwnd: isize, title: &str) {
+    app.type_text(hwnd, &format!("title {title}\r"));
+    let got = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == title);
+    assert!(got.is_ok(), "the shell of the tab did not answer: {got:?}");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn new_tab_command_starts_a_second_shell() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.tab_command(hwnd, NEW_TAB);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    // The new tab is active: the first one's title is no longer shown.
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t != "DOLFREADY");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    let status = app
+        .wait_exit(Duration::from_secs(8))
+        .expect("no exit after WM_CLOSE");
+    assert_eq!(status.code(), Some(0));
+}
+
+#[test]
+fn test_command_is_ignored_without_test_host() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    for cmd in [NEW_TAB, NEW_TAB, NEXT_TAB, CLOSE_TAB] {
+        app.tab_command(hwnd, cmd);
+    }
+    // Nothing is expected to happen, so there is no event to wait for: give a second shell
+    // time to appear.
+    thread::sleep(Duration::from_secs(2));
+    assert_eq!(app.count_children("cmd.exe"), 1);
+    assert!(app.is_running(), "a test command closed the app");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn exit_in_one_tab_keeps_the_others() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.tab_command(hwnd, NEW_TAB);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "DOLFTWO");
+    app.type_text(hwnd, "exit\r");
+    assert_eq!(
+        app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
+        Ok(())
+    );
+    // The first tab is active again, and the app still runs.
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    assert!(app.is_running());
+    app.type_text(hwnd, "exit\r");
+    let status = app
+        .wait_exit(Duration::from_secs(8))
+        .expect("the app did not exit with its last tab");
+    assert_eq!(status.code(), Some(0));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn window_title_follows_the_active_tab() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    wait_tab_ready(&app, hwnd, "uno");
+    assert_eq!(ui_probe::window_text(hwnd), "uno — DolfTerm");
+    app.tab_command(hwnd, NEW_TAB);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "dos");
+    app.tab_command(hwnd, NEXT_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "uno");
+    assert!(title.is_ok(), "NextTab: title stayed {title:?}");
+    assert!(ui_probe::window_text(hwnd).contains("uno"));
+    app.tab_command(hwnd, PREV_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "dos");
+    assert!(title.is_ok(), "PrevTab: title stayed {title:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn background_tab_output_is_acknowledged() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    // Plenty of output from the first tab, most of it while it is in the background; the file
+    // shows that its shell went on to the end meanwhile.
+    let done = app.work_dir().join("bg-done.txt");
+    app.type_text(
+        hwnd,
+        "(for /l %i in (1,1,3000) do @echo %i)&echo finished>bg-done.txt\r",
+    );
+    app.tab_command(hwnd, NEW_TAB);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "DOLFTWO");
+    let finished = wait_line(&done, Duration::from_secs(30));
+    assert_eq!(
+        finished.as_deref(),
+        Some("finished"),
+        "the background tab stalled"
+    );
+    app.tab_command(hwnd, PREV_TAB);
+    app.type_text(hwnd, "title fin\r");
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(10), |t| t == "fin");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn close_tab_command_closes_only_the_active() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    app.tab_command(hwnd, NEW_TAB);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "DOLFTWO");
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert_eq!(
+        app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
+        Ok(())
+    );
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "title stayed {title:?}");
+    assert!(app.is_running(), "closing one tab closed the window");
+    // Closing the last tab closes the window.
+    app.tab_command(hwnd, CLOSE_TAB);
+    let status = app
+        .wait_exit(Duration::from_secs(8))
+        .expect("closing the last tab did not close the window");
+    assert_eq!(status.code(), Some(0));
 }

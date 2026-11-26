@@ -333,6 +333,16 @@ pub fn post_registered(
     post(hwnd, msg, wparam, 0)
 }
 
+/// Posts the registered `"DolfTerm.TestCommand"` with `cmd` in wParam (1 = new tab, 2 = close
+/// tab, 3 = next tab, 4 = previous tab). Only a debug `dolfterm` launched with
+/// `--test-host-dir` acts on it; any other build or launch ignores it.
+///
+/// # Errors
+/// As [`post_registered`].
+pub fn post_test_command(hwnd: isize, owner_pid: u32, cmd: u32) -> Result<(), PlatformError> {
+    post_registered(hwnd, owner_pid, "DolfTerm.TestCommand", cmd as usize)
+}
+
 /// A process found by [`child_processes`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildProcess {

@@ -51,15 +51,19 @@ const ALT_CONTEXT: isize = 1 << 29;
 /// Bit 30 of a key message's lParam: the key was already down (auto-repeat).
 const PREVIOUS_STATE: isize = 1 << 30;
 
-fn hidden_window() -> Window {
-    Window::create(&WindowOptions {
+fn hidden_options() -> WindowOptions {
+    WindowOptions {
         title: "dolf-window test".into(),
         client_dip: (400, 300),
         visible: false,
         custom_frame: false,
         icon_resource: None,
-    })
-    .expect("create window")
+        test_commands: false,
+    }
+}
+
+fn hidden_window() -> Window {
+    Window::create(&hidden_options()).expect("create window")
 }
 
 fn marker_message() -> u32 {
@@ -445,6 +449,31 @@ fn waker_is_a_no_op_after_the_window_is_gone() {
 fn marker_carries_wparam() {
     let events = record(|w| post_marker(w.hwnd(), 42));
     assert_eq!(events, [WindowEvent::Marker(42)]);
+}
+
+fn test_command_message() -> u32 {
+    // SAFETY: the argument is a valid NUL-terminated wide string literal.
+    let id = unsafe { RegisterWindowMessageW(w!("DolfTerm.TestCommand")) };
+    assert_ne!(id, 0);
+    id
+}
+
+#[test]
+fn test_command_is_reported_only_when_asked_for_in_debug_builds() {
+    // Without `test_commands` the message is unknown to the window, in every build.
+    let events = record(|w| post(w.hwnd(), test_command_message(), 3, 0));
+    assert_eq!(events, []);
+    let window = Window::create(&WindowOptions {
+        test_commands: true,
+        ..hidden_options()
+    })
+    .expect("create window");
+    let events = record_in(window, |w| post(w.hwnd(), test_command_message(), 3, 0));
+    if cfg!(debug_assertions) {
+        assert_eq!(events, [WindowEvent::TestCommand(3)]);
+    } else {
+        assert_eq!(events, [], "release builds never register the test command");
+    }
 }
 
 #[test]
@@ -890,6 +919,7 @@ fn invalid_options_are_rejected() {
         visible: false,
         custom_frame: false,
         icon_resource: None,
+        test_commands: false,
     };
     assert!(Window::create(&zero).is_err());
     let nul = WindowOptions {
@@ -898,6 +928,7 @@ fn invalid_options_are_rejected() {
         visible: false,
         custom_frame: false,
         icon_resource: None,
+        test_commands: false,
     };
     assert!(Window::create(&nul).is_err());
 }
@@ -1657,6 +1688,7 @@ fn chrome_options() -> WindowOptions {
         visible: false,
         custom_frame: true,
         icon_resource: None,
+        test_commands: false,
     }
 }
 

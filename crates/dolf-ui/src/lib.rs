@@ -23,5 +23,5 @@ pub use layout::{CellHit, cell_at, grid_for, padding_px};
 pub use pane::TerminalPane;
 pub use paste::{MAX_PASTE_BYTES, PREVIEW_CHARS, PREVIEW_LINES, PastePlan, plan_paste};
 pub use pointer::{PointerAction, PointerContext, PointerController};
-pub use shortcuts::{Command, shortcut};
+pub use shortcuts::{Command, shortcut, tab_chord};
 pub use win32_keys::Win32KeyTranslator;

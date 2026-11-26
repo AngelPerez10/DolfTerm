@@ -71,6 +71,13 @@ impl SessionManager {
         self.sessions.remove(&id).map(Session::close)
     }
 
+    /// Removes a session without closing it, so the caller can close it elsewhere (for example
+    /// on a thread of its own, since [`Session::close`] blocks up to [`crate::CLOSE_LIMIT`]);
+    /// `None` if `id` is not held. Dropping the returned session closes it.
+    pub fn take(&mut self, id: SessionId) -> Option<Session> {
+        self.sessions.remove(&id)
+    }
+
     /// Removes a session that has already exited and returns its status. A session that is still
     /// running or closing is left untouched and `None` is returned.
     pub fn reap(&mut self, id: SessionId) -> Option<ExitStatus> {

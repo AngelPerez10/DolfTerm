@@ -122,7 +122,38 @@ impl Dolfterm {
         }
     }
 
-    /// Waits up to `timeout` for the window title to satisfy `pred`; returns the last title.
+    /// The number of child processes named `exe` (the shells of the tabs).
+    pub(crate) fn count_children(&self, exe: &str) -> usize {
+        ui_probe::child_processes(self.pid)
+            .unwrap()
+            .iter()
+            .filter(|c| c.exe.eq_ignore_ascii_case(exe))
+            .count()
+    }
+
+    /// Waits up to `timeout` for exactly `n` child processes named `exe`; returns the last count.
+    pub(crate) fn wait_children(
+        &self,
+        exe: &str,
+        n: usize,
+        timeout: Duration,
+    ) -> Result<(), usize> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let count = self.count_children(exe);
+            if count == n {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(count);
+            }
+            thread::sleep(POLL);
+        }
+    }
+
+    /// Waits up to `timeout` for the title of the active tab to satisfy `pred`; returns the
+    /// last one. The window shows a tab's title as `"{title} — DolfTerm"` (and `"DolfTerm"`
+    /// when it has none); `pred` gets the tab's part, without the suffix.
     pub(crate) fn wait_title(
         hwnd: isize,
         timeout: Duration,
@@ -130,7 +161,8 @@ impl Dolfterm {
     ) -> Result<String, String> {
         let deadline = Instant::now() + timeout;
         loop {
-            let title = ui_probe::window_text(hwnd);
+            let text = ui_probe::window_text(hwnd);
+            let title = tab_title(&text).to_owned();
             if pred(&title) {
                 return Ok(title);
             }
@@ -139,6 +171,38 @@ impl Dolfterm {
             }
             thread::sleep(POLL);
         }
+    }
+}
+
+/// The suffix the window adds to the active tab's title.
+pub(crate) const TITLE_SUFFIX: &str = " — DolfTerm";
+
+/// The tab's part of a window title (see [`Dolfterm::wait_title`]).
+pub(crate) fn tab_title(window_text: &str) -> &str {
+    if window_text == "DolfTerm" {
+        return "";
+    }
+    window_text
+        .strip_suffix(TITLE_SUFFIX)
+        .unwrap_or(window_text)
+}
+
+/// The tab commands of `"DolfTerm.TestCommand"` (wParam).
+pub(crate) const NEW_TAB: u32 = 1;
+pub(crate) const CLOSE_TAB: u32 = 2;
+pub(crate) const NEXT_TAB: u32 = 3;
+pub(crate) const PREV_TAB: u32 = 4;
+
+impl Dolfterm {
+    /// Posts a tab command (`NEW_TAB`, ...) to the app's own window. Only a debug build
+    /// launched with `--test-host-dir` acts on it.
+    pub(crate) fn tab_command(&self, hwnd: isize, cmd: u32) {
+        ui_probe::post_test_command(hwnd, self.pid, cmd).unwrap();
+    }
+
+    /// The launch directory: the working directory of the app and of its shells.
+    pub(crate) fn work_dir(&self) -> PathBuf {
+        self.dir.path().to_path_buf()
     }
 }
 

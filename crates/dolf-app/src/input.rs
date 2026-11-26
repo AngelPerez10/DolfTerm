@@ -1,6 +1,6 @@
 //! The input wiring of the window app: keys and text (VT or win32-input-mode, chosen per event),
 //! shortcuts, the IME composition, the pointer (selection, mouse reports, wheel), copy and
-//! paste, and the focus.
+//! paste, and the focus. All of it acts on the active tab.
 
 use std::time::Instant;
 
@@ -11,7 +11,7 @@ use dolf_term::{
 };
 use dolf_ui::{
     CellHit, Command, Composition, KeyTranslator, PastePlan, PointerAction, PointerContext,
-    Win32KeyTranslator, cell_at, plan_paste, shortcut,
+    Win32KeyTranslator, cell_at, plan_paste, shortcut, tab_chord,
 };
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
 use tracing::{debug, info};
@@ -161,17 +161,42 @@ impl Terminal {
             .unwrap_or((false, false))
     }
 
+    /// Translates `event` with the active tab's keyboard; nothing without a tab.
+    fn translate(&mut self, win32: bool, event: KeyboardEvent<'_>) -> Encoded {
+        match self.tabs.active_mut() {
+            Some(tab) => tab.keyboard.translate(win32, event),
+            None => Encoded::Vt(Vec::new()),
+        }
+    }
+
+    /// Marks the current key-down as consumed in the active tab's keyboard.
+    fn consume_key(&mut self) {
+        if let Some(tab) = self.tabs.active_mut() {
+            tab.keyboard.consumed();
+        }
+    }
+
     /// A key-down: a shortcut runs first, in both keyboard modes; any other key goes to the
     /// session.
     pub(super) fn on_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         let typed = self.metrics.is_some().then(Instant::now);
         let (win32, selected) = self.keyboard_state();
-        self.keyboard.set_mode(win32);
-        if let Some(command) = shortcut(key, selected) {
-            self.keyboard.consumed();
-            return self.run_command(window, command);
+        if let Some(tab) = self.tabs.active_mut() {
+            tab.keyboard.set_mode(win32);
         }
-        let encoded = self.keyboard.translate(win32, KeyboardEvent::Down(key));
+        if let Some(command) = shortcut(key, selected) {
+            self.consume_key();
+            let control = self.run_command(window, command);
+            // A tab command may have activated another tab, which gets the key's `WM_CHAR`.
+            self.consume_key();
+            return control;
+        }
+        if tab_chord(key).is_some() {
+            // An auto-repeated tab shortcut does nothing (S19) but never reaches the PTY.
+            self.consume_key();
+            return self.pending_frame();
+        }
+        let encoded = self.translate(win32, KeyboardEvent::Down(key));
         self.send_encoded(encoded, typed);
         self.pending_frame()
     }
@@ -179,7 +204,7 @@ impl Terminal {
     /// A key-up: sent only in win32-input-mode.
     pub(super) fn on_key_up(&mut self, key: &KeyInput) -> Control {
         let (win32, _) = self.keyboard_state();
-        let encoded = self.keyboard.translate(win32, KeyboardEvent::Up(key));
+        let encoded = self.translate(win32, KeyboardEvent::Up(key));
         self.send_encoded(encoded, None);
         self.pending_frame()
     }
@@ -188,7 +213,7 @@ impl Terminal {
     pub(super) fn on_text(&mut self, ch: char) -> Control {
         let typed = self.metrics.is_some().then(Instant::now);
         let (win32, _) = self.keyboard_state();
-        let encoded = self.keyboard.translate(win32, KeyboardEvent::Text(ch));
+        let encoded = self.translate(win32, KeyboardEvent::Text(ch));
         self.send_encoded(encoded, typed);
         self.pending_frame()
     }
@@ -198,11 +223,14 @@ impl Terminal {
         if text.is_empty() {
             return self.end_composition();
         }
-        if self.composition.is_none() {
+        if self.tabs.active().is_some_and(|t| t.composition.is_none()) {
             // Composing is typing: draw it at the live cursor, not over scrolled-back history.
             self.snap_to_input();
         }
-        self.composition = Some(Composition { text, cursor });
+        let Some(tab) = self.tabs.active_mut() else {
+            return Control::Idle;
+        };
+        tab.composition = Some(Composition { text, cursor });
         self.ime_area_due = true;
         self.refresh()
     }
@@ -213,7 +241,7 @@ impl Terminal {
         let typed = self.metrics.is_some().then(Instant::now);
         let composing = self.clear_composition();
         let (win32, _) = self.keyboard_state();
-        let encoded = self.keyboard.translate(win32, KeyboardEvent::Commit(text));
+        let encoded = self.translate(win32, KeyboardEvent::Commit(text));
         self.send_encoded(encoded, typed);
         if composing {
             self.refresh()
@@ -231,11 +259,14 @@ impl Terminal {
         }
     }
 
-    /// Forgets the composition; `true` if there was one (the frame must be rendered again).
-    fn clear_composition(&mut self) -> bool {
+    /// Forgets the active tab's composition; `true` if there was one (the frame must be
+    /// rendered again).
+    pub(super) fn clear_composition(&mut self) -> bool {
         self.ime_anchor = None;
         self.ime_area_due = false;
-        self.composition.take().is_some()
+        self.tabs
+            .active_mut()
+            .is_some_and(|tab| tab.composition.take().is_some())
     }
 
     /// Sends what a keyboard event produced.
@@ -263,7 +294,7 @@ impl Terminal {
             self.snap_to_input();
         }
         let bytes: Vec<u8> = records.iter().flat_map(encode_win32_key).collect();
-        match with_session(&self.shared, self.session, |s| s.write(bytes)) {
+        match with_session(&self.shared, self.session(), |s| s.write(bytes)) {
             Some(Ok(())) => {
                 if let (true, Some(metrics), Some(at)) = (input, self.metrics.as_mut(), typed) {
                     metrics.on_key(at);
@@ -277,20 +308,24 @@ impl Terminal {
         }
     }
 
-    /// Sends `key` to the session (or keeps it until the session starts). A key typed at `typed`
-    /// and sent at once is timed for `--metrics-dir`. A key for the session first clears the
-    /// selection and brings the view back to the live screen. `false` if the key was dropped.
+    /// Sends `key` to the active tab's session (or keeps it until the session starts). A key
+    /// typed at `typed` and sent at once is timed for `--metrics-dir`. A key for the session
+    /// first clears the selection and brings the view back to the live screen. `false` if the
+    /// key was dropped.
     pub(super) fn send_key(&mut self, key: KeyEvent, typed: Option<Instant>) -> bool {
-        if self.session.is_none() {
-            if self.pending_keys.len() < MAX_PENDING_KEYS {
-                self.pending_keys.push(key);
+        let Some(tab) = self.tabs.active_mut() else {
+            return false;
+        };
+        if tab.session.is_none() {
+            if tab.pending_keys.len() < MAX_PENDING_KEYS {
+                tab.pending_keys.push(key);
                 return true;
             }
             debug!("key dropped: the session has not started yet");
             return false;
         }
         self.snap_to_input();
-        match with_session(&self.shared, self.session, |s| s.send_key(&key)) {
+        match with_session(&self.shared, self.session(), |s| s.send_key(&key)) {
             Some(Err(SessionError::InputBackpressure)) => {
                 debug!("input queue full; key dropped");
                 false
@@ -327,7 +362,7 @@ impl Terminal {
 
     /// Writes bytes the terminal produced for the application (mouse or focus reports).
     fn write_report(&self, bytes: Vec<u8>) {
-        if let Some(Err(err)) = with_session(&self.shared, self.session, |s| s.write(bytes)) {
+        if let Some(Err(err)) = with_session(&self.shared, self.session(), |s| s.write(bytes)) {
             debug!(error = %err, "report not sent");
         }
     }
@@ -343,6 +378,9 @@ impl Terminal {
                 } else {
                     Control::Idle
                 }
+            }
+            Command::NewTab | Command::CloseTab | Command::NextTab | Command::PrevTab => {
+                self.run_tab_command(window, command)
             }
         }
     }
@@ -380,7 +418,7 @@ impl Terminal {
     /// application would not receive as a bracketed paste is confirmed first, and one over
     /// `MAX_PASTE_BYTES` is refused with a notice.
     fn paste(&mut self, window: &Window) -> Control {
-        if self.session.is_none() {
+        if self.session().is_none() {
             debug!("paste ignored: the session has not started yet");
             return Control::Idle;
         }
@@ -432,7 +470,7 @@ impl Terminal {
     fn send_paste(&mut self, bytes: Vec<u8>) -> Control {
         self.snap_to_input();
         let len = bytes.len();
-        match with_session(&self.shared, self.session, |s| s.write(bytes)) {
+        match with_session(&self.shared, self.session(), |s| s.write(bytes)) {
             Some(Ok(())) => debug!(len, "pasted"),
             Some(Err(err)) => debug!(error = %err, len, "paste not sent"),
             None => {}
@@ -448,14 +486,21 @@ impl Terminal {
         PointerContext {
             modes,
             has_selection,
-            rows: self.pane.grid().rows,
+            rows: self.grid().rows,
         }
+    }
+
+    /// The active tab's grid.
+    fn grid(&self) -> dolf_term::GridSize {
+        self.tabs
+            .active()
+            .map_or(self.spawn_grid, |tab| tab.pane.grid())
     }
 
     /// The cell under the client point (`x`, `y`).
     fn hit(&self, x: i32, y: i32) -> CellHit {
         match self.metrics() {
-            Some(cell) => cell_at((x, y), cell, self.terminal_origin(), self.pane.grid()),
+            Some(cell) => cell_at((x, y), cell, self.terminal_origin(), self.grid()),
             None => CellHit {
                 row: 0,
                 col: 0,
@@ -467,35 +512,32 @@ impl Terminal {
     /// Handles a mouse button, move or wheel event.
     pub(super) fn on_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
         let ctx = self.pointer_context();
+        let at = match *event {
+            WindowEvent::MouseDown { x, y, .. }
+            | WindowEvent::MouseUp { x, y, .. }
+            | WindowEvent::MouseMove { x, y, .. }
+            | WindowEvent::Wheel { x, y, .. } => self.hit(x, y),
+            _ => return Control::Idle,
+        };
+        let Some(tab) = self.tabs.active_mut() else {
+            return Control::Idle;
+        };
+        let pointer = &mut tab.pointer;
         let actions = match *event {
             WindowEvent::MouseDown {
                 button,
-                x,
-                y,
                 mods,
                 clicks,
-            } => {
-                let at = self.hit(x, y);
-                self.pointer.on_down(button, at, mods, clicks, &ctx)
+                ..
+            } => pointer.on_down(button, at, mods, clicks, &ctx),
+            WindowEvent::MouseUp { button, mods, .. } => pointer.on_up(button, at, mods, &ctx),
+            WindowEvent::MouseMove { mods, buttons, .. } => {
+                pointer.on_move(at, mods, buttons, &ctx)
             }
-            WindowEvent::MouseUp { button, x, y, mods } => {
-                let at = self.hit(x, y);
-                self.pointer.on_up(button, at, mods, &ctx)
-            }
-            WindowEvent::MouseMove {
-                x,
-                y,
-                mods,
-                buttons,
-            } => {
-                let at = self.hit(x, y);
-                self.pointer.on_move(at, mods, buttons, &ctx)
-            }
-            WindowEvent::Wheel { x, y, mods, delta } => {
+            WindowEvent::Wheel { mods, delta, .. } => {
                 // Read on every wheel event, so a change of the Windows setting applies at once.
-                self.pointer.set_wheel(wheel_scroll_lines());
-                let at = self.hit(x, y);
-                self.pointer.on_wheel(delta, at, mods, &ctx)
+                pointer.set_wheel(wheel_scroll_lines());
+                pointer.on_wheel(delta, at, mods, &ctx)
             }
             _ => Vec::new(),
         };
@@ -591,12 +633,17 @@ impl Terminal {
         self.focused = focused;
         let mut control = Control::Idle;
         if !focused {
-            self.keyboard.reset();
+            if let Some(tab) = self.tabs.active_mut() {
+                tab.keyboard.reset();
+            }
             if self.clear_composition() {
                 self.refresh();
             }
             // The buttons the application saw pressed are released before the focus-out report.
-            let releases = self.pointer.cancel();
+            let releases = match self.tabs.active_mut() {
+                Some(tab) => tab.pointer.cancel(),
+                None => Vec::new(),
+            };
             control = self.apply_pointer(window, releases);
         }
         let report = self

@@ -145,3 +145,32 @@ fn ids_start_at_one_and_are_listed_in_order() {
     m.close_all();
     assert_eq!((m.ids(), m.len(), m.is_empty()), (Vec::new(), 0, true));
 }
+
+#[test]
+fn take_removes_without_closing() {
+    let (tx, rx) = mpsc::channel();
+    let mut m = SessionManager::new(tx);
+    let a = m.spawn(spec(cmd(), &["/q", "/k"], 80, 24)).unwrap();
+    let b = m.spawn(spec(cmd(), &["/q", "/k"], 80, 24)).unwrap();
+    let taken = m.take(a).expect("a is held");
+    assert!(m.take(a).is_none(), "a was already taken");
+    assert_eq!(m.ids(), vec![b]);
+    // Still running until the new owner closes it, here on another thread.
+    assert!(
+        taken
+            .write(
+                b"rem
+"
+                .to_vec()
+            )
+            .is_ok()
+    );
+    let closer = std::thread::spawn(move || taken.close());
+    assert!(matches!(
+        closer.join().unwrap(),
+        ExitStatus::Exited(_) | ExitStatus::Killed
+    ));
+    let (exited, _) = wait_any_exit(&rx, Duration::from_secs(10)).unwrap();
+    assert_eq!(exited, a);
+    m.close_all();
+}

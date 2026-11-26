@@ -190,6 +190,9 @@ pub enum WindowEvent {
     Wake,
     /// The registered `"DolfTerm.MetricsMark"` message, with its wParam.
     Marker(u32),
+    /// The registered `"DolfTerm.TestCommand"` message, with its wParam. Only debug builds
+    /// whose window was created with `WindowOptions::test_commands` send it.
+    TestCommand(u32),
     /// A button was pressed. `clicks` is 1, 2 or 3: presses of the same button within the
     /// system double-click time and rectangle count up, and a fourth starts again at 1.
     MouseDown {
@@ -283,6 +286,7 @@ impl std::fmt::Debug for WindowEvent {
             Self::CloseRequested => f.write_str("CloseRequested"),
             Self::Wake => f.write_str("Wake"),
             Self::Marker(mark) => f.debug_tuple("Marker").field(mark).finish(),
+            Self::TestCommand(cmd) => f.debug_tuple("TestCommand").field(cmd).finish(),
             Self::MouseDown {
                 button,
                 x,

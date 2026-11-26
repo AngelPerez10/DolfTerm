@@ -44,6 +44,9 @@
 //!   window procedure (still under the delivery guard) or keeps a 16 ms timer alive.
 //! - The registered marker (`"DolfTerm.MetricsMark"`): becomes an event, which the app ignores
 //!   unless metrics were requested on the command line (S3).
+//! - The registered test command (`"DolfTerm.TestCommand"`): registered and turned into an
+//!   event only in debug builds whose window asked for it (`WindowOptions::test_commands`);
+//!   otherwise it is an unknown message and goes to `DefWindowProcW`.
 //! - `WM_APP` wake: queues a `Wake` event; a spoof costs one extra delivery.
 //! - Mouse messages (S11): `WM_LBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_RBUTTONDOWN`/`UP`,
 //!   `WM_MOUSEMOVE` and `WM_MOUSEWHEEL` become events whose coordinates and modifiers are
@@ -223,6 +226,10 @@ pub struct WindowOptions {
     /// taskbar and Alt+Tab at the window's DPI (reloaded when the DPI changes). A missing
     /// resource leaves the window without an icon; 0 is rejected.
     pub icon_resource: Option<u16>,
+    /// Debug builds only: register `"DolfTerm.TestCommand"` and report it as
+    /// [`WindowEvent::TestCommand`]. Release builds never register the message (the field is
+    /// ignored there), so a posted one goes to `DefWindowProcW`.
+    pub test_commands: bool,
 }
 
 /// Process-wide registration, done once.
@@ -281,6 +288,27 @@ fn register() -> Result<Globals, WindowError> {
     })
 }
 
+/// The id of `"DolfTerm.TestCommand"` when `enabled` in a debug build; `None` otherwise.
+#[cfg(debug_assertions)]
+fn test_command_message(enabled: bool) -> Result<Option<u32>, WindowError> {
+    if !enabled {
+        return Ok(None);
+    }
+    // SAFETY: a NUL-terminated wide string literal.
+    let id = unsafe { RegisterWindowMessageW(w!("DolfTerm.TestCommand")) };
+    if id == 0 {
+        return Err(WindowError::last_error("RegisterWindowMessageW"));
+    }
+    Ok(Some(id))
+}
+
+/// Release builds never register the test command.
+#[cfg(not(debug_assertions))]
+#[allow(clippy::unnecessary_wraps)] // same signature as the debug version
+fn test_command_message(_enabled: bool) -> Result<Option<u32>, WindowError> {
+    Ok(None)
+}
+
 /// Per-window state, shared by the [`Window`] and its window procedure (through
 /// `GWLP_USERDATA`). Only touched on the window's thread.
 pub(crate) struct State {
@@ -289,6 +317,9 @@ pub(crate) struct State {
     destroyed: Cell<bool>,
     wake: Arc<WakeShared>,
     marker: u32,
+    /// The registered `"DolfTerm.TestCommand"` (debug builds with
+    /// [`WindowOptions::test_commands`] only); `None` otherwise.
+    test_command: Option<u32>,
     /// The app's driver while `run` is active (see the module docs).
     driver: Cell<Option<Driver>>,
     /// Someone holds the only `&mut` to the driver; nested delivery is refused (events queue).
@@ -518,6 +549,7 @@ impl Window {
             return Err(WindowError::InvalidOptions("icon resource id 0"));
         }
         let globals = globals()?;
+        let test_command = test_command_message(opts.test_commands)?;
         let title: Vec<u16> = opts.title.encode_utf16().chain(Some(0)).collect();
         let wake = Arc::new(WakeShared::default());
         let state = NonNull::from(Box::leak(Box::new(State {
@@ -526,6 +558,7 @@ impl Window {
             destroyed: Cell::new(false),
             wake: Arc::clone(&wake),
             marker: globals.marker,
+            test_command,
             driver: Cell::new(None),
             delivering: Cell::new(false),
             modal_depth: Cell::new(0),
@@ -1516,6 +1549,11 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             // The marker's payload is the low 32 bits of wParam.
             #[allow(clippy::cast_possible_truncation)]
             state.push(WindowEvent::Marker(wp as u32));
+        }
+        m if Some(m) == state.test_command => {
+            // The command's payload is the low 32 bits of wParam.
+            #[allow(clippy::cast_possible_truncation)]
+            state.push(WindowEvent::TestCommand(wp as u32));
         }
         WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
             return key_message(state, hwnd, msg, low_word(wp), lparam.0);

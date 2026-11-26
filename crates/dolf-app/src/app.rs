@@ -1,11 +1,14 @@
-//! The window app: one window with one terminal session drawn by the GPU grid renderer.
+//! The window app: one window with terminal tabs, the active one drawn by the GPU grid
+//! renderer (the tabs themselves are in [`tabs`]).
 //!
 //! Threads (ARCHITECTURE.md §5.2, spec §5.2):
-//! - the UI thread owns the window, the renderer and the pane, and blocks at idle;
-//! - a starter thread resolves the shell and spawns the session while the UI thread creates the
-//!   GPU objects, then wakes the UI;
-//! - a forwarder thread moves the session events from their channel to a queue and wakes the UI;
-//! - on close, a closer thread runs the bounded `SessionManager::close_all`.
+//! - the UI thread owns the window, the renderer and the tabs, and blocks at idle;
+//! - a starter thread per tab resolves the shell and spawns the session (the first one while
+//!   the UI thread creates the GPU objects), then wakes the UI;
+//! - a forwarder thread moves the events of every session from their one channel to a queue
+//!   and wakes the UI, which routes each to its tab by session id;
+//! - closing a tab closes its session on a thread of its own; closing the window runs the
+//!   bounded `SessionManager::close_all` on a closer thread.
 //!
 //! The session manager lives in [`Shared`], outside the UI thread's stack, so that `main` can
 //! close every session even after a panic in the UI thread (security rule S7).
@@ -21,28 +24,26 @@ use dolf_config::{ClipboardSetting, Config};
 use dolf_render::{
     CellMetrics, FontSpec, Gpu, GpuPreference, GridRenderer, RenderError, Surface, TextSystem,
 };
-use dolf_session::{
-    ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec,
-};
-use dolf_term::{ClipboardPolicy, GridSize, KeyEvent, TerminalConfig};
-use dolf_ui::{
-    Composition, PointerController, TerminalPane, grid_for, overlay_composition, padding_px,
-};
-use dolf_window::{
-    App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions, wheel_scroll_lines,
-};
+use dolf_session::{ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager};
+use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
+use dolf_ui::{Command, grid_for, overlay_composition, padding_px};
+use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions};
 use tracing::{debug, info, warn};
 
 use crate::Options;
 use crate::host::{Host, RealHost, osc52_accepted};
 use crate::metrics::Recorder;
-use crate::shell::{self, ShellError};
+use crate::shell::ShellError;
 
-// A child of this module, so that it reaches the private state of [`Terminal`].
+// Children of this module, so that they reach the private state of [`Terminal`].
 #[path = "input.rs"]
 mod input;
+#[path = "tabs.rs"]
+mod tabs;
 
-/// Window title until the shell sets one, and after it resets it.
+use tabs::{Launched, TabId, Tabs};
+
+/// Window title while the active tab has none; also the suffix of a tab's title.
 const TITLE: &str = "DolfTerm";
 /// Initial client area (spec: 1280x800 DIP).
 const CLIENT_DIP: (u32, u32) = (1280, 800);
@@ -85,13 +86,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// State shared by the UI thread, the background threads and `main`.
 #[derive(Debug, Default)]
 pub(crate) struct Shared {
-    /// The sessions; the closer thread takes the manager to close it.
+    /// The sessions of every tab (one manager, created before the first tab starts); the
+    /// window's closer thread takes it to close them all.
     sessions: Mutex<Option<SessionManager>>,
-    /// Set once by the starter thread.
-    started: Mutex<Option<Result<SessionId, StartError>>>,
+    /// What each starter thread delivered for its tab, in arrival order.
+    started: Mutex<VecDeque<(TabId, Result<Launched, StartError>)>>,
     /// Session events waiting for the UI thread.
     events: Mutex<VecDeque<SessionEvent>>,
-    /// Starter and closer threads, joined by [`Shared::shutdown`] (both are bounded).
+    /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The closer thread finished closing every session.
     closed: AtomicBool,
@@ -114,8 +116,12 @@ impl Shared {
         }
     }
 
+    /// Keeps `handle` for [`Shared::shutdown`], forgetting the threads that already ended (one
+    /// starter and one closer per tab would otherwise pile up).
     fn keep(&self, handle: JoinHandle<()>) {
-        lock(&self.threads).push(handle);
+        let mut threads = lock(&self.threads);
+        threads.retain(|t| !t.is_finished());
+        threads.push(handle);
     }
 }
 
@@ -164,6 +170,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         visible: true,
         custom_frame: false,
         icon_resource: Some(1),
+        test_commands: test_commands(options),
     })?;
     let waker = window.waker();
     let dpi = window.dpi();
@@ -179,6 +186,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
 
     let (tx, rx) = mpsc::channel();
     spawn_forwarder(shared, rx, &waker)?;
+    *lock(&shared.sessions) = Some(SessionManager::new(tx));
     let terminal = TerminalConfig {
         scrollback_lines: config.scrollback_lines,
         clipboard: match config.clipboard {
@@ -186,27 +194,10 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
             ClipboardSetting::CopyOnly => ClipboardPolicy::CopyOnly,
         },
     };
-    let starter = {
-        let shared = Arc::clone(shared);
-        let waker = waker.clone();
-        let config = config.clone();
-        thread::Builder::new()
-            .name("dolf-start".into())
-            .spawn(move || {
-                let result = start_session(&config, grid, terminal, tx);
-                let started = match result {
-                    Ok((manager, id)) => {
-                        *lock(&shared.sessions) = Some(manager);
-                        Ok(id)
-                    }
-                    Err(err) => Err(err),
-                };
-                *lock(&shared.started) = Some(started);
-                waker.wake();
-            })
-            .map_err(|e| thread_error(&e))?
-    };
-    shared.keep(starter);
+    let mut tabs = Tabs::default();
+    if let Some(first) = tabs.new_tab(grid) {
+        tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid)?;
+    }
     #[cfg(debug_assertions)]
     if let Some(after) = options.test_panic_after {
         arm_test_panic(shared, &waker, after)?;
@@ -225,16 +216,15 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         waker: waker.clone(),
         text,
         gfx: Some(gfx),
-        pane: TerminalPane::new(grid),
-        keyboard: input::Keyboard::default(),
-        composition: None,
+        tabs,
         ime_anchor: None,
         ime_area_due: false,
-        pointer: PointerController::new(wheel_scroll_lines()),
         host: host(options),
-        session: None,
+        config: config.clone(),
+        session_config: terminal,
+        test_commands: test_commands(options),
         spawn_grid: grid,
-        pending_keys: Vec::new(),
+        client,
         inbox: VecDeque::new(),
         dpi,
         focused: false,
@@ -264,22 +254,25 @@ fn host(options: &Options) -> Box<dyn Host> {
     Box::new(RealHost)
 }
 
-fn start_session(
-    config: &Config,
-    grid: GridSize,
-    terminal: TerminalConfig,
-    events: mpsc::Sender<SessionEvent>,
-) -> Result<(SessionManager, SessionId), StartError> {
-    let (program, args) = shell::resolve(config)?;
-    let mut manager = SessionManager::new(events);
-    let id = manager.spawn(SessionSpec {
-        program,
-        args,
-        cwd: shell::starting_directory(config),
-        size: grid,
-        terminal,
-    })?;
-    Ok((manager, id))
+/// Whether the window acts on `"DolfTerm.TestCommand"`: debug builds launched with
+/// `--test-host-dir` only (like S10). Release builds never even register the message.
+fn test_commands(options: &Options) -> bool {
+    #[cfg(debug_assertions)]
+    return options.test_host_dir.is_some();
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = options;
+        false
+    }
+}
+
+/// The window title for a tab titled `title`.
+fn window_title(title: &str) -> String {
+    if title.is_empty() {
+        TITLE.to_owned()
+    } else {
+        format!("{title} — {TITLE}")
+    }
 }
 
 /// Moves session events into [`Shared::events`] and wakes the UI. Ends when every sender is gone
@@ -334,26 +327,23 @@ struct Terminal {
     text: TextSystem,
     /// `None` after a device loss until the recreation succeeds.
     gfx: Option<Gfx>,
-    pane: TerminalPane,
-    /// The VT and win32-input-mode key translators.
-    keyboard: input::Keyboard,
-    /// The IME's provisional text, drawn over every rendered frame while it lasts (S13: never
-    /// sent, never logged).
-    composition: Option<Composition>,
-    /// The cell (`row`, `col`) where the composition is drawn, once rendered.
+    /// The terminal tabs; the active one fills the client area and gets the input.
+    tabs: Tabs,
+    /// The cell (`row`, `col`) where the active tab's composition is drawn, once rendered.
     ime_anchor: Option<(u16, u16)>,
     /// The IME windows must be moved to `ime_anchor` (done on the next frame).
     ime_area_due: bool,
-    /// Selection, mouse reporting and wheel scrolling from the pointer events.
-    pointer: PointerController,
     /// The clipboard and the dialogs.
     host: Box<dyn Host>,
-    /// Set once the starter thread delivered the session.
-    session: Option<SessionId>,
-    /// The grid the session was spawned with.
+    /// What every new tab's starter needs.
+    config: Config,
+    session_config: TerminalConfig,
+    /// `"DolfTerm.TestCommand"` runs tab commands (see [`test_commands`]).
+    test_commands: bool,
+    /// The grid of the first tab, before any layout (used when no tab is active).
     spawn_grid: GridSize,
-    /// Keys typed before the session existed.
-    pending_keys: Vec<KeyEvent>,
+    /// The client area of the last layout, in pixels.
+    client: (u32, u32),
     /// Reused buffer for the session events taken from [`Shared::events`].
     inbox: VecDeque<SessionEvent>,
     dpi: u32,
@@ -429,27 +419,50 @@ impl Terminal {
         (pad, pad)
     }
 
-    /// Recomputes the grid for `client_px` (for now the terminal pane is the whole client area)
-    /// and resizes the session if it changed.
+    /// Recomputes the active tab's grid for `client_px` (for now the terminal pane is the whole
+    /// client area) and resizes its session if it changed. Background tabs follow when they
+    /// are activated.
     fn relayout(&mut self, client_px: (u32, u32)) {
+        self.client = client_px;
+        self.relayout_active();
+    }
+
+    /// [`Terminal::relayout`] of the active tab for the last client size.
+    fn relayout_active(&mut self) {
         let Some(cell) = self.metrics() else {
             return;
         };
-        if let Some(grid) = self.pane.on_layout(client_px, cell, self.dpi) {
-            debug!(cols = grid.cols, rows = grid.rows, "grid changed");
-            self.resize_session(grid);
+        let (client, dpi) = (self.client, self.dpi);
+        let Some(tab) = self.tabs.active_mut() else {
+            return;
+        };
+        if let Some(grid) = tab.pane.on_layout(client, cell, dpi) {
+            debug!(
+                tab = tab.id.0,
+                cols = grid.cols,
+                rows = grid.rows,
+                "grid changed"
+            );
+            if let Some(Err(err)) = with_session(&self.shared, tab.session, |s| s.resize(grid)) {
+                debug!(error = %err, "session resize not applied");
+            }
         }
     }
 
-    fn resize_session(&self, grid: GridSize) {
-        if let Some(Err(err)) = with_session(&self.shared, self.session, |s| s.resize(grid)) {
-            debug!(error = %err, "session resize not applied");
-        }
+    /// The session of the active tab, once started.
+    fn session(&self) -> Option<SessionId> {
+        self.tabs.active().and_then(|tab| tab.session)
     }
 
-    /// Runs `f` on the terminal of the current session, if there is one.
+    /// Runs `f` on the terminal of the active tab's session, if there is one.
     fn with_terminal<R>(&self, f: impl FnOnce(&mut dolf_term::Terminal) -> R) -> Option<R> {
-        with_session(&self.shared, self.session, |s| s.with_terminal(f))
+        with_session(&self.shared, self.session(), |s| s.with_terminal(f))
+    }
+
+    /// Shows the active tab's title in the window's title bar (never logged, S17).
+    fn show_title(&self, window: &Window) {
+        let title = self.tabs.active().map_or("", |tab| tab.title.as_str());
+        window.set_title(&window_title(title));
     }
 
     /// Renders the terminal into the pane's frame again (after a selection or scroll change)
@@ -459,18 +472,21 @@ impl Terminal {
         self.redraw()
     }
 
-    /// Renders the terminal into the pane's frame, with the IME composition (if any) drawn at
-    /// the cursor on top.
+    /// Renders the active tab's terminal into its pane's frame, with the IME composition (if
+    /// any) drawn at the cursor on top.
     fn render(&mut self) {
-        let frame = self.pane.frame_mut();
-        let live_cursor = with_session(&self.shared, self.session, |s| {
+        let Some(tab) = self.tabs.active_mut() else {
+            return;
+        };
+        let frame = tab.pane.frame_mut();
+        let live_cursor = with_session(&self.shared, tab.session, |s| {
             s.with_terminal(|t| {
                 t.render_into(frame);
                 let at = t.cursor();
                 (at.row, at.col)
             })
         });
-        let (Some(composition), Some(live_cursor)) = (&self.composition, live_cursor) else {
+        let (Some(composition), Some(live_cursor)) = (&tab.composition, live_cursor) else {
             return;
         };
         // The shown cursor, or where the hidden one is.
@@ -568,7 +584,7 @@ impl Terminal {
 
     fn on_dpi(&mut self, window: &Window, dpi: u32) -> Control {
         self.dpi = dpi;
-        self.ime_area_due = self.composition.is_some();
+        self.ime_area_due = self.tabs.active().is_some_and(|t| t.composition.is_some());
         let result = match &mut self.gfx {
             Some(gfx) => gfx
                 .renderer
@@ -592,12 +608,17 @@ impl Terminal {
         {
             warn!(kind = ?err.kind(), "metrics not written");
         }
-        if self.session.is_none() {
-            // Not started yet: `main` waits for the starter and closes what it started.
+        if self.tabs.iter().all(|tab| tab.session.is_none()) {
+            // Nothing started yet: `main` waits for the starters and closes what they started.
             return Control::Exit;
         }
-        info!("close requested; closing the session");
-        let _ = with_session(&self.shared, self.session, Session::begin_close);
+        info!(
+            tabs = self.tabs.len(),
+            "close requested; closing the sessions"
+        );
+        for tab in self.tabs.iter() {
+            let _ = with_session(&self.shared, tab.session, Session::begin_close);
+        }
         let shared = Arc::clone(&self.shared);
         let waker = self.waker.clone();
         let closer = thread::Builder::new()
@@ -620,34 +641,21 @@ impl Terminal {
         }
     }
 
-    fn on_started(&mut self, id: SessionId) {
-        debug!(session = id.0, "session started");
-        self.session = Some(id);
-        if self.pane.grid() != self.spawn_grid {
-            self.resize_session(self.pane.grid());
-        }
-        for key in std::mem::take(&mut self.pending_keys) {
-            self.send_key(key, None);
-        }
-    }
-
     fn on_wake(&mut self, window: &Window) -> Control {
         #[cfg(debug_assertions)]
         assert!(
             !self.shared.panic_now.load(Ordering::SeqCst),
             "test panic requested with --test-panic-after-ms"
         );
-        let started = lock(&self.shared.started).take();
-        match started {
-            Some(Ok(id)) => self.on_started(id),
-            Some(Err(err)) => {
-                self.fatal = Some(Fatal::Start(err));
-                return Control::Exit;
+        let started = std::mem::take(&mut *lock(&self.shared.started));
+        let mut control = Control::Idle;
+        for (tab, result) in started {
+            control = merge(control, self.on_started(window, tab, result));
+            if control == Control::Exit {
+                return control;
             }
-            None => {}
         }
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
-        let mut control = Control::Idle;
         while let Some(event) = self.inbox.pop_front() {
             control = merge(control, self.on_session_event(window, event));
             if control == Control::Exit {
@@ -664,50 +672,78 @@ impl Terminal {
         control
     }
 
+    /// Routes a session event to its tab by session id. Events of a session whose tab is gone
+    /// (closed, or after its `Exited`) are dropped.
     fn on_session_event(&mut self, window: &Window, event: SessionEvent) -> Control {
-        let current = self.session;
-        let ours = |id: SessionId| Some(id) == current;
+        let id = match &event {
+            SessionEvent::Output(id)
+            | SessionEvent::TitleChanged(id, _)
+            | SessionEvent::TitleReset(id)
+            | SessionEvent::Bell(id)
+            | SessionEvent::ClipboardStore(id)
+            | SessionEvent::Exited(id, _) => *id,
+        };
+        let active = self.session() == Some(id);
+        let shared = &self.shared;
+        let Some(tab) = self.tabs.by_session(id) else {
+            return Control::Idle;
+        };
         match event {
-            SessionEvent::Output(id) if ours(id) => {
+            SessionEvent::Output(_) if active => {
                 self.render();
                 if let Some(metrics) = self.metrics.as_mut() {
                     metrics.on_output(Instant::now());
                 }
                 self.redraw()
             }
-            SessionEvent::TitleChanged(id, _) | SessionEvent::TitleReset(id) if ours(id) => {
+            SessionEvent::Output(_) => {
+                // A background tab: acknowledge (or its session sends no more output events)
+                // without rendering, and render it when it is activated.
+                let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
+                tab.dirty = true;
+                Control::Idle
+            }
+            SessionEvent::TitleChanged(..) | SessionEvent::TitleReset(_) => {
                 // The current title (already sanitised by the terminal); reading it also
                 // acknowledges the event.
-                let title = with_session(&self.shared, self.session, |s| {
+                let title = with_session(shared, Some(id), |s| {
                     s.with_terminal(|t| t.title().map(str::to_owned))
                 })
                 .flatten();
-                window.set_title(title.as_deref().filter(|t| !t.is_empty()).unwrap_or(TITLE));
+                tab.title = title.unwrap_or_default();
+                tab.changed_at = Instant::now();
+                if active {
+                    self.show_title(window);
+                }
                 Control::Idle
             }
-            SessionEvent::Bell(id) if ours(id) => {
-                // No bell indicator in 3.1; acknowledge so later bells are reported.
-                let _ = with_session(&self.shared, self.session, |s| s.with_terminal(|_| ()));
+            SessionEvent::Bell(_) => {
+                // Acknowledge so later bells are reported; a background tab keeps a mark.
+                let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
+                if !active {
+                    tab.bell = true;
+                }
                 Control::Idle
             }
-            SessionEvent::ClipboardStore(id) if ours(id) => {
-                // OSC 52 (security rule S9): applied only while the window has the focus.
-                let text =
-                    with_session(&self.shared, self.session, Session::take_clipboard).flatten();
+            SessionEvent::ClipboardStore(_) => {
+                // OSC 52 (security rule S9): applied only for the active tab while the window
+                // has the focus. Taking the text also lets the next copy send a new event.
+                let text = with_session(shared, Some(id), Session::take_clipboard).flatten();
                 if let Some(text) = text {
-                    if osc52_accepted(self.focused) {
+                    if active && osc52_accepted(self.focused) {
                         let copied = self.host.write_clipboard(window, &text);
                         debug!(len = text.len(), copied, "application copy applied");
                     } else {
                         debug!(
                             len = text.len(),
-                            "application copy dropped: window not focused"
+                            active,
+                            "application copy dropped: tab in the background or window not focused"
                         );
                     }
                 }
                 Control::Idle
             }
-            SessionEvent::Exited(id, status) if ours(id) => {
+            SessionEvent::Exited(_, status) => {
                 let code = match status {
                     ExitStatus::Exited(code) => Some(code),
                     ExitStatus::Killed | ExitStatus::Failed(_) => None,
@@ -718,10 +754,41 @@ impl Terminal {
                     code,
                     "session ended"
                 );
-                Control::Exit
+                let tab = tab.id;
+                self.remove_tab(window, tab)
             }
-            _ => Control::Idle,
         }
+    }
+
+    /// A tab command from a shortcut or the test hook.
+    fn run_tab_command(&mut self, window: &Window, command: Command) -> Control {
+        match command {
+            Command::NewTab => self.open_tab(window),
+            Command::CloseTab => self.close_active_tab(window),
+            Command::NextTab => self.cycle_tab(window, true),
+            Command::PrevTab => self.cycle_tab(window, false),
+            Command::Copy | Command::Paste | Command::Scroll(_) => Control::Idle,
+        }
+    }
+
+    /// `"DolfTerm.TestCommand"` (debug builds with `--test-host-dir` only): wParam 1 =
+    /// `NewTab`, 2 = `CloseTab`, 3 = `NextTab`, 4 = `PrevTab`; anything else is ignored.
+    fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
+        if !self.test_commands {
+            return Control::Idle;
+        }
+        let command = match code {
+            1 => Command::NewTab,
+            2 => Command::CloseTab,
+            3 => Command::NextTab,
+            4 => Command::PrevTab,
+            _ => {
+                debug!(code, "unknown test command ignored");
+                return Control::Idle;
+            }
+        };
+        debug!(code, "test command");
+        self.run_tab_command(window, command)
     }
 }
 
@@ -750,6 +817,7 @@ impl App for Terminal {
                 }
                 Control::Idle
             }
+            WindowEvent::TestCommand(code) => self.on_test_command(window, code),
             WindowEvent::MouseDown { .. }
             | WindowEvent::MouseUp { .. }
             | WindowEvent::MouseMove { .. }
@@ -758,7 +826,10 @@ impl App for Terminal {
             // press): forget the press, whose release the window drops, and release the buttons
             // the application saw pressed.
             WindowEvent::MouseCancel => {
-                let releases = self.pointer.cancel();
+                let releases = match self.tabs.active_mut() {
+                    Some(tab) => tab.pointer.cancel(),
+                    None => Vec::new(),
+                };
                 self.apply_pointer(window, releases)
             }
             WindowEvent::KeyUp(key) => self.on_key_up(&key),
@@ -789,7 +860,10 @@ impl App for Terminal {
         let Some(gfx) = self.gfx.as_mut() else {
             return self.recover(window);
         };
-        let (frame, focused) = (self.pane.frame(), self.focused);
+        let Some(tab) = self.tabs.active() else {
+            return Control::Idle;
+        };
+        let (frame, focused) = (tab.pane.frame(), self.focused);
         let result = draw_and_present(
             &mut self.frame_token,
             gfx,
