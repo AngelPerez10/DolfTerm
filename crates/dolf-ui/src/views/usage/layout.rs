@@ -425,15 +425,20 @@ pub fn clamp_scroll(scroll: f32, content_h: f32, pane_h: f32) -> f32 {
 }
 
 /// The summary the view draws for `st`: everything filtered by `st.agent`, except AGENTS, which
-/// keeps every agent of the range so another one can be picked.
+/// keeps every agent of the range so another one can be picked, and the selected agent even
+/// without usage in the range (with zeros), so the selection never disappears.
 ///
 /// It walks every record: call it when the data, the range or the filter change, and keep the
 /// result; `draw_usage` never summarises.
 #[must_use]
 pub fn view_summary(d: &UsageData, st: &UsageViewState) -> UsageSummary {
     let mut s = summarize(d, st.range, st.agent);
-    if st.agent.is_some() {
+    if let Some(a) = st.agent {
         s.agents = summarize(d, st.range, None).agents;
+        // The selected agent keeps its row, with zeros, when it has no usage in the range.
+        if a < d.agents.len() && !s.agents.iter().any(|x| x.0 == a) {
+            s.agents.push((a, 0, 0, 0));
+        }
     }
     s
 }

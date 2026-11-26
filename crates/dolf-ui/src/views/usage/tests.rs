@@ -1,7 +1,9 @@
 //! Agent usage drawing and layout, on the recording canvas.
 
-use dolf_render::{Color, LogoId, RectF, TextStyle};
+use dolf_render::{Canvas, Color, LogoId, RectF, TextStyle};
 
+use super::draw::draw_all;
+use super::layout::visible;
 use super::{
     Provider, Range, UsageData, UsageHit, UsageLayout, UsageRecord, UsageSummary, UsageViewState,
     clamp_scroll, draw_usage, fixture, format_count, format_duration, format_tokens, summarize,
@@ -9,8 +11,9 @@ use super::{
 };
 use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::theme::{
-    AGENT_BAR, HEAT, INPUT_BAR, MINI_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE,
-    PROVIDER_OPENAI, PROVIDER_OTHER, ROW_HOVER, TEXT, TEXT_SECONDARY, TOOLTIP_BG,
+    AGENT_BAR, DELTA_BG, HEAT, INPUT_BAR, MINI_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC,
+    PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, ROW_HOVER, SURFACE_2, TEXT, TEXT_SECONDARY,
+    TOOLTIP_BG,
 };
 
 const WIDE: RectF = RectF {
@@ -38,9 +41,20 @@ fn state(range: Range) -> UsageViewState {
 }
 
 fn record(pane: RectF, s: &UsageSummary, d: &UsageData, st: &UsageViewState) -> RecordingCanvas {
-    let l = UsageLayout::compute(pane, s, st);
+    draw_checked(&UsageLayout::compute(pane, s, st), s, d, st)
+}
+
+/// Draws and requires that nothing was dropped as misplaced: only what crosses the top or
+/// bottom edge (scroll) may be left out.
+fn draw_checked(
+    l: &UsageLayout,
+    s: &UsageSummary,
+    d: &UsageData,
+    st: &UsageViewState,
+) -> RecordingCanvas {
     let mut c = RecordingCanvas::new(1.0);
-    draw_usage(&mut c, &l, s, d, st);
+    let misplaced = draw_all(&mut c, l, s, d, st);
+    assert_eq!(misplaced, 0, "misplaced in {:?}", l.pane);
     c
 }
 
@@ -147,8 +161,10 @@ fn empty_state_never_invents_numbers() {
     for d in [UsageData::default(), fixture()] {
         let s = summarize(&d, Range::Days7, None);
         let l = UsageLayout::compute(WIDE, &s, &st);
-        let mut c = RecordingCanvas::new(1.0);
-        draw_usage(&mut c, &l, &s, &d, &st);
+        let c = draw_checked(&l, &s, &d, &st);
+        let mut public = RecordingCanvas::new(1.0);
+        draw_usage(&mut public, &l, &s, &d, &st);
+        assert_eq!(public.ops, c.ops);
         let msg = c.texts_of("No agent data yet").next();
         assert!(
             matches!(
@@ -184,6 +200,7 @@ fn empty_state_never_invents_numbers() {
         );
         assert!(c.ops.iter().all(|op| !matches!(op, Op::Logo { .. })));
         assert!(l.model_rows.is_empty() && l.agent_rows.is_empty());
+        assert!(!c.has_text("click one to see only its usage"));
         assert_all_inside(&c, WIDE);
     }
 }
@@ -229,8 +246,7 @@ fn selected_agent_is_highlighted_and_others_dimmed() {
     // Every agent stays listed (and clickable) while one is selected.
     assert_eq!(s.agents.len(), d.agents.len());
     let l = UsageLayout::compute(WIDE, &s, &st);
-    let mut c = RecordingCanvas::new(1.0);
-    draw_usage(&mut c, &l, &s, &d, &st);
+    let c = draw_checked(&l, &s, &d, &st);
     let row = l
         .agent_rows
         .iter()
@@ -266,6 +282,7 @@ fn model_tooltip_is_drawn_last() {
 
 #[test]
 fn tooltip_is_clamped_inside_the_pane() {
+    let mut shown = 0;
     let d = fixture();
     let st0 = state(Range::All);
     let s = view_summary(&d, &st0);
@@ -282,15 +299,31 @@ fn tooltip_is_clamped_inside_the_pane() {
         let l0 = UsageLayout::compute(pane, &s, &st0);
         let max = clamp_scroll(f32::MAX, l0.content_h, pane.h);
         for scroll in [0.0, max / 2.0, max] {
-            for m in 0..d.models.len() {
+            for model in 0..d.models.len() {
                 let mut st = st0.clone();
                 st.scroll = scroll;
-                st.hover = Some(UsageHit::Model(m));
-                let c = record(pane, &s, &d, &st);
+                st.hover = Some(UsageHit::Model(model));
+                let lay = UsageLayout::compute(pane, &s, &st);
+                let c = draw_checked(&lay, &s, &d, &st);
                 assert_all_inside(&c, pane);
+                // The tooltip is there whenever its row is.
+                let row_shown = lay
+                    .model_rows
+                    .iter()
+                    .any(|(idx, row)| *idx == model && visible(pane, *row));
+                let tip = c.fills().find(|(_, col)| *col == TOOLTIP_BG);
+                if row_shown {
+                    shown += 1;
+                    let (tip_r, _) =
+                        tip.unwrap_or_else(|| panic!("no tooltip for {model} in {pane:?}"));
+                    assert!(rect_inside(tip_r, pane));
+                } else {
+                    assert!(tip.is_none());
+                }
             }
         }
     }
+    assert!(shown > 10, "{shown} tooltips");
 }
 
 #[test]
@@ -499,5 +532,122 @@ fn degenerate_panes_and_huge_values_are_safe() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn selected_agent_without_usage_keeps_its_row() {
+    let mut d = fixture();
+    d.agents.push(("idle".to_owned(), LogoId::Junie));
+    let idle = d.agents.len() - 1;
+    let mut st = state(Range::Days7);
+    st.agent = Some(idle);
+    let s = view_summary(&d, &st);
+    assert_eq!(s.agents.last(), Some(&(idle, 0, 0, 0)));
+    let l = UsageLayout::compute(WIDE, &s, &st);
+    let row = l.agent_rows.iter().find(|(a, _)| *a == idle).unwrap().1;
+    let c = draw_checked(&l, &s, &d, &st);
+    assert!(c.fills().any(|(r, col)| r == row && col == ROW_HOVER));
+    assert_eq!(text_color(&c, "idle"), Some(TEXT));
+    // An index outside the data gets no row.
+    st.agent = Some(99);
+    assert_eq!(view_summary(&d, &st).agents.len(), d.agents.len() - 1);
+}
+
+#[test]
+fn equal_heat_cells_get_the_top_shade() {
+    let d = UsageData {
+        agents: vec![("a".to_owned(), LogoId::Claude)],
+        models: vec![("m".to_owned(), Provider::Anthropic)],
+        records: [(1_u8, 10_u8), (3, 15)]
+            .iter()
+            .map(|&(weekday, hour)| UsageRecord {
+                days_ago: 0,
+                weekday,
+                hour,
+                agent: 0,
+                model: 0,
+                input: 100,
+                cached_input: 0,
+                output: 10,
+                turns: 1,
+                tasks: 1,
+                ms: 1,
+            })
+            .collect(),
+    };
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    let c = record(WIDE, &s, &d, &st);
+    let top = c
+        .ops
+        .iter()
+        .filter(|op| {
+            matches!(op, Op::FillRoundRect { r, c, .. }
+                if *c == HEAT[5] && (r.h - 16.0).abs() < f32::EPSILON)
+        })
+        .count();
+    assert_eq!(top, 2);
+}
+
+#[test]
+fn delta_pill_is_green_only_when_up() {
+    let d = fixture();
+    let st = state(Range::Days30);
+    let mut s = view_summary(&d, &st);
+    s.input.delta_pct = Some(0);
+    s.output.delta_pct = Some(5);
+    s.tasks.delta_pct = Some(-3);
+    s.agent_ms.delta_pct = None;
+    let c = record(WIDE, &s, &d, &st);
+    let pill = |txt: &str| {
+        let r = c
+            .texts_of(txt)
+            .find_map(|op| match op {
+                Op::Text { r, .. } => Some(*r),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{txt}"));
+        c.fills().find(|(f, _)| *f == r).map(|(_, col)| col)
+    };
+    assert_eq!(pill("+0%"), Some(SURFACE_2));
+    assert_eq!(pill("+5%"), Some(DELTA_BG));
+    assert_eq!(pill("\u{2212}3%"), Some(SURFACE_2));
+}
+
+#[test]
+fn narrow_kpi_labels_are_whole_next_to_their_pill() {
+    let d = fixture();
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    assert!(s.input.delta_pct.is_some() && s.output.delta_pct.is_some());
+    let l = UsageLayout::compute(NARROW, &s, &st);
+    let mut c = draw_checked(&l, &s, &d, &st);
+    let labels = ["INPUT TOKENS", "OUTPUT TOKENS", "TASKS", "AGENT TIME"];
+    let kpis = [s.input, s.output, s.tasks, s.agent_ms];
+    for ((label, kpi), card) in labels.iter().zip(kpis).zip(l.kpis) {
+        let full = c.measure(label, TextStyle::Label);
+        let (lr, drawn) = c
+            .texts_of(label)
+            .find_map(|op| match op {
+                Op::Text { r, drawn, .. } => Some((*r, *drawn)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            (drawn - full).abs() < 0.01,
+            "{label} cut: {drawn} of {full}"
+        );
+        let txt = super::format_delta(kpi.delta_pct.unwrap());
+        let pr = c
+            .ops
+            .iter()
+            .find_map(|op| match op {
+                Op::Text { r, s, .. } if *s == txt && rect_inside(*r, card) => Some(*r),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no pill for {label}"));
+        let apart = pr.x >= lr.x + lr.w || pr.y >= lr.y + lr.h;
+        assert!(apart, "{label}: pill {pr:?} over label {lr:?}");
     }
 }

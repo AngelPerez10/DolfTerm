@@ -35,9 +35,14 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> RectF {
 }
 
 /// A canvas that drops every call not wholly inside `pane`: nothing is ever drawn outside it.
+///
+/// Dropping what crosses the top or bottom edge is intended (scrolling). Anything else it drops
+/// is a layout error, counted in `misplaced` so the tests catch it: an element with an area
+/// that lies within the pane's height but sticks out at a side, or one with a NaN.
 struct Clip<'a> {
     c: &'a mut dyn Canvas,
     pane: RectF,
+    misplaced: usize,
 }
 
 impl Clip<'_> {
@@ -47,35 +52,64 @@ impl Clip<'_> {
             && p.0 <= self.pane.x + self.pane.w
             && p.1 <= self.pane.y + self.pane.h
     }
+
+    fn in_band(&self, y: f32) -> bool {
+        y >= self.pane.y && y <= self.pane.y + self.pane.h
+    }
+
+    /// Whether `r` may be drawn; a drop not caused by the scroll is counted as misplaced.
+    fn admit(&mut self, r: RectF) -> bool {
+        if visible(self.pane, r) {
+            return true;
+        }
+        let nan = [r.x, r.y, r.w, r.h].iter().any(|v| v.is_nan());
+        let sideways = r.w > 0.0 && r.h > 0.0 && self.in_band(r.y) && self.in_band(r.y + r.h);
+        if nan || sideways {
+            self.misplaced += 1;
+        }
+        false
+    }
+
+    /// As [`Clip::admit`], for a line.
+    fn admit_line(&mut self, from: (f32, f32), to: (f32, f32)) -> bool {
+        if self.point_inside(from) && self.point_inside(to) {
+            return true;
+        }
+        let nan = [from.0, from.1, to.0, to.1].iter().any(|v| v.is_nan());
+        if nan || (self.in_band(from.1) && self.in_band(to.1)) {
+            self.misplaced += 1;
+        }
+        false
+    }
 }
 
 impl Canvas for Clip<'_> {
     fn fill_rect(&mut self, r: RectF, c: Color) {
-        if visible(self.pane, r) {
+        if self.admit(r) {
             self.c.fill_rect(r, c);
         }
     }
 
     fn fill_round_rect(&mut self, r: RectF, radius: f32, c: Color) {
-        if visible(self.pane, r) {
+        if self.admit(r) {
             self.c.fill_round_rect(r, radius, c);
         }
     }
 
     fn stroke_round_rect(&mut self, r: RectF, radius: f32, width: f32, c: Color) {
-        if visible(self.pane, r) {
+        if self.admit(r) {
             self.c.stroke_round_rect(r, radius, width, c);
         }
     }
 
     fn line(&mut self, from: (f32, f32), to: (f32, f32), width: f32, c: Color) {
-        if self.point_inside(from) && self.point_inside(to) {
+        if self.admit_line(from, to) {
             self.c.line(from, to, width, c);
         }
     }
 
     fn text(&mut self, r: RectF, s: &str, style: TextStyle, c: Color, align: Align) -> f32 {
-        if visible(self.pane, r) {
+        if self.admit(r) {
             self.c.text(r, s, style, c, align)
         } else {
             0.0
@@ -87,7 +121,7 @@ impl Canvas for Clip<'_> {
     }
 
     fn logo(&mut self, id: LogoId, r: RectF) {
-        if visible(self.pane, r) {
+        if self.admit(r) {
             self.c.logo(id, r);
         }
     }
@@ -182,7 +216,23 @@ pub fn draw_usage(
     data: &UsageData,
     st: &UsageViewState,
 ) {
-    let c = &mut Clip { c, pane: lay.pane };
+    draw_all(c, lay, sum, data, st);
+}
+
+/// [`draw_usage`], returning how many calls were dropped as misplaced (see [`Clip`]); the tests
+/// require 0.
+pub(super) fn draw_all(
+    c: &mut dyn Canvas,
+    lay: &UsageLayout,
+    sum: &UsageSummary,
+    data: &UsageData,
+    st: &UsageViewState,
+) -> usize {
+    let c = &mut Clip {
+        c,
+        pane: lay.pane,
+        misplaced: 0,
+    };
     draw_header(c, lay, st);
     if st.empty {
         draw_empty_note(c, lay);
@@ -195,6 +245,7 @@ pub fn draw_usage(
     if !st.empty {
         draw_tooltip(c, lay, sum, data, st);
     }
+    c.misplaced
 }
 
 /// Title, range, segmented control and the esc chip.
@@ -346,79 +397,127 @@ fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary, empty: boo
         if !visible(lay.pane, r) {
             continue;
         }
-        c.fill_round_rect(r, CARD_RADIUS, CARD_BG);
-        c.stroke_round_rect(r, CARD_RADIUS, 1.0, CARD_STROKE);
-        let inner = rect(r.x + 16.0, r.y + 14.0, (r.w - 32.0).max(0.0), r.h - 28.0);
-
-        // Variation pill.
-        let mut pill_w = 0.0;
-        if !empty && let Some(p) = kpi.delta_pct {
-            let txt = format_delta(p);
-            let w = c.measure(&txt, TextStyle::Small) + 12.0;
-            if w <= inner.w {
-                pill_w = w + 6.0;
-                let pr = rect(inner.x + inner.w - w, inner.y, w, 18.0);
-                let (bg, fg) = if p >= 0 {
-                    (DELTA_BG, DELTA_FG)
-                } else {
-                    (SURFACE_2, TEXT_SECONDARY)
-                };
-                c.fill_round_rect(pr, 4.0, bg);
-                c.text(pr, &txt, TextStyle::Small, fg, Align::Center);
-            }
+        if empty {
+            draw_kpi_card(c, r, label, DASH, DASH, None);
+        } else {
+            let bars_top = draw_kpi_card(c, r, label, &value, &sub, kpi.delta_pct);
+            draw_mini_bars(c, r, bars_top, &sum.mini[i]);
         }
-        c.text(
-            rect(inner.x, inner.y, (inner.w - pill_w).max(0.0), 18.0),
-            label,
-            TextStyle::Label,
-            TEXT_SECONDARY,
-            Align::Start,
-        );
-        c.text(
-            rect(inner.x, inner.y + 20.0, inner.w, 40.0),
-            if empty { DASH } else { &value },
-            TextStyle::Kpi,
-            TEXT,
-            Align::Start,
-        );
-        c.text(
-            rect(inner.x, inner.y + 60.0, inner.w, 16.0),
-            if empty { DASH } else { &sub },
-            TextStyle::Small,
-            TEXT_SECONDARY,
-            Align::Start,
-        );
+    }
+}
 
-        // Mini-bars over a baseline.
-        let base = inner.y + inner.h;
-        c.line(
-            (inner.x, base - 0.5),
-            (inner.x + inner.w, base - 0.5),
-            1.0,
-            SURFACE_3,
-        );
-        let series = &sum.mini[i];
-        let max = series.iter().copied().max().unwrap_or(0);
-        if empty || series.is_empty() || max == 0 {
-            continue;
+const PILL_H: f32 = 18.0;
+/// Top of the pill, inside the card, when it takes a line of its own under the subtitle.
+const PILL_OWN_LINE_Y: f32 = 78.0;
+
+/// Where the variation pill of a card goes: right of the label, else of the value, else of
+/// the subtitle, else on a line of its own under the subtitle (narrow cards). The label is
+/// never cut to make room for the pill.
+fn place_pill(c: &mut Clip<'_>, inner: RectF, texts: [(&str, TextStyle); 3], w: f32) -> RectF {
+    let rows = [(0.0, 18.0), (20.0, 40.0), (60.0, 16.0)];
+    for ((s, style), (dy, h)) in texts.into_iter().zip(rows) {
+        if c.measure(s, style) + 8.0 + w <= inner.w {
+            return rect(
+                inner.x + inner.w - w,
+                inner.y + dy + (h - PILL_H) / 2.0,
+                w,
+                PILL_H,
+            );
         }
-        let area = rect(inner.x + 6.0, base - 31.0, (inner.w - 12.0).max(0.0), 30.0);
-        let slot = area.w / count(series.len());
-        let gap = (slot * 0.3).min(10.0);
-        for (j, &v) in series.iter().enumerate() {
-            let h = area.h * ratio(v, max);
-            if h > 0.0 {
-                c.fill_round_rect(
-                    rect(
-                        area.x + count(j) * slot + gap / 2.0,
-                        area.y + area.h - h,
-                        slot - gap,
-                        h,
-                    ),
-                    2.0,
-                    MINI_BAR,
-                );
+    }
+    rect(inner.x, inner.y + PILL_OWN_LINE_Y, w, PILL_H)
+}
+
+/// A KPI card without its mini-bars; returns the top of the room left for them.
+fn draw_kpi_card(
+    c: &mut Clip<'_>,
+    r: RectF,
+    label: &str,
+    value: &str,
+    sub: &str,
+    delta: Option<i32>,
+) -> f32 {
+    c.fill_round_rect(r, CARD_RADIUS, CARD_BG);
+    c.stroke_round_rect(r, CARD_RADIUS, 1.0, CARD_STROKE);
+    let inner = rect(r.x + 16.0, r.y + 14.0, (r.w - 32.0).max(0.0), r.h - 28.0);
+    let base = inner.y + inner.h;
+    let mut bars_top = base - 31.0;
+    // Variation pill: green when up, neutral grey when flat or down.
+    if let Some(p) = delta {
+        let txt = format_delta(p);
+        let w = c.measure(&txt, TextStyle::Small) + 12.0;
+        if w <= inner.w {
+            let texts = [
+                (label, TextStyle::Label),
+                (value, TextStyle::Kpi),
+                (sub, TextStyle::Small),
+            ];
+            let pr = place_pill(c, inner, texts, w);
+            if pr.y >= inner.y + PILL_OWN_LINE_Y {
+                bars_top = pr.y + PILL_H + 4.0;
             }
+            let (bg, fg) = if p > 0 {
+                (DELTA_BG, DELTA_FG)
+            } else {
+                (SURFACE_2, TEXT_SECONDARY)
+            };
+            c.fill_round_rect(pr, 4.0, bg);
+            c.text(pr, &txt, TextStyle::Small, fg, Align::Center);
+        }
+    }
+    let rows = [
+        (0.0, 18.0, label, TextStyle::Label, TEXT_SECONDARY),
+        (20.0, 40.0, value, TextStyle::Kpi, TEXT),
+        (60.0, 16.0, sub, TextStyle::Small, TEXT_SECONDARY),
+    ];
+    for (dy, h, s, style, color) in rows {
+        // Only as wide as the text, so the pill beside it is never covered.
+        let w = c.measure(s, style).min(inner.w);
+        c.text(
+            rect(inner.x, inner.y + dy, w, h),
+            s,
+            style,
+            color,
+            Align::Start,
+        );
+    }
+    c.line(
+        (inner.x, base - 0.5),
+        (inner.x + inner.w, base - 0.5),
+        1.0,
+        SURFACE_3,
+    );
+    bars_top
+}
+
+/// The mini-bars of the card `r`, from `top` down to its baseline.
+fn draw_mini_bars(c: &mut Clip<'_>, r: RectF, top: f32, series: &[u64]) {
+    let max = series.iter().copied().max().unwrap_or(0);
+    if series.is_empty() || max == 0 {
+        return;
+    }
+    let base = r.y + r.h - 14.0;
+    let area = rect(
+        r.x + 22.0,
+        top,
+        (r.w - 44.0).max(0.0),
+        (base - 1.0 - top).max(0.0),
+    );
+    let slot = area.w / count(series.len());
+    let gap = (slot * 0.3).min(10.0);
+    for (j, &v) in series.iter().enumerate() {
+        let h = area.h * ratio(v, max);
+        if h > 0.0 {
+            c.fill_round_rect(
+                rect(
+                    area.x + count(j) * slot + gap / 2.0,
+                    area.y + area.h - h,
+                    slot - gap,
+                    h,
+                ),
+                2.0,
+                MINI_BAR,
+            );
         }
     }
 }
@@ -535,7 +634,13 @@ fn heat_levels(heat: &[[u64; 24]; 7]) -> [[usize; 24]; 7] {
         for (h, &v) in row.iter().enumerate() {
             if v > 0 {
                 let below = active.partition_point(|&x| x < v);
-                out[w][h] = (1 + below * 5 / n.max(1)).min(5);
+                // The hottest cells always get the top shade, even when every active cell
+                // has the same value.
+                out[w][h] = if Some(&v) == active.last() {
+                    5
+                } else {
+                    (1 + below * 5 / n.max(1)).min(5)
+                };
             }
         }
     }
@@ -938,7 +1043,7 @@ fn draw_agents(
         }
     }
     let note = lay.agent_note;
-    if visible(pane, note) {
+    if !st.empty && visible(pane, note) {
         c.text(
             rect(note.x + 8.0, note.y, (note.w - 8.0).max(0.0), note.h),
             "click one to see only its usage",
