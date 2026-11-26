@@ -9,12 +9,15 @@
 //! session closes on a thread of its own, within `CLOSE_LIMIT`, without blocking the UI.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
 use dolf_config::Config;
-use dolf_session::{SessionError, SessionId, SessionSpec};
+use dolf_session::{
+    Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec, SessionState,
+};
 use dolf_term::{GridSize, KeyEvent, TerminalConfig};
 use dolf_ui::{Composition, PointerController, TerminalPane};
 use dolf_window::{Control, Waker, Window, wheel_scroll_lines};
@@ -226,20 +229,47 @@ fn start_session(
     let cwd = shell::starting_directory(config);
     let shell_name = shell_name(&program);
     let folder = folder_name(cwd.as_deref());
-    let mut sessions = lock(&shared.sessions);
-    let manager = sessions.as_mut().ok_or(SessionError::Closed)?;
-    let session = manager.spawn(SessionSpec {
+    let spec = SessionSpec {
         program,
         args,
         cwd,
         size: grid,
         terminal,
+    };
+    let session = spawn_unlocked(&shared.sessions, |id, events| {
+        Session::spawn(id, spec, events)
     })?;
     Ok(Launched {
         session,
         shell_name,
         folder,
     })
+}
+
+/// Spawns a session for the manager in `sessions` with `spawn`, which runs with the lock
+/// released: the spawn (`CreatePseudoConsole`, `CreateProcessW`) can take any time, and the UI
+/// thread takes the lock for every session call. The id is reserved and the session inserted
+/// under the lock. When the manager is gone by then (the window's closer took it), the session
+/// is closed here, on the starter thread, which `Shared::shutdown` joins.
+fn spawn_unlocked(
+    sessions: &Mutex<Option<SessionManager>>,
+    spawn: impl FnOnce(SessionId, Sender<SessionEvent>) -> Result<Session, SessionError>,
+) -> Result<SessionId, SessionError> {
+    let (id, events) = lock(sessions)
+        .as_mut()
+        .ok_or(SessionError::Closed)?
+        .reserve();
+    let session = spawn(id, events)?;
+    let refused = match lock(sessions).as_mut() {
+        Some(manager) => match manager.insert(session) {
+            Ok(id) => return Ok(id),
+            Err(session) => *session,
+        },
+        None => session,
+    };
+    // Closed with the lock released (it takes up to `CLOSE_LIMIT`).
+    let _ = refused.close();
+    Err(SessionError::Closed)
 }
 
 /// Starts the shell of `tab` on a `dolf-start` thread, which queues the result in
@@ -265,6 +295,35 @@ pub(crate) fn spawn_starter(
         .map_err(|e| thread_error(&e))?;
     shared.keep(starter);
     Ok(())
+}
+
+/// What a starter's result for a tab leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartOutcome {
+    /// The tab gets its running session.
+    Attach,
+    /// The tab was closed before: only its session, if one started, is closed.
+    Orphan,
+    /// The tab is closed: its shell already ended, or could not start while other tabs remain
+    /// (or the window is closing).
+    CloseTab,
+    /// The only tab could not start its shell: the app ends and reports it.
+    Fatal,
+}
+
+/// The outcome for `tab` of a start that failed (`exited` is `None`) or started a session that
+/// has (`Some(true)`) or has not (`Some(false)`) ended already.
+fn start_outcome(tabs: &Tabs, tab: TabId, closing: bool, exited: Option<bool>) -> StartOutcome {
+    if tabs.index_of(tab).is_none() {
+        return StartOutcome::Orphan;
+    }
+    match exited {
+        // While the window closes, a starter that lost the race with the closer fails with
+        // `Closed`: that is no failure to report.
+        None if tabs.len() == 1 && !closing => StartOutcome::Fatal,
+        None | Some(true) => StartOutcome::CloseTab,
+        Some(false) => StartOutcome::Attach,
+    }
 }
 
 impl Terminal {
@@ -421,24 +480,46 @@ impl Terminal {
         tab: TabId,
         result: Result<Launched, StartError>,
     ) -> Control {
-        let launched = match result {
-            Ok(launched) => launched,
-            Err(err) => {
-                // While the window closes, a starter that lost the race with the closer fails
-                // with `Closed`: that is no failure to report.
-                if self.tabs.len() <= 1 && !self.closing {
-                    self.fatal = Some(Fatal::Start(err));
-                    return Control::Exit;
-                }
+        // Whether the session already ended: its `Exited` came before this result, when no tab
+        // had the session, and was dropped. A session the manager no longer holds counts too.
+        let exited = result.as_ref().ok().map(|launched| {
+            with_session(&self.shared, Some(launched.session), |s| {
+                matches!(s.state(), SessionState::Exited(_))
+            })
+            .unwrap_or(true)
+        });
+        let launched = match (start_outcome(&self.tabs, tab, self.closing, exited), result) {
+            (StartOutcome::Attach, Ok(launched)) => launched,
+            (StartOutcome::Orphan, Ok(launched)) => {
+                // The tab was closed before its shell started.
+                self.close_session(launched.session);
+                return Control::Idle;
+            }
+            (StartOutcome::Fatal, Err(err)) => {
+                self.fatal = Some(Fatal::Start(err));
+                return Control::Exit;
+            }
+            (StartOutcome::CloseTab, Ok(launched)) => {
+                info!(
+                    tab = tab.0,
+                    session = launched.session.0,
+                    "shell ended before its tab attached; tab closed"
+                );
+                self.close_session(launched.session);
+                return self.remove_tab(window, tab);
+            }
+            (StartOutcome::CloseTab, Err(err)) => {
                 warn!(tab = tab.0, error = %err, "tab shell not started; tab closed");
                 return self.remove_tab(window, tab);
+            }
+            // A closed tab whose start failed; the other pairs do not occur.
+            (StartOutcome::Orphan | StartOutcome::Attach | StartOutcome::Fatal, _) => {
+                return Control::Idle;
             }
         };
         let id = launched.session;
         let shared = &self.shared;
         let Some(t) = self.tabs.by_id(tab) else {
-            // The tab was closed before its shell started.
-            self.close_session(id);
             return Control::Idle;
         };
         debug!(tab = tab.0, session = id.0, "session started");
@@ -559,6 +640,111 @@ mod tests {
         assert_eq!(tabs.active_index(), 1);
         assert!(!tabs.activate(3));
         assert_eq!(tabs.active_index(), 1);
+    }
+
+    #[test]
+    fn a_start_failure_is_fatal_only_for_the_only_tab() {
+        let (mut tabs, [a, b, c]) = three();
+        assert_eq!(start_outcome(&tabs, b, false, None), StartOutcome::CloseTab);
+        let _ = tabs.close(b);
+        let _ = tabs.close(c);
+        // b was closed before its start failed: a, now alone, lives on.
+        assert_eq!(start_outcome(&tabs, b, false, None), StartOutcome::Orphan);
+        assert_eq!(start_outcome(&tabs, a, false, None), StartOutcome::Fatal);
+        assert_eq!(
+            start_outcome(&tabs, a, true, None),
+            StartOutcome::CloseTab,
+            "no failure to report while the window closes"
+        );
+    }
+
+    #[test]
+    fn a_shell_that_ended_before_its_tab_attached_closes_the_tab() {
+        let (mut tabs, [a, b, _]) = three();
+        assert_eq!(
+            start_outcome(&tabs, a, false, Some(false)),
+            StartOutcome::Attach
+        );
+        assert_eq!(
+            start_outcome(&tabs, a, false, Some(true)),
+            StartOutcome::CloseTab
+        );
+        let _ = tabs.close(b);
+        assert_eq!(
+            start_outcome(&tabs, b, false, Some(false)),
+            StartOutcome::Orphan
+        );
+        assert_eq!(
+            start_outcome(&tabs, b, false, Some(true)),
+            StartOutcome::Orphan
+        );
+    }
+
+    /// The Command Prompt, through the same resolution as the tabs.
+    fn cmd_spec(args: &[&str]) -> SessionSpec {
+        let config = Config {
+            default_shell: Some("Command Prompt".into()),
+            ..Config::default()
+        };
+        let (program, _) = shell::resolve(&config).unwrap();
+        SessionSpec {
+            program,
+            args: args.iter().map(std::ffi::OsString::from).collect(),
+            cwd: None,
+            size: grid(),
+            terminal: TerminalConfig::default(),
+        }
+    }
+
+    /// Waits up to 10 s for the `Exited` of `id`.
+    fn wait_exited(rx: &std::sync::mpsc::Receiver<SessionEvent>, id: SessionId) -> bool {
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match rx.recv_timeout(left) {
+                Ok(SessionEvent::Exited(i, _)) if i == id => return true,
+                Ok(_) => {}
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn sessions_are_spawned_outside_the_sessions_lock() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sessions = Mutex::new(Some(SessionManager::new(tx)));
+        let id = spawn_unlocked(&sessions, |id, events| {
+            // Deterministic: the UI thread could take the lock now, during the spawn.
+            assert!(
+                sessions.try_lock().is_ok(),
+                "the lock is held during the spawn"
+            );
+            Session::spawn(id, cmd_spec(&["/c", "exit 0"]), events)
+        })
+        .unwrap();
+        assert_eq!(lock(&sessions).as_ref().unwrap().ids(), vec![id]);
+        assert!(wait_exited(&rx, id));
+        lock(&sessions).take().unwrap().close_all();
+    }
+
+    #[test]
+    fn a_session_spawned_after_the_manager_is_gone_is_closed() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sessions = Mutex::new(Some(SessionManager::new(tx)));
+        let mut spawned = None;
+        let result = spawn_unlocked(&sessions, |id, events| {
+            spawned = Some(id);
+            // The window's closer takes the manager while the spawn runs.
+            let manager = lock(&sessions).take();
+            assert!(manager.is_some());
+            // A shell that runs until it is closed.
+            Session::spawn(id, cmd_spec(&["/q", "/k"]), events)
+        });
+        assert!(matches!(result, Err(SessionError::Closed)), "{result:?}");
+        assert!(
+            wait_exited(&rx, spawned.unwrap()),
+            "the orphan session was not closed"
+        );
     }
 
     #[test]

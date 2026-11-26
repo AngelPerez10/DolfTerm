@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use common::{HOLD_SCRIPT, cmd, powershell, spec, wait_any_exit, wait_screen};
 use dolf_session::{
-    CLOSE_GRACE, ExitStatus, SessionError, SessionEvent, SessionId, SessionManager,
+    CLOSE_GRACE, ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager,
 };
 
 #[test]
@@ -156,15 +156,7 @@ fn take_removes_without_closing() {
     assert!(m.take(a).is_none(), "a was already taken");
     assert_eq!(m.ids(), vec![b]);
     // Still running until the new owner closes it, here on another thread.
-    assert!(
-        taken
-            .write(
-                b"rem
-"
-                .to_vec()
-            )
-            .is_ok()
-    );
+    assert!(taken.write(b"rem\r\n".to_vec()).is_ok());
     let closer = std::thread::spawn(move || taken.close());
     assert!(matches!(
         closer.join().unwrap(),
@@ -172,5 +164,31 @@ fn take_removes_without_closing() {
     ));
     let (exited, _) = wait_any_exit(&rx, Duration::from_secs(10)).unwrap();
     assert_eq!(exited, a);
+    m.close_all();
+}
+
+#[test]
+fn reserved_sessions_are_spawned_outside_and_inserted() {
+    let (tx, rx) = mpsc::channel();
+    let mut m = SessionManager::new(tx);
+    let (a, events) = m.reserve();
+    let (b, _) = m.reserve();
+    assert!(b > a, "every reservation consumes an id");
+    // Spawned without the manager, so a caller can do it with its lock released.
+    let session = Session::spawn(a, spec(cmd(), &["/c", "exit 3"], 80, 24), events).unwrap();
+    assert_eq!(m.insert(session).ok(), Some(a));
+    assert_eq!(m.ids(), vec![a]);
+    // Its events go to the manager's channel.
+    assert_eq!(
+        wait_any_exit(&rx, Duration::from_secs(10)),
+        Some((a, ExitStatus::Exited(3)))
+    );
+    // An id already held is refused and the session handed back.
+    let (c, events) = m.reserve();
+    let twin = Session::spawn(a, spec(cmd(), &["/c", "exit 0"], 80, 24), events).unwrap();
+    let back = m.insert(twin).expect_err("a is already held");
+    assert_eq!(back.id(), a);
+    let _ = back.close();
+    assert!(m.spawn(spec(cmd(), &["/c", "exit 0"], 80, 24)).unwrap() > c);
     m.close_all();
 }

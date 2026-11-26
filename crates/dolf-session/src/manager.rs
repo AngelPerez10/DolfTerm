@@ -38,9 +38,33 @@ impl SessionManager {
     /// # Errors
     /// As [`Session::spawn`].
     pub fn spawn(&mut self, spec: SessionSpec) -> Result<SessionId, SessionError> {
+        let (id, events) = self.reserve();
+        let session = Session::spawn(id, spec, events)?;
+        self.sessions.insert(id, session);
+        Ok(id)
+    }
+
+    /// Reserves the id of a session that the caller spawns itself, with
+    /// `Session::spawn(id, spec, events)`, and then hands over with [`SessionManager::insert`].
+    /// This lets a manager shared behind a lock stay unlocked while the spawn runs
+    /// (`CreatePseudoConsole` and `CreateProcessW` take an unbounded time). The id is consumed
+    /// whether or not the spawn succeeds, as in [`SessionManager::spawn`].
+    pub fn reserve(&mut self) -> (SessionId, Sender<SessionEvent>) {
         let id = SessionId(self.next_id);
         self.next_id += 1;
-        let session = Session::spawn(id, spec, self.events.clone())?;
+        (id, self.events.clone())
+    }
+
+    /// Takes over `session` (spawned with an id from [`SessionManager::reserve`]). If its id is
+    /// already held, the session is handed back unchanged.
+    ///
+    /// # Errors
+    /// The session itself, when its id is already held.
+    pub fn insert(&mut self, session: Session) -> Result<SessionId, Box<Session>> {
+        let id = session.id();
+        if self.sessions.contains_key(&id) {
+            return Err(Box::new(session));
+        }
         self.sessions.insert(id, session);
         Ok(id)
     }

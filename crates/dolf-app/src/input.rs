@@ -16,6 +16,7 @@ use dolf_ui::{
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
 use tracing::{debug, info};
 
+use super::tabs::Tabs;
 use super::{Terminal, merge, with_session};
 use crate::host::{ClipboardRead, clears_selection_after_copy, right_click_accepted};
 use dolf_window::Control;
@@ -154,6 +155,15 @@ fn snaps_to_input(records: &[Win32Key]) -> bool {
     })
 }
 
+/// Marks the current key-down as consumed in the keyboard of the active tab of `tabs`. A
+/// shortcut calls it before and after its command: a tab command may activate another tab,
+/// whose keyboard then gets the shortcut's `WM_CHAR` (0x14 for Ctrl+Shift+T).
+fn consume_active(tabs: &mut Tabs) {
+    if let Some(tab) = tabs.active_mut() {
+        tab.keyboard.consumed();
+    }
+}
+
 impl Terminal {
     /// The terminal's keyboard mode and whether it has a selection; VT without a session.
     fn keyboard_state(&self) -> (bool, bool) {
@@ -171,9 +181,7 @@ impl Terminal {
 
     /// Marks the current key-down as consumed in the active tab's keyboard.
     fn consume_key(&mut self) {
-        if let Some(tab) = self.tabs.active_mut() {
-            tab.keyboard.consumed();
-        }
+        consume_active(&mut self.tabs);
     }
 
     /// A key-down: a shortcut runs first, in both keyboard modes; any other key goes to the
@@ -698,7 +706,8 @@ mod paste_dialog_tests {
 
 #[cfg(test)]
 mod keyboard_tests {
-    use super::{Encoded, Keyboard, KeyboardEvent, snaps_to_input};
+    use super::super::tabs::Tabs;
+    use super::{Encoded, Keyboard, KeyboardEvent, consume_active, snaps_to_input};
     use dolf_term::{ENHANCED_KEY, Key, KeyEvent, LEFT_CTRL_PRESSED, Modifiers, Win32Key};
     use dolf_window::{KeyInput, KeyMods};
 
@@ -811,6 +820,35 @@ mod keyboard_tests {
             kb.translate(true, KeyboardEvent::Text('\u{3}')),
             Encoded::Win32(Vec::new())
         );
+    }
+
+    #[test]
+    fn a_tab_shortcut_char_reaches_neither_tab() {
+        let grid = dolf_term::GridSize::new(80, 24);
+        for win32 in [false, true] {
+            let mut tabs = Tabs::default();
+            let _ = tabs.new_tab(grid);
+            let _ = tabs.new_tab(grid);
+            // Ctrl+Shift+T on the first tab: consumed there, then the command activates the
+            // second tab, which gets the key's WM_CHAR 0x14.
+            consume_active(&mut tabs);
+            tabs.next();
+            consume_active(&mut tabs);
+            let tab = tabs.active_mut().unwrap();
+            let sent = tab.keyboard.translate(win32, KeyboardEvent::Text('\u{14}'));
+            let nothing = if win32 {
+                Encoded::Win32(Vec::new())
+            } else {
+                Encoded::Vt(Vec::new())
+            };
+            assert_eq!(sent, nothing, "win32 = {win32}");
+            // Without the second call, the new tab would send it.
+            let mut fresh = Keyboard::default();
+            assert_ne!(
+                fresh.translate(win32, KeyboardEvent::Text('\u{14}')),
+                nothing
+            );
+        }
     }
 
     #[test]
