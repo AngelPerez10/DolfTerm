@@ -18,7 +18,9 @@
 use std::time::Instant;
 
 use dolf_render::LogoId;
-use dolf_ui::{ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabView, tab_label};
+use dolf_ui::{
+    ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabKind, TabView, tab_label,
+};
 use dolf_window::{CaptionButton, ChromeRegions, Control, MouseButton, RectPx, Window};
 use tracing::debug;
 
@@ -372,6 +374,7 @@ impl Terminal {
                 title: tab_label(&tab.title, &tab.shell_name).to_owned(),
                 logo: LogoId::Terminal,
                 bell: tab.bell,
+                kind: TabKind::Terminal,
             })
             .collect();
         let rows = self
@@ -398,6 +401,7 @@ impl Terminal {
                 rows,
                 agents: self.chrome.agents.clone(),
             },
+            usage_active: false,
         }
     }
 

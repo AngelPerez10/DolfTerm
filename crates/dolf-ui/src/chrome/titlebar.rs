@@ -12,9 +12,10 @@ use super::theme::{
     CLOSE_HOVER, DISABLED, GLYPH_ADD, GLYPH_CHART, GLYPH_CLOSE, GLYPH_GLOBE, GLYPH_MAXIMIZE,
     GLYPH_MINIMIZE, GLYPH_PULSE, GLYPH_RESTORE, GLYPH_SIDEBAR, HAIRLINE, ICON, ICON_RADIUS, LABEL,
     PLUS_HOVER, RIGHT_GAP, SIDEBAR_W, SURFACE_2, SURFACE_3, TAB_ACTIVE, TAB_CLOSE_RADIUS,
-    TAB_HOVER, TAB_LOGO, TAB_LOGO_X, TAB_TITLE_X, TEXT, TITLE_BAR_H,
+    TAB_HOVER, TAB_LOGO, TAB_LOGO_X, TAB_TITLE_X, TEXT, TITLE_BAR_H, USAGE_ACTIVE_BG,
+    USAGE_ACTIVE_GLYPH,
 };
-use super::{ChromeHit, ChromeLayout, ChromeState};
+use super::{ChromeHit, ChromeLayout, ChromeState, TabKind};
 
 /// The text a tab shows for `title`: the title itself or, when it is empty or blank, the
 /// `fallback` (the name of the shell executable, such as `cmd`).
@@ -29,8 +30,9 @@ pub fn tab_label<'a>(title: &'a str, fallback: &'a str) -> &'a str {
 
 /// Draws the title bar of `l` in the state `s`.
 ///
-/// The right icons (usage, activity, globe) are drawn disabled and never show a hover: they
-/// have no behaviour yet. A caption button shows its hover fill (and a brighter glyph) while it
+/// The Agent usage icon is enabled (highlighted while its view is active, filled on hover); the
+/// activity and globe icons are drawn disabled and never show a hover: they have no behaviour
+/// yet. A caption button shows its hover fill (and a brighter glyph) while it
 /// is under the pointer; pressing does not change its look.
 pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
     c.fill_rect(l.title_bar, BG);
@@ -68,11 +70,19 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
     }
     glyph(c, l.new_tab, GLYPH_ADD, TextStyle::Glyph, ICON);
 
-    for (r, g) in l
-        .right_icons
-        .iter()
-        .zip([GLYPH_CHART, GLYPH_PULSE, GLYPH_GLOBE])
-    {
+    let usage = l.right_icons[0];
+    let (fill, fg) = if s.usage_active {
+        (Some(USAGE_ACTIVE_BG), USAGE_ACTIVE_GLYPH)
+    } else if s.hover == Some(ChromeHit::Usage) {
+        (Some(SURFACE_2), TEXT)
+    } else {
+        (None, ICON)
+    };
+    if let Some(fill) = fill {
+        c.fill_round_rect(usage, ICON_RADIUS, fill);
+    }
+    glyph(c, usage, GLYPH_CHART, TextStyle::GlyphLarge, fg);
+    for (r, g) in l.right_icons[1..].iter().zip([GLYPH_PULSE, GLYPH_GLOBE]) {
         glyph(c, *r, g, TextStyle::GlyphLarge, DISABLED);
     }
 
@@ -107,15 +117,17 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
     }
     let fg = if active { TEXT } else { ICON };
 
-    c.logo(
-        view.logo,
-        RectF {
-            x: rect.x + TAB_LOGO_X,
-            y: (TITLE_BAR_H - TAB_LOGO) / 2.0,
-            w: TAB_LOGO,
-            h: TAB_LOGO,
-        },
-    );
+    let icon = RectF {
+        x: rect.x + TAB_LOGO_X,
+        y: (TITLE_BAR_H - TAB_LOGO) / 2.0,
+        w: TAB_LOGO,
+        h: TAB_LOGO,
+    };
+    match view.kind {
+        TabKind::Terminal => c.logo(view.logo, icon),
+        TabKind::NewSession => glyph(c, icon, GLYPH_ADD, TextStyle::Glyph, fg),
+        TabKind::Usage => glyph(c, icon, GLYPH_CHART, TextStyle::Glyph, fg),
+    }
     let mut text_x = rect.x + TAB_TITLE_X;
     if view.bell {
         let dot = RectF {
@@ -182,9 +194,10 @@ mod tests {
     use super::super::recorder::{Op, RecordingCanvas};
     use super::super::theme::{
         ACCENT, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER, CLOSE_HOVER, DISABLED,
-        HAIRLINE, ICON, SIDEBAR_W, TAB_ACTIVE, TAB_HOVER, TAB_TITLE_X, TEXT,
+        HAIRLINE, ICON, SIDEBAR_W, SURFACE_2, TAB_ACTIVE, TAB_HOVER, TAB_TITLE_X, TEXT,
+        USAGE_ACTIVE_BG, USAGE_ACTIVE_GLYPH,
     };
-    use super::super::{ChromeHit, TabView};
+    use super::super::{ChromeHit, TabKind, TabView};
     use super::*;
     use dolf_render::{Color, LogoId, RectF, TextStyle};
     use dolf_window::CaptionButton;
@@ -199,6 +212,7 @@ mod tests {
                     title: (*t).to_owned(),
                     logo: LogoId::Terminal,
                     bell: false,
+                    kind: TabKind::Terminal,
                 })
                 .collect(),
             active,
@@ -298,16 +312,64 @@ mod tests {
             l.hit(&s, (l.right_icons[0].x + 16.0, 22.0)),
             Some(ChromeHit::Usage)
         );
-        s.hover = Some(ChromeHit::Usage);
+        for hit in [ChromeHit::Activity, ChromeHit::Globe] {
+            s.hover = Some(hit);
+            let (l, c) = draw(&s);
+            for r in &l.right_icons[1..] {
+                assert!(no_fill_in(&c, *r));
+            }
+            for (r, g) in l.right_icons[1..].iter().zip(['\u{E95E}', '\u{E774}']) {
+                assert_eq!(text_color_in(&c, &glyph(g), *r), Some(DISABLED));
+            }
+        }
+    }
+
+    #[test]
+    fn usage_icon_is_enabled_and_hovers() {
+        let mut s = state(&["a"], 0, true);
         let (l, c) = draw(&s);
         assert!(no_fill_in(&c, l.right_icons[0]));
-        for (r, g) in l
-            .right_icons
+        assert_eq!(
+            text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
+            Some(ICON)
+        );
+        s.hover = Some(ChromeHit::Usage);
+        let (l, c) = draw(&s);
+        assert_eq!(fill_in(&c, l.right_icons[0]), vec![SURFACE_2]);
+        assert_eq!(
+            text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
+            Some(TEXT)
+        );
+    }
+
+    #[test]
+    fn active_usage_icon_is_highlighted() {
+        let mut s = state(&["a"], 0, true);
+        s.usage_active = true;
+        let (l, c) = draw(&s);
+        assert_eq!(fill_in(&c, l.right_icons[0]), vec![USAGE_ACTIVE_BG]);
+        assert_eq!(USAGE_ACTIVE_BG, Color(0x001d_2a3d));
+        assert_eq!(
+            text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
+            Some(USAGE_ACTIVE_GLYPH)
+        );
+        assert_eq!(USAGE_ACTIVE_GLYPH, Color(0x008a_b8ff));
+    }
+
+    #[test]
+    fn view_tabs_draw_their_glyph() {
+        let mut s = state(&["t", "n", "u"], 0, true);
+        s.tabs[1].kind = TabKind::NewSession;
+        s.tabs[2].kind = TabKind::Usage;
+        let (l, c) = draw(&s);
+        let logos = c
+            .ops
             .iter()
-            .zip(['\u{E9D2}', '\u{E95E}', '\u{E774}'])
-        {
-            assert_eq!(text_color_in(&c, &glyph(g), *r), Some(DISABLED));
-        }
+            .filter(|op| matches!(op, Op::Logo { .. }))
+            .count();
+        assert_eq!(logos, 1);
+        assert_eq!(text_color_in(&c, "\u{E710}", l.tabs[1]), Some(ICON));
+        assert_eq!(text_color_in(&c, "\u{E9D2}", l.tabs[2]), Some(ICON));
     }
 
     #[test]

@@ -300,7 +300,7 @@ fn to_px(r: RectF, scale: f32) -> RectPx {
 #[cfg(test)]
 mod tests {
     use super::super::theme::{CAPTION_BTN_W, TAB_MIN_W};
-    use super::super::{ChromeState, TabView};
+    use super::super::{ChromeState, TabKind, TabView};
     use super::*;
     use dolf_render::LogoId;
     use dolf_window::RectPx;
@@ -314,6 +314,7 @@ mod tests {
                     title: format!("tab {i}"),
                     logo: LogoId::Terminal,
                     bell: false,
+                    kind: TabKind::Terminal,
                 })
                 .collect(),
             active,

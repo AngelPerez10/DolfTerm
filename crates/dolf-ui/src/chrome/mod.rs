@@ -24,6 +24,14 @@ pub use titlebar::{draw_title_bar, tab_label};
 use dolf_render::LogoId;
 use dolf_window::CaptionButton;
 
+/// What kind of view a tab holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabKind {
+    Terminal,
+    NewSession,
+    Usage,
+}
+
 /// What a tab shows.
 #[derive(Debug, Clone)]
 pub struct TabView {
@@ -33,10 +41,14 @@ pub struct TabView {
     pub logo: LogoId,
     /// The tab rang its bell while it was not active.
     pub bell: bool,
+    /// Decides the icon: the logo for a terminal, a glyph for a view.
+    pub kind: TabKind,
 }
 
 /// Everything the chrome needs to draw a frame besides its layout.
 #[derive(Debug, Clone, Default)]
+// Independent window and view flags; a state machine would not model them better.
+#[allow(clippy::struct_excessive_bools)]
 pub struct ChromeState {
     pub tabs: Vec<TabView>,
     /// Index of the active tab in `tabs`.
@@ -50,6 +62,8 @@ pub struct ChromeState {
     /// The element the pointer went down on, until it goes up.
     pub pressed: Option<ChromeHit>,
     pub sidebar: SidebarView,
+    /// The active tab is the Agent usage view.
+    pub usage_active: bool,
 }
 
 /// An element of the chrome the pointer can act on.

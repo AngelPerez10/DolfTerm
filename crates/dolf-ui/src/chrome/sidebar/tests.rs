@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::super::recorder::{Op, RecordingCanvas};
 use super::super::theme::{DISABLED, HAIRLINE, SURFACE_2, TAB_ACTIVE, TAB_HOVER};
-use super::super::{ChromeHit, ChromeLayout, ChromeState, TabView};
+use super::super::{ChromeHit, ChromeLayout, ChromeState, TabKind, TabView};
 use super::*;
 use dolf_render::{LogoId, RectF, TextStyle};
 
@@ -28,6 +28,7 @@ fn state(groups: &[&str], active: usize) -> ChromeState {
                 title: format!("session {i}"),
                 logo: LogoId::Terminal,
                 bell: false,
+                kind: TabKind::Terminal,
             })
             .collect(),
         active,

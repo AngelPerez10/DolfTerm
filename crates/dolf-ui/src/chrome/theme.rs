@@ -41,6 +41,37 @@ pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
 /// Accent: the bell dot of a tab.
 pub const ACCENT: Color = Color(0x004c_9ffe);
 
+/// Active Agent usage icon: fill and glyph.
+pub const USAGE_ACTIVE_BG: Color = Color(0x001d_2a3d);
+pub const USAGE_ACTIVE_GLYPH: Color = Color(0x008a_b8ff);
+
+// --- Agent usage view ----------------------------------------------------------------------
+
+pub const CARD_BG: Color = Color(0x000b_0b0b);
+pub const CARD_STROKE: Color = Color(0x0016_1616);
+pub const MINI_BAR: Color = Color(0x004a_4a4a);
+pub const INPUT_BAR: Color = Color(0x003f_3f3f);
+pub const OUTPUT_BAR: Color = Color(0x004c_9ffe);
+pub const AGENT_BAR: Color = Color(0x008a_8a8a);
+/// Heat map, from fewer to more.
+pub const HEAT: [Color; 6] = [
+    Color(0x0014_1414),
+    Color(0x001f_1f1f),
+    Color(0x003a_3a3a),
+    Color(0x006a_6a6a),
+    Color(0x00a8_a8a8),
+    Color(0x00d6_d6d6),
+];
+pub const DELTA_BG: Color = Color(0x000f_2418);
+pub const DELTA_FG: Color = Color(0x004a_de80);
+pub const TOOLTIP_BG: Color = Color(0x0016_1616);
+pub const TOOLTIP_STROKE: Color = Color(0x0026_2626);
+pub const ROW_HOVER: Color = Color(0x000f_0f0f);
+pub const PROVIDER_ANTHROPIC: Color = Color(0x00d9_775b);
+pub const PROVIDER_OPENAI: Color = Color(0x003a_a58f);
+pub const PROVIDER_GOOGLE: Color = Color(0x005b_8def);
+pub const PROVIDER_OTHER: Color = Color(0x008a_8a8a);
+
 // --- Sizes ---------------------------------------------------------------------------------
 
 /// Height of the title bar.
