@@ -53,8 +53,22 @@ pub fn log_dir() -> Option<PathBuf> {
     known_folder(&FOLDERID_LocalAppData).map(|p| p.join("DolfTerm").join("logs"))
 }
 
+/// `%LOCALAPPDATA%\DolfTerm` resolved via `FOLDERID_LocalAppData`. Nothing is created.
+#[must_use]
+pub fn data_dir() -> Option<PathBuf> {
+    known_folder(&FOLDERID_LocalAppData).map(|p| p.join("DolfTerm"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn data_dir_is_absolute_under_localappdata() {
+        let p = super::data_dir().unwrap();
+        assert!(p.is_absolute());
+        assert!(p.ends_with("DolfTerm"));
+        assert!(super::log_dir().unwrap().starts_with(&p));
+    }
+
     use super::*;
 
     #[test]

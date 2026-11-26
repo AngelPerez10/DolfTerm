@@ -8,6 +8,8 @@
 
 pub mod clipboard;
 pub mod command;
+pub mod fsutil;
+pub mod git;
 mod harden;
 pub mod metrics;
 pub mod os;
