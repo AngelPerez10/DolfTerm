@@ -23,8 +23,12 @@
 //! 0. second tab (own launch): a left click posted on the `+` button, after the `WM_SETFOCUS`
 //!    of a real activation (the app ignores chrome clicks without the focus, S20; the release
 //!    build has no test-command hook, and modifiers are read with `GetKeyState`, so a shortcut
-//!    cannot be posted); the metric is private bytes with two tabs minus with one, read a fixed
-//!    settle time after the new shell appears;
+//!    cannot be posted), opens the New session view (spec E9); a posted Enter there is Open
+//!    terminal (E8), which turns the view into a terminal tab. A `--metrics-dir` run has no
+//!    `state.toml` (S21), so Open terminal saves nothing and the user's file is never touched.
+//!    The metric is private bytes with two terminal tabs minus with one, read a fixed settle time
+//!    after the new shell appears. Then the Agent usage icon is clicked the same way and the
+//!    private bytes the (empty) view adds are reported, without a budget;
 //! 4. close (`WM_CLOSE`), exit within 6 s, then `metrics.json` is read.
 #![forbid(unsafe_code)]
 
@@ -49,6 +53,7 @@ const MARK: &str = "DolfTerm.MetricsMark";
 const MARK_IDLE_START: usize = 0;
 const MARK_IDLE_END: usize = 1;
 const VK_ESCAPE: u16 = 0x1B;
+const VK_RETURN: u16 = 0x0D;
 const MIB: f64 = 1_048_576.0;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -78,6 +83,11 @@ const FLOOD_TIMEOUT: Duration = Duration::from_secs(180);
 const SAMPLE: Duration = Duration::from_millis(100);
 const EXIT_TIMEOUT: Duration = Duration::from_secs(6);
 const SECOND_TAB_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a view tab may take to show its title.
+const VIEW_TIMEOUT: Duration = Duration::from_secs(5);
+/// Window titles of the view tabs (the label before the `" — DolfTerm"` suffix).
+const NEW_SESSION_TITLE: &str = "New session";
+const USAGE_TITLE: &str = "Agent usage";
 const WM_LBUTTONDOWN: u32 = 0x0201;
 const WM_LBUTTONUP: u32 = 0x0202;
 const MK_LBUTTON: usize = 0x0001;
@@ -391,28 +401,59 @@ fn cmd_children(pid: u32) -> Result<usize> {
         .count())
 }
 
-/// The client pixel at the centre of the `+` button with one tab.
-fn new_tab_centre(target: Target) -> Result<(i32, i32)> {
+/// The chrome buttons the bench clicks.
+#[derive(Debug, Clone, Copy)]
+enum Button {
+    /// `+`, which opens New session (spec E9).
+    NewTab,
+    /// The Agent usage icon, the first of the title bar's right icons.
+    Usage,
+}
+
+/// The centre, in client pixels, of `button` with `tabs` tabs and the sidebar open.
+fn chrome_centre(target: Target, tabs: usize, button: Button) -> Result<(i32, i32)> {
     let dpi = ui_probe::window_dpi(target.hwnd);
     #[allow(clippy::cast_precision_loss)] // window sizes far below 2^24
     let scale = dpi as f32 / 96.0;
     let (w, h) = ui_probe::client_size(target.hwnd, target.pid)?;
     #[allow(clippy::cast_precision_loss)]
     let client_dip = (w as f32 / scale, h as f32 / scale);
-    let r = dolf_ui::chrome::ChromeLayout::compute(client_dip, 1, true).new_tab;
+    let layout = dolf_ui::chrome::ChromeLayout::compute(client_dip, tabs, true);
+    let r = match button {
+        Button::NewTab => layout.new_tab,
+        Button::Usage => layout.right_icons[0],
+    };
     #[allow(clippy::cast_possible_truncation)] // pixel coordinates
     let px = |v: f32| (v * scale).round() as i32;
     Ok((px(r.x + r.w / 2.0), px(r.y + r.h / 2.0)))
 }
 
-/// Private MiB added by a second tab: opens it by clicking `+`, waits for its shell and then a
-/// fixed [`IDLE_SETTLE`] (it does not check that the app is idle), and subtracts the private MiB
-/// with one tab. Run on a quiet app.
-fn second_tab(app: &App, target: Target) -> Result<f64> {
+/// Waits up to [`VIEW_TIMEOUT`] for the window title to start with `label`.
+fn wait_title(target: Target, label: &str) -> Result<()> {
+    let deadline = Instant::now() + VIEW_TIMEOUT;
+    while !ui_probe::window_text(target.hwnd).starts_with(label) {
+        ensure!(
+            Instant::now() < deadline,
+            "the {label} view did not open within {VIEW_TIMEOUT:?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+/// Private MiB added by a second terminal tab, and then by the Agent usage view. The second tab
+/// is opened as a user does since spec E9: a click on `+` opens New session, and Enter there is
+/// Open terminal. It waits for the shell and then a fixed [`IDLE_SETTLE`] (it does not check
+/// that the app is idle), and subtracts the private MiB with one tab. Run on a quiet app.
+fn second_tab(app: &App, target: Target) -> Result<(f64, f64)> {
     thread::sleep(SETTLE);
     let one = app.private_mib()?;
     let before = cmd_children(app.pid)?;
-    target.chrome_click(new_tab_centre(target)?)?;
+    target.chrome_click(chrome_centre(target, 1, Button::NewTab)?)?;
+    wait_title(target, NEW_SESSION_TITLE)?;
+    // Enter acts only with the focus (S20), as a real key does.
+    ui_probe::post_focus(target.hwnd, target.pid)?;
+    target.key(VK_RETURN)?;
     let deadline = Instant::now() + SECOND_TAB_TIMEOUT;
     while cmd_children(app.pid)? <= before {
         ensure!(
@@ -424,8 +465,14 @@ fn second_tab(app: &App, target: Target) -> Result<f64> {
     // Let the shell's first output arrive and the frames settle.
     thread::sleep(IDLE_SETTLE);
     let two = app.private_mib()?;
-    eprintln!("dolf-uibench: one tab {one:.1} MiB, two tabs {two:.1} MiB");
-    Ok(two - one)
+    target.chrome_click(chrome_centre(target, 2, Button::Usage)?)?;
+    wait_title(target, USAGE_TITLE)?;
+    thread::sleep(SETTLE);
+    let usage = app.private_mib()?;
+    eprintln!(
+        "dolf-uibench: one tab {one:.1} MiB, two tabs {two:.1} MiB, with Agent usage {usage:.1} MiB"
+    );
+    Ok((two - one, usage - two))
 }
 
 fn typing(target: Target) -> Result<()> {
@@ -611,7 +658,7 @@ fn run(exe: &Path) -> Result<Report> {
     // A dedicated launch, so the extra tab does not disturb the other scenarios.
     eprintln!("dolf-uibench: second tab");
     let tab_run = start(exe, work.path(), &config, "tab")?;
-    let per_tab_mib = second_tab(&tab_run.app, tab_run.target)?;
+    let (per_tab_mib, usage_view_mib) = second_tab(&tab_run.app, tab_run.target)?;
     tab_run.close()?;
 
     // The last measured launch also runs the scenarios.
@@ -668,6 +715,7 @@ fn run(exe: &Path) -> Result<Report> {
         ),
         ("gui_idle_private_mib".to_owned(), idle_private_mib),
         ("gui_per_tab_private_mib".to_owned(), per_tab_mib),
+        ("gui_usage_view_private_mib".to_owned(), usage_view_mib),
         ("gui_idle_cpu_ms_10s".to_owned(), idle_cpu_ms),
         ("gui_idle_presents".to_owned(), counts.0),
         ("gui_key_latency_p95_ms".to_owned(), typed_p95),

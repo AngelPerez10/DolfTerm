@@ -296,13 +296,18 @@ fn host(options: &Options) -> Box<dyn Host> {
 }
 
 /// Where `state.toml` lives: `%LOCALAPPDATA%\DolfTerm\state.toml`, or (debug builds with
-/// `--test-host-dir` only) the test host's directory, so tests never touch the user's.
+/// `--test-host-dir` only) the test host's directory, so tests never touch the user's. A
+/// measurement run (`--metrics-dir`, which `dolf-uibench` drives on the release build) has none:
+/// it neither reads nor writes `state.toml`, so the bench never touches the user's and its runs
+/// do not depend on what an earlier session remembered.
 fn state_path(options: &Options) -> Option<PathBuf> {
     #[cfg(debug_assertions)]
     if let Some(dir) = &options.test_host_dir {
         return Some(dir.join("state.toml"));
     }
-    let _ = options;
+    if options.metrics_dir.is_some() {
+        return None;
+    }
     dolf_platform::paths::data_dir().map(|dir| dir.join("state.toml"))
 }
 
@@ -1159,6 +1164,34 @@ impl App for Terminal {
         }
         // Fetched on every wait, so a recreated surface's handle is used at once.
         self.gfx.as_ref().map(|gfx| gfx.surface.waitable())
+    }
+}
+
+#[cfg(test)]
+mod state_path_tests {
+    use super::{Options, state_path};
+    use std::path::PathBuf;
+
+    #[test]
+    fn measurement_runs_have_no_state_file() {
+        let user = state_path(&Options::default());
+        assert!(user.is_some_and(|p| p.ends_with(r"DolfTerm\state.toml")));
+        let metrics = Options {
+            metrics_dir: Some(PathBuf::from(r"C:\m")),
+            ..Options::default()
+        };
+        assert_eq!(state_path(&metrics), None);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_test_host_keeps_its_state_file_in_measurement_runs() {
+        let both = Options {
+            metrics_dir: Some(PathBuf::from(r"C:\m")),
+            test_host_dir: Some(PathBuf::from(r"C:\h")),
+            ..Options::default()
+        };
+        assert_eq!(state_path(&both), Some(PathBuf::from(r"C:\h\state.toml")));
     }
 }
 
