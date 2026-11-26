@@ -967,7 +967,8 @@ impl Terminal {
     }
 
     /// `"DolfTerm.TestCommand"` (debug builds with `--test-host-dir` only): wParam 1 =
-    /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`, 4 = `PrevTab`; anything else is ignored.
+    /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`,
+    /// 4 = `PrevTab`; anything else is ignored.
     fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;

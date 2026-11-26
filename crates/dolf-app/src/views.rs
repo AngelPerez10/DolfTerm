@@ -647,9 +647,9 @@ impl Terminal {
 
     /// A key-down while a view is active: the tab shortcuts work, Enter (New session: Open
     /// terminal) and Esc (New session: close the menu, else the tab; Agent usage: close the tab;
-    /// never the only tab) act, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing. The key's
-    /// character and release never reach a session, even when the key made a terminal tab
-    /// active (Enter, Esc, `Ctrl+Tab`).
+    /// never the only tab) act, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing.
+    /// The key's character and release never reach a session, even when the key made a
+    /// terminal tab active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         self.view_keys.view_down(key.vk);
         let control = if let Some(command) = dolf_ui::shortcut(key, false) {

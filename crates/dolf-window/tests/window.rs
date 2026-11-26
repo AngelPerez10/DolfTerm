@@ -2132,8 +2132,8 @@ fn custom_frame_cursor_is_the_arrow_outside_the_text_area() {
     assert_eq!(r, 0, "left to DefWindowProcW (the class arrow)");
 }
 
-/// Waits (until `ended` is set or 15 s pass) for the `#32770` dialog owned by `owner` on `ui_thread`, then cancels
-/// it with a message posted to that dialog (a window of this process).
+/// Waits (until `ended` is set or 15 s pass) for the `#32770` dialog owned by `owner` on
+/// `ui_thread`, then cancels it with a message posted to that dialog (a window of this process).
 fn cancel_owned_dialog(owner: isize, ui_thread: u32, ended: &AtomicBool) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumThreadWindows, GW_OWNER, GetClassNameW, GetWindow, IDCANCEL, WM_COMMAND,
