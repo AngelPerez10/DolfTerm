@@ -7,12 +7,22 @@ use unicode_width::UnicodeWidthChar;
 /// Most characters of a composition that are drawn; the rest is ignored (S13).
 const MAX_COMPOSITION_CHARS: usize = 256;
 
-/// The provisional text of an IME and the caret inside it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The provisional text of an IME and the caret inside it. Its `Debug` output prints only
+/// how many characters the text has, never the text (S13).
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Composition {
     pub text: String,
     /// Caret position, in characters from the start of `text`.
     pub cursor: usize,
+}
+
+impl std::fmt::Debug for Composition {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Composition")
+            .field("chars", &self.text.chars().count())
+            .field("cursor", &self.cursor)
+            .finish()
+    }
 }
 
 /// Draws `comp` underlined from cell `at` (`(row, col)`) to the right, cutting what does not
@@ -105,6 +115,15 @@ fn blank_if_spacer(frame: &mut RenderFrame, at: usize, owner: usize) {
 mod tests {
     use super::*;
     use dolf_term::{RenderCell, Rgb};
+
+    #[test]
+    fn debug_never_shows_the_composition() {
+        let comp = Composition {
+            text: "secret\u{306b}".to_owned(),
+            cursor: 2,
+        };
+        assert_eq!(format!("{comp:?}"), "Composition { chars: 7, cursor: 2 }");
+    }
 
     fn frame(cols: u16, rows: u16) -> RenderFrame {
         let cell = RenderCell {

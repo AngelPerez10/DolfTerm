@@ -89,7 +89,9 @@ impl ControlKeys {
 }
 
 /// A key press (`WM_KEYDOWN`/`WM_SYSKEYDOWN`) or release (`WM_KEYUP`/`WM_SYSKEYUP`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Its `Debug` output never shows the key's character (D24, S13): `base_char` and `unicode`
+/// print only whether they are set.
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct KeyInput {
     /// Virtual-key code.
     pub vk: u16,
@@ -162,7 +164,8 @@ impl MouseButtons {
 /// (negative or past its size).
 ///
 /// Its `Debug` output never shows typed or composed text (D24, S13): `Text`, `ImeComposition`
-/// and `ImeCommit` print only how many characters they carry.
+/// and `ImeCommit` print only how many characters they carry, and `Key`/`KeyUp` use the
+/// redacting `Debug` of [`KeyInput`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum WindowEvent {
     Key(KeyInput),
@@ -234,6 +237,21 @@ pub enum WindowEvent {
     ImeCommit(String),
     /// The composition ended (confirmed or cancelled): clear any provisional text.
     ImeEnd,
+}
+
+impl std::fmt::Debug for KeyInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyInput")
+            .field("vk", &self.vk)
+            .field("scan", &self.scan)
+            .field("mods", &self.mods)
+            .field("repeat", &self.repeat)
+            .field("has_base_char", &self.base_char.is_some())
+            .field("extended", &self.extended)
+            .field("control", &self.control)
+            .field("has_unicode", &self.unicode.is_some())
+            .finish()
+    }
 }
 
 impl std::fmt::Debug for WindowEvent {
@@ -427,7 +445,8 @@ impl KeyLparam {
 #[cfg(test)]
 mod tests {
     use super::{
-        ControlKeys, KeyLparam, KeyMods, MouseButton, MouseButtons, Utf16Decoder, WindowEvent,
+        ControlKeys, KeyInput, KeyLparam, KeyMods, MouseButton, MouseButtons, Utf16Decoder,
+        WindowEvent,
     };
 
     #[test]
@@ -601,6 +620,27 @@ mod tests {
             format!("{:?}", WindowEvent::DpiChanged { dpi: 144 }),
             "DpiChanged { dpi: 144 }"
         );
+    }
+
+    #[test]
+    fn key_debug_never_shows_the_character() {
+        let key = KeyInput {
+            vk: 0x51,
+            scan: 0x10,
+            mods: KeyMods::default(),
+            repeat: false,
+            base_char: Some('Q'),
+            extended: false,
+            control: 0x10,
+            unicode: Some('Q'),
+        };
+        for shown in [
+            format!("{:?}", WindowEvent::Key(key)),
+            format!("{:?}", WindowEvent::KeyUp(key)),
+        ] {
+            assert!(!shown.contains('Q') && !shown.contains('\''), "{shown}");
+            assert!(shown.contains("has_unicode: true"), "{shown}");
+        }
     }
 
     #[test]

@@ -198,6 +198,10 @@ impl Terminal {
         if text.is_empty() {
             return self.end_composition();
         }
+        if self.composition.is_none() {
+            // Composing is typing: draw it at the live cursor, not over scrolled-back history.
+            self.snap_to_input();
+        }
         self.composition = Some(Composition { text, cursor });
         self.ime_area_due = true;
         self.refresh()
@@ -253,13 +257,15 @@ impl Terminal {
         if records.is_empty() {
             return;
         }
-        if snaps_to_input(records) {
+        // A lone modifier echoes nothing, so only keys that reach the application are timed.
+        let input = snaps_to_input(records);
+        if input {
             self.snap_to_input();
         }
         let bytes: Vec<u8> = records.iter().flat_map(encode_win32_key).collect();
         match with_session(&self.shared, self.session, |s| s.write(bytes)) {
             Some(Ok(())) => {
-                if let (Some(metrics), Some(at)) = (self.metrics.as_mut(), typed) {
+                if let (true, Some(metrics), Some(at)) = (input, self.metrics.as_mut(), typed) {
                     metrics.on_key(at);
                 }
             }
