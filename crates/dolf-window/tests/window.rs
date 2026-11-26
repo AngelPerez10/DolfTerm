@@ -2131,3 +2131,59 @@ fn custom_frame_cursor_is_the_arrow_outside_the_text_area() {
     );
     assert_eq!(r, 0, "left to DefWindowProcW (the class arrow)");
 }
+
+/// Waits up to `DEADLINE` for the `#32770` dialog owned by `owner` on `ui_thread`, then cancels
+/// it with a message posted to that dialog (a window of this process).
+fn cancel_owned_dialog(owner: isize, ui_thread: u32) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumThreadWindows, GW_OWNER, GetClassNameW, GetWindow, IDCANCEL, WM_COMMAND,
+    };
+    use windows::core::BOOL;
+
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        // SAFETY: `lparam` is the `&mut (isize, isize)` passed by `find`, alive for the call.
+        let state = unsafe { &mut *(lparam.0 as *mut (isize, isize)) };
+        let mut class = [0_u16; 16];
+        // SAFETY: plain queries on a window of the enumerated thread; the buffer is local.
+        let (len, owner) = unsafe {
+            (
+                GetClassNameW(hwnd, &mut class),
+                GetWindow(hwnd, GW_OWNER).map_or(0, |h| h.0 as isize),
+            )
+        };
+        let len = usize::try_from(len).unwrap_or(0);
+        if String::from_utf16_lossy(&class[..len]) == "#32770" && owner == state.0 {
+            state.1 = hwnd.0 as isize;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+
+    let start = Instant::now();
+    while start.elapsed() < DEADLINE {
+        let mut state = (owner, 0_isize);
+        // SAFETY: `visit` only reads `state`, which outlives the synchronous enumeration.
+        unsafe {
+            let _ = EnumThreadWindows(ui_thread, Some(visit), LPARAM(&raw mut state as isize));
+        }
+        if state.1 != 0 {
+            post(state.1, WM_COMMAND, IDCANCEL.0 as usize, 0);
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn folder_picker_cancel_returns_none() {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+
+    let window = hidden_window();
+    let hwnd = window.hwnd();
+    // SAFETY: plain query of the calling thread's id.
+    let ui_thread = unsafe { GetCurrentThreadId() };
+    let helper = thread::spawn(move || cancel_owned_dialog(hwnd, ui_thread));
+    let picked = window.pick_folder(None);
+    helper.join().unwrap();
+    assert_eq!(picked, None);
+}

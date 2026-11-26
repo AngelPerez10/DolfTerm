@@ -5,6 +5,7 @@
 mod chrome;
 mod dialog;
 mod events;
+mod folder_picker;
 mod ime;
 mod mouse;
 mod run;
