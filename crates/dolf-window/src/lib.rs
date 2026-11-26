@@ -2,6 +2,7 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+mod chrome;
 mod dialog;
 mod events;
 mod ime;
@@ -10,6 +11,7 @@ mod run;
 mod waker;
 mod window;
 
+pub use chrome::{CaptionButton, ChromeRegions, RectPx};
 pub use dialog::show_error;
 pub use events::{Control, KeyInput, KeyMods, MouseButton, MouseButtons, WindowEvent};
 pub use ime::MAX_COMPOSITION_CHARS;

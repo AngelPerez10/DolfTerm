@@ -162,6 +162,8 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         title: TITLE.to_owned(),
         client_dip: CLIENT_DIP,
         visible: true,
+        custom_frame: false,
+        icon_resource: None,
     })?;
     let waker = window.waker();
     let dpi = window.dpi();
@@ -755,6 +757,10 @@ impl App for Terminal {
             WindowEvent::ImeComposition { text, cursor } => self.on_ime_composition(text, cursor),
             WindowEvent::ImeCommit(text) => self.on_ime_commit(&text),
             WindowEvent::ImeEnd => self.end_composition(),
+            // Only a custom-frame window sends these, and this one has the system frame.
+            WindowEvent::CaptionHover(_)
+            | WindowEvent::CaptionPressed(_)
+            | WindowEvent::Maximized(_) => Control::Idle,
         }
     }
 

@@ -77,6 +77,26 @@
 //!   the provisional text, and since `DefWindowProcW` never sees it, no `WM_IME_CHAR`/`WM_CHAR`
 //!   follows. `WM_IME_ENDCOMPOSITION` only queues `ImeEnd`, which clears the provisional text.
 //!
+//! Only with `custom_frame` (S16, see [`crate::chrome`]):
+//!
+//! - `WM_NCCALCSIZE`, `WM_GETMINMAXINFO`: the pointer in lParam is read and written only for a
+//!   synchronous send (the system refuses to post either, see the test
+//!   `posted_pointer_messages_are_refused`, and marshals a cross-process send), and never when
+//!   null. A spoof from this process could only pass a bad pointer through code that already
+//!   has the window.
+//! - `WM_NCHITTEST`: answers with the app's regions inside the client area and, outside it,
+//!   with `DefWindowProcW`'s answer only if it is a resize edge (anything else becomes
+//!   `HTNOWHERE`). It changes no state.
+//! - `WM_NCMOUSEMOVE`, `WM_NCMOUSELEAVE`: only queue `CaptionHover` when the hovered button
+//!   changes (a spoof changes what the app highlights).
+//! - `WM_NCLBUTTONDOWN`/`WM_NCLBUTTONDBLCLK`/`WM_NCLBUTTONUP` with a caption button's code
+//!   (wParam): a release acts only on the button whose press this window recorded and has
+//!   not cleared since (released, another press, or the pointer leaving the non-client area),
+//!   so a forged release alone does nothing. A forged press and release minimize, maximize or
+//!   restore, or queue `CloseRequested`, as a forged `WM_SYSCOMMAND` or `WM_CLOSE` would.
+//! - `WM_DPICHANGED` also sets the DPI the frame thickness and the minimum size are computed
+//!   at; a spoof can thicken or thin the frame until the next real DPI change.
+//!
 //! The S5 bans stand: no `ChangeWindowMessageFilterEx` (the filter is never widened) and no
 //! `DragAcceptFiles` (files are never accepted).
 
@@ -87,42 +107,52 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, OnceLock};
 
+use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Foundation::{
     GetLastError, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
     BLACK_BRUSH, GetStockObject, HBRUSH, ScreenToClient, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
-    GetDpiForWindow, SetProcessDpiAwarenessContext,
+    GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetActiveWindow, GetCapture, GetDoubleClickTime, GetKeyState, GetKeyboardLayout,
-    GetKeyboardState, ReleaseCapture, SetCapture, ToUnicodeEx, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL,
-    VK_F4, VK_LCONTROL, VK_LMENU, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_SCROLL, VK_SHIFT,
-    VK_SPACE,
+    GetKeyboardState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+    ToUnicodeEx, TrackMouseEvent, VIRTUAL_KEY, VK_CAPITAL, VK_CONTROL, VK_F4, VK_LCONTROL,
+    VK_LMENU, VK_MENU, VK_NUMLOCK, VK_RCONTROL, VK_RMENU, VK_SCROLL, VK_SHIFT, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect,
-    GetMenuState, GetMessageTime, GetSystemMenu, GetSystemMetrics, GetWindowLongPtrW, HCURSOR,
-    HTCLIENT, IDC_ARROW, IDC_IBEAM, InSendMessage, IsWindow, KillTimer, LoadCursorW, MF_BYCOMMAND,
-    MF_DISABLED, MF_GRAYED, RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED,
-    SM_CXDOUBLECLK, SM_CYDOUBLECLK, SPI_GETWHEELSCROLLLINES, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCursor, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
-    WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ENTERMENULOOP,
-    WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
-    WM_SIZE, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASS_STYLES,
-    WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, GWLP_USERDATA,
+    GetClientRect, GetCursorPos, GetMenuState, GetMessageTime, GetSystemMenu, GetSystemMetrics,
+    GetWindowLongPtrW, HCURSOR, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT,
+    HTNOWHERE, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_IBEAM,
+    IMAGE_ICON, InSendMessage, IsWindow, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LoadCursorW,
+    LoadImageW, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, MINMAXINFO, RegisterClassExW,
+    RegisterWindowMessageW, SC_CLOSE, SIZE_MAXIMIZED, SIZE_MINIMIZED, SIZE_RESTORED,
+    SM_CXDOUBLECLK, SM_CXFRAME, SM_CXICON, SM_CXPADDEDBORDER, SM_CXSMICON, SM_CYDOUBLECLK,
+    SPI_GETWHEELSCROLLLINES, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SYSTEM_METRICS_INDEX, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SendMessageW, SetCursor, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SystemParametersInfoW, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED,
+    WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
+    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST,
+    WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SIZE,
+    WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASS_STYLES, WNDCLASSEXW,
+    WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{PCWSTR, w};
 
+use crate::chrome::{self, CaptionButton, ChromeRegions};
 use crate::events::{ControlKeys, EventQueue, KeyLparam, Utf16Decoder, low_word};
 use crate::mouse::{ClickCounter, ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::waker::{WM_WAKE, WakeShared};
@@ -144,6 +174,9 @@ const DRAG_TIMER_ID: usize = 2;
 /// `MK_*` flags in the low word of a mouse message's wParam (winuser.h).
 const MK_SHIFT: u16 = 0x0004;
 const MK_CONTROL: u16 = 0x0008;
+/// DPIs a `WM_DPICHANGED` may set for the frame and the icons (25 % to 2000 %); others come
+/// only from a spoof and are ignored there.
+const FRAME_DPI: std::ops::RangeInclusive<u32> = 24..=1920;
 
 /// Errors of window creation and of the run loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -178,6 +211,16 @@ pub struct WindowOptions {
     /// Client-area size in DIP; scaled by the DPI of the monitor the window opens on.
     pub client_dip: (u32, u32),
     pub visible: bool,
+    /// The app draws the title bar: the system caption is removed (the client area reaches the
+    /// top of the window), `WM_NCHITTEST` answers with [`Window::set_chrome_regions`] (with
+    /// `HTMAXBUTTON` for Snap Layouts), the caption buttons report `CaptionHover` and
+    /// `CaptionPressed` and act on release, the client area is at least 640 x 400 DIP and
+    /// `Maximized` reports maximize and restore.
+    pub custom_frame: bool,
+    /// The id of an icon group in the executable's resources, used for the title bar, the
+    /// taskbar and Alt+Tab at the window's DPI (reloaded when the DPI changes). A missing
+    /// resource leaves the window without an icon; 0 is rejected.
+    pub icon_resource: Option<u16>,
 }
 
 /// Process-wide registration, done once.
@@ -263,6 +306,43 @@ pub(crate) struct State {
     pointer: Cell<Pointer>,
     /// The last `MouseMove` queued; an identical one from `WM_MOUSEMOVE` is dropped.
     last_move: Cell<Option<MoveEvent>>,
+    /// The custom title bar (fixed at creation); see [`WindowOptions::custom_frame`].
+    custom_frame: bool,
+    /// The app's title-bar regions (custom frame only).
+    regions: RefCell<ChromeRegions>,
+    /// The DPI of the last `WM_DPICHANGED`, which the frame thickness and minimum size are
+    /// computed at; 0 until the first one (then the window's DPI is asked).
+    dpi: Cell<u32>,
+    /// The caption button under the pointer, as last reported.
+    hover: Cell<Option<CaptionButton>>,
+    /// The caption button pressed and not yet released or cleared (S16).
+    pressed: Cell<Option<CaptionButton>>,
+    /// A `TME_NONCLIENT | TME_LEAVE` request is pending (until `WM_NCMOUSELEAVE`).
+    nc_tracking: Cell<bool>,
+    /// Maximized, as last reported by `Maximized`.
+    maximized: Cell<bool>,
+    /// The icon resource id and the icons loaded from it.
+    icon_resource: Option<u16>,
+    icons: RefCell<Icons>,
+}
+
+/// An icon this window loaded and owns; destroyed on drop.
+#[derive(Debug)]
+struct OwnedIcon(HICON);
+
+impl Drop for OwnedIcon {
+    fn drop(&mut self) {
+        // SAFETY: an icon loaded with LoadImageW (not shared) that only this value owns. A
+        // window still showing it (only if destroying the window failed) just loses it.
+        let _ = unsafe { DestroyIcon(self.0) };
+    }
+}
+
+/// The big (`ICON_BIG`) and small (`ICON_SMALL`) icons set on the window.
+#[derive(Debug, Default)]
+struct Icons {
+    big: Option<OwnedIcon>,
+    small: Option<OwnedIcon>,
 }
 
 /// The fields of a `MouseMove` event.
@@ -314,6 +394,28 @@ pub(crate) struct Driver {
 impl State {
     fn push(&self, event: WindowEvent) {
         self.events.borrow_mut().push(event);
+    }
+
+    /// The DPI the custom frame is computed at.
+    fn frame_dpi(&self, hwnd: HWND) -> u32 {
+        match self.dpi.get() {
+            0 => window_dpi(hwnd),
+            dpi => dpi,
+        }
+    }
+
+    /// Records the hovered caption button, queuing `CaptionHover` if it changed.
+    fn set_hover(&self, button: Option<CaptionButton>) {
+        if self.hover.replace(button) != button {
+            self.push(WindowEvent::CaptionHover(button));
+        }
+    }
+
+    /// Records the pressed caption button, queuing `CaptionPressed` if it changed.
+    fn set_pressed(&self, button: Option<CaptionButton>) {
+        if self.pressed.replace(button) != button {
+            self.push(WindowEvent::CaptionPressed(button));
+        }
     }
 
     pub(crate) fn pop(&self) -> Option<WindowEvent> {
@@ -410,6 +512,9 @@ impl Window {
         if opts.title.contains('\0') {
             return Err(WindowError::InvalidOptions("title contains NUL"));
         }
+        if opts.icon_resource == Some(0) {
+            return Err(WindowError::InvalidOptions("icon resource id 0"));
+        }
         let globals = globals()?;
         let title: Vec<u16> = opts.title.encode_utf16().chain(Some(0)).collect();
         let wake = Arc::new(WakeShared::default());
@@ -429,11 +534,21 @@ impl Window {
             drag: Cell::new(DragTimer::default()),
             pointer: Cell::new(Pointer::default()),
             last_move: Cell::new(None),
+            custom_frame: opts.custom_frame,
+            regions: RefCell::new(ChromeRegions::default()),
+            dpi: Cell::new(0),
+            hover: Cell::new(None),
+            pressed: Cell::new(None),
+            nc_tracking: Cell::new(false),
+            maximized: Cell::new(false),
+            icon_resource: opts.icon_resource,
+            icons: RefCell::new(Icons::default()),
         })));
 
         // SAFETY: plain query.
         let system_dpi = unsafe { GetDpiForSystem() };
-        let created = outer_size(opts.client_dip, system_dpi).and_then(|(ow, oh)| {
+        let frame = opts.custom_frame;
+        let created = outer_size(opts.client_dip, system_dpi, frame).and_then(|(ow, oh)| {
             // The window procedure adopts the state from CREATING in WM_NCCREATE, never from the
             // create parameter (see "Spoofable messages").
             CREATING.with(|c| c.set(state.as_ptr().cast_const()));
@@ -471,22 +586,15 @@ impl Window {
         let window = Window { hwnd, state, wake };
         window.wake.attach(hwnd.0 as isize);
 
-        let dark = windows::core::BOOL(1);
-        // SAFETY: the attribute is a BOOL and the pointer/size describe `dark`.
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
-                std::ptr::from_ref(&dark).cast(),
-                u32::try_from(size_of::<windows::core::BOOL>()).unwrap_or(4),
-            )
-        }
-        .map_err(|e| WindowError::win32("DwmSetWindowAttribute", &e))?;
+        set_dwm_attributes(hwnd, opts.custom_frame)?;
 
         // The window may have opened on a monitor whose DPI differs from the system DPI.
         let dpi = window.dpi();
+        if let Some(id) = opts.icon_resource {
+            set_icons(window.state(), hwnd, id, dpi);
+        }
         if dpi != system_dpi {
-            let (ow, oh) = outer_size(opts.client_dip, dpi)?;
+            let (ow, oh) = outer_size(opts.client_dip, dpi, frame)?;
             // SAFETY: a window owned by this thread; no pointers.
             unsafe {
                 SetWindowPos(
@@ -520,11 +628,20 @@ impl Window {
     /// The window's current DPI (96 = 100 %).
     #[must_use]
     pub fn dpi(&self) -> u32 {
-        // SAFETY: plain query; returns 0 for an invalid handle.
-        match unsafe { GetDpiForWindow(self.hwnd) } {
-            0 => 96,
-            dpi => dpi,
-        }
+        window_dpi(self.hwnd)
+    }
+
+    /// Sets the title-bar regions `WM_NCHITTEST` and `WM_SETCURSOR` answer with, in physical
+    /// client pixels; the app calls it on every layout. Only used with `custom_frame`.
+    pub fn set_chrome_regions(&self, regions: ChromeRegions) {
+        *self.state().regions.borrow_mut() = regions;
+    }
+
+    /// Whether the window is maximized.
+    #[must_use]
+    pub fn is_maximized(&self) -> bool {
+        // SAFETY: plain query; an invalid handle returns FALSE.
+        unsafe { IsZoomed(self.hwnd) }.as_bool()
     }
 
     /// The client-area size in physical pixels (`(0, 0)` once the window is destroyed).
@@ -611,17 +728,77 @@ pub(crate) fn wide_until_nul(text: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Outer window size for a client area of `client_dip` at `dpi`.
-fn outer_size(client_dip: (u32, u32), dpi: u32) -> Result<(i32, i32), WindowError> {
-    let scale = |dip: u32| {
-        let px = (u64::from(dip) * u64::from(dpi) + 48) / 96;
-        i32::try_from(px).unwrap_or(i32::MAX)
+/// The dark title bar and, for a custom frame, the black caption colour.
+fn set_dwm_attributes(hwnd: HWND, custom_frame: bool) -> Result<(), WindowError> {
+    let dark = windows::core::BOOL(1);
+    // SAFETY: the attribute is a BOOL and the pointer/size describe `dark`.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            std::ptr::from_ref(&dark).cast(),
+            u32::try_from(size_of::<windows::core::BOOL>()).unwrap_or(4),
+        )
+    }
+    .map_err(|e| WindowError::win32("DwmSetWindowAttribute", &e))?;
+    if custom_frame {
+        let black = COLORREF(0);
+        // SAFETY: the attribute is a COLORREF and the pointer/size describe `black`. Only
+        // cosmetic (the frame's caption colour), so a failure is ignored.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                std::ptr::from_ref(&black).cast(),
+                u32::try_from(size_of::<COLORREF>()).unwrap_or(4),
+            )
+        };
+    }
+    Ok(())
+}
+
+/// The DPI of `hwnd` (96 for an invalid handle).
+fn window_dpi(hwnd: HWND) -> u32 {
+    // SAFETY: plain query; returns 0 for an invalid handle.
+    match unsafe { GetDpiForWindow(hwnd) } {
+        0 => 96,
+        dpi => dpi,
+    }
+}
+
+/// The resize frame thickness of a custom-frame window at `dpi`.
+fn frame_px(dpi: u32) -> i32 {
+    // SAFETY: plain queries.
+    let (frame, padding) = unsafe {
+        (
+            GetSystemMetricsForDpi(SM_CXFRAME, dpi),
+            GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi),
+        )
     };
+    frame.saturating_add(padding).max(0)
+}
+
+/// Outer window size for a client area of `client_dip` at `dpi`. A custom frame has no caption:
+/// only its frame is added (see [`chrome::client_insets`]).
+fn outer_size(
+    client_dip: (u32, u32),
+    dpi: u32,
+    custom_frame: bool,
+) -> Result<(i32, i32), WindowError> {
+    let width = chrome::scale(client_dip.0, dpi);
+    let height = chrome::scale(client_dip.1, dpi);
+    if custom_frame {
+        let (left, top, right, bottom) = chrome::client_insets(false, frame_px(dpi));
+        return Ok((
+            width.saturating_add(left + right),
+            height.saturating_add(top + bottom),
+        ));
+    }
     let mut rect = RECT {
         left: 0,
         top: 0,
-        right: scale(client_dip.0),
-        bottom: scale(client_dip.1),
+        right: width,
+        bottom: height,
     };
     // SAFETY: valid in/out pointer.
     unsafe { AdjustWindowRectExForDpi(&raw mut rect, STYLE, false, EX_STYLE, dpi) }
@@ -778,9 +955,17 @@ fn is_system_shortcut(vk: u16, lparam: isize) -> bool {
 }
 
 fn dpi_changed(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) {
+    let dpi = loword(wp);
     // Pushed before applying the rectangle so the app sees the new DPI before the
     // Resized that SetWindowPos produces.
-    state.push(WindowEvent::DpiChanged { dpi: loword(wp) });
+    state.push(WindowEvent::DpiChanged { dpi });
+    if FRAME_DPI.contains(&dpi) {
+        // Set before SetWindowPos, whose WM_NCCALCSIZE computes the frame at it.
+        state.dpi.set(dpi);
+        if let Some(id) = state.icon_resource {
+            set_icons(state, hwnd, id, dpi);
+        }
+    }
     let suggested = lparam.0 as *const RECT;
     if !suggested.is_null() {
         // SAFETY: WM_DPICHANGED always arrives through a synchronous send (the system
@@ -800,6 +985,250 @@ fn dpi_changed(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) {
                 SWP_NOZORDER | SWP_NOACTIVATE,
             )
         };
+    }
+}
+
+/// Loads the icon group `id` of the executable at `size` x `size` pixels.
+///
+/// `LoadImageW` (user32), not `LoadIconWithScaleDown`: that one exists only in comctl32 v6,
+/// which a process gets only with a manifest dependency on it. Without one (the test binaries,
+/// and dolfterm.exe today) the import alone keeps the executable from loading
+/// (`STATUS_ENTRYPOINT_NOT_FOUND`). `LoadImageW` picks the closest image of the group and
+/// scales it; the app's icon carries the exact sizes asked for at 100 % to 200 %.
+fn load_icon(id: u16, size: i32) -> windows::core::Result<OwnedIcon> {
+    // SAFETY: a null module name returns the handle of the executable; nothing is freed.
+    let module = unsafe { GetModuleHandleW(None) }?;
+    // MAKEINTRESOURCEW: the id in the low word of a pointer that is never dereferenced as one.
+    let name = PCWSTR(ptr::without_provenance(usize::from(id)));
+    // SAFETY: an integer resource name of this module. Without LR_SHARED the icon is not
+    // shared, so the caller owns it (OwnedIcon destroys it).
+    let image = unsafe {
+        LoadImageW(
+            Some(HINSTANCE(module.0)),
+            name,
+            IMAGE_ICON,
+            size,
+            size,
+            LR_DEFAULTCOLOR,
+        )
+    }?;
+    Ok(OwnedIcon(HICON(image.0)))
+}
+
+/// Sets the big and small icons from the icon group `id` at `dpi`, destroying the icons they
+/// replace. An icon that cannot be loaded keeps the previous one (none at first), and is
+/// logged at `debug` with the resource id, the size and the error code only.
+fn set_icons(state: &State, hwnd: HWND, id: u16, dpi: u32) {
+    for (which, metric) in [(ICON_BIG, SM_CXICON), (ICON_SMALL, SM_CXSMICON)] {
+        let size = system_metric(metric, dpi);
+        match load_icon(id, size) {
+            Ok(icon) => {
+                // SAFETY: a window owned by this thread and an icon that stays alive until it is
+                // replaced here or the state is freed. WM_SETICON goes to DefWindowProcW.
+                unsafe {
+                    SendMessageW(
+                        hwnd,
+                        WM_SETICON,
+                        Some(WPARAM(which as usize)),
+                        Some(LPARAM(icon.0.0 as isize)),
+                    )
+                };
+                let mut icons = state.icons.borrow_mut();
+                let slot = if which == ICON_BIG {
+                    &mut icons.big
+                } else {
+                    &mut icons.small
+                };
+                // The replaced icon is no longer shown: dropping it destroys it.
+                *slot = Some(icon);
+            }
+            Err(e) => tracing::debug!(
+                resource = id,
+                size,
+                code = e.code().0,
+                "window icon not loaded"
+            ),
+        }
+    }
+}
+
+fn system_metric(metric: SYSTEM_METRICS_INDEX, dpi: u32) -> i32 {
+    // SAFETY: plain query.
+    unsafe { GetSystemMetricsForDpi(metric, dpi) }
+}
+
+fn is_zoomed(hwnd: HWND) -> bool {
+    // SAFETY: plain query on a window of this thread.
+    unsafe { IsZoomed(hwnd) }.as_bool()
+}
+
+/// The client-area size of `hwnd` (0 x 0 if it cannot be read).
+fn client_extent(hwnd: HWND) -> (i32, i32) {
+    let mut rect = RECT::default();
+    // SAFETY: valid out pointer; an invalid handle only makes the call fail.
+    if unsafe { GetClientRect(hwnd, &raw mut rect) }.is_err() {
+        return (0, 0);
+    }
+    (rect.right - rect.left, rect.bottom - rect.top)
+}
+
+/// `WM_NCCALCSIZE` of a custom frame: takes [`chrome::client_insets`] off the proposed window
+/// rectangle. With wParam TRUE lParam points to `NCCALCSIZE_PARAMS`, whose first member is
+/// that rectangle; with FALSE it points to the rectangle itself. Either way the first `RECT`
+/// becomes the client area.
+fn nc_calc_size(state: &State, hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
+    let rect = lparam.0 as *mut RECT;
+    if rect.is_null() {
+        return None;
+    }
+    let frame = frame_px(state.frame_dpi(hwnd));
+    let (l, t, r, b) = chrome::client_insets(is_zoomed(hwnd), frame);
+    // SAFETY: WM_NCCALCSIZE always arrives through a synchronous send (the system refuses to
+    // post it, see the test `posted_pointer_messages_are_refused`, and marshals it across
+    // processes) whose non-null lParam points to a writable RECT (alone or first in
+    // NCCALCSIZE_PARAMS), alive for the whole send. Unaligned: nothing guarantees a sender's
+    // alignment.
+    let mut proposed = unsafe { rect.read_unaligned() };
+    proposed.left = proposed.left.saturating_add(l);
+    proposed.top = proposed.top.saturating_add(t);
+    proposed.right = proposed.right.saturating_sub(r).max(proposed.left);
+    proposed.bottom = proposed.bottom.saturating_sub(b).max(proposed.top);
+    // SAFETY: as above.
+    unsafe { rect.write_unaligned(proposed) };
+    Some(LRESULT(0))
+}
+
+/// `WM_NCHITTEST` of a custom frame: the app's regions inside the client area; outside it only
+/// the resize edges `DefWindowProcW` reports (S16).
+fn nc_hit_test(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let (x, y) = lparam_point(lparam.0);
+    let mut point = POINT { x, y };
+    // SAFETY: a window owned by this thread and a valid in/out pointer.
+    let mapped = unsafe { ScreenToClient(hwnd, &raw mut point) }.as_bool();
+    let client = client_extent(hwnd);
+    if mapped && (0..client.0).contains(&point.x) && (0..client.1).contains(&point.y) {
+        let frame = frame_px(state.frame_dpi(hwnd));
+        let hit = chrome::hit_test(
+            (point.x, point.y),
+            client,
+            &state.regions.borrow(),
+            frame,
+            is_zoomed(hwnd),
+        );
+        return LRESULT(isize::try_from(hit).unwrap_or_default());
+    }
+    // SAFETY: forwarding the original arguments.
+    let system = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+    let edge = u32::try_from(system.0).is_ok_and(|code| {
+        [
+            HTLEFT,
+            HTRIGHT,
+            HTTOP,
+            HTTOPLEFT,
+            HTTOPRIGHT,
+            HTBOTTOM,
+            HTBOTTOMLEFT,
+            HTBOTTOMRIGHT,
+        ]
+        .contains(&code)
+    });
+    if edge {
+        system
+    } else {
+        LRESULT(isize::try_from(HTNOWHERE).unwrap_or_default())
+    }
+}
+
+/// The caption button of a non-client mouse message's wParam (its hit-test code).
+fn caption_button(wp: usize) -> Option<CaptionButton> {
+    u32::try_from(wp).ok().and_then(CaptionButton::from_hit)
+}
+
+/// `WM_NCMOUSEMOVE` of a custom frame: reports the hovered button and asks for the
+/// `WM_NCMOUSELEAVE` that clears it. `DefWindowProcW` still sees the message (Snap Layouts).
+fn nc_mouse_move(state: &State, hwnd: HWND, wp: usize) {
+    state.set_hover(caption_button(wp));
+    if !state.nc_tracking.get() {
+        let mut track = TRACKMOUSEEVENT {
+            cbSize: u32::try_from(size_of::<TRACKMOUSEEVENT>()).unwrap_or(u32::MAX),
+            dwFlags: TME_LEAVE | TME_NONCLIENT,
+            hwndTrack: hwnd,
+            dwHoverTime: 0,
+        };
+        // SAFETY: a window owned by this thread and a fully initialised TRACKMOUSEEVENT. A
+        // failure only means the next move asks again.
+        let tracking = unsafe { TrackMouseEvent(&raw mut track) }.is_ok();
+        state.nc_tracking.set(tracking);
+    }
+}
+
+/// `WM_NCLBUTTONUP` over a caption button: acts only if this window recorded a press of that
+/// same button (S16), then ends the press.
+fn nc_button_up(state: &State, hwnd: HWND, button: CaptionButton) {
+    let pressed = state.pressed.get();
+    if pressed == Some(button) {
+        match button {
+            CaptionButton::Minimize => show(hwnd, SW_MINIMIZE),
+            CaptionButton::Maximize => show(
+                hwnd,
+                if is_zoomed(hwnd) {
+                    SW_RESTORE
+                } else {
+                    SW_MAXIMIZE
+                },
+            ),
+            // The same path as WM_CLOSE: the app decides.
+            CaptionButton::Close => state.push(WindowEvent::CloseRequested),
+        }
+    }
+    state.set_pressed(None);
+}
+
+fn show(hwnd: HWND, cmd: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD) {
+    // SAFETY: a window owned by this thread. The return value is the previous visibility, not
+    // an error.
+    let _ = unsafe { ShowWindow(hwnd, cmd) };
+}
+
+/// `WM_GETMINMAXINFO` of a custom frame: the smallest window keeps a client area of
+/// [`chrome::MIN_CLIENT_DIP`].
+fn min_max_info(state: &State, hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
+    let info = lparam.0 as *mut MINMAXINFO;
+    if info.is_null() {
+        return None;
+    }
+    let dpi = state.frame_dpi(hwnd);
+    let (w, h) = chrome::min_track_size(dpi, frame_px(dpi));
+    // SAFETY: WM_GETMINMAXINFO always arrives through a synchronous send (the system refuses
+    // to post it, see the test `posted_pointer_messages_are_refused`, and marshals it across
+    // processes) whose non-null lParam points to a writable MINMAXINFO, alive for the whole
+    // send. Unaligned: nothing guarantees a sender's alignment.
+    let mut value = unsafe { info.read_unaligned() };
+    value.ptMinTrackSize = POINT { x: w, y: h };
+    // SAFETY: as above.
+    unsafe { info.write_unaligned(value) };
+    Some(LRESULT(0))
+}
+
+/// `WM_SETCURSOR` with a custom frame: the I-beam only over the app's text area.
+fn cursor_in_text_area(state: &State, hwnd: HWND, hit: u32) -> bool {
+    let mut point = POINT::default();
+    // SAFETY: valid out pointers; a window owned by this thread.
+    let mapped = unsafe { GetCursorPos(&raw mut point) }.is_ok()
+        // SAFETY: as above.
+        && unsafe { ScreenToClient(hwnd, &raw mut point) }.as_bool();
+    mapped && chrome::wants_ibeam(hit, (point.x, point.y), &state.regions.borrow())
+}
+
+/// The maximized state of a `WM_SIZE` (custom frame): queues `Maximized` when it changes.
+fn track_maximized(state: &State, wp: usize) {
+    let maximized = match u32::try_from(wp) {
+        Ok(SIZE_MAXIMIZED) => true,
+        Ok(SIZE_RESTORED) => false,
+        _ => return,
+    };
+    if state.maximized.replace(maximized) != maximized {
+        state.push(WindowEvent::Maximized(maximized));
     }
 }
 
@@ -1128,11 +1557,18 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             if hit != HTCLIENT || wp != hwnd.0 as usize {
                 return None;
             }
+            if state.custom_frame && !cursor_in_text_area(state, hwnd, hit) {
+                // The class arrow, from DefWindowProcW.
+                return None;
+            }
             // SAFETY: a shared system cursor loaded once, never freed.
             let _ = unsafe { SetCursor(Some(HCURSOR(state.ibeam as *mut c_void))) };
             return Some(LRESULT(1));
         }
         WM_SIZE => {
+            if state.custom_frame {
+                track_maximized(state, wp);
+            }
             if wp == SIZE_MINIMIZED as usize {
                 state.push(WindowEvent::Minimized);
             } else {
@@ -1159,9 +1595,54 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_TIMER if wp == MODAL_TIMER_ID => state.drive_modal(),
         WM_TIMER if wp == DRAG_TIMER_ID => drag_tick(state),
         WM_CLOSE => state.push(WindowEvent::CloseRequested),
+        _ if state.custom_frame => return custom_frame_message(state, hwnd, msg, wparam, lparam),
         _ => return None,
     }
     Some(LRESULT(0))
+}
+
+/// The non-client messages of a custom frame; `None` means "pass to `DefWindowProcW`".
+fn custom_frame_message(
+    state: &State,
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> Option<LRESULT> {
+    let wp = wparam.0;
+    match msg {
+        WM_NCCALCSIZE => nc_calc_size(state, hwnd, lparam),
+        WM_NCHITTEST => Some(nc_hit_test(state, hwnd, msg, wparam, lparam)),
+        WM_GETMINMAXINFO => min_max_info(state, hwnd, lparam),
+        WM_NCMOUSEMOVE => {
+            nc_mouse_move(state, hwnd, wp);
+            None
+        }
+        WM_NCMOUSELEAVE => {
+            state.nc_tracking.set(false);
+            state.set_hover(None);
+            // A press the pointer took out of the title bar is over (S16).
+            state.set_pressed(None);
+            None
+        }
+        // A double click on a button is its second press; on the caption DefWindowProcW
+        // maximizes or restores.
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
+            let button = caption_button(wp);
+            state.set_pressed(button);
+            // DefWindowProcW would draw and track the classic caption buttons.
+            button.map(|_| LRESULT(0))
+        }
+        WM_NCLBUTTONUP => {
+            let Some(button) = caption_button(wp) else {
+                state.set_pressed(None);
+                return None;
+            };
+            nc_button_up(state, hwnd, button);
+            Some(LRESULT(0))
+        }
+        _ => None,
+    }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

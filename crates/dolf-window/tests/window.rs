@@ -14,8 +14,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use dolf_window::{
-    App, Control, KeyInput, KeyMods, MouseButton, MouseButtons, Window, WindowEvent, WindowOptions,
-    run,
+    App, CaptionButton, ChromeRegions, Control, KeyInput, KeyMods, MouseButton, MouseButtons,
+    RectPx, Window, WindowEvent, WindowOptions, run,
 };
 use windows::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -23,12 +23,14 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcessId, GetCurrentThread, GetThreadTimes, SetEvent,
 };
+use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DBLCLKS, DestroyWindow, EnableMenuItem, GCL_STYLE, GWLP_USERDATA,
     GetClassLongPtrW, GetSystemMenu, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindow, MF_BYCOMMAND, MF_GRAYED, PostMessageW,
-    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SIZE_RESTORED, SMTO_BLOCK, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
+    GetWindowThreadProcessId, IsIconic, IsWindow, MF_BYCOMMAND, MF_GRAYED, MINMAXINFO,
+    NCCALCSIZE_PARAMS, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED,
+    SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER, SMTO_BLOCK, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOZORDER, SendMessageTimeoutW, SendMessageW, SetWindowLongPtrW, SetWindowPos,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COPYDATA, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
     WM_EXITSIZEMOVE, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
@@ -54,6 +56,8 @@ fn hidden_window() -> Window {
         title: "dolf-window test".into(),
         client_dip: (400, 300),
         visible: false,
+        custom_frame: false,
+        icon_resource: None,
     })
     .expect("create window")
 }
@@ -167,7 +171,12 @@ impl App for Recorder {
 
 /// Lets `send` post messages to a fresh window, appends the sentinel and pumps until it arrives.
 fn record(send: impl FnOnce(&Window)) -> Vec<WindowEvent> {
-    let window = hidden_window();
+    record_in(hidden_window(), send)
+}
+
+/// [`record`] with a window of the caller's choosing.
+#[allow(clippy::needless_pass_by_value)] // the window is dropped (destroyed) at the end
+fn record_in(window: Window, send: impl FnOnce(&Window)) -> Vec<WindowEvent> {
     let hwnd = window.hwnd();
     let watchdog = Watchdog::new(hwnd);
     send(&window);
@@ -879,12 +888,16 @@ fn invalid_options_are_rejected() {
         title: String::new(),
         client_dip: (0, 300),
         visible: false,
+        custom_frame: false,
+        icon_resource: None,
     };
     assert!(Window::create(&zero).is_err());
     let nul = WindowOptions {
         title: "a\0b".into(),
         client_dip: (400, 300),
         visible: false,
+        custom_frame: false,
+        icon_resource: None,
     };
     assert!(Window::create(&nul).is_err());
 }
@@ -1613,4 +1626,416 @@ fn set_ime_area_does_not_fail_without_ime() {
     window.set_ime_area(0, 0, -1);
     window.close();
     window.set_ime_area(1, 1, 1);
+}
+
+// --- Custom title bar (milestone 3.3a, S16) -------------------------------------------------
+
+const WM_NCCALCSIZE: u32 = 0x0083;
+const WM_NCHITTEST: u32 = 0x0084;
+const WM_NCMOUSEMOVE: u32 = 0x00A0;
+const WM_NCLBUTTONDOWN: u32 = 0x00A1;
+const WM_NCLBUTTONUP: u32 = 0x00A2;
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
+const WM_GETMINMAXINFO: u32 = 0x0024;
+const WM_GETICON: u32 = 0x007F;
+const HTCAPTION: usize = 2;
+const HTLEFT: isize = 10;
+const HTTOP: isize = 12;
+const HTMINBUTTON: usize = 8;
+const HTMAXBUTTON: usize = 9;
+const HTCLOSE: usize = 20;
+const SIZE_MAXIMIZED: usize = 2;
+const ICON_SMALL: usize = 0;
+const ICON_BIG: usize = 1;
+/// Client size of the custom-frame test windows, in DIP (above the 640 x 400 minimum).
+const CHROME_DIP: (u32, u32) = (800, 500);
+
+fn chrome_options() -> WindowOptions {
+    WindowOptions {
+        title: "dolf-window chrome test".into(),
+        client_dip: CHROME_DIP,
+        visible: false,
+        custom_frame: true,
+        icon_resource: None,
+    }
+}
+
+fn chrome_window() -> Window {
+    Window::create(&chrome_options()).expect("create window")
+}
+
+fn px(dip: u32, dpi: u32) -> i32 {
+    i32::try_from((dip * dpi + 48) / 96).unwrap()
+}
+
+/// The resize frame thickness at `dpi`, as the window computes it.
+fn frame_px(dpi: u32) -> i32 {
+    // SAFETY: plain queries.
+    unsafe {
+        GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    }
+}
+
+/// Title-bar regions for a client area `w` pixels wide: 40 px high, one tab at x 100..300 and
+/// the three 46 px buttons at the right end, with the terminal below.
+fn test_regions(w: i32) -> ChromeRegions {
+    let button = |i: i32| RectPx {
+        x: w - 46 * (3 - i),
+        y: 0,
+        w: 46,
+        h: 40,
+    };
+    ChromeRegions {
+        caption_h: 40,
+        minimize: button(0),
+        maximize: button(1),
+        close: button(2),
+        interactive: vec![RectPx {
+            x: 100,
+            y: 0,
+            w: 200,
+            h: 40,
+        }],
+        text_area: Some(RectPx {
+            x: 0,
+            y: 40,
+            w,
+            h: 400,
+        }),
+    }
+}
+
+fn center(r: RectPx) -> (i32, i32) {
+    (r.x + r.w / 2, r.y + r.h / 2)
+}
+
+/// `WM_NCHITTEST` at the client point `p`, sent with screen coordinates as the system does.
+fn nc_hit(window: &Window, p: (i32, i32)) -> isize {
+    let mut point = POINT { x: p.0, y: p.1 };
+    // SAFETY: a window of this thread and a valid in/out pointer.
+    assert!(unsafe { ClientToScreen(HWND(window.hwnd() as *mut _), &raw mut point) }.as_bool());
+    send(
+        window.hwnd(),
+        WM_NCHITTEST,
+        0,
+        point_lparam(point.x, point.y),
+    )
+}
+
+/// The client rectangle `WM_NCCALCSIZE` makes of the window rectangle `proposed`.
+fn nc_calc(window: &Window, proposed: RECT) -> RECT {
+    let mut params = NCCALCSIZE_PARAMS {
+        rgrc: [proposed; 3],
+        lppos: std::ptr::null_mut(),
+    };
+    assert_owned(window.hwnd());
+    // SAFETY: a window of this thread, sent synchronously; lParam points to a live
+    // NCCALCSIZE_PARAMS for the whole call.
+    let r = unsafe {
+        SendMessageW(
+            HWND(window.hwnd() as *mut _),
+            WM_NCCALCSIZE,
+            Some(WPARAM(1)),
+            Some(LPARAM(std::ptr::from_mut(&mut params) as isize)),
+        )
+    };
+    assert_eq!(r.0, 0, "the proposed rectangle becomes the client area");
+    params.rgrc[0]
+}
+
+/// The `ptMinTrackSize` the window reports.
+fn min_track(window: &Window) -> (i32, i32) {
+    let mut info = MINMAXINFO::default();
+    assert_owned(window.hwnd());
+    // SAFETY: a window of this thread, sent synchronously; lParam points to a live MINMAXINFO.
+    unsafe {
+        SendMessageW(
+            HWND(window.hwnd() as *mut _),
+            WM_GETMINMAXINFO,
+            Some(WPARAM(0)),
+            Some(LPARAM(std::ptr::from_mut(&mut info) as isize)),
+        );
+    }
+    (info.ptMinTrackSize.x, info.ptMinTrackSize.y)
+}
+
+fn caption_events(events: &[WindowEvent]) -> Vec<WindowEvent> {
+    events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                WindowEvent::CaptionHover(_)
+                    | WindowEvent::CaptionPressed(_)
+                    | WindowEvent::CloseRequested
+                    | WindowEvent::Minimized
+                    | WindowEvent::Maximized(_)
+            )
+        })
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn custom_frame_client_is_the_requested_size() {
+    let window = chrome_window();
+    let dpi = window.dpi();
+    assert_eq!(
+        window.client_size_px(),
+        (
+            u32::try_from(px(CHROME_DIP.0, dpi)).unwrap(),
+            u32::try_from(px(CHROME_DIP.1, dpi)).unwrap()
+        )
+    );
+    assert!(!window.is_maximized());
+}
+
+#[test]
+fn nccalcsize_keeps_the_top_edge_while_restored() {
+    let window = chrome_window();
+    let f = frame_px(window.dpi());
+    let proposed = RECT {
+        left: 100,
+        top: 50,
+        right: 1100,
+        bottom: 850,
+    };
+    assert_eq!(
+        nc_calc(&window, proposed),
+        RECT {
+            left: 100 + f,
+            top: 50,
+            right: 1100 - f,
+            bottom: 850 - f,
+        }
+    );
+}
+
+#[test]
+fn nchittest_uses_the_regions() {
+    let window = chrome_window();
+    let (w, _) = window.client_size_px();
+    let w = i32::try_from(w).unwrap();
+    let regions = test_regions(w);
+    window.set_chrome_regions(regions.clone());
+    let f = frame_px(window.dpi());
+    assert_eq!(
+        nc_hit(&window, center(regions.maximize)),
+        HTMAXBUTTON.cast_signed()
+    );
+    assert_eq!(
+        nc_hit(&window, center(regions.minimize)),
+        HTMINBUTTON.cast_signed()
+    );
+    assert_eq!(
+        nc_hit(&window, center(regions.close)),
+        HTCLOSE.cast_signed()
+    );
+    assert_eq!(nc_hit(&window, (150, 20)), HTCLIENT, "a tab is client");
+    assert_eq!(
+        nc_hit(&window, (500, 20)),
+        HTCAPTION.cast_signed(),
+        "free title bar drags"
+    );
+    assert_eq!(nc_hit(&window, (500, 200)), HTCLIENT, "the terminal");
+    assert_eq!(nc_hit(&window, (500, f / 2)), HTTOP, "top resize edge");
+    // Left of the client area is the system's resize frame.
+    assert_eq!(nc_hit(&window, (-f / 2, 200)), HTLEFT);
+
+    // Without the custom frame the same point is the plain client area.
+    let plain = hidden_window();
+    plain.set_chrome_regions(regions.clone());
+    assert_eq!(nc_hit(&plain, (300, 20)), HTCLIENT);
+}
+
+#[test]
+fn caption_minimize_click_minimizes() {
+    let mut iconic = false;
+    let events = record_in(chrome_window(), |w| {
+        send(w.hwnd(), WM_NCLBUTTONDOWN, HTMINBUTTON, 0);
+        send(w.hwnd(), WM_NCLBUTTONUP, HTMINBUTTON, 0);
+        // SAFETY: plain query on a window of this thread.
+        iconic = unsafe { IsIconic(HWND(w.hwnd() as *mut _)) }.as_bool();
+    });
+    assert!(iconic, "the window is minimized");
+    assert_eq!(
+        caption_events(&events),
+        [
+            WindowEvent::CaptionPressed(Some(CaptionButton::Minimize)),
+            WindowEvent::Minimized,
+            WindowEvent::CaptionPressed(None),
+        ]
+    );
+}
+
+#[test]
+fn forged_caption_button_up_without_down_is_ignored() {
+    let events = record_in(chrome_window(), |w| {
+        // A release with no press at all.
+        post(w.hwnd(), WM_NCLBUTTONUP, HTCLOSE, 0);
+        // A press on another button released over Close.
+        post(w.hwnd(), WM_NCLBUTTONDOWN, HTMINBUTTON, 0);
+        post(w.hwnd(), WM_NCLBUTTONUP, HTCLOSE, 0);
+        // A press on Close that left the non-client area before its release.
+        post(w.hwnd(), WM_NCLBUTTONDOWN, HTCLOSE, 0);
+        post(w.hwnd(), WM_NCMOUSELEAVE, 0, 0);
+        post(w.hwnd(), WM_NCLBUTTONUP, HTCLOSE, 0);
+    });
+    assert!(!events.contains(&WindowEvent::CloseRequested), "{events:?}");
+    assert!(!events.contains(&WindowEvent::Minimized), "{events:?}");
+}
+
+#[test]
+fn caption_close_click_requests_close() {
+    let events = record_in(chrome_window(), |w| {
+        post(w.hwnd(), WM_NCLBUTTONDOWN, HTCLOSE, 0);
+        post(w.hwnd(), WM_NCLBUTTONUP, HTCLOSE, 0);
+    });
+    assert_eq!(
+        caption_events(&events),
+        [
+            WindowEvent::CaptionPressed(Some(CaptionButton::Close)),
+            WindowEvent::CloseRequested,
+            WindowEvent::CaptionPressed(None),
+        ]
+    );
+}
+
+#[test]
+fn caption_hover_events_only_on_change() {
+    let events = record_in(chrome_window(), |w| {
+        post(w.hwnd(), WM_NCMOUSEMOVE, HTMAXBUTTON, 0);
+        post(w.hwnd(), WM_NCMOUSEMOVE, HTMAXBUTTON, 0);
+        post(w.hwnd(), WM_NCMOUSEMOVE, HTCLOSE, 0);
+        post(w.hwnd(), WM_NCMOUSEMOVE, HTCAPTION, 0);
+        post(w.hwnd(), WM_NCMOUSEMOVE, HTCAPTION, 0);
+        post(w.hwnd(), WM_NCMOUSEMOVE, HTMINBUTTON, 0);
+        post(w.hwnd(), WM_NCMOUSELEAVE, 0, 0);
+        post(w.hwnd(), WM_NCMOUSELEAVE, 0, 0);
+    });
+    assert_eq!(
+        caption_events(&events),
+        [
+            WindowEvent::CaptionHover(Some(CaptionButton::Maximize)),
+            WindowEvent::CaptionHover(Some(CaptionButton::Close)),
+            WindowEvent::CaptionHover(None),
+            WindowEvent::CaptionHover(Some(CaptionButton::Minimize)),
+            WindowEvent::CaptionHover(None),
+        ]
+    );
+}
+
+#[test]
+fn maximized_is_reported_on_change() {
+    let size = 0x12C | (0xC8 << 16);
+    let events = record_in(chrome_window(), |w| {
+        post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
+        post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size);
+        post(w.hwnd(), WM_SIZE, SIZE_RESTORED as usize, size);
+    });
+    assert_eq!(
+        caption_events(&events),
+        [WindowEvent::Maximized(true), WindowEvent::Maximized(false)]
+    );
+    // Without the custom frame nothing new is reported.
+    let events = record(|w| post(w.hwnd(), WM_SIZE, SIZE_MAXIMIZED, size));
+    assert!(caption_events(&events).is_empty(), "{events:?}");
+}
+
+#[test]
+fn dpi_change_rescales_regions() {
+    let mut before = None;
+    let mut after = None;
+    let mut target = 0;
+    record_in(chrome_window(), |w| {
+        let dpi = w.dpi();
+        let proposed = RECT {
+            left: 0,
+            top: 0,
+            right: 2000,
+            bottom: 1500,
+        };
+        before = Some((dpi, nc_calc(w, proposed), min_track(w)));
+        target = if dpi == 144 { 192 } else { 144 };
+        let mut rect = RECT::default();
+        // SAFETY: valid window owned by this thread and a valid out pointer.
+        unsafe { GetWindowRect(HWND(w.hwnd() as *mut _), &raw mut rect) }.unwrap();
+        assert_owned(w.hwnd());
+        // SAFETY: the window belongs to this thread; lParam points to a live RECT.
+        unsafe {
+            SendMessageW(
+                HWND(w.hwnd() as *mut _),
+                WM_DPICHANGED,
+                Some(WPARAM(target | (target << 16))),
+                Some(LPARAM(std::ptr::from_ref(&rect) as isize)),
+            );
+        }
+        after = Some((nc_calc(w, proposed), min_track(w)));
+    });
+    let (dpi, calc, min) = before.unwrap();
+    let f = frame_px(dpi);
+    assert_eq!(
+        (calc.left, calc.top, 2000 - calc.right, 1500 - calc.bottom),
+        (f, 0, f, f)
+    );
+    assert_eq!(min, (px(640, dpi) + 2 * f, px(400, dpi) + f));
+    let target = u32::try_from(target).unwrap();
+    let (calc, min) = after.unwrap();
+    let f = frame_px(target);
+    assert_ne!(f, frame_px(dpi), "the frame differs between the two DPIs");
+    assert_eq!(
+        (calc.left, calc.top, 2000 - calc.right, 1500 - calc.bottom),
+        (f, 0, f, f)
+    );
+    assert_eq!(min, (px(640, target) + 2 * f, px(400, target) + f));
+}
+
+#[test]
+fn missing_icon_resource_is_not_fatal() {
+    // The test binary has no icon resource: the window opens without an icon.
+    let window = Window::create(&WindowOptions {
+        icon_resource: Some(1),
+        ..chrome_options()
+    })
+    .expect("a missing icon is not fatal");
+    assert_eq!(send(window.hwnd(), WM_GETICON, ICON_BIG, 0), 0);
+    assert_eq!(send(window.hwnd(), WM_GETICON, ICON_SMALL, 0), 0);
+    let zero = WindowOptions {
+        icon_resource: Some(0),
+        ..chrome_options()
+    };
+    assert!(Window::create(&zero).is_err(), "resource id 0 is not an id");
+}
+
+#[test]
+fn posted_pointer_messages_are_refused() {
+    // WM_NCCALCSIZE and WM_GETMINMAXINFO carry pointers: the system refuses to queue them, so
+    // their lParam always comes from a synchronous send.
+    let window = chrome_window();
+    assert_owned(window.hwnd());
+    for (msg, wparam) in [(WM_NCCALCSIZE, 1), (WM_GETMINMAXINFO, 0)] {
+        // SAFETY: the window belongs to this process; the bogus pointer is never queued.
+        let posted = unsafe {
+            PostMessageW(
+                Some(HWND(window.hwnd() as *mut _)),
+                msg,
+                WPARAM(wparam),
+                LPARAM(0x10),
+            )
+        };
+        assert!(posted.is_err(), "message {msg:#x} was queued");
+    }
+}
+
+#[test]
+fn custom_frame_cursor_is_the_arrow_outside_the_text_area() {
+    // Without a text area the I-beam is never claimed over the client area.
+    let window = chrome_window();
+    let r = send(
+        window.hwnd(),
+        WM_SETCURSOR,
+        window.hwnd().cast_unsigned(),
+        HTCLIENT | (isize::try_from(WM_MOUSEMOVE).unwrap() << 16),
+    );
+    assert_eq!(r, 0, "left to DefWindowProcW (the class arrow)");
 }

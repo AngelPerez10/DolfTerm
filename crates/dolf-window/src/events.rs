@@ -237,6 +237,15 @@ pub enum WindowEvent {
     ImeCommit(String),
     /// The composition ended (confirmed or cancelled): clear any provisional text.
     ImeEnd,
+    /// The caption button under the pointer changed (`None`: no button). Only windows with
+    /// `custom_frame` send it, and only when it changes.
+    CaptionHover(Option<crate::CaptionButton>),
+    /// A caption button was pressed (`Some`) or the press ended (`None`: released, or the
+    /// pointer left the title bar). Only windows with `custom_frame` send it.
+    CaptionPressed(Option<crate::CaptionButton>),
+    /// The window was maximized (`true`) or restored (`false`). Only windows with
+    /// `custom_frame` send it, and only when it changes; it precedes the `Resized` it causes.
+    Maximized(bool),
 }
 
 impl std::fmt::Debug for KeyInput {
@@ -325,6 +334,9 @@ impl std::fmt::Debug for WindowEvent {
                 .field("chars", &text.chars().count())
                 .finish(),
             Self::ImeEnd => f.write_str("ImeEnd"),
+            Self::CaptionHover(button) => f.debug_tuple("CaptionHover").field(button).finish(),
+            Self::CaptionPressed(button) => f.debug_tuple("CaptionPressed").field(button).finish(),
+            Self::Maximized(maximized) => f.debug_tuple("Maximized").field(maximized).finish(),
         }
     }
 }
@@ -619,6 +631,21 @@ mod tests {
         assert_eq!(
             format!("{:?}", WindowEvent::DpiChanged { dpi: 144 }),
             "DpiChanged { dpi: 144 }"
+        );
+        assert_eq!(
+            format!(
+                "{:?}",
+                WindowEvent::CaptionHover(Some(crate::CaptionButton::Maximize))
+            ),
+            "CaptionHover(Some(Maximize))"
+        );
+        assert_eq!(
+            format!("{:?}", WindowEvent::CaptionPressed(None)),
+            "CaptionPressed(None)"
+        );
+        assert_eq!(
+            format!("{:?}", WindowEvent::Maximized(true)),
+            "Maximized(true)"
         );
     }
 
