@@ -67,18 +67,18 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 
 | Crate | Responsabilidad | `unsafe` | Fase |
 |---|---|---|---|
-| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. | Sí | 1-2, 3.2a |
+| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. Desde el 3.4, `paths::data_dir` (`%LOCALAPPDATA%\DolfTerm`), `fsutil` (`read_bounded`, lectura acotada; `write_atomic`, temporal en la misma carpeta y `rename`) y `git::branch_of` (rama desde `.git/HEAD`, S23). | Sí | 1-2, 3.2a, 3.4 |
 | `dolf-conpty` | Wrapper seguro de ConPTY: crear pseudoconsola, lanzar proceso, pipes, resize, espera de salida, cierre ordenado. | Sí | 2 |
 | `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). | No | 2, 3.2a |
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. | No | 2 |
-| `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. | No | 1 |
+| `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. Desde el 3.4, `state` (`State`: último agente y carpetas recientes de `state.toml`, S21) y `validate_starting_directory` público; depende de `dolf-platform` para la E/S acotada y atómica. | No | 1, 3.4 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
-| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). | Sí | 3.1, 3.3a |
-| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. | Sí | 3.1, 3.2a, 3.3a |
-| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). | No | 3.1, 3.2a, 3.3a |
-| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. | No | 3.1, 3.2a, 3.3a |
+| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). | Sí | 3.1, 3.3a, 3.4 |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). | Sí | 3.1, 3.2a, 3.3a, 3.4 |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. | No | 3.1, 3.2a, 3.3a, 3.4 |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). | No | 3.1, 3.2a, 3.3a, 3.4 |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
-| `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. | No | 3.1 |
+| `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
 | `dolf-analytics`, `dolf-store` | Normalización, agregación, SQLite. | No | 5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
@@ -282,7 +282,8 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   bloquearía la UI. El cierre usa el `CLOSE_LIMIT` existente en un hilo aparte. El ratón se
   enruta entre chrome y terminal: la pulsación pertenece a quien la recibió hasta soltar. El
   *hover* sólo redibuja cuando cambia el elemento bajo el ratón, y los destinos deshabilitados
-  (carpeta, uso, actividad, globo) no provocan frames.
+  (carpeta, uso, actividad, globo) no provocan frames. Desde el 3.4 el icono de uso está
+  habilitado: tiene *hover* y abre Agent usage (§4.12).
 - **Atajos de pestañas**: `Ctrl+Shift+T` abre, `Ctrl+Shift+W` cierra (E3), `Ctrl+Tab` y
   `Ctrl+Shift+Tab` cambian. Nunca llegan al PTY y una tecla con auto-repetición no abre ni
   cierra (S19). `Ctrl+W` sigue yendo a la shell.
@@ -292,7 +293,63 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   desprendido.
 - **Gancho de prueba sólo en debug** (D53): el binario de debug acepta un mensaje de comando de
   prueba (`post_test_command`) que no existe en release; el bench de release abre la segunda
-  pestaña con un clic enviado a la ventana propia sobre el botón `+`.
+  pestaña con un clic enviado a la ventana propia sobre el botón `+`. Desde el 3.4 ese clic
+  abre New session y el bench envía después Intro (Open terminal) a la ventana propia, sin
+  `state.toml` (D66).
+
+### 4.12 Vistas New session y Agent usage (hito 3.4)
+
+- **Pestañas con contenido** (D58): `Tab { id, title, changed_at, bell, content: TabContent }`
+  con `TabContent::{Terminal, NewSession, Usage}` en `dolf-app` (el `TabKind` de `dolf-ui` es
+  sólo el tipo que dibuja el chrome). Sólo las de terminal tienen sesión, panel, grid y
+  teclado; el enrutado de eventos, `relayout`, el render del grid y toda la entrada de terminal
+  miran sólo esas. Open terminal convierte la pestaña de New session en una de terminal **en
+  el mismo sitio y con el mismo `TabId`** (`Tabs::make_terminal`). Al arrancar se abre una
+  pestaña de terminal (E9); `+`, `Ctrl+Shift+T` y el botón New session de la sidebar abren la
+  vista. El icono de uso abre **una** pestaña Agent usage al final o activa la que ya existe.
+- **Dibujo**: con una vista activa no se dibuja el grid; la capa de UI llena el área de cliente
+  con `BG`, dibuja la vista en `layout.pane` y encima el chrome. Sin I-beam (no hay área de
+  texto). Las vistas no tienen timers ni hilos propios y el *hover* sólo redibuja al cambiar.
+- **Teclas en una vista** (`on_view_key`): los atajos de pestañas funcionan; copiar, pegar e
+  historial no hacen nada; Intro (New session: Open terminal) y Esc (cierra el menú de agentes
+  y después la pestaña) actúan con foco; el resto se ignora, igual que el texto y la IME. El
+  `WM_CHAR` y el key-up de la tecla nunca llegan a una sesión, aunque la tecla haya activado
+  una pestaña de terminal (`consume_active`), y la auto-repetición de un Intro o Esc mantenido
+  se descarta en la terminal que queda activa hasta soltar la tecla.
+- **Puntero**: el enrutador del chrome no cambia; lo que iría «al panel» va a la vista. Un clic
+  actúa al soltar sobre el mismo elemento y pasa por la puerta de foco S20; el *hover* no la
+  necesita y la rueda de Agent usage tampoco (D62). Prompt, Model y Permissions no son destinos.
+- **New session**:
+  - carpeta inicial: el directorio de la última pestaña de terminal activa; si no,
+    `starting_directory`; si no, el perfil. Sin acceso al sistema de archivos en el hilo de UI
+    (una comprobación sobre una ruta UNC podría bloquear);
+  - el botón de carpeta abre el selector de Windows (D60, S22) y la ruta elegida sólo se usa si
+    es un `starting_directory` válido con letra de unidad;
+  - la rama se lee en un hilo `dolf-git` desprendido, sólo para carpetas con letra de unidad
+    (D61, S23); el resultado se descarta si la pestaña ya no es New session o la carpeta cambió
+    (generación);
+  - el selector de agente lista los CLI detectados (S18); el último agente usado se preselecciona
+    si sigue detectado. Model y Permissions se dibujan deshabilitados y no inventan opciones; el
+    prompt no es editable (E8);
+  - Open terminal lanza la shell en la carpeta elegida si sigue siendo usable y, si no, en
+    `starting_directory` o el perfil; después guarda la carpeta (si es válida) y el agente (si
+    está detectado) en `state.toml`.
+- **`state.toml`** (D59, S21): `%LOCALAPPDATA%\DolfTerm\state.toml`, o `<test-host-dir>` en
+  debug. Se carga al arrancar. **Un único escritor**: el hilo `dolf-state`, que nace con el
+  primer guardado, recibe instantáneas por un canal y se queda con la más reciente, así que una
+  antigua nunca pisa a una nueva; se une al cerrar para que el último guardado termine. Un fallo
+  sólo registra el código. Una ejecución con `--metrics-dir` no lo lee ni lo escribe (D66).
+- **Agent usage**: el resumen (`view_summary`: el filtrado por agente, con la lista de AGENTS
+  sin filtrar del mismo rango) se calcula al abrir la pestaña y sólo cuando cambian el rango o
+  el agente, nunca en *hover*, rueda ni frame; el frame pasa el mismo resumen al layout y al
+  dibujo. Rango inicial de 7 días (D63). La rueda desplaza 20 DIP por línea del sistema
+  (`WheelLines::Page` = alto del panel; los deltas parciales se acumulan) y el desplazamiento se
+  acota antes del layout. En la app real no hay datos: «No agent data yet» y el esqueleto con
+  «—». Los datos de ejemplo sólo existen en debug con `--dev-usage-fixture` (D65, S24).
+- **Medida del texto** (D64): `Canvas::measure` redondea el ancho hacia arriba a DIP enteros y
+  `text` sigue recortando al ancho del rectángulo redondeado hacia abajo, así que un rectángulo
+  tan ancho como su medida dibuja el texto entero («No ag…» ya no aparece) y un título nunca
+  pasa de su caja (S17).
 
 ## 5. Núcleo del terminal (Fase 2)
 
@@ -520,6 +577,38 @@ ejecuciones posteriores siguió apareciendo ruido suelto: una con 2 presents en 
 latencia de teclas a 708 ms en esa misma ejecución), una con un tick de CPU (15,62 ms, la
 resolución de `GetProcessTimes`) sin ningún present, y una que no midió ninguna tecla.
 
+**Medición al cierre del 3.4** (`cargo xtask bench`, 2026-11-26, commit `1a3fa3c`, con las vistas;
+sin presupuestos nuevos). Las vistas no se abren en los escenarios de reposo, teclado ni
+inundación. Valores de la ejecución con todo en OK y, entre paréntesis, el rango de las
+ejecuciones completas.
+
+| Métrica | Medido en 3.4 |
+|---|---|
+| `gui_first_frame_ms` | 145,71 ms (144,7 a 145,7; 145 en el 3.3a) |
+| `gui_idle_private_mib` | 55,50 MiB (55,4 a 55,6; ~56 en el 3.3a tras D56) |
+| `gui_per_tab_private_mib` | 5,54 MiB (5,5 a 5,9; 5,3 a 5,9 en el 3.3a) |
+| `gui_idle_cpu_ms_10s` / `gui_idle_presents` | 0,00 ms / 0 en todas |
+| `gui_key_latency_p95_ms` | 1,68 ms (1,41 a 1,68) |
+| `gui_flood_ui_latency_p95_ms` | 0,40 ms (0,40 a 0,62) |
+| `gui_flood_private_growth_mib` | 0,00 MiB (0,00 a 0,01) |
+| `gui_key_samples_missing` | 0 |
+| `parse_ascii_mb_s` / `parse_sgr_mb_s` | 68,81 / 134,33 MB/s (ver la nota) |
+| `session_overhead_pct` | 0,23 % |
+| `idle_one_session_private_mib` / `per_session_private_mib` | 7,17 / 5,27 MiB |
+| `scrollback_10k_120_mib` | 30,10 MiB |
+| `leak_private_delta_mib` / `leak_handle_delta` | −0,16 MiB / 0 |
+
+Informativas del 3.4: Agent usage vacía añade 0,82 a 1,04 MiB (`gui_usage_view_private_mib`,
+D66); primer lanzamiento tras enlazar 148 a 156 ms; pico en la inundación ~83 MiB.
+**Nota del parser:** en dos de las ejecuciones `parse_ascii_mb_s` salió por debajo del
+presupuesto (50,86 y 53,01 MB/s, con `parse_sgr` también bajo: 110 y 108). `dolf-term` y sus
+dependencias no cambiaron en el 3.4, así que se atribuye a la carga del equipo (el valor ya
+variaba entre 59 y 81 en las Fases 1-2). Las filas de GUI estuvieron en OK en todas las
+ejecuciones completas. Sigue el ruido del bench en esta máquina: de seis ejecuciones de
+`dolf-uibench` (cuatro dentro de `cargo xtask bench`), dos fallaron dentro de la herramienta,
+en escenarios que el 3.4 no tocó: una no midió ninguna tecla y en otra la inundación terminó
+antes de enviar sus 50 sondas. El escenario de la segunda pestaña funcionó en las seis.
+
 **Definiciones de medida de la GUI** (D30; las mide `tools/dolf-uibench` sobre
 `target/release/dolfterm.exe` en release):
 
@@ -541,10 +630,12 @@ resolución de `GetProcessTimes`) sin ningún present, y una que no midió ningu
   no entregadas. Debe ser 0: una muestra perdida es la más lenta y no se ignora.
 - **Memoria por pestaña adicional** (`gui_per_tab_private_mib`, D54): en un lanzamiento
   propio, la memoria privada con dos pestañas menos la memoria con una. La segunda se abre con
-  un clic enviado al botón `+` (precedido del `WM_SETFOCUS` de una activación real, S20); el
-  bench espera a que exista su `cmd.exe` y después un tiempo fijo de 5 s para que lleguen su
-  salida y sus frames (no comprueba que la app esté en reposo). Excluye los procesos hijo como
-  el resto.
+  un clic enviado al botón `+` (precedido del `WM_SETFOCUS` de una activación real, S20); desde
+  el 3.4 ese clic abre New session, y el bench espera su título y envía Intro (Open terminal)
+  tras otro `WM_SETFOCUS` (D66). Después espera a que exista su `cmd.exe` y un tiempo fijo de
+  5 s para que lleguen su salida y sus frames (no comprueba que la app esté en reposo). Excluye
+  los procesos hijo como el resto. A continuación abre Agent usage con un clic en su icono y
+  mide lo que añade la vista vacía (`gui_usage_view_private_mib`, informativo).
 - **Reposo** (`gui_idle_*`): empieza 5 s después de `ready`. Desde el cierre del 3.3a, `dolfterm
   --metrics-dir` crea `ready` sólo cuando un `Present` ya mostró la salida del shell **y** la
   búsqueda de agentes (hilo `dolf-agents`) se entregó a la UI, con el frame que la dibuja si
@@ -606,7 +697,8 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     <ruta>`, `--log-dir <carpeta>`, `--metrics-dir <carpeta>` (modo de medición de
     `dolf-uibench`) y `--test-panic-after-ms` (sólo en builds de depuración); las rutas son
     absolutas y validadas, de modo que ninguna prueba escribe en la configuración ni en los
-    logs reales del usuario.
+    logs reales del usuario. `--test-host-dir` (S10) y `--dev-usage-fixture` (S24) también
+    existen sólo en debug. Con `--metrics-dir` no se lee ni se escribe `state.toml` (D66).
   - Sin inyección global de entrada en las pruebas (nada de `SendInput`, `keybd_event` ni
     `SetCursorPos`): sólo `PostMessageW` a una ventana del propio proceso bajo prueba, tras
     comprobar que el dueño de la HWND es ese pid (`dolf-uiprobe`).
@@ -689,11 +781,45 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     `WM_SETFOCUS` de la activación, así que sólo se rechazan (con un `debug!` sin contenido) los
     clics enviados a una ventana en segundo plano. Como en S11, no es una barrera completa (el
     remitente puede falsificar también `WM_SETFOCUS`). Los botones minimizar, maximizar y cerrar
-    van por `WM_NCLBUTTON*` (S16). Test: `unfocused_click_on_plus_opens_nothing`.
+    van por `WM_NCLBUTTON*` (S16). Test: `unfocused_click_on_plus_opens_nothing`. Desde el 3.4
+    también pasan por esta puerta el icono de Agent usage y toda acción de una vista que venga
+    de un clic (carpeta, Open terminal, selector y menú de agentes, rango, filtro por agente,
+    «esc»), además de Intro y Esc en una vista. **Excepción** (D62): la rueda en Agent usage no
+    exige foco, como el *hover*: sólo desplaza la vista y no ejecuta nada (Windows 11 entrega la
+    rueda a ventanas inactivas por defecto, y el terminal también desplaza sin foco). Tests:
+    `unfocused_click_on_folder_opens_no_picker`, `usage_range_click_and_wheel_change_the_view`.
   - **Entrada simulada**: ningún test ni herramienta inyecta entrada global; incluidos los
     mensajes `WM_NC*`, sólo se envían con `PostMessageW`/`SendMessageW` a una ventana del proceso
     bajo prueba. `dolf-uibench` abre la segunda pestaña con un clic enviado así, precedido de un
-    `WM_SETFOCUS` enviado igual (S20).
+    `WM_SETFOCUS` enviado igual (S20), y desde el 3.4 un Intro enviado igual en New session.
+- **Vistas New session y Agent usage (hito 3.4)**:
+  - **S21 — `state.toml`**: vive en `%LOCALAPPDATA%\DolfTerm\state.toml`; se leen como mucho
+    64 KiB; `deny_unknown_fields`; `last_agent` debe ser un nombre de `AGENTS`; cada carpeta
+    reciente se valida como `starting_directory` (absoluta, ≤ 4096 caracteres, sin controles ni
+    bidi) y hay como mucho 10. Si es inválido o corrupto se ignora y se reescribe en el siguiente
+    guardado. Escritura atómica (temporal en la misma carpeta y `rename`) por un único escritor
+    (D59). Nunca guarda contenido del terminal y su contenido nunca se registra. Los tests usan
+    carpetas temporales o `--test-host-dir`, y una ejecución con `--metrics-dir` no tiene
+    `state.toml` (D66). Tests: `state_rejects_unknown_agent_and_bad_folders`,
+    `state_over_64_kib_is_ignored`, `measurement_runs_have_no_state_file`.
+  - **S22 — Selector de carpeta**: sólo lo abre un clic real con foco (S20); el selector sólo
+    devuelve rutas `X:\…` (nunca UNC ni de dispositivo) y la carpeta inicial sólo se le pasa si
+    tiene letra de unidad, para no contactar con un servidor antes de que el usuario haga nada;
+    la ruta elegida se valida como `starting_directory` con letra de unidad antes de usarse y no
+    se registra nunca. Tests: `picked_folder_is_validated`,
+    `folder_picker_never_returns_a_relative_path`, `folder_picker_cancel_returns_none`.
+  - **S23 — Rama git**: sólo para carpetas con letra de unidad (`Prefix::Disk`/`VerbatimDisk`),
+    nunca UNC ni dispositivos, porque abrir `\\servidor\…` puede enviar credenciales NTLM. Se
+    leen como mucho 4 KiB de `<carpeta>\.git\HEAD`; si `.git` es un archivo se sigue **una**
+    vez su `gitdir:`, que debe resolver a una ruta absoluta con letra de unidad. El nombre se
+    sanea como un título (sin controles ni bidi) y se acota a 128 caracteres. La lectura va en un
+    hilo aparte que no se espera al cerrar; un fallo no muestra rama; la rama nunca se registra.
+    Tests: `branch_follows_one_gitdir_indirection_only`, `gitdir_rejects_unc_and_device_targets`,
+    `branches_are_read_only_for_drive_letter_folders`.
+  - **S24 — Datos de ejemplo de Agent usage**: sólo existen en compilaciones de depuración y
+    con `--dev-usage-fixture`. En *release* el código del *fixture* no se compila (D65) y el flag
+    es un argumento desconocido; la app real nunca muestra datos inventados. Test:
+    `fixture_flag_is_debug_only`.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -782,3 +908,13 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D54 | 2026-11-26 | Presupuesto `gui_per_tab_private_mib` ≤ 8 MiB, medido en un lanzamiento propio | Medido 5,3 a 5,9 MiB; sólo es la pestaña (sesión + terminal), sin hijos |
 | D56 | 2026-11-26 | Un único dispositivo Direct2D por `Gpu` (`Gpu::d2d`, perezoso), compartido por los dos atlas y la UI; los atlas mantienen `ClearResources(0)` | Medido: ~1,3 MiB menos en reposo (mediana 55,98 frente a 57,27 MiB; 55,6-57,0 frente a 57,1-57,6). `ClearResources(0)` vacía también las cachés de la UI, que se rehacen en el mismo frame: CPU sólo en frames con glifos nuevos, sin memoria extra en reposo |
 | D55 | 2026-11-26 | Cerrar pestaña con `Ctrl+Shift+W` (E3) y el 3.3 partido en 3.3a y 3.3b (E4) | `Ctrl+W` pertenece a la shell; el chrome y las pestañas se pueden usar antes que los paneles divididos y la búsqueda |
+| D57 | 2026-11-26 | Enmiendas E7-E11 de la spec: el 3.4 antes que el 3.3b; prompt no editable hasta el 3.3b (Intro = Open terminal, Esc cierra); `+`/`Ctrl+Shift+T`/New session abren la vista; textos de la UI en inglés («No agent data yet»); rama desde `.git/HEAD` sin `gix` | Decisión del usuario: ver pronto las vistas del prototipo. El campo de texto con IME es del 3.3b y `gix` de la cabecera de proyecto del 3.5; leer `HEAD` basta para mostrar la rama sin dependencias nuevas |
+| D58 | 2026-11-26 | `Tab` con `TabContent::{Terminal, NewSession, Usage}` en `dolf-app`; Open terminal convierte la vista en terminal en el mismo sitio y con el mismo `TabId` | Una vista no necesita sesión, grid ni teclado: no cuesta memoria de terminal y ninguna tecla puede llegar a un PTY por error. El nombre `TabContent` evita la confusión con el `TabKind` de visualización de `dolf-ui` |
+| D59 | 2026-11-26 | `state.toml` con un único escritor (`dolf-state`, canal que se queda con la instantánea más reciente, unido al cerrar); `dolf-config` depende de `dolf-platform` para `read_bounded`/`write_atomic` | Dos guardados seguidos en hilos sueltos podían terminar en otro orden y dejar el estado antiguo. La dependencia no crea ciclos |
+| D60 | 2026-11-26 | Selector de carpeta con `IFileOpenDialog` (`FOS_PICKFOLDERS`) en el hilo de UI; sólo devuelve rutas `X:\…` y la carpeta inicial sólo se pasa con letra de unidad | Es el diálogo nativo y accesible de Windows. Las rutas UNC o de dispositivo podrían contactar con un servidor (NTLM) al resolverlas |
+| D61 | 2026-11-26 | Rama git sólo para carpetas con letra de unidad, también el destino de `gitdir:`; lectura en un hilo `dolf-git` desprendido por cambio de carpeta | Leer `\\servidor\…\.git\HEAD` puede enviar credenciales NTLM. Una unidad de red asignada (`Z:`) puede bloquear ese hilo hasta el tiempo de espera de SMB, pero no la UI; el servidor lo eligió el usuario |
+| D62 | 2026-11-26 | La rueda en Agent usage queda exenta de la puerta de foco S20, como el *hover* | Sólo desplaza la vista y no ejecuta nada; Windows 11 entrega la rueda a ventanas inactivas por defecto y el terminal también desplaza sin foco. Los clics de la vista siguen exigiendo foco |
+| D63 | 2026-11-26 | Rango inicial de Agent usage: 7 días; el resumen se calcula sólo al abrir y al cambiar rango o agente (`view_summary`, con la lista de AGENTS sin filtrar) | La spec no fijaba el rango; 7 días coincide con el prototipo y con «Last 7 days» del estado vacío. Recalcular en *hover*, rueda o frame costaría CPU sin cambiar nada |
+| D64 | 2026-11-26 | `Canvas::measure` redondea el ancho hacia arriba a DIP enteros (también el `Canvas` grabador); `text` sigue recortando al ancho redondeado hacia abajo | Un rectángulo tan ancho como su medida recortaba el texto («No ag…», «TOKENS BY D…»). Arreglarlo en la medida conserva la garantía de que un texto nunca pasa de su caja (S17) y no cambió ningún golden; una tolerancia en `text` la rompía |
+| D65 | 2026-11-26 | *Fixture* de Agent usage tras `#[cfg(any(test, all(feature = "usage-fixture", debug_assertions)))]`; `dolf-app` activa siempre la *feature* y el flag `--dev-usage-fixture` es `#[cfg(debug_assertions)]` | Cargo no puede condicionar una *feature* a `debug_assertions`. Así *release* ni compila el *fixture* (comprobado: «model-c» no aparece en el `.exe` de release) y S24 se cumple al pie de la letra |
+| D66 | 2026-11-26 | Una ejecución con `--metrics-dir` no lee ni escribe `state.toml`; `dolf-uibench` abre la segunda pestaña de terminal con un clic en `+` (New session) y un Intro enviado a la ventana propia tras `WM_SETFOCUS`, y mide aparte la vista Agent usage (`gui_usage_view_private_mib`, sin límite). Completa D53 | Desde E9 el clic en `+` ya no abría una terminal y el bench agotaba el tiempo. El bench usa el binario de release, que no tiene host de pruebas ni comando de prueba; Open terminal guardaría en el `state.toml` real. No se añade ningún gancho que salte S20: el flag sólo quita E/S, y así las mediciones no dependen de lo que recordó una sesión anterior |

@@ -4,11 +4,11 @@ Terminal nativo de alto rendimiento para **Windows 11** (22H2+), escrito en Rust
 trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode)
 y con analítica de uso local.
 
-> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b y
-> 3.3a de la Fase 3 completados**: ventana con barra de título propia, pestañas, sidebar con las
-> sesiones y los agentes instalados, selección con ratón, portapapeles, scrollback, ratón para
-> TUIs, teclado completo, IME y emoji en color. Siguen los paneles divididos y la búsqueda (3.3b).
-> Ver el [roadmap](docs/roadmap.md).
+> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b,
+> 3.3a y 3.4 de la Fase 3 completados**: ventana con barra de título propia, pestañas, sidebar
+> con las sesiones y los agentes instalados, vistas New session y Agent usage, selección con
+> ratón, portapapeles, scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Siguen
+> los paneles divididos y la búsqueda (3.3b). Ver el [roadmap](docs/roadmap.md).
 
 ## Requisitos
 
@@ -40,7 +40,8 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 
 | Acción | Cómo |
 |---|---|
-| Nueva pestaña | `Ctrl+Shift+T` o el botón `+` (hasta 32) |
+| Nueva pestaña | `Ctrl+Shift+T` o el botón `+` (hasta 32): abre New session; Intro o Open terminal la convierte en terminal |
+| Agent usage | El icono de barras de la barra de título; Esc la cierra |
 | Cerrar pestaña | `Ctrl+Shift+W` o su `×` (`Ctrl+W` sigue yendo a la shell) |
 | Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab`, o clic en la pestaña |
 | Sidebar | Botón de la izquierda de la barra: la muestra u oculta |
@@ -64,8 +65,21 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
   recorta con «…». Se cierran con su `×` o con `Ctrl+Shift+W`.
 - **Sidebar**: lista las sesiones abiertas agrupadas por carpeta, con su título y su tiempo, y al
   pie los logos de los agentes cuyo CLI está en el `PATH` (no se ejecuta nada para detectarlos).
-  Usage, actividad, el globo, la carpeta y la búsqueda se dibujan pero aún no hacen nada.
+  Actividad, el globo, la carpeta y la búsqueda se dibujan pero aún no hacen nada.
 - **Icono** de DolfTerm en la ventana, la barra de tareas y el `.exe`.
+
+**Vistas New session y Agent usage** (hito 3.4):
+
+- **New session** (`+`, `Ctrl+Shift+T` o New session en la sidebar): la carpeta (el botón abre
+  el selector de carpetas de Windows), la rama git leída de `.git/HEAD`, **Open terminal** (o
+  Intro) para abrir la shell en esa carpeta, el prompt (aún no editable: los agentes llegan en
+  la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista.
+- El último agente elegido y las carpetas recientes se guardan en
+  `%LOCALAPPDATA%\DolfTerm\state.toml` (validado al leer; nunca contenido del terminal).
+- **Agent usage** (icono de barras): KPI, tokens por día, mapa de calor, modelos y agentes. En la
+  app real muestra «No agent data yet» hasta que haya datos de agentes (Fase 5). En una
+  compilación de depuración, `cargo run -p dolf-app -- --dev-usage-fixture` la llena con datos de
+  ejemplo (rango 7/30/90/All, clic en un agente para filtrar, *tooltip* de modelos y rueda).
 
 **Teclado, IME y emoji** (hito 3.2b):
 
@@ -97,3 +111,4 @@ cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r
 - [Roadmap](docs/roadmap.md)
 - [Referencia visual](docs/design/REFERENCIA-VISUAL.md)
 - [Auditoría de las Fases 1-2](docs/audits/2026-fase-1-2.md)
+- Auditorías de los hitos [3.3a](docs/audits/2026-fase-3-3a.md) y [3.4](docs/audits/2026-fase-3-4.md)

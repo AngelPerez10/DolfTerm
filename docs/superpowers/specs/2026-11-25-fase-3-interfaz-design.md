@@ -186,8 +186,8 @@ otra.
   usage.
   - Al abrir la app, aparece una pestaña de terminal con la shell por defecto, en la carpeta
     `starting_directory` si está configurada (§6.4).
-  - El botón `+` o `Ctrl+Shift+T` abre una pestaña New session (en el 3.3a, una pestaña de
-    terminal, E5).
+  - El botón `+` o `Ctrl+Shift+T` abre una pestaña New session (desde el 3.4, E9; en el 3.3a
+    abrían una pestaña de terminal, E5).
   - El icono de barras abre o activa **la** pestaña Agent usage y queda resaltado mientras está
     activa (comportamiento validado en el prototipo).
   - `Ctrl+Shift+W` cierra la pestaña (E3); el cierre de la sesión ya está acotado.
@@ -231,6 +231,8 @@ otra.
 - Modo de permisos: muestra "Ask before changes" y no cambia nada hasta la Fase 4.
 - En la Fase 3, Enter o Open terminal abre una pestaña de terminal en esa carpeta. El prompt
   **no** se envía a ningún agente hasta la Fase 4.
+- En el 3.4 el campo de prompt no es editable (E8): se dibuja con su *placeholder* y la nota
+  «Agents arrive in Phase 4». La rama sale de `.git/HEAD` sin `gix` (E11).
 
 ### 6.5 Agent usage (Fase 3: la vista, sin datos)
 - Diseño fiel a la referencia:
@@ -243,8 +245,9 @@ otra.
     él**. La interacción se construye en la Fase 3 sobre el *fixture*; con datos reales, en la
     Fase 5;
   - tareas.
-- En la app real, sin datos hasta la Fase 5: estado vacío honesto ("Aún no hay datos de agentes")
-  y, en cada bloque, el esqueleto con valores "—".
+- En la app real, sin datos hasta la Fase 5: estado vacío honesto («No agent data yet», E10) y,
+  en cada bloque, el esqueleto con valores "—".
+- El rango inicial es de 7 días (decidido en el 3.4).
 - Un *fixture* de datos de ejemplo sólo se carga con una opción de desarrollo, para revisión
   visual y pruebas de imagen.
 
@@ -346,6 +349,10 @@ Valores medidos del hito 3.1 (2026-11-25): primer frame 111,4 ms, tecla p95 1,33
 50,30 MiB, CPU en reposo 0 ms, 0 presents en reposo, latencia de UI bajo inundación 0,35 ms,
 crecimiento 0,00 MiB y 0 muestras perdidas. Detalle en ARCHITECTURE §6.
 
+Valores medidos del hito 3.4 (2026-11-26): primer frame 145,71 ms, tecla p95 1,68 ms, reposo 55,50 MiB, 5,54 MiB por pestaña de terminal adicional, CPU en reposo 0 ms, 0 presents en reposo, latencia de UI bajo inundación 0,40 ms, crecimiento 0,00 MiB y 0 muestras perdidas; la vista Agent usage vacía añade ~0,9 MiB (informativo). Las vistas no se abren en los escenarios
+de reposo, así que la memoria en reposo con una pestaña de terminal no debe subir respecto al
+3.3a. Detalle en ARCHITECTURE §6 y en la [auditoría del 3.4](../../audits/2026-fase-3-4.md).
+
 Definiciones de medida (decididas al construir el arnés, D30; ningún presupuesto se relajó):
 
 - **Primer frame**: mediana de 3 lanzamientos tras un lanzamiento de calentamiento descartado.
@@ -395,7 +402,10 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
      de logos e icono de la aplicación;
    - **3.3b:** **paneles divididos**, **búsqueda** en el scrollback (`Ctrl+Shift+F`, E2), campo
      de texto del buscador de la sidebar y *tooltips*.
-4. **3.4 Vistas:** New session y Agent usage (estado vacío + *fixture* de desarrollo).
+4. **3.4 Vistas (completado, antes que el 3.3b por E7):** New session (carpeta con el selector
+   de Windows, rama, Open terminal, prompt de sólo lectura y selector de agente; el último
+   agente y las carpetas recientes en `state.toml`) y Agent usage (estado vacío en la app real
+   y *fixture* de desarrollo sólo en debug).
 5. **3.5 Cabecera de proyecto:** integración de shell (PowerShell, Git Bash, cmd), OSC 7/9;9/133,
    lenguaje y `gix`.
 6. **3.6 Accesibilidad básica y auditoría de la fase** (tag `fase-3`).
@@ -423,7 +433,22 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
 - **E6 — El tiempo de cada fila de la sidebar se recalcula sólo cuando se dibuja un frame por
   otro motivo.** No se añade ningún timer, para mantener 0 frames en reposo; un tiempo puede
   quedarse atrasado mientras nada cambia. El 3.4 reevalúa un timer de minuto que sólo corra con
-  la ventana enfocada.
+  la ventana enfocada. *(El 3.4 no lo añadió: E6 sigue vigente y el timer queda pendiente.)*
+
+**Enmiendas del hito 3.4**
+
+- **E7 — El 3.4 va antes que el 3.3b** (decisión del usuario, 2026-11-26): las vistas del
+  prototipo se ven antes que los paneles divididos y la búsqueda.
+- **E8 — En el 3.4 el campo de prompt no es editable.** El campo de texto llega en el 3.3b.
+  Hasta entonces se dibuja con su *placeholder* y la nota «Agents arrive in Phase 4». En New
+  session, Intro equivale a Open terminal y Esc cierra la vista (o, antes, el menú de agentes).
+- **E9 — `+`, `Ctrl+Shift+T` y New session abren ahora la vista New session.** Termina E5. Al
+  arrancar la app sigue abriéndose una pestaña de terminal (§6.3).
+- **E10 — Textos de la interfaz en inglés,** como el resto de la UI. El estado vacío de Agent
+  usage dice «No agent data yet» (sustituye al texto en español de §6.5).
+- **E11 — La rama de New session se lee de `.git/HEAD` sin `gix`.** `gix` llega con la cabecera
+  de proyecto del 3.5 (§6.7). Sólo se lee en carpetas con letra de unidad (nunca UNC), como
+  mucho 4 KiB y siguiendo una sola vez un `gitdir:`.
 
 ## 11. Decisiones del arquitecto (para revisar)
 
