@@ -14,8 +14,8 @@ mod shortcuts;
 mod win32_keys;
 
 pub use chrome::{
-    ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabView, draw_title_bar,
-    tab_label,
+    AGENTS, ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarParts, SidebarView, TabView,
+    draw_sidebar, draw_title_bar, group_rows, relative_age, tab_label,
 };
 pub use composition::{Composition, overlay_composition};
 pub use keys::KeyTranslator;

@@ -16,7 +16,9 @@ pub mod theme;
 mod titlebar;
 
 pub use layout::ChromeLayout;
-pub use sidebar::{SessionRow, SidebarView};
+pub use sidebar::{
+    AGENTS, SessionRow, SidebarParts, SidebarView, draw_sidebar, group_rows, relative_age,
+};
 pub use titlebar::{draw_title_bar, tab_label};
 
 use dolf_render::LogoId;

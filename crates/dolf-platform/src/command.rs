@@ -156,11 +156,7 @@ fn resolve_unvalidated(name: &OsStr, view: &dyn SystemView) -> Result<PathBuf, C
     if path.is_absolute() {
         return resolve_absolute(path, view);
     }
-    // `\x`, `C:x`, `.\x`, `sub/x`: anything that is not a bare file name is refused.
-    if wide
-        .iter()
-        .any(|&c| c == BACKSLASH || c == u16::from(b'/') || c == u16::from(b':'))
-    {
+    if !is_bare_name(&wide) {
         return Err(CommandError::RelativePath);
     }
     // The extension (if any) must be supported before any lookup happens.
@@ -169,11 +165,7 @@ fn resolve_unvalidated(name: &OsStr, view: &dyn SystemView) -> Result<PathBuf, C
         Some(_) => return Err(CommandError::UnsupportedExtension),
         None => vec![with_suffix(name, ".exe"), with_suffix(name, ".com")],
     };
-    let path_var = view.env_var("PATH").ok_or(CommandError::NotFound)?;
-    for dir in std::env::split_paths(&path_var) {
-        if dir.as_os_str().is_empty() || dir.as_os_str() == "." || !dir.is_absolute() {
-            continue;
-        }
+    for dir in absolute_path_dirs(view) {
         for cand in &candidates {
             let full = dir.join(cand);
             if view.is_file(&full) {
@@ -182,6 +174,47 @@ fn resolve_unvalidated(name: &OsStr, view: &dyn SystemView) -> Result<PathBuf, C
         }
     }
     Err(CommandError::NotFound)
+}
+
+/// Whether `wide` is a bare file name: no `\`, `/` or `:` (so no directory, drive-relative or
+/// stream syntax such as `\x`, `C:x`, `.\x`, `sub/x`).
+fn is_bare_name(wide: &[u16]) -> bool {
+    !wide
+        .iter()
+        .any(|&c| c == BACKSLASH || c == u16::from(b'/') || c == u16::from(b':'))
+}
+
+/// The absolute directories of `PATH`, in order. Empty, `.` and relative entries are skipped,
+/// so the current directory is never searched.
+fn absolute_path_dirs(view: &dyn SystemView) -> Vec<PathBuf> {
+    let Some(path_var) = view.env_var("PATH") else {
+        return Vec::new();
+    };
+    std::env::split_paths(&path_var)
+        .filter(|dir| dir.is_absolute())
+        .collect()
+}
+
+/// Extensions of the files [`is_on_path`] accepts: executables and the shims npm installs.
+const DETECT_EXTENSIONS: [&str; 5] = [".exe", ".com", ".cmd", ".bat", ".ps1"];
+
+/// Whether a program called `name` is installed in an absolute directory of `PATH`.
+///
+/// Only detects: it asks `view` whether `name` plus `.exe`, `.com`, `.cmd`, `.bat` or `.ps1`
+/// exists (npm installs CLIs as `.cmd` shims) and never opens or runs the file. `name` must be
+/// a bare file name (no separators, drive or NUL); anything else is `false`. The current
+/// directory and relative `PATH` entries are never searched.
+#[must_use]
+pub fn is_on_path(name: &OsStr, view: &dyn SystemView) -> bool {
+    let wide: Vec<u16> = name.encode_wide().collect();
+    if wide.is_empty() || wide.contains(&0) || !is_bare_name(&wide) {
+        return false;
+    }
+    absolute_path_dirs(view).iter().any(|dir| {
+        DETECT_EXTENSIONS
+            .iter()
+            .any(|ext| view.is_file(&dir.join(with_suffix(name, ext))))
+    })
 }
 
 fn resolve_absolute(path: &Path, view: &dyn SystemView) -> Result<PathBuf, CommandError> {
@@ -244,6 +277,43 @@ mod tests {
         // SAFETY: `items` was allocated by CommandLineToArgvW and is freed exactly once, after the last use.
         unsafe { LocalFree(items.cast()) };
         out
+    }
+
+    #[test]
+    fn is_on_path_finds_cmd_shims() {
+        let sys = FakeSystem::default()
+            .with_env("PATH", r"C:\npm")
+            .with_file(r"C:\npm\codex.cmd");
+        assert!(is_on_path(OsStr::new("codex"), &sys));
+        assert!(!is_on_path(OsStr::new("claude"), &sys));
+        let sys = FakeSystem::default()
+            .with_env("PATH", r"C:\a;C:\b")
+            .with_file(r"C:\b\gemini.ps1");
+        assert!(is_on_path(OsStr::new("gemini"), &sys));
+    }
+
+    #[test]
+    fn is_on_path_ignores_relative_and_dot_entries() {
+        let sys = FakeSystem::default()
+            .with_env("PATH", r".;rel;C:\bin")
+            .with_file(r".\codex.exe")
+            .with_file(r"rel\codex.exe");
+        assert!(!is_on_path(OsStr::new("codex"), &sys));
+        let sys = sys.with_file(r"C:\bin\codex.exe");
+        assert!(is_on_path(OsStr::new("codex"), &sys));
+    }
+
+    #[test]
+    fn is_on_path_rejects_names_with_separators() {
+        let sys = FakeSystem::default()
+            .with_env("PATH", r"C:\bin")
+            .with_file(r"C:\bin\codex.exe")
+            .with_file(r"C:\codex.exe")
+            .with_file(r"C:\bin\a\b.exe");
+        for name in [r"..\codex", "C:codex", "a/b", ""] {
+            assert!(!is_on_path(OsStr::new(name), &sys), "{name}");
+        }
+        assert!(!is_on_path(OsStr::new("a\0b"), &sys));
     }
 
     fn q(s: &str) -> String {

@@ -13,6 +13,7 @@
 use dolf_render::RectF;
 use dolf_window::{CaptionButton, ChromeRegions, RectPx};
 
+use super::sidebar::{self, SidebarParts};
 use super::theme::{
     AFTER_TOGGLE_X, CAPTION_BTN_W, PLUS_W, RIGHT_GAP, RIGHT_ICON, RIGHT_ICON_STRIDE, SEPARATOR_W,
     SIDEBAR_TOGGLE_X, SIDEBAR_W, TAB_CLOSE, TAB_CLOSE_PAD, TAB_MAX_W, TAB_MIN_W, TITLE_BAR_H,
@@ -45,6 +46,10 @@ pub struct ChromeLayout {
     pub title_bar: RectF,
     /// The sidebar below the title bar, when it is open.
     pub sidebar: Option<RectF>,
+    /// The New session button, the folder button, the list area and the other fixed parts of
+    /// the sidebar, when it is open. The rows depend on the sessions, so they are placed when
+    /// hit testing and drawing (see [`sidebar`]).
+    pub sidebar_parts: Option<SidebarParts>,
     /// Everything below the title bar and right of the sidebar: where the terminal goes.
     pub pane: RectF,
     /// The visible tab slots.
@@ -112,6 +117,12 @@ impl ChromeLayout {
         } else {
             0.0
         };
+        let sidebar_rect = sidebar_open.then_some(RectF {
+            x: 0.0,
+            y: TITLE_BAR_H,
+            w: SIDEBAR_W,
+            h: body_h,
+        });
         ChromeLayout {
             client: RectF {
                 x: 0.0,
@@ -120,12 +131,8 @@ impl ChromeLayout {
                 h,
             },
             title_bar: bar(0.0, w),
-            sidebar: sidebar_open.then_some(RectF {
-                x: 0.0,
-                y: TITLE_BAR_H,
-                w: SIDEBAR_W,
-                h: body_h,
-            }),
+            sidebar: sidebar_rect,
+            sidebar_parts: sidebar_rect.map(SidebarParts::compute),
             pane: RectF {
                 x: pane_x,
                 y: TITLE_BAR_H,
@@ -162,7 +169,7 @@ impl ChromeLayout {
     }
 
     /// The element under the client point `p` (DIPs); `None` for free title bar (it drags the
-    /// window), the pane and the sidebar body. A tab's close square only counts on the active
+    /// window) and the pane; in the sidebar, the buttons and the session rows. A tab's close square only counts on the active
     /// tab and on the tab under the pointer; elsewhere it is part of the tab. The separator after
     /// a tab belongs to that tab. A tab index is never `>= tab_count` nor past `state.tabs`:
     /// such a slot hits nothing.
@@ -197,7 +204,7 @@ impl ChromeLayout {
         if self.sidebar_toggle.contains(p) {
             return Some(ChromeHit::SidebarToggle);
         }
-        None
+        sidebar::hit(self, state, p)
     }
 
     /// The title-bar regions in physical client pixels at `scale` pixels per DIP.

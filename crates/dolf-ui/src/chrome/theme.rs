@@ -34,6 +34,10 @@ pub const CLOSE_HOVER: Color = Color(0x00c4_2b1c);
 pub const CLOSE_GLYPH_HOVER: Color = Color(0x00ff_ffff);
 /// Caption glyphs while the window is not focused.
 pub const CAPTION_UNFOCUSED: Color = Color(0x005a_5a5a);
+/// Border of the (disabled) search box.
+pub const SEARCH_BORDER: Color = Color(0x001c_1c1c);
+/// Border of the key chip in the search box.
+pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
 /// Accent: the bell dot of a tab.
 pub const ACCENT: Color = Color(0x004c_9ffe);
 
