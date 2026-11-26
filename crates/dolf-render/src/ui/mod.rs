@@ -7,6 +7,7 @@
 
 mod canvas;
 mod fonts;
+mod logos;
 mod text;
 
 pub use canvas::UiRenderer;
@@ -151,9 +152,8 @@ pub enum Align {
 
 /// The logos the chrome can draw.
 ///
-/// Only `Terminal` is drawn for now (the terminal glyph of the prototype, built from
-/// primitives); the agent logos come from a logo atlas in a later milestone task and draw
-/// nothing until then.
+/// `Terminal` is the terminal glyph of the prototype, built from primitives; the others are the
+/// agent logos, rasterised on the CPU into an atlas the first time they are drawn at a size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LogoId {
     /// Claude Code.
@@ -195,8 +195,8 @@ pub trait Canvas {
     fn text(&mut self, r: RectF, s: &str, style: TextStyle, c: Color, align: Align) -> f32;
     /// The width `s` takes in `style`, untrimmed, in DIPs.
     fn measure(&mut self, s: &str, style: TextStyle) -> f32;
-    /// Draws the logo `id` fitted to `r`. Only `LogoId::Terminal` is drawn for now (in the text
-    /// colour `#ededed`); the other ids draw nothing.
+    /// Draws the logo `id` fitted to the square of `r` (its smaller side), centred and aligned to
+    /// device pixels. Monochrome logos and the terminal glyph use the text colour `#ededed`.
     fn logo(&mut self, id: LogoId, r: RectF);
     /// Device pixels per DIP (`dpi / 96`), to align thin lines to pixels.
     fn scale(&self) -> f32;

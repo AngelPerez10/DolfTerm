@@ -4,7 +4,8 @@ use std::fmt;
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ROUNDED_RECT,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_INTERPOLATION_MODE_LINEAR, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Device, ID2D1DeviceContext, ID2D1SolidColorBrush,
 };
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
@@ -15,6 +16,7 @@ use crate::gpu::{Gpu, hresult_bits, map_d2d_error, map_err};
 use crate::target::{RenderTarget, ensure_same_device, invalid_arg};
 use crate::text::TextSystem;
 use crate::ui::fonts::{CachedLayout, UiFonts};
+use crate::ui::logos::{CELL, LogoAtlas};
 use crate::ui::text::{CACHE_CAPACITY, LayoutCache, UNBOUNDED};
 use crate::ui::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
@@ -40,6 +42,8 @@ pub struct UiRenderer {
     ctx: ID2D1DeviceContext,
     brush: ID2D1SolidColorBrush,
     dpi: u32,
+    /// Agent logos rasterised on the CPU; emptied when the DPI changes.
+    logos: LogoAtlas,
     /// Declared before `fonts`: cached layouts are released before the fonts they use.
     cache: LayoutCache<CachedLayout>,
     fonts: UiFonts,
@@ -89,6 +93,7 @@ impl UiRenderer {
             ctx,
             brush,
             dpi: 96,
+            logos: LogoAtlas::new(),
             cache: LayoutCache::new(CACHE_CAPACITY),
             fonts: UiFonts::new(text)?,
         })
@@ -98,6 +103,10 @@ impl UiRenderer {
     /// ignored. Text layouts are in DIPs and stay cached across DPI changes.
     pub fn set_dpi(&mut self, dpi: u32) {
         if (1..=MAX_DPI).contains(&dpi) {
+            if dpi != self.dpi {
+                // Logos are rasterised per pixel size: the old sizes are not asked for again.
+                self.logos.invalidate();
+            }
             self.dpi = dpi;
         }
     }
@@ -147,10 +156,18 @@ impl UiRenderer {
             brush: &self.brush,
             fonts: &self.fonts,
             cache: &mut self.cache,
+            logos: &mut self.logos,
             scale: dpi / 96.0,
         };
         f(&mut canvas);
         scope.end().map_err(|err| map_d2d_error(&err, "UI drawing"))
+    }
+
+    /// Number of logos rasterised in the atlas (test hook).
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn logos_len(&self) -> usize {
+        self.logos.len()
     }
 
     /// Number of cached text layouts (test hook).
@@ -230,6 +247,7 @@ struct D2dCanvas<'a> {
     brush: &'a ID2D1SolidColorBrush,
     fonts: &'a UiFonts,
     cache: &'a mut LayoutCache<CachedLayout>,
+    logos: &'a mut LogoAtlas,
     scale: f32,
 }
 
@@ -296,6 +314,62 @@ impl D2dCanvas<'_> {
                 );
                 None
             }
+        }
+    }
+
+    /// Draws an agent logo from the atlas: a square of the smaller side of `r`, in whole device
+    /// pixels, centred in `r` and snapped to the pixel grid.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "the side is clamped to 1..=4096 device pixels first"
+    )]
+    fn file_logo(&mut self, id: LogoId, r: RectF) {
+        let px = (r.w.min(r.h) * self.scale).round().clamp(0.0, 4096.0) as u32;
+        if px == 0 {
+            return;
+        }
+        // Rasterised at most one cell wide; a larger logo is scaled up when drawn.
+        let cell_px = px.min(CELL);
+        let Some(at) = self.logos.get(self.ctx, id, cell_px) else {
+            return;
+        };
+        let Some(bitmap) = self.logos.bitmap() else {
+            return;
+        };
+        let side = px as f32 / self.scale;
+        let x = self.snap(r.x + (r.w - side) / 2.0);
+        let y = self.snap(r.y + (r.h - side) / 2.0);
+        let dst = D2D_RECT_F {
+            left: x,
+            top: y,
+            right: x + side,
+            bottom: y + side,
+        };
+        // The atlas bitmap is at 96 DPI, so its source rectangle is in pixels.
+        let src = D2D_RECT_F {
+            left: at.x as f32,
+            top: at.y as f32,
+            right: (at.x + cell_px) as f32,
+            bottom: (at.y + cell_px) as f32,
+        };
+        let mode = if cell_px == px {
+            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
+        } else {
+            D2D1_INTERPOLATION_MODE_LINEAR
+        };
+        // SAFETY: the canvas only exists while its context is drawing; the bitmap was created by
+        // that context and the rectangles outlive the call.
+        unsafe {
+            self.ctx.DrawBitmap(
+                bitmap,
+                Some(&raw const dst),
+                1.0,
+                mode,
+                Some(&raw const src),
+                None,
+            );
         }
     }
 
@@ -459,7 +533,11 @@ impl Canvas for D2dCanvas<'_> {
     }
 
     fn logo(&mut self, id: LogoId, r: RectF) {
-        if id != LogoId::Terminal || !finite(r) {
+        if !finite(r) {
+            return;
+        }
+        if id != LogoId::Terminal {
+            self.file_logo(id, r);
             return;
         }
         // The prototype's terminal glyph, designed on a 14 x 14 grid: a 14 x 12 rounded
