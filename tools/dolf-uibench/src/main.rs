@@ -11,7 +11,9 @@
 //! First frame: one discarded warm-up launch (reported as `gui_first_launch_after_build_ms`, no
 //! bound), then the median `first_frame_ms` of three launches, the last of which also runs the
 //! scenarios:
-//! 1. idle: 5 s after `ready`, `Marker(0)`, private bytes and CPU, 10 s, again, `Marker(1)`;
+//! 1. idle: 5 s after `ready` (which the app creates only once the shell's output is on screen
+//!    and the agent scan has been delivered and drawn, so it cannot redraw the sidebar inside
+//!    the window), `Marker(0)`, private bytes and CPU, 10 s, again, `Marker(1)`;
 //! 2. typing: 200 `x` posted 40 ms apart, then Escape;
 //! 3. flood: `type "<8 MiB file>"` once to fill the 10k-line scrollback, settle, baseline; then
 //!    again, and while it floods, 50 UI-latency probes 40 ms apart: `"DolfTerm.MetricsMark"` with
@@ -399,8 +401,9 @@ fn new_tab_centre(target: Target) -> Result<(i32, i32)> {
     Ok((px(r.x + r.w / 2.0), px(r.y + r.h / 2.0)))
 }
 
-/// Private MiB added by a second tab: opens it by clicking `+`, waits for its shell and for
-/// the app to be idle, and subtracts the private MiB with one tab. Run on a quiet app.
+/// Private MiB added by a second tab: opens it by clicking `+`, waits for its shell and then a
+/// fixed [`IDLE_SETTLE`] (it does not check that the app is idle), and subtracts the private MiB
+/// with one tab. Run on a quiet app.
 fn second_tab(app: &App, target: Target) -> Result<f64> {
     thread::sleep(SETTLE);
     let one = app.private_mib()?;

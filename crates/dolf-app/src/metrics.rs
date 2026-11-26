@@ -3,7 +3,9 @@
 //!
 //! Without the flag no [`Recorder`] exists and nothing here runs (the `"DolfTerm.MetricsMark"`
 //! message is then ignored). With it:
-//! - `<dir>/ready` is created when a `Present` first shows output of the shell;
+//! - `<dir>/ready` is created once a `Present` has shown output of the shell and the agent scan
+//!   has been delivered to the UI (with the frame that shows it, if it needed one), so nothing
+//!   started at launch can still redraw after `ready`;
 //! - for each key sent to the session, the latency is the time from the event handler to the end
 //!   of the first `Present` whose frame includes output that arrived after the key; a key with no
 //!   output within [`KEY_TIMEOUT`] is not measured;
@@ -63,6 +65,12 @@ pub(crate) struct Recorder {
     first_frame_ms: Option<f64>,
     /// The shell has produced output (shown by the next present).
     output_seen: bool,
+    /// A present has shown the shell's output.
+    output_presented: bool,
+    /// The agent scan was delivered and needs no more frames.
+    agents_done: bool,
+    /// The agent scan was delivered and the next present shows it.
+    agents_pending_frame: bool,
     /// `ready` was created (or its creation was attempted).
     ready_done: bool,
     /// `metrics.json` was written (or its writing was attempted).
@@ -83,6 +91,9 @@ impl Recorder {
             idle: false,
             first_frame_ms: None,
             output_seen: false,
+            output_presented: false,
+            agents_done: false,
+            agents_pending_frame: false,
             ready_done: false,
             finished: false,
         }
@@ -112,6 +123,20 @@ impl Recorder {
                 self.waiting_present.push(key);
             }
         }
+    }
+
+    /// The agent scan was delivered to the UI; `redraw` if the UI asked for a frame to show it
+    /// (`ready` then waits for that frame).
+    ///
+    /// # Errors
+    /// As [`Recorder::on_present`].
+    pub(crate) fn on_agents(&mut self, redraw: bool) -> io::Result<()> {
+        if redraw {
+            self.agents_pending_frame = true;
+            return Ok(());
+        }
+        self.agents_done = true;
+        self.try_ready()
     }
 
     /// A `Present` finished at `at`. `process_age` gives the time since the process was created;
@@ -144,7 +169,14 @@ impl Recorder {
         {
             self.waiting_output.pop_front();
         }
-        if self.output_seen && !self.ready_done {
+        self.output_presented |= self.output_seen;
+        self.agents_done |= std::mem::take(&mut self.agents_pending_frame);
+        self.try_ready()
+    }
+
+    /// Creates `ready` once the shell's output was presented and the agents delivered.
+    fn try_ready(&mut self) -> io::Result<()> {
+        if self.output_presented && self.agents_done && !self.ready_done {
             self.ready_done = true;
             create_new(&self.dir, READY_FILE, b"")?;
         }
@@ -386,6 +418,7 @@ mod tests {
         let (dir, mut rec) = recorder();
         let ready = dir.path().join(READY_FILE);
         let t0 = Instant::now();
+        rec.on_agents(false).unwrap();
         present(&mut rec, t0);
         assert!(!ready.exists(), "ready before any shell output");
         rec.on_output(t0 + ms(5));
@@ -397,6 +430,37 @@ mod tests {
     }
 
     #[test]
+    fn ready_waits_for_the_agents_and_their_frame() {
+        let (dir, mut rec) = recorder();
+        let ready = dir.path().join(READY_FILE);
+        let t0 = Instant::now();
+        rec.on_output(t0);
+        present(&mut rec, t0 + ms(1));
+        assert!(!ready.exists(), "ready before the agents were delivered");
+        // Delivered with a redraw: ready comes with the frame that shows them.
+        rec.on_agents(true).unwrap();
+        assert!(!ready.exists(), "ready before the agents' frame");
+        present(&mut rec, t0 + ms(2));
+        assert!(ready.is_file());
+
+        // Delivered without a redraw, after the output was presented: ready at once.
+        let (dir, mut rec) = recorder();
+        rec.on_output(t0);
+        present(&mut rec, t0 + ms(1));
+        rec.on_agents(false).unwrap();
+        assert!(dir.path().join(READY_FILE).is_file());
+
+        // Delivered before any output: ready still waits for the output's present.
+        let (dir, mut rec) = recorder();
+        rec.on_agents(false).unwrap();
+        present(&mut rec, t0);
+        assert!(!dir.path().join(READY_FILE).exists());
+        rec.on_output(t0 + ms(1));
+        present(&mut rec, t0 + ms(2));
+        assert!(dir.path().join(READY_FILE).is_file());
+    }
+
+    #[test]
     fn metrics_files_are_never_overwritten() {
         let (dir, mut rec) = recorder();
         let ready = dir.path().join(READY_FILE);
@@ -405,6 +469,7 @@ mod tests {
         std::fs::write(&metrics, "old metrics").unwrap();
         let t0 = Instant::now();
         rec.on_output(t0);
+        rec.on_agents(false).unwrap();
         assert!(rec.on_present(t0 + ms(1), || Some(ms(1))).is_err());
         assert!(rec.finish().is_err());
         assert_eq!(std::fs::read_to_string(&ready).unwrap(), "old ready");

@@ -324,7 +324,7 @@ fn spawn_forwarder(
 /// (the `Shared` it writes to outlives it through its own `Arc`). Without it the sidebar just
 /// shows no agents.
 fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) {
-    let shared = Arc::clone(shared);
+    let scanned = Arc::clone(shared);
     let waker = waker.clone();
     let scan = thread::Builder::new()
         .name("dolf-agents".into())
@@ -336,11 +336,13 @@ fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) {
                 .map(|&(_, logo)| logo)
                 .collect();
             info!(found = found.len(), "agents detected");
-            *lock(&shared.agents) = Some(found);
+            *lock(&scanned.agents) = Some(found);
             waker.wake();
         });
     if let Err(err) = scan {
         warn!(code = err.raw_os_error(), "agent scan not started");
+        // Delivered as none found, so neither the UI nor `--metrics-dir`'s `ready` waits.
+        *lock(&shared.agents) = Some(Vec::new());
     }
 }
 
@@ -714,12 +716,16 @@ impl Terminal {
             }
         }
         let agents = lock(&self.shared.agents).take();
-        if let Some(agents) = agents
-            && agents != self.chrome.agents
-        {
+        if let Some(agents) = agents {
+            let redraw = agents != self.chrome.agents && self.chrome.sidebar_open;
             self.chrome.agents = agents;
-            if self.chrome.sidebar_open {
+            if redraw {
                 control = merge(control, self.redraw());
+            }
+            if let Some(metrics) = self.metrics.as_mut()
+                && let Err(err) = metrics.on_agents(redraw)
+            {
+                warn!(kind = ?err.kind(), "metrics ready file not written");
             }
         }
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
