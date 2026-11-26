@@ -100,8 +100,9 @@
 //! - `WM_NCLBUTTONDOWN`/`WM_NCLBUTTONDBLCLK`/`WM_NCLBUTTONUP` with a caption button's code
 //!   (wParam): a release acts only on the button whose press this window recorded and has
 //!   not cleared since (released, another press, the pointer leaving the non-client area,
-//!   focus or capture loss), so a forged release alone does nothing. A forged press and release minimize, maximize or
-//!   restore, or queue `CloseRequested`, as a forged `WM_SYSCOMMAND` or `WM_CLOSE` would.
+//!   focus or capture loss), so a forged release alone does nothing. A forged press and
+//!   release minimize, maximize or restore, or queue `CloseRequested`, as a forged
+//!   `WM_SYSCOMMAND` or `WM_CLOSE` would.
 //! - `WM_SIZE`: `Maximized` follows `IsZoomed`, never the message's wParam, so a forged
 //!   `WM_SIZE(SIZE_MAXIMIZED)` reports no maximize; a spoof can only queue a `Resized` or
 //!   `Minimized` with the sender's values, as without the custom frame.

@@ -342,9 +342,8 @@ pub fn client_to_screen(
 }
 
 /// The answer of `hwnd` to `WM_NCHITTEST` at the screen point `p` (an `HT*` code; `p` in
-/// physical pixels after [`init_dpi_awareness`]). The message
-/// is sent (it changes no state) with a timeout, so a hung app cannot block the test; the owner
-/// is checked first.
+/// physical pixels after [`init_dpi_awareness`]). The message is sent (it changes no state)
+/// with a timeout, so a hung app cannot block the test; the owner is checked first.
 ///
 /// # Errors
 /// As [`post_char`]; [`PlatformError::Win32`] if the send fails or times out.
@@ -377,9 +376,9 @@ pub fn nc_hit_test(hwnd: isize, owner_pid: u32, p: (i32, i32)) -> Result<u32, Pl
     Ok(u32::try_from(result).unwrap_or(0))
 }
 
-/// Whether `hwnd` has an icon: `WM_GETICON` (big only: the small kind returns a system icon when the app set none) or the class icon. Read-only, but
-/// checks the owner like the posts do. The message is sent with a timeout so a hung app cannot
-/// block the test.
+/// Whether `hwnd` has an icon: `WM_GETICON` (big only: the small kind returns a system icon
+/// when the app set none) or the class icon. Read-only, but checks the owner like the posts do.
+/// The message is sent with a timeout so a hung app cannot block the test.
 ///
 /// # Errors
 /// As [`post_char`].
@@ -619,8 +618,8 @@ pub struct Capture {
 }
 
 /// Captures the client area of `hwnd` with `PrintWindow` (full content, so flip-model swap
-/// chains are included). In physical pixels only after [`init_dpi_awareness`]. Read-only, but checked like the posts so that tests only ever look at
-/// the window under test.
+/// chains are included). In physical pixels only after [`init_dpi_awareness`]. Read-only, but
+/// checked like the posts so that tests only ever look at the window under test.
 ///
 /// # Errors
 /// As [`post_char`]; [`PlatformError::Win32`] if a GDI call or `PrintWindow` fails.

@@ -169,10 +169,10 @@ impl ChromeLayout {
     }
 
     /// The element under the client point `p` (DIPs); `None` for free title bar (it drags the
-    /// window) and the pane; in the sidebar, the buttons and the session rows. A tab's close square only counts on the active
-    /// tab and on the tab under the pointer; elsewhere it is part of the tab. The separator after
-    /// a tab belongs to that tab. A tab index is never `>= tab_count` nor past `state.tabs`:
-    /// such a slot hits nothing.
+    /// window) and the pane; in the sidebar, the buttons and the session rows. A tab's close
+    /// square only counts on the active tab and on the tab under the pointer; elsewhere it is
+    /// part of the tab. The separator after a tab belongs to that tab. A tab index is never
+    /// `>= tab_count` nor past `state.tabs`: such a slot hits nothing.
     #[must_use]
     pub fn hit(&self, state: &ChromeState, p: (f32, f32)) -> Option<ChromeHit> {
         if let Some(i) = self.caption.iter().position(|r| r.contains(p)) {
@@ -251,9 +251,9 @@ pub(super) fn close_shown(state: &ChromeState, tab: usize) -> bool {
 ///
 /// The width is `avail / n` (minus the separator) capped at `TAB_MAX_W`; when that is below
 /// `TAB_MIN_W`, only as many tabs as fit at `TAB_MIN_W` are shown. The decision is taken on the
-/// per-tab width itself, never on a product that rounding could push past `avail`. At least one slot is
-/// shown whenever there are tabs (the active tab is always visible): if not even one fits at
-/// `TAB_MIN_W`, it takes the whole free space.
+/// per-tab width itself, never on a product that rounding could push past `avail`. At least
+/// one slot is shown whenever there are tabs (the active tab is always visible): if not even
+/// one fits at `TAB_MIN_W`, it takes the whole free space.
 fn fit_tabs(avail: f32, n: usize) -> (usize, f32) {
     if n == 0 {
         return (0, 0.0);
