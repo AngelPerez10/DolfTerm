@@ -457,3 +457,29 @@ fn color_atlas_draws_premultiplied_colour() {
     }
     assert!(coloured > 20, "only {coloured} saturated pixels");
 }
+
+#[test]
+fn evicted_box_glyph_slot_is_redrawn() {
+    // Two cells: 'a' and 'b' fill them; in the next frame 'b' is used again, so '▒' evicts 'a'
+    // and must overwrite its whole slot with its uniform half coverage (the font's own '▒' is a
+    // dot pattern).
+    let (gpu, mut a) = atlas(2).unwrap();
+    let m = a.cell_metrics();
+    let slot_a = a.get_or_insert(key('a')).unwrap();
+    a.get_or_insert(key('b')).unwrap();
+    a.flush(&gpu).unwrap();
+    a.begin_frame();
+    a.get_or_insert(key('b')).unwrap();
+    let slot = a.get_or_insert(key('▒')).unwrap();
+    assert_eq!(slot, slot_a, "'▒' takes the slot of the evicted 'a'");
+    a.flush(&gpu).unwrap();
+    let (w, _) = a.size_px();
+    let px = a.read_rgba(&gpu).unwrap();
+    let (cw, ch) = (whole(m.width_px), whole(m.height_px));
+    for y in u32::from(slot.y) * ch..(u32::from(slot.y) + 1) * ch {
+        for x in u32::from(slot.x) * cw..(u32::from(slot.x) + 1) * cw {
+            let p = &px[((y * w + x) * 4) as usize..][..4];
+            assert_eq!(p, [128, 128, 128, 255], "pixel {x},{y}");
+        }
+    }
+}

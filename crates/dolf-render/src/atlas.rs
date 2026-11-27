@@ -40,9 +40,9 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Device,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11ShaderResourceView,
-    ID3D11Texture2D,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX,
+    D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device,
+    ID3D11ShaderResourceView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
@@ -55,6 +55,7 @@ use windows::Win32::Graphics::Dxgi::IDXGISurface;
 use windows::core::{Interface, w};
 
 use crate::RenderError;
+use crate::boxdraw;
 use crate::gpu::{Gpu, hresult_bits, map_d2d_error, map_err};
 use crate::target::{ensure_same_device, invalid_arg};
 use crate::text::{CellMetrics, FontSpec, TextSystem};
@@ -87,6 +88,16 @@ pub struct AtlasSlot {
     pub y: u16,
     /// 1, or 2 for a wide glyph.
     pub width_cells: u8,
+}
+
+/// A hand-drawn glyph ready for the texture: its pixel rectangle and BGRA rows
+/// (r = g = b = coverage, a = 255).
+struct BoxTile {
+    left: u32,
+    top: u32,
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
 }
 
 /// The glyph atlas of one font at one size, on the `Gpu` it was created with.
@@ -246,6 +257,12 @@ impl GlyphAtlas {
     /// slot, with Direct2D `DrawText` (so DirectWrite's system font fallback applies). Colour
     /// fonts are drawn as monochrome outlines: the atlas holds coverage only.
     ///
+    /// Box drawing and block elements (U+2500..U+259F, `boxdraw`) never reach the font: their
+    /// coverage is computed on the CPU for the whole tile, in the same whole-pixel cells the
+    /// texture is cut in and the grid shader samples, and uploaded with `UpdateSubresource`
+    /// after Direct2D's `EndDraw`. Styles do not change them, and a shape that fills its tile
+    /// meets the tile of the neighbouring cell without a seam.
+    ///
     /// # Errors
     /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the atlas
     /// (nothing is drawn); `RenderError::DeviceLost` if the device is gone; `RenderError::Hresult`
@@ -255,16 +272,89 @@ impl GlyphAtlas {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let result = self.rasterise_pending();
-        // SAFETY: releases Direct2D's cached resources; no drawing is in progress (every user
-        // of the shared device draws on this thread, between its own BeginDraw and EndDraw).
-        unsafe { self.d2d.ClearResources(0) };
-        result.map_err(|err| map_d2d_error(&err, "glyph rasterisation"))?;
+        let (text, tiles) = self.split_pending();
+        if !text.is_empty() {
+            let result = self.rasterise_text(&text);
+            // SAFETY: releases Direct2D's cached resources; no drawing is in progress (every
+            // user of the shared device draws on this thread, between its own BeginDraw and
+            // EndDraw).
+            unsafe { self.d2d.ClearResources(0) };
+            result.map_err(|err| map_d2d_error(&err, "glyph rasterisation"))?;
+        }
+        // Direct2D has ended its drawing (EndDraw submitted it to the immediate context), so the
+        // hand-drawn tiles are written after any text drawn into the texture.
+        for tile in &tiles {
+            self.upload_tile(gpu, tile);
+        }
         self.pending.clear();
         Ok(())
     }
 
-    fn rasterise_pending(&self) -> windows::core::Result<()> {
+    /// The queued glyphs still in their slot, split into those drawn with `DrawText` (key and
+    /// cell) and the hand-drawn box tiles (a box glyph whose coverage cannot be computed falls
+    /// back to the font).
+    fn split_pending(&self) -> (Vec<(GlyphKey, u32)>, Vec<BoxTile>) {
+        let (cell_w, cell_h) = (
+            whole_px(self.metrics.width_px),
+            whole_px(self.metrics.height_px),
+        );
+        let mut text = Vec::new();
+        let mut tiles = Vec::new();
+        for &(key, cell) in &self.pending {
+            // Skip glyphs evicted (and possibly replaced) since they were queued.
+            if self.packer.cell_of(key) != Some(cell) {
+                continue;
+            }
+            let slot = self.packer.slot(cell, key.wide);
+            let width = u32::from(slot.width_cells) * cell_w;
+            let shape = boxdraw::is_box_glyph(key.ch)
+                .then(|| boxdraw::coverage(key.ch, width, cell_h))
+                .flatten();
+            match shape {
+                Some(coverage) => tiles.push(BoxTile {
+                    left: u32::from(slot.x) * cell_w,
+                    top: u32::from(slot.y) * cell_h,
+                    width,
+                    height: cell_h,
+                    bgra: coverage.iter().flat_map(|&c| [c, c, c, 255]).collect(),
+                }),
+                None => text.push((key, cell)),
+            }
+        }
+        (text, tiles)
+    }
+
+    /// Writes `tile` into the atlas texture.
+    fn upload_tile(&self, gpu: &Gpu, tile: &BoxTile) {
+        let dst = D3D11_BOX {
+            left: tile.left,
+            top: tile.top,
+            front: 0,
+            right: tile.left + tile.width,
+            bottom: tile.top + tile.height,
+            back: 1,
+        };
+        debug_assert_eq!(
+            tile.bgra.len(),
+            tile.width as usize * tile.height as usize * 4
+        );
+        // SAFETY: the texture belongs to `gpu`'s device (checked by `flush`) and has usage
+        // DEFAULT; the box lies inside it (the slot comes from the packer, whose layout fits the
+        // texture); `bgra` holds `height` rows of `width * 4` bytes and outlives the call, which
+        // copies it.
+        unsafe {
+            gpu.context().UpdateSubresource(
+                &self.texture,
+                0,
+                Some(&raw const dst),
+                tile.bgra.as_ptr().cast(),
+                tile.width * 4,
+                0,
+            );
+        }
+    }
+
+    fn rasterise_text(&self, text: &[(GlyphKey, u32)]) -> windows::core::Result<()> {
         let (cell_w, cell_h) = (self.metrics.width_px, self.metrics.height_px);
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT {
@@ -304,11 +394,7 @@ impl GlyphAtlas {
             ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             ctx.BeginDraw();
             let mut utf16 = [0u16; 2];
-            for &(key, cell) in &self.pending {
-                // Skip glyphs evicted (and possibly replaced) since they were queued.
-                if self.packer.cell_of(key) != Some(cell) {
-                    continue;
-                }
+            for &(key, cell) in text {
                 let slot = self.packer.slot(cell, key.wide);
                 let left = f32::from(slot.x) * cell_w;
                 let top = f32::from(slot.y) * cell_h;

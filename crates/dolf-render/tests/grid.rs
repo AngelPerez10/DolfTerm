@@ -565,3 +565,167 @@ fn emoji_is_drawn_in_colour() {
     // The right half of the emoji is drawn too.
     assert!(cell_max(&r, &img, 1, 0) > 100);
 }
+
+// Box drawing and block elements (U+2500..U+259F) are drawn by hand, not by the font, so that
+// neighbouring cells tile without seams.
+
+/// Claude Code's block-art mascot, as it prints it (three rows).
+const MASCOT: [&str; 3] = [" ▐▛███▜▌", "▝▜█████▛▘", "  ▘▘ ▝▝"];
+
+/// A renderer for the terminal font at `dpi`.
+fn renderer_at(gpu: &Gpu, dpi: u32) -> GridRenderer {
+    GridRenderer::new(gpu, &TextSystem::new().unwrap(), FontSpec::terminal(dpi)).unwrap()
+}
+
+/// `frame_of` without a cursor, so only the cells are drawn.
+fn frame_without_cursor(cols: u16, rows: u16, bytes: &[u8]) -> RenderFrame {
+    let mut f = frame_of(cols, rows, bytes);
+    f.cursor = None;
+    f
+}
+
+/// Cell size of `r` in whole pixels.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "cell metrics are small whole positive pixel values"
+)]
+fn cell_px(r: &GridRenderer) -> (u32, u32) {
+    let m = r.metrics();
+    (m.width_px as u32, m.height_px as u32)
+}
+
+/// The pixels of the cells `cols` x `rows` (drawn at the default margin) that are not within 8
+/// of `color` on every channel, as (x, y) relative to the top-left of that rectangle.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the margin is a small whole positive pixel value"
+)]
+fn pixels_off(
+    r: &GridRenderer,
+    img: &Image,
+    cols: std::ops::Range<u32>,
+    rows: std::ops::Range<u32>,
+    color: [u8; 3],
+) -> Vec<(u32, u32)> {
+    let (cw, ch) = cell_px(r);
+    let (x0, y0) = (
+        MARGIN as u32 + cols.start * cw,
+        MARGIN as u32 + rows.start * ch,
+    );
+    let (x1, y1) = (MARGIN as u32 + cols.end * cw, MARGIN as u32 + rows.end * ch);
+    let mut off = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = pixel(img, x, y);
+            if (0..3).any(|k| p[k].abs_diff(color[k]) > 8) {
+                off.push((x - x0, y - y0));
+            }
+        }
+    }
+    off
+}
+
+#[test]
+fn golden_box_drawing() {
+    let text = format!(
+        "{}\r\n{}\r\n{}\r\n╭──╮\r\n│ab│\r\n╰──╯\r\n░▒▓█\r\n\x1b[7m█▀▄▌▐\x1b[0m",
+        MASCOT[0], MASCOT[1], MASCOT[2]
+    );
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    for (dpi, name) in [(96, "box_drawing"), (144, "box_drawing_144")] {
+        let mut r = renderer_at(&gpu, dpi);
+        let frame = frame_without_cursor(12, 8, text.as_bytes());
+        check_golden(name, &draw(&gpu, &mut r, &frame, true));
+    }
+}
+
+#[test]
+fn full_blocks_leave_no_seam() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let frame = frame_without_cursor(6, 4, "\x1b[97m████\r\n████\r\n████".as_bytes());
+    for dpi in [96, 120, 144] {
+        let mut r = renderer_at(&gpu, dpi);
+        let img = draw(&gpu, &mut r, &frame, true);
+        let off = pixels_off(&r, &img, 0..4, 0..3, [0xff, 0xff, 0xff]);
+        assert!(
+            off.is_empty(),
+            "dpi {dpi}: {} pixels not white, first {:?}",
+            off.len(),
+            &off[..off.len().min(8)]
+        );
+        // Nothing leaks into the cells right of and below the blocks.
+        assert!(
+            pixels_off(&r, &img, 4..6, 0..4, [0, 0, 0]).is_empty(),
+            "dpi {dpi}"
+        );
+        assert!(
+            pixels_off(&r, &img, 0..4, 3..4, [0, 0, 0]).is_empty(),
+            "dpi {dpi}"
+        );
+    }
+}
+
+#[test]
+fn box_glyph_fills_the_slot_the_shader_samples() {
+    // Font sizes between whole pixels. `cell_metrics` snaps every metric to whole pixels (the
+    // shader requires it), so the atlas tile is cut in the same whole-pixel cells the shader
+    // samples; a box glyph must fill that tile exactly, whatever the font's own outline does.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let text = TextSystem::new().unwrap();
+    for size_px in [13.3, 15.7, 17.45] {
+        let font = FontSpec {
+            size_px,
+            ..FontSpec::terminal(96)
+        };
+        let m = text.cell_metrics(&font).unwrap();
+        assert_eq!((m.width_px.fract(), m.height_px.fract()), (0.0, 0.0));
+        let mut r = GridRenderer::new(&gpu, &text, font).unwrap();
+        let frame = frame_without_cursor(7, 1, "\x1b[97m█████".as_bytes());
+        let img = draw(&gpu, &mut r, &frame, true);
+        let off = pixels_off(&r, &img, 0..5, 0..1, [0xff, 0xff, 0xff]);
+        assert!(
+            off.is_empty(),
+            "size {size_px}: {} pixels not white, first {:?}",
+            off.len(),
+            &off[..off.len().min(8)]
+        );
+        assert!(
+            pixels_off(&r, &img, 5..7, 0..1, [0, 0, 0]).is_empty(),
+            "size {size_px}"
+        );
+    }
+}
+
+#[test]
+fn styles_and_wide_keys_draw_the_same_shape() {
+    // '█' normal (column 0), bold (1) and italic (2); a wide '▀' in columns 4-5.
+    let mut frame =
+        frame_without_cursor(8, 1, "\x1b[97m█\x1b[1m█\x1b[22;3m█\x1b[23m ▀ ".as_bytes());
+    frame.cells[4].flags = frame.cells[4].flags | CellFlags::WIDE;
+    frame.cells[5].flags = frame.cells[5].flags | CellFlags::WIDE_SPACER;
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let img = draw(&gpu, &mut r, &frame, true);
+    let white = [0xff, 0xff, 0xff];
+    for col in 0..3 {
+        let off = pixels_off(&r, &img, col..col + 1, 0..1, white);
+        assert!(
+            off.is_empty(),
+            "column {col}: {} pixels not white",
+            off.len()
+        );
+    }
+    // The wide upper half block fills the top half of both cells and nothing below it.
+    let (cw, ch) = cell_px(&r);
+    let off = pixels_off(&r, &img, 4..6, 0..1, white);
+    let top: Vec<_> = off.iter().filter(|&&(_, y)| y < ch / 2).collect();
+    assert!(
+        top.is_empty(),
+        "top half not full: {:?}",
+        &top[..top.len().min(8)]
+    );
+    let bottom = usize::try_from(2 * cw * (ch - ch / 2)).unwrap();
+    assert_eq!(off.len(), bottom, "bottom half not empty");
+}

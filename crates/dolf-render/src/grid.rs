@@ -25,6 +25,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 
 use crate::atlas::{AtlasSlot, GlyphAtlas, GlyphKey};
+use crate::boxdraw;
 use crate::color_atlas::{ColorAtlas, ColorClassifier};
 use crate::gpu::{Gpu, hresult_bits, map_err};
 use crate::target::{RenderTarget, clear_color, ensure_same_device, flag_bits, invalid_arg};
@@ -459,8 +460,12 @@ impl GridRenderer {
 
     /// The atlas slot of `key` and whether it is in the colour atlas. Glyphs already in either
     /// atlas keep their place; a new glyph is classified once and inserted into the colour atlas
-    /// (created here on first use) or the grayscale one.
+    /// (created here on first use) or the grayscale one. Box drawing and block elements are
+    /// drawn by hand into the grayscale atlas (`boxdraw`), so they are never classified.
     fn glyph_slot(&mut self, gpu: &Gpu, key: GlyphKey) -> Result<(AtlasSlot, bool), RenderError> {
+        if boxdraw::is_box_glyph(key.ch) {
+            return self.atlas.get_or_insert(key).map(|slot| (slot, false));
+        }
         if let Some(slot) = self.color.as_mut().and_then(|c| c.lookup(key)) {
             return Ok((slot, true));
         }

@@ -1472,3 +1472,94 @@ fn usage_range_click_and_wheel_change_the_view() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
+
+// Block and box glyphs (U+2500..U+259F) are drawn by hand so that cells tile without seams.
+
+/// Claude Code's block-art mascot, as it prints it.
+const MASCOT: [&str; 3] = [" ▐▛███▜▌", "▝▜█████▛▘", "  ▘▘ ▝▝"];
+
+/// Writes `shot` as a 32-bit top-down BMP (`DOLF_E2E_CAPTURE_DIR` keeps it for a report).
+fn write_bmp(path: &std::path::Path, shot: &ui_probe::Capture) {
+    let size = u32::try_from(shot.bgra.len()).unwrap();
+    let mut out = Vec::with_capacity(54 + shot.bgra.len());
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&(54 + size).to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&54u32.to_le_bytes());
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&i32::try_from(shot.width).unwrap().to_le_bytes());
+    // A negative height: rows top to bottom, as captured.
+    out.extend_from_slice(&(-i32::try_from(shot.height).unwrap()).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&32u16.to_le_bytes());
+    for v in [0u32, size, 2835, 2835, 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(&shot.bgra);
+    std::fs::write(path, out).unwrap();
+}
+
+#[test]
+fn claude_mascot_renders_without_seams() {
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    let text = MASCOT.join("\r\n") + "\r\n";
+    std::fs::write(app.work_dir().join("mascot.txt"), text).unwrap();
+    // UTF-8 output code page (on a line of its own: cmd applies it from the next line on),
+    // then the mascot at the top of a cleared screen.
+    app.type_text(hwnd, "chcp 65001>nul\r");
+    app.type_text(hwnd, "cls&type mascot.txt&title DOLFMASCOT\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "DOLFMASCOT");
+    assert!(title.is_ok(), "the shell did not answer: {title:?}");
+    let shot = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .expect("the window did not settle");
+    if let Some(dir) = std::env::var_os("DOLF_E2E_CAPTURE_DIR") {
+        write_bmp(&PathBuf::from(dir).join("claude_mascot.bmp"), &shot);
+    }
+
+    let m = dolf_render::TextSystem::new()
+        .unwrap()
+        .cell_metrics(&dolf_render::FontSpec::terminal(ui_probe::window_dpi(hwnd)))
+        .unwrap();
+    let (cw, ch) = (common::px(m.width_px), common::px(m.height_px));
+    let (first_x, first_y) = Dolfterm::first_cell(hwnd);
+    let (x0, y0) = (first_x - 3, first_y - 3);
+    // Foreground #e5e5e5 on the dark terminal background.
+    let lit = |x: i32, y: i32| (0..3).all(|k| ((pixel(&shot, (x, y)) >> (8 * k)) & 0xFF) >= 0x80);
+    // Every pixel of a rectangle (cells, 1 px inside its outer edges: only the seams between
+    // its cells matter) is foreground.
+    let solid = |xs: std::ops::Range<i32>, ys: std::ops::Range<i32>, what: &str| {
+        let holes: Vec<(i32, i32)> = ys
+            .flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| !lit(x, y))
+            .collect();
+        assert!(
+            holes.is_empty(),
+            "{what}: {} background pixels, first {:?}",
+            holes.len(),
+            &holes[..holes.len().min(8)]
+        );
+    };
+    // "███" of row 0 (columns 3-5) over "█████" of row 1: no line between the rows.
+    solid(
+        x0 + 3 * cw + 1..x0 + 6 * cw - 1,
+        y0 + 1..y0 + 2 * ch - 1,
+        "rows 0-1, columns 3-5",
+    );
+    // Row 1, columns 2-6: no line between the columns.
+    solid(
+        x0 + 2 * cw + 1..x0 + 7 * cw - 1,
+        y0 + ch + 1..y0 + 2 * ch - 1,
+        "row 1, columns 2-6",
+    );
+    // The top half of row 0 from the middle of '▐' (column 1) to the middle of '▌' (column 7).
+    solid(
+        x0 + cw + cw / 2 + 1..x0 + 7 * cw + cw / 2 - 1,
+        y0 + 1..y0 + ch / 2 - 1,
+        "top of row 0",
+    );
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}

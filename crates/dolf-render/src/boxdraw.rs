@@ -484,8 +484,6 @@ fn fill(out: &mut [u8], w: u32, h: u32, r: Rect) {
 /// Coverage of `ch` for a `width` by `height` cell, row by row (`width * height` bytes).
 ///
 /// `None` when `ch` is not a box glyph, or the cell is empty or too large to address.
-// Only the tests call this until the renderer uses it (Task 3 removes the attribute).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn coverage(ch: char, width: u32, height: u32) -> Option<Vec<u8>> {
     if !is_box_glyph(ch) || width == 0 || height == 0 {
         return None;
