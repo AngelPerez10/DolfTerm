@@ -205,30 +205,9 @@ pub(crate) fn dragged_tree(
             })
         })
     };
-    // The tree stops the line at the minimum of bare cells; the padding is checked here.
-    let moved = |to: i32| {
-        let mut tree = term.tree.clone();
-        tree.drag(sep, to, area, whole_cell(cell));
-        tree
-    };
-    let mut tree = moved(to_px);
-    if !fits(&tree) {
-        // The farthest position towards `to_px` that fits; where the line is now always does.
-        let mut ok = match sep.dir {
-            SplitDir::Right => sep.rect.x,
-            SplitDir::Down => sep.rect.y,
-        };
-        let mut bad = to_px;
-        while (bad - ok).abs() > 1 {
-            let mid = ok + (bad - ok) / 2;
-            if fits(&moved(mid)) {
-                ok = mid;
-            } else {
-                bad = mid;
-            }
-        }
-        tree = moved(ok);
-    }
+    // The tree stops the line at the minimum of bare cells; the padding is checked by `fits`.
+    let mut tree = term.tree.clone();
+    tree.drag_within(sep, to_px, area, whole_cell(cell), fits);
     // Compared by the layout: the same line at another ratio is no move.
     let changed = tree.layout(area, SEPARATOR_PX) != term.tree.layout(area, SEPARATOR_PX);
     changed.then_some(tree)

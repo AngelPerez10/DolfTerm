@@ -236,6 +236,20 @@ impl PaneTree {
     /// smaller is not made smaller); when the split cannot hold two minimum panes, or the split
     /// `sep` names no longer exists, nothing moves.
     pub fn drag(&mut self, sep: &Separator, to_px: i32, area: RectPx, cell: (u32, u32)) {
+        self.drag_within(sep, to_px, area, cell, |_| true);
+    }
+
+    /// [`PaneTree::drag`] that also stops where `fits` rejects the moved tree. `fits` must be
+    /// monotonic: if it accepts a line position it accepts every position between it and the
+    /// current one (as any per-pane minimum is).
+    pub fn drag_within(
+        &mut self,
+        sep: &Separator,
+        to_px: i32,
+        area: RectPx,
+        cell: (u32, u32),
+        fits: impl Fn(&PaneTree) -> bool,
+    ) {
         let Some(node_index) = self.split_between(sep.between) else {
             return;
         };
@@ -274,26 +288,35 @@ impl PaneTree {
             .into_iter()
             .map(|i| (i, cells(rects[i], cell)))
             .collect();
-        // From the wanted size back towards the current one, the first that keeps every pane of
-        // both halves at its minimum wins; the current size always does.
-        let delta = if wanted < current { 1 } else { -1 };
-        let mut size = wanted;
-        loop {
+        let candidate = |size: i32| {
+            #[cfg(test)]
+            DRAG_TRIALS.with(|n| n.set(n.get() + 1));
             let mut next = self.clone();
             next.set_ratio(node_index, size, avail);
             let after = next.rects(area, sep_px);
             let ok = before.iter().all(|&(i, (c0, r0))| {
                 let (c, r) = cells(after[i], cell);
                 c >= c0.min(MIN_COLS) && r >= r0.min(MIN_ROWS)
-            });
-            if ok {
-                *self = next;
-                return;
+            }) && fits(&next);
+            ok.then_some(next)
+        };
+        if let Some(next) = candidate(wanted) {
+            *self = next;
+            return;
+        }
+        // Every pane shrinks monotonically as the line moves away from where it is, so the
+        // sizes that fit run from the current one towards `wanted`: bisect for the farthest.
+        let (mut good, mut bad) = (current, wanted);
+        while (bad - good).abs() > 1 {
+            let mid = good + (bad - good) / 2;
+            if candidate(mid).is_some() {
+                good = mid;
+            } else {
+                bad = mid;
             }
-            if size == current {
-                return;
-            }
-            size += delta;
+        }
+        if let Some(next) = candidate(good) {
+            *self = next;
         }
     }
 
@@ -608,6 +631,12 @@ fn overlap_x(a: RectPx, b: RectPx) -> i64 {
 
 fn overlap_y(a: RectPx, b: RectPx) -> i64 {
     bottom(a).min(bottom(b)) - i64::from(a.y).max(i64::from(b.y))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many candidate sizes [`PaneTree::drag`] has tried on this thread (tests only).
+    static DRAG_TRIALS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

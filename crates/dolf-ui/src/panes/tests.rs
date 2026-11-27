@@ -232,6 +232,31 @@ fn drag_stops_at_the_minimum() {
 }
 
 #[test]
+fn a_huge_overshoot_lands_at_the_minimum_in_few_steps() {
+    // A drag far past the minimum must not walk back pixel by pixel.
+    for (area, dir, to) in [
+        (rect(0, 0, 100_000, 600), SplitDir::Right, 0),
+        (rect(0, 0, 100_000, 600), SplitDir::Right, i32::MAX),
+        (rect(0, 0, 600, 100_000), SplitDir::Down, i32::MIN),
+    ] {
+        let mut t = PaneTree::new(A);
+        assert!(t.split(A, dir, B, area, CELL));
+        let sep = t.layout(area, 1).separators[0];
+        DRAG_TRIALS.with(|n| n.set(0));
+        t.drag(&sep, to, area, CELL);
+        let trials = DRAG_TRIALS.with(std::cell::Cell::get);
+        assert!(trials <= 40, "{trials} trials");
+        let l = t.layout(area, 1);
+        let shrunk = if to <= 0 { A } else { B };
+        let r = rect_of(&l, shrunk);
+        match dir {
+            SplitDir::Right => assert_eq!(r.w, 200, "20 columns exactly"),
+            SplitDir::Down => assert_eq!(r.h, 100, "5 rows exactly"),
+        }
+    }
+}
+
+#[test]
 fn a_stale_separator_never_drags_another_split() {
     let area = rect(0, 0, 1000, 600);
     // `[A | [B | C]]`: both splits run the same way.
