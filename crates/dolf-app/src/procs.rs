@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -20,10 +21,13 @@ use dolf_platform::process::{find_descendant, process_creation_time, snapshot_pr
 use tracing::{debug, warn};
 
 use super::agents::agent_of_exe;
+use super::lock;
 use super::tabs::TabId;
 
 /// Least time between two process snapshots.
 pub(crate) const SNAPSHOT_EVERY: Duration = Duration::from_secs(2);
+/// The thread's name, also the only thing its own logs carry.
+const THREAD: &str = "dolf-procs";
 
 /// What the worker found: for each tab asked about, the agent (index in `AGENTS`) under its
 /// shell, if any.
@@ -38,17 +42,19 @@ fn schedule(pending: bool, last_snapshot: Option<Instant>, now: Instant) -> Opti
     Some(last_snapshot.map_or(now, |last| (last + SNAPSHOT_EVERY).max(now)))
 }
 
-/// The requests waiting for the next snapshot.
+/// The requests waiting for the next snapshot, shared by the requesting thread and the worker.
 #[derive(Debug, Default)]
 struct Batch {
-    /// The latest shell PID asked about, per tab.
+    /// The latest shell PID asked about, per tab: at most one entry per tab.
     pending: HashMap<TabId, u32>,
     last_snapshot: Option<Instant>,
 }
 
 impl Batch {
-    fn add(&mut self, tab: TabId, shell_pid: u32, _at: Instant) {
-        self.pending.insert(tab, shell_pid);
+    /// Adds a request; true if the tab was not pending yet (only then is the worker nudged, so
+    /// the channel holds at most one message per tab).
+    fn add(&mut self, tab: TabId, shell_pid: u32) -> bool {
+        self.pending.insert(tab, shell_pid).is_none()
     }
 
     fn due(&self, now: Instant) -> Option<Instant> {
@@ -64,19 +70,13 @@ impl Batch {
     }
 }
 
-/// One request to the worker.
-#[derive(Debug)]
-struct Request {
-    tab: TabId,
-    shell_pid: u32,
-    at: Instant,
-}
-
 /// The handle of the `dolf-procs` thread. Dropping it ends and joins the thread (bounded: at
 /// most one snapshot in progress).
 #[derive(Debug)]
 pub(crate) struct ProcWorker {
-    tx: Option<Sender<Request>>,
+    batch: Arc<Mutex<Batch>>,
+    /// Nudges the worker when a tab becomes pending.
+    tx: Option<Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -92,47 +92,54 @@ impl ProcWorker {
         mut scan: impl FnMut(&[(TabId, u32)]) -> Found + Send + 'static,
         deliver: impl Fn(Found) + Send + 'static,
     ) -> io::Result<Self> {
-        let (tx, rx) = mpsc::channel::<Request>();
-        let thread = thread::Builder::new()
-            .name("dolf-procs".into())
-            .spawn(move || {
-                let mut batch = Batch::default();
-                loop {
-                    let now = Instant::now();
-                    let got = match batch.due(now) {
-                        None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                        Some(at) if at > now => rx.recv_timeout(at - now),
-                        Some(_) => Err(RecvTimeoutError::Timeout),
-                    };
-                    match got {
-                        Ok(r) => batch.add(r.tab, r.shell_pid, r.at),
-                        Err(RecvTimeoutError::Timeout) => {
-                            let tabs = batch.take(Instant::now());
-                            let found = scan(&tabs);
-                            if !found.is_empty() {
-                                deliver(found);
-                            }
+        let (tx, rx) = mpsc::channel::<()>();
+        let batch = Arc::new(Mutex::new(Batch::default()));
+        let shared = Arc::clone(&batch);
+        let thread = thread::Builder::new().name(THREAD.into()).spawn(move || {
+            loop {
+                let now = Instant::now();
+                let due = lock(&shared).due(now);
+                let got = match due {
+                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                    Some(at) if at > now => rx.recv_timeout(at - now),
+                    Some(_) => Err(RecvTimeoutError::Timeout),
+                };
+                match got {
+                    // A nudge: the batch is looked at again.
+                    Ok(()) => {}
+                    Err(RecvTimeoutError::Timeout) => {
+                        let tabs = lock(&shared).take(Instant::now());
+                        if tabs.is_empty() {
+                            continue;
                         }
-                        Err(RecvTimeoutError::Disconnected) => return,
+                        let found = scan(&tabs);
+                        if !found.is_empty() {
+                            deliver(found);
+                        }
                     }
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
-            })?;
+            }
+        })?;
         Ok(Self {
+            batch,
             tx: Some(tx),
             thread: Some(thread),
         })
     }
 
     /// Asks which agent runs under `shell_pid`, the shell of `tab`. Answered by a later
-    /// delivery, batched with the other requests.
-    pub(crate) fn request(&self, tab: TabId, shell_pid: u32, now: Instant) {
+    /// delivery, batched with the other requests. A request for a tab already pending only
+    /// updates its shell PID, so the work queued is bounded by the number of tabs.
+    pub(crate) fn request(&self, tab: TabId, shell_pid: u32) {
+        if !lock(&self.batch).add(tab, shell_pid) {
+            return;
+        }
         if let Some(tx) = &self.tx {
-            // The thread only ends when `tx` is dropped, so the send cannot fail before.
-            let _ = tx.send(Request {
-                tab,
-                shell_pid,
-                at: now,
-            });
+            // Fails only if the thread ended early (its `scan` or `deliver` panicked).
+            if tx.send(()).is_err() {
+                warn!(thread = THREAD, "process worker gone; request dropped");
+            }
         }
     }
 }
@@ -140,8 +147,10 @@ impl ProcWorker {
 impl Drop for ProcWorker {
     fn drop(&mut self) {
         drop(self.tx.take());
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            warn!(thread = THREAD, "thread panicked");
         }
     }
 }
@@ -190,14 +199,14 @@ mod tests {
         let t0 = Instant::now();
         let mut b = Batch::default();
         // A first request is served at once.
-        b.add(TabId(1), 100, t0);
+        assert!(b.add(TabId(1), 100));
         assert_eq!(b.due(t0), Some(t0));
         assert_eq!(b.take(t0), vec![(TabId(1), 100)]);
         assert_eq!(b.due(t0), None);
         // Eight requests within the next second all wait for the same snapshot.
         for i in 0..8u32 {
             let at = t0 + ms(100 + u64::from(i) * 120);
-            b.add(TabId(u64::from(i) + 1), 100 + i, at);
+            assert!(b.add(TabId(u64::from(i) + 1), 100 + i));
             assert_eq!(b.due(at), Some(t0 + SNAPSHOT_EVERY));
         }
         let mut snapshots = 0;
@@ -222,10 +231,10 @@ mod tests {
         assert_eq!(schedule(true, Some(t), t + ms(2500)), Some(t + ms(2500)));
         // The same tab asking again keeps only its latest shell pid.
         let mut b = Batch::default();
-        b.add(TabId(3), 7, t);
+        assert!(b.add(TabId(3), 7));
         b.take(t);
-        b.add(TabId(3), 7, t + ms(500));
-        b.add(TabId(3), 9, t + ms(600));
+        assert!(b.add(TabId(3), 7));
+        assert!(!b.add(TabId(3), 9));
         assert_eq!(b.due(t + ms(600)), Some(t + ms(2000)));
         assert_eq!(b.take(t + ms(2000)), vec![(TabId(3), 9)]);
     }
@@ -246,15 +255,15 @@ mod tests {
             },
         )
         .unwrap();
-        w.request(TabId(1), 1, Instant::now());
+        w.request(TabId(1), 1);
         assert_eq!(
             out_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             vec![(TabId(1), Some(0))]
         );
         // Two requests during the throttle: one trailing snapshot for both.
         let started = Instant::now();
-        w.request(TabId(1), 1, Instant::now());
-        w.request(TabId(2), 2, Instant::now());
+        w.request(TabId(1), 1);
+        w.request(TabId(2), 2);
         let mut found = out_rx.recv_timeout(Duration::from_secs(10)).unwrap();
         found.sort_unstable_by_key(|&(t, _)| t);
         assert_eq!(found, vec![(TabId(1), Some(0)), (TabId(2), None)]);
@@ -275,10 +284,53 @@ mod tests {
             let _ = tx.send(found);
         })
         .unwrap();
-        w.request(TabId(1), std::process::id(), Instant::now());
+        w.request(TabId(1), std::process::id());
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(10)).unwrap(),
             vec![(TabId(1), None)]
+        );
+    }
+
+    #[test]
+    fn repeated_requests_for_a_pending_tab_are_dropped() {
+        // Only the first request of a pending tab nudges the worker; the rest update the PID.
+        let mut b = Batch::default();
+        assert!(b.add(TabId(1), 10));
+        for _ in 0..1000 {
+            assert!(!b.add(TabId(1), 11));
+        }
+        assert!(b.add(TabId(2), 20));
+        assert_eq!(b.pending.len(), 2);
+        assert_eq!(b.take(Instant::now()), vec![(TabId(1), 11), (TabId(2), 20)]);
+        assert!(b.add(TabId(1), 11));
+
+        // On the worker: a flood of requests during the throttle gives one batch, one per tab.
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let (out_tx, out_rx) = mpsc::channel();
+        let w = ProcWorker::spawn_with(
+            move |tabs: &[(TabId, u32)]| {
+                let _ = seen_tx.send(tabs.to_vec());
+                tabs.iter().map(|&(t, _)| (t, None)).collect()
+            },
+            move |found| {
+                let _ = out_tx.send(found);
+            },
+        )
+        .unwrap();
+        w.request(TabId(1), 1);
+        out_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        for i in 0..1000 {
+            w.request(TabId(1), 1 + i % 2);
+            w.request(TabId(2), 2);
+        }
+        assert_eq!(
+            out_rx.recv_timeout(Duration::from_secs(10)).unwrap().len(),
+            2
+        );
+        assert!(out_rx.recv_timeout(ms(500)).is_err());
+        assert_eq!(
+            seen_rx.try_iter().collect::<Vec<_>>(),
+            vec![vec![(TabId(1), 1)], vec![(TabId(1), 2), (TabId(2), 2)]]
         );
     }
 }

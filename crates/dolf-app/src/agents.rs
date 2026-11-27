@@ -67,12 +67,20 @@ pub(crate) struct AgentTrack {
     quiet_until: Option<Instant>,
     /// When an output-driven Working turns into Done.
     calm_at: Option<Instant>,
+    /// When the session has been calm long enough for one more process snapshot (to see whether
+    /// the agent is still there). Kept in both modes, latched or not.
+    check_at: Option<Instant>,
 }
 
 impl AgentTrack {
     /// The session wrote output.
     pub(crate) fn on_output(&mut self, now: Instant) {
-        if self.agent.is_none() || self.latched || self.quiet_until.is_some_and(|q| now < q) {
+        if self.agent.is_none() {
+            return;
+        }
+        // Any output, echo included, postpones the post-calm check.
+        self.check_at = Some(now + CALM);
+        if self.latched || self.quiet_until.is_some_and(|q| now < q) {
             return;
         }
         self.activity = Some(Activity::Working);
@@ -81,7 +89,7 @@ impl AgentTrack {
 
     /// The user acted on the session (a key, a paste, a resize or a focus change).
     pub(crate) fn on_user_input(&mut self, now: Instant, kind: InputKind) {
-        self.quiet_until = Some(now + ECHO_WINDOW);
+        self.input(now);
         if matches!(kind, InputKind::Key | InputKind::Paste) {
             self.clear_done();
         }
@@ -89,8 +97,17 @@ impl AgentTrack {
 
     /// The tab became the active one.
     pub(crate) fn on_activate(&mut self, now: Instant) {
-        self.quiet_until = Some(now + ECHO_WINDOW);
+        self.input(now);
         self.clear_done();
+    }
+
+    /// Opens the echo window. While output drives Working, the calm also runs from the input:
+    /// the output it hides is not counted, so the calm must not end in the middle of typing.
+    fn input(&mut self, now: Instant) {
+        self.quiet_until = Some(now + ECHO_WINDOW);
+        if let Some(at) = &mut self.calm_at {
+            *at = (*at).max(now + CALM);
+        }
     }
 
     /// The session reported `OSC 9;4` progress. Ignored without an agent (it is the shell's).
@@ -125,19 +142,37 @@ impl AgentTrack {
         self.activity = None;
         self.latched = false;
         self.calm_at = None;
+        self.check_at = None;
     }
 
-    /// The next instant at which [`AgentTrack::on_deadline`] must run, if any.
+    /// The next instant at which [`AgentTrack::on_deadline`] must run, if any: the earlier of
+    /// the calm and the post-calm check. None without an agent.
     pub(crate) fn deadline(&self) -> Option<Instant> {
-        self.calm_at
+        match (self.calm_at, self.check_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
-    /// The deadline (or a later instant) arrived.
-    pub(crate) fn on_deadline(&mut self, now: Instant) {
+    /// When one more process snapshot is due because the session went calm ([`CALM`] after the
+    /// last output while an agent is detected, latched or not), so an agent that died silently
+    /// is cleared.
+    pub(crate) fn snapshot_check_at(&self) -> Option<Instant> {
+        self.check_at
+    }
+
+    /// The deadline (or a later instant) arrived. Returns whether the post-calm check came due:
+    /// the caller then requests a process snapshot for the tab.
+    pub(crate) fn on_deadline(&mut self, now: Instant) -> bool {
         if self.calm_at.is_some_and(|at| now >= at) {
             self.calm_at = None;
             self.activity = Some(Activity::Done);
         }
+        let check = self.check_at.is_some_and(|at| now >= at);
+        if check {
+            self.check_at = None;
+        }
+        check
     }
 
     /// The agent detected in the session, as an index in [`AGENTS`].
@@ -276,8 +311,10 @@ mod tests {
         a.on_output(t0);
         a.on_progress(Progress::Indeterminate, t0 + ms(100));
         assert_eq!(a.activity(), Activity::Working);
-        // The OSC decides: no calm deadline, output and calm change nothing.
-        assert_eq!(a.deadline(), None);
+        // The OSC decides: no calm to Done (only the post-calm check of the output at t0),
+        // output and calm change nothing.
+        assert_eq!(a.deadline(), Some(t0 + CALM));
+        assert_eq!(a.snapshot_check_at(), Some(t0 + CALM));
         for n in 1..=10 {
             a.on_output(t0 + s(n));
         }
@@ -294,7 +331,8 @@ mod tests {
         a.on_agent(CLAUDE, t0 + s(24));
         a.on_progress(Progress::Warning(50), t0 + s(24));
         assert_eq!(a.activity(), Activity::Working);
-        assert_eq!(a.deadline(), None);
+        // Only the check of the output at 22 s is pending.
+        assert_eq!(a.deadline(), Some(t0 + s(22) + CALM));
         a.on_agent(None, t0 + s(25));
         assert_eq!(a.activity(), Activity::Idle);
         assert_eq!(a.agent(), None);
@@ -315,6 +353,73 @@ mod tests {
         b.on_output(t0 + ms(20));
         assert_eq!(b.activity(), Activity::Working);
         assert_eq!(b.deadline(), Some(t0 + ms(20) + CALM));
+    }
+
+    #[test]
+    fn typing_while_working_never_shows_done() {
+        let t0 = Instant::now();
+        let mut a = AgentTrack::default();
+        a.on_agent(CLAUDE, t0);
+        a.on_output(t0);
+        // A key every 300 ms for 6 s; the agent's output in between falls in the echo window.
+        let mut t = t0;
+        for _ in 0..20 {
+            t += ms(300);
+            a.on_user_input(t, InputKind::Key);
+            a.on_output(t + ms(100));
+            a.on_deadline(t + ms(299));
+            assert_eq!(a.activity(), Activity::Working);
+        }
+        // Typing stops: Done 3 s after the last key.
+        assert_eq!(a.deadline(), Some(t + CALM));
+        a.on_deadline(t + ms(2999));
+        assert_eq!(a.activity(), Activity::Working);
+        a.on_deadline(t + CALM);
+        assert_eq!(a.activity(), Activity::Done);
+        // Input after Done does not schedule a calm again.
+        a.on_user_input(t + s(10), InputKind::Resize);
+        a.on_deadline(t + s(20));
+        assert_eq!(a.activity(), Activity::Done);
+    }
+
+    fn s(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn calm_check_runs_in_both_modes_and_once() {
+        let t0 = Instant::now();
+        // Latched: no calm to Done, but a check 3 s after the last output.
+        let mut a = AgentTrack::default();
+        a.on_agent(CLAUDE, t0);
+        assert_eq!(a.snapshot_check_at(), None);
+        a.on_progress(Progress::Indeterminate, t0);
+        assert_eq!(a.deadline(), None);
+        a.on_output(t0 + s(1));
+        a.on_output(t0 + s(2));
+        assert_eq!(a.snapshot_check_at(), Some(t0 + s(2) + CALM));
+        assert_eq!(a.deadline(), Some(t0 + s(5)));
+        assert!(!a.on_deadline(t0 + s(4)));
+        assert!(a.on_deadline(t0 + s(5)));
+        // Once: the check is consumed, the latched state is unchanged.
+        assert_eq!(a.deadline(), None);
+        assert!(!a.on_deadline(t0 + s(60)));
+        assert_eq!(a.activity(), Activity::Working);
+        // Echo output also postpones the check.
+        a.on_user_input(t0 + s(10), InputKind::Key);
+        a.on_output(t0 + s(10) + ms(100));
+        assert_eq!(a.snapshot_check_at(), Some(t0 + s(10) + ms(100) + CALM));
+        // The agent going away drops it.
+        a.on_agent(None, t0 + s(11));
+        assert_eq!(a.deadline(), None);
+        // Output mode: the check comes due with the calm.
+        let mut b = AgentTrack::default();
+        b.on_agent(CLAUDE, t0);
+        b.on_output(t0);
+        assert_eq!(b.snapshot_check_at(), Some(t0 + CALM));
+        assert!(b.on_deadline(t0 + CALM));
+        assert_eq!(b.activity(), Activity::Done);
+        assert_eq!(b.deadline(), None);
     }
 
     #[test]
