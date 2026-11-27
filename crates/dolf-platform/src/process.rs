@@ -10,7 +10,9 @@ use std::fmt;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStringExt;
 
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, GetLastError, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_NO_MORE_FILES, FILETIME, GetLastError, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -47,7 +49,8 @@ impl fmt::Debug for ProcessEntry {
 /// Every process in the system (a Toolhelp snapshot).
 ///
 /// # Errors
-/// [`PlatformError::Win32`] if the snapshot cannot be taken.
+/// [`PlatformError::Win32`] if the snapshot cannot be taken or walking it fails for any reason
+/// other than its end (a partial list would make every tab lose its agent).
 pub fn snapshot_processes() -> Result<Vec<ProcessEntry>, PlatformError> {
     // SAFETY: plain call; the returned handle is closed below on every path.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
@@ -62,6 +65,7 @@ pub fn snapshot_processes() -> Result<Vec<ProcessEntry>, PlatformError> {
     // SAFETY: `snapshot` is a valid process snapshot and `entry` a live PROCESSENTRY32W whose
     // dwSize is set, as both calls require.
     let mut more = unsafe { Process32FirstW(snapshot, &raw mut entry) } != 0;
+    let mut call = "Process32FirstW";
     while more {
         let len = entry
             .szExeFile
@@ -77,10 +81,25 @@ pub fn snapshot_processes() -> Result<Vec<ProcessEntry>, PlatformError> {
         });
         // SAFETY: as above.
         more = unsafe { Process32NextW(snapshot, &raw mut entry) } != 0;
+        call = "Process32NextW";
     }
+    // Read before `CloseHandle` can overwrite it.
+    // SAFETY: GetLastError has no preconditions; it reads the calling thread's error slot.
+    let code = unsafe { GetLastError() };
     // SAFETY: the snapshot handle is owned here and closed once.
     unsafe { CloseHandle(snapshot) };
+    end_of_walk(call, code)?;
     Ok(out)
+}
+
+/// How a walk of a snapshot ended, from the Win32 `code` of the failed `call`: only
+/// `ERROR_NO_MORE_FILES` is the end of the list.
+fn end_of_walk(call: &'static str, code: u32) -> Result<(), PlatformError> {
+    if code == ERROR_NO_MORE_FILES {
+        Ok(())
+    } else {
+        Err(PlatformError::Win32 { call, code })
+    }
 }
 
 /// Creation time of process `pid` as a FILETIME in 100 ns ticks, or `None` if it cannot be
@@ -176,6 +195,7 @@ fn last_error(call: &'static str) -> PlatformError {
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_BAD_LENGTH};
 
     fn e(pid: u32, parent_pid: u32, exe: &str) -> ProcessEntry {
         ProcessEntry {
@@ -252,6 +272,20 @@ mod tests {
         let text = format!("{:?}", e(1, 2, "claude.exe"));
         assert!(!text.contains("claude.exe"), "{text}");
         assert!(text.contains('1'));
+    }
+
+    #[test]
+    fn only_no_more_files_ends_the_walk() {
+        assert!(end_of_walk("Process32NextW", ERROR_NO_MORE_FILES).is_ok());
+        for code in [ERROR_ACCESS_DENIED, ERROR_BAD_LENGTH, 0] {
+            assert!(
+                matches!(
+                    end_of_walk("Process32NextW", code),
+                    Err(PlatformError::Win32 { call: "Process32NextW", code: c }) if c == code
+                ),
+                "{code}"
+            );
+        }
     }
 
     #[test]

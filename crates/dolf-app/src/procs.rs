@@ -15,7 +15,10 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use dolf_platform::process::{find_descendant, process_creation_time, snapshot_processes};
+use dolf_platform::PlatformError;
+use dolf_platform::process::{
+    ProcessEntry, find_descendant, process_creation_time, snapshot_processes,
+};
 use tracing::{debug, warn};
 
 use super::agents::agent_of_exe;
@@ -153,10 +156,16 @@ impl Drop for ProcWorker {
     }
 }
 
-/// One system snapshot, then the agent under each shell. A failed snapshot delivers nothing
-/// (the tabs keep what they had); only its Win32 code is logged.
+/// One system snapshot, then the agent under each shell.
 fn scan(tabs: &[(TabId, u32)]) -> Found {
-    let entries = match snapshot_processes() {
+    scan_from(snapshot_processes(), tabs)
+}
+
+/// The agent under each shell in `snapshot`. A failed snapshot (also one that could not be
+/// walked to its end) delivers nothing, so the tabs keep what they had; only its Win32 code is
+/// logged.
+fn scan_from(snapshot: Result<Vec<ProcessEntry>, PlatformError>, tabs: &[(TabId, u32)]) -> Found {
+    let entries = match snapshot {
         Ok(entries) => entries,
         Err(err) => {
             warn!(error = %err, "process snapshot failed");
@@ -273,6 +282,31 @@ mod tests {
         drop(w);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert!(matches!(out_rx.recv(), Err(mpsc::RecvError)));
+    }
+
+    #[test]
+    fn a_failed_snapshot_delivers_nothing_so_tabs_keep_their_agent() {
+        let failed = || {
+            Err(PlatformError::Win32 {
+                call: "Process32NextW",
+                code: 5,
+            })
+        };
+        assert_eq!(
+            scan_from(failed(), &[(TabId(1), 10), (TabId(2), 11)]),
+            Found::new()
+        );
+        // The worker does not deliver an empty result: no tab is told "no agent".
+        let (tx, rx) = mpsc::channel();
+        let w = ProcWorker::spawn_with(
+            move |tabs| scan_from(failed(), tabs),
+            move |found| {
+                let _ = tx.send(found);
+            },
+        )
+        .unwrap();
+        w.request(TabId(1), std::process::id());
+        assert!(rx.recv_timeout(ms(500)).is_err());
     }
 
     #[test]
