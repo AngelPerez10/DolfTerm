@@ -53,7 +53,8 @@ impl<V> LayoutCache<V> {
         }
     }
 
-    /// Number of cached entries.
+    /// Number of cached entries (tests and the `test-support` hook only).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn len(&self) -> usize {
         self.slots.len()
     }
