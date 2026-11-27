@@ -1,5 +1,7 @@
-//! The terminal tabs of the window: each tab owns its pane, its input state and (once its
-//! starter thread delivered it) its session; [`Tabs`] keeps them in order with one active.
+//! The terminal tabs of the window: a terminal tab is a tree of panes, each with its grid, its
+//! input state and (once its starter thread delivered it) its session; [`Tabs`] keeps the tabs
+//! in order with one active. Shell starts, agent lookups and session events are keyed by
+//! [`PaneId`].
 //!
 //! The tab lifecycle of the app (opening a tab and starting its shell, switching, closing and
 //! closing its session off the UI thread) is also here, as more methods of [`Terminal`].
@@ -19,7 +21,9 @@ use dolf_session::{
     Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec, SessionState,
 };
 use dolf_term::{GridSize, KeyEvent, TerminalConfig};
-use dolf_ui::{Composition, PointerController, TerminalPane, grid_for, padding_px};
+use dolf_ui::{
+    Composition, PaneId, PaneTree, PointerController, TerminalPane, grid_for, padding_px,
+};
 use dolf_window::{Control, Waker, Window, wheel_scroll_lines};
 use tracing::{debug, info, warn};
 
@@ -36,21 +40,18 @@ pub(crate) const MAX_TABS: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct TabId(pub(crate) u64);
 
-/// One tab: a terminal, or a view (New session, Agent usage) that runs nothing.
+/// One tab: a terminal (a tree of panes), or a view (New session, Agent usage) that runs
+/// nothing.
 #[derive(Debug)]
 pub(crate) struct Tab {
     pub(crate) id: TabId,
-    /// The title the shell set (sanitised by `dolf-term`); empty if none, and always for a
-    /// view (its label is fixed). Never logged (S17).
-    pub(crate) title: String,
-    /// When the title last changed (or the tab opened).
-    pub(crate) changed_at: Instant,
-    /// The shell rang the bell while the tab was in the background; cleared on activation.
-    pub(crate) bell: bool,
     pub(crate) content: TabContent,
 }
 
 /// What a tab holds.
+// At most `MAX_TABS` of them, each in its own `Tab`: a New session view inline costs nothing
+// worth a box (a terminal's panes are on the heap already).
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub(crate) enum TabContent {
     Terminal(TerminalTab),
@@ -59,13 +60,57 @@ pub(crate) enum TabContent {
     Usage(Box<UsageState>),
 }
 
-/// The terminal of a terminal tab: its pane, its input state and (once its starter thread
-/// delivered it) its session.
+/// The panes of a terminal tab: the split tree, one [`Pane`] per leaf, and the focused one
+/// (which gets the input and gives the tab its title, logo and bell).
 #[derive(Debug)]
 pub(crate) struct TerminalTab {
+    pub(crate) tree: PaneTree,
+    /// One per leaf of `tree`, in no particular order.
+    pub(crate) panes: Vec<Pane>,
+    /// Always a leaf of `tree`.
+    pub(crate) focused: PaneId,
+}
+
+impl TerminalTab {
+    fn new(id: PaneId, grid: GridSize) -> TerminalTab {
+        TerminalTab {
+            tree: PaneTree::new(id),
+            panes: vec![Pane::new(id, grid)],
+            focused: id,
+        }
+    }
+
+    pub(crate) fn focused_pane(&self) -> Option<&Pane> {
+        self.pane(self.focused)
+    }
+
+    pub(crate) fn focused_pane_mut(&mut self) -> Option<&mut Pane> {
+        self.pane_mut(self.focused)
+    }
+
+    pub(crate) fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.panes.iter().find(|p| p.id == id)
+    }
+
+    pub(crate) fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
+        self.panes.iter_mut().find(|p| p.id == id)
+    }
+}
+
+/// One pane of a terminal tab: its grid, its input state and (once its starter thread
+/// delivered it) its session.
+#[derive(Debug)]
+pub(crate) struct Pane {
+    pub(crate) id: PaneId,
+    /// The title the shell set (sanitised by `dolf-term`); empty if none. Never logged (S17).
+    pub(crate) title: String,
+    /// When the title last changed (or the pane opened).
+    pub(crate) changed_at: Instant,
+    /// The shell rang the bell while the pane was in the background; cleared on activation.
+    pub(crate) bell: bool,
     /// Set once the starter thread delivered the session.
     pub(crate) session: Option<SessionId>,
-    pub(crate) pane: TerminalPane,
+    pub(crate) screen: TerminalPane,
     /// The VT and win32-input-mode key translators.
     pub(crate) keyboard: Keyboard,
     /// Selection, mouse reporting and wheel scrolling from the pointer events.
@@ -83,20 +128,24 @@ pub(crate) struct TerminalTab {
     /// The folder the shell really started in (`None` until started, or when it inherited the
     /// app's). Never logged.
     pub(crate) cwd: Option<PathBuf>,
-    /// Output arrived while the tab was in the background: its frame is rendered again when
-    /// it is activated.
+    /// Output arrived while the pane was in the background: its frame is rendered again when
+    /// it is shown.
     pub(crate) dirty: bool,
-    /// The grid the session is spawned with (the pane's grid when the tab opened).
+    /// The grid the session is spawned with (the pane's grid when it opened).
     pub(crate) spawn_grid: GridSize,
     /// The agent running in the session and what it is doing, for the sidebar.
     pub(crate) agent: AgentTrack,
 }
 
-impl TerminalTab {
-    fn new(grid: GridSize) -> TerminalTab {
-        TerminalTab {
+impl Pane {
+    fn new(id: PaneId, grid: GridSize) -> Pane {
+        Pane {
+            id,
+            title: String::new(),
+            changed_at: Instant::now(),
+            bell: false,
             session: None,
-            pane: TerminalPane::new(grid),
+            screen: TerminalPane::new(grid),
             keyboard: Keyboard::default(),
             pointer: PointerController::new(wheel_scroll_lines()),
             composition: None,
@@ -113,13 +162,7 @@ impl TerminalTab {
 
 impl Tab {
     fn new(id: TabId, content: TabContent) -> Tab {
-        Tab {
-            id,
-            title: String::new(),
-            changed_at: Instant::now(),
-            bell: false,
-            content,
-        }
+        Tab { id, content }
     }
 
     pub(crate) fn terminal(&self) -> Option<&TerminalTab> {
@@ -134,6 +177,35 @@ impl Tab {
             TabContent::Terminal(t) => Some(t),
             _ => None,
         }
+    }
+
+    /// The focused pane of a terminal tab.
+    pub(crate) fn focused_pane(&self) -> Option<&Pane> {
+        self.terminal().and_then(TerminalTab::focused_pane)
+    }
+
+    pub(crate) fn focused_pane_mut(&mut self) -> Option<&mut Pane> {
+        self.terminal_mut().and_then(TerminalTab::focused_pane_mut)
+    }
+
+    /// The id of a terminal tab's focused pane.
+    pub(crate) fn focused_pane_id(&self) -> Option<PaneId> {
+        self.terminal().map(|t| t.focused)
+    }
+
+    /// The panes of a terminal tab (none for a view).
+    pub(crate) fn panes(&self) -> &[Pane] {
+        self.terminal().map_or(&[], |t| t.panes.as_slice())
+    }
+
+    /// The tab's title: its focused pane's (empty for a view, whose label is fixed).
+    pub(crate) fn title(&self) -> &str {
+        self.focused_pane().map_or("", |p| p.title.as_str())
+    }
+
+    /// The tab's bell mark: its focused pane's.
+    pub(crate) fn bell(&self) -> bool {
+        self.focused_pane().is_some_and(|p| p.bell)
     }
 
     pub(crate) fn new_session(&self) -> Option<&NewSessionState> {
@@ -164,9 +236,9 @@ impl Tab {
         }
     }
 
-    /// The session of a terminal tab, once started.
-    pub(crate) fn session(&self) -> Option<SessionId> {
-        self.terminal().and_then(|t| t.session)
+    /// The sessions of a terminal tab's panes, once started.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.panes().iter().filter_map(|p| p.session)
     }
 
     pub(crate) fn is_terminal(&self) -> bool {
@@ -181,18 +253,29 @@ pub(crate) struct Tabs {
     active: usize,
     /// The id the next tab gets.
     next_id: u64,
+    /// The id the next pane gets: from 1, never reused (across every tab).
+    next_pane: u64,
 }
 
 impl Tabs {
-    /// Adds a terminal tab at the end (not activated) and returns its id; `None` when
-    /// [`MAX_TABS`] are open.
+    /// Adds a terminal tab with one pane at the end (not activated) and returns its id; `None`
+    /// when [`MAX_TABS`] are open.
     pub(crate) fn new_tab(&mut self, grid: GridSize) -> Option<TabId> {
-        self.push(TabContent::Terminal(TerminalTab::new(grid)))
+        if self.list.len() >= MAX_TABS {
+            return None;
+        }
+        let pane = self.next_pane_id();
+        self.push(TabContent::Terminal(TerminalTab::new(pane, grid)))
     }
 
     /// Adds a view tab at the end (not activated); `None` when [`MAX_TABS`] are open.
     pub(crate) fn new_view(&mut self, content: TabContent) -> Option<TabId> {
         self.push(content)
+    }
+
+    fn next_pane_id(&mut self) -> PaneId {
+        self.next_pane += 1;
+        PaneId(self.next_pane)
     }
 
     fn push(&mut self, content: TabContent) -> Option<TabId> {
@@ -205,28 +288,30 @@ impl Tabs {
         Some(id)
     }
 
-    /// Turns the tab `id` into a terminal tab with `grid`, in the same place and with the same
-    /// id (Open terminal in New session). Returns what it held; `None` if there is no such tab.
+    /// Turns the tab `id` into a terminal tab with one pane of `grid`, in the same place and
+    /// with the same id (Open terminal in New session). Returns what it held; `None` if there
+    /// is no such tab.
     pub(crate) fn make_terminal(&mut self, id: TabId, grid: GridSize) -> Option<TabContent> {
+        self.index_of(id)?;
+        let pane = self.next_pane_id();
         let tab = self.by_id(id)?;
-        tab.title.clear();
-        tab.changed_at = Instant::now();
-        tab.bell = false;
         Some(std::mem::replace(
             &mut tab.content,
-            TabContent::Terminal(TerminalTab::new(grid)),
+            TabContent::Terminal(TerminalTab::new(pane, grid)),
         ))
     }
 
-    /// Removes the tab `id` and returns its session, if it had one. When it was active, the
+    /// Removes the tab `id` and returns the sessions of all its panes. When it was active, the
     /// tab to its right becomes active, or the one to its left if it was the last.
-    pub(crate) fn close(&mut self, id: TabId) -> Option<SessionId> {
-        let index = self.index_of(id)?;
+    pub(crate) fn close(&mut self, id: TabId) -> Vec<SessionId> {
+        let Some(index) = self.index_of(id) else {
+            return Vec::new();
+        };
         let tab = self.list.remove(index);
         if index < self.active || self.active >= self.list.len() {
             self.active = self.active.saturating_sub(1);
         }
-        tab.session()
+        tab.sessions().collect()
     }
 
     pub(crate) fn active(&self) -> Option<&Tab> {
@@ -237,13 +322,13 @@ impl Tabs {
         self.list.get_mut(self.active)
     }
 
-    /// The active tab's terminal; `None` when the active tab is a view.
-    pub(crate) fn active_terminal(&self) -> Option<&TerminalTab> {
-        self.active().and_then(Tab::terminal)
+    /// The focused pane of the active tab; `None` when the active tab is a view.
+    pub(crate) fn focused_pane(&self) -> Option<&Pane> {
+        self.active().and_then(Tab::focused_pane)
     }
 
-    pub(crate) fn active_terminal_mut(&mut self) -> Option<&mut TerminalTab> {
-        self.active_mut().and_then(Tab::terminal_mut)
+    pub(crate) fn focused_pane_mut(&mut self) -> Option<&mut Pane> {
+        self.active_mut().and_then(Tab::focused_pane_mut)
     }
 
     pub(crate) fn active_index(&self) -> usize {
@@ -257,6 +342,17 @@ impl Tabs {
         }
         self.active = index;
         true
+    }
+
+    /// Focuses the pane `pane` of the terminal tab at `index`; `false` if it has no such pane.
+    pub(crate) fn focus(&mut self, index: usize, pane: PaneId) -> bool {
+        match self.list.get_mut(index).and_then(Tab::terminal_mut) {
+            Some(term) if term.tree.contains(pane) => {
+                term.focused = pane;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Activates the next tab, wrapping to the first.
@@ -273,9 +369,27 @@ impl Tabs {
         }
     }
 
-    /// The terminal tab whose session is `session`.
-    pub(crate) fn by_session(&mut self, session: SessionId) -> Option<&mut Tab> {
-        self.list.iter_mut().find(|t| t.session() == Some(session))
+    /// The tab and pane whose session is `session`.
+    pub(crate) fn by_session(&self, session: SessionId) -> Option<(TabId, PaneId)> {
+        self.list.iter().find_map(|t| {
+            t.panes()
+                .iter()
+                .find(|p| p.session == Some(session))
+                .map(|p| (t.id, p.id))
+        })
+    }
+
+    /// The terminal tab that holds the pane `pane`.
+    pub(crate) fn tab_of(&self, pane: PaneId) -> Option<TabId> {
+        self.list
+            .iter()
+            .find(|t| t.panes().iter().any(|p| p.id == pane))
+            .map(|t| t.id)
+    }
+
+    /// The pane `pane` of the tab `tab`.
+    pub(crate) fn pane_mut(&mut self, tab: TabId, pane: PaneId) -> Option<&mut Pane> {
+        self.by_id(tab)?.terminal_mut()?.pane_mut(pane)
     }
 
     pub(crate) fn by_id(&mut self, id: TabId) -> Option<&mut Tab> {
@@ -302,11 +416,20 @@ impl Tabs {
         self.list.iter()
     }
 
-    /// The terminals of the terminal tabs, with their tab ids.
-    pub(crate) fn terminals_mut(&mut self) -> impl Iterator<Item = (TabId, &mut TerminalTab)> {
-        self.list.iter_mut().filter_map(|t| match &mut t.content {
-            TabContent::Terminal(term) => Some((t.id, term)),
-            _ => None,
+    /// Every pane of every terminal tab.
+    pub(crate) fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.list.iter().flat_map(Tab::panes)
+    }
+
+    /// Every pane of every terminal tab, with its tab's id.
+    pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = (TabId, &mut Pane)> {
+        self.list.iter_mut().flat_map(|t| {
+            let id = t.id;
+            let panes: &mut [Pane] = match &mut t.content {
+                TabContent::Terminal(term) => &mut term.panes,
+                _ => &mut [],
+            };
+            panes.iter_mut().map(move |p| (id, p))
         })
     }
 }
@@ -407,14 +530,14 @@ fn spawn_unlocked(
     Err(SessionError::Closed)
 }
 
-/// Starts the shell of `tab` on a `dolf-start` thread, in `cwd` if given (see
+/// Starts the shell of the pane `pane` on a `dolf-start` thread, in `cwd` if given (see
 /// [`start_session`]), which queues the result in [`Shared::started`] and wakes the UI.
 pub(crate) fn spawn_starter(
     shared: &Arc<Shared>,
     waker: &Waker,
     config: &Config,
     terminal: TerminalConfig,
-    tab: TabId,
+    pane: PaneId,
     grid: GridSize,
     cwd: Option<PathBuf>,
 ) -> Result<(), Fatal> {
@@ -425,7 +548,7 @@ pub(crate) fn spawn_starter(
         .name("dolf-start".into())
         .spawn(move || {
             let result = start_session(&shared_, &config, grid, terminal, cwd.as_deref());
-            lock(&shared_.started).push_back((tab, result));
+            lock(&shared_.started).push_back((pane, result));
             waker.wake();
         })
         .map_err(|e| thread_error(&e))?;
@@ -433,30 +556,31 @@ pub(crate) fn spawn_starter(
     Ok(())
 }
 
-/// What a starter's result for a tab leads to.
+/// What a starter's result for a pane leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StartOutcome {
-    /// The tab gets its running session.
+    /// The pane gets its running session.
     Attach,
-    /// The tab was closed before: only its session, if one started, is closed.
+    /// The pane (or its tab) was closed before: only its session, if one started, is closed.
     Orphan,
-    /// The tab is closed: its shell already ended, or could not start while other tabs remain
-    /// (or the window is closing).
+    /// The pane's tab is closed: its shell already ended, or could not start while other tabs
+    /// remain (or the window is closing).
     CloseTab,
-    /// The only tab could not start its shell: the app ends and reports it.
+    /// The only pane of the only tab could not start its shell: the app ends and reports it.
     Fatal,
 }
 
-/// The outcome for `tab` of a start that failed (`exited` is `None`) or started a session that
+/// The outcome for `pane` of a start that failed (`exited` is `None`) or started a session that
 /// has (`Some(true)`) or has not (`Some(false)`) ended already.
-fn start_outcome(tabs: &Tabs, tab: TabId, closing: bool, exited: Option<bool>) -> StartOutcome {
-    if tabs.index_of(tab).is_none() {
+fn start_outcome(tabs: &Tabs, pane: PaneId, closing: bool, exited: Option<bool>) -> StartOutcome {
+    let Some(tab) = tabs.tab_of(pane) else {
         return StartOutcome::Orphan;
-    }
+    };
+    let only = tabs.len() == 1 && tabs.get(tab).is_some_and(|t| t.panes().len() == 1);
     match exited {
         // While the window closes, a starter that lost the race with the closer fails with
         // `Closed`: that is no failure to report.
-        None if tabs.len() == 1 && !closing => StartOutcome::Fatal,
+        None if only && !closing => StartOutcome::Fatal,
         None | Some(true) => StartOutcome::CloseTab,
         Some(false) => StartOutcome::Attach,
     }
@@ -466,8 +590,8 @@ impl Terminal {
     /// The grid a new terminal tab starts with: the active pane's, else the pane's from the
     /// cell metrics (a view is active), else the first tab's.
     fn new_tab_grid(&self) -> GridSize {
-        if let Some(term) = self.tabs.active_terminal() {
-            return term.pane.grid();
+        if let Some(pane) = self.tabs.focused_pane() {
+            return pane.screen.grid();
         }
         self.metrics()
             .and_then(|cell| grid_for(self.chrome.pane_size(), cell, padding_px(self.dpi)))
@@ -517,6 +641,9 @@ impl Terminal {
         let Some(TabContent::NewSession(view)) = self.tabs.make_terminal(id, grid) else {
             return Control::Idle;
         };
+        let Some(pane) = self.tabs.get(id).and_then(Tab::focused_pane_id) else {
+            return Control::Idle;
+        };
         self.remember(&view);
         let cwd = views::acceptable_folder(&view.folder).then_some(view.folder);
         let started = spawn_starter(
@@ -524,7 +651,7 @@ impl Terminal {
             &self.waker,
             &self.config,
             self.session_config.clone(),
-            id,
+            pane,
             grid,
             cwd,
         );
@@ -580,12 +707,31 @@ impl Terminal {
         merge(left, self.enter_active(window))
     }
 
-    /// Before the active tab stops being active: its pointer press is cancelled (releasing the
-    /// buttons the application saw pressed) and its composition is cleared; a view forgets its
-    /// hover and press.
+    /// Activates the tab at `index` and, if `pane` is another pane of it, focuses that pane (a
+    /// sidebar row). With one pane per tab, the row's pane is always the focused one.
+    pub(super) fn show_pane(
+        &mut self,
+        window: &Window,
+        index: usize,
+        pane: Option<PaneId>,
+    ) -> Control {
+        let term = self.tabs.iter().nth(index).and_then(Tab::terminal);
+        let other = pane.filter(|&p| term.is_some_and(|t| t.focused != p && t.tree.contains(p)));
+        let Some(pane) = other else {
+            return self.show_tab(window, index);
+        };
+        let left = self.leave_active(window);
+        self.tabs.activate(index);
+        self.tabs.focus(index, pane);
+        merge(left, self.enter_active(window))
+    }
+
+    /// Before the active tab stops being active: its focused pane's pointer press is cancelled
+    /// (releasing the buttons the application saw pressed) and its composition is cleared; a
+    /// view forgets its hover and press.
     fn leave_active(&mut self, window: &Window) -> Control {
-        let releases = match self.tabs.active_terminal_mut() {
-            Some(term) => term.pointer.cancel(),
+        let releases = match self.tabs.focused_pane_mut() {
+            Some(pane) => pane.pointer.cancel(),
             None => Vec::new(),
         };
         if let Some(tab) = self.tabs.active_mut() {
@@ -604,16 +750,18 @@ impl Terminal {
     }
 
     /// The tab just activated: the chrome laid out again (the tab count may have changed), the
-    /// tab rendered, its bell cleared and its title shown. A terminal tab becomes the one whose
-    /// folder the next New session starts in, and its agent's Done is seen (cleared).
+    /// tab rendered, its focused pane's bell cleared and its title shown. A terminal tab becomes
+    /// the one whose folder the next New session starts in, and its focused pane's agent Done is
+    /// seen (cleared).
     fn enter_active(&mut self, window: &Window) -> Control {
         self.relayout(window, self.client);
         if let Some(tab) = self.tabs.active_mut() {
-            tab.bell = false;
-            if let Some(term) = tab.terminal_mut() {
-                term.dirty = false;
-                term.agent.on_activate(Instant::now());
-                self.last_shell_tab = Some(tab.id);
+            let id = tab.id;
+            if let Some(pane) = tab.focused_pane_mut() {
+                pane.bell = false;
+                pane.dirty = false;
+                pane.agent.on_activate(Instant::now());
+                self.last_shell_tab = Some(id);
             }
         }
         self.render();
@@ -621,8 +769,8 @@ impl Terminal {
         self.redraw()
     }
 
-    /// Removes the tab `id` and closes its session; activates its neighbour if it was active.
-    /// `Exit` when it was the last tab.
+    /// Removes the tab `id` and closes the sessions of all its panes; activates its neighbour if
+    /// it was active. `Exit` when it was the last tab.
     pub(super) fn remove_tab(&mut self, window: &Window, id: TabId) -> Control {
         let was_active = self.tabs.active().is_some_and(|tab| tab.id == id);
         let mut control = Control::Idle;
@@ -632,7 +780,7 @@ impl Terminal {
         let Some(index) = self.tabs.index_of(id) else {
             return control;
         };
-        if let Some(session) = self.tabs.close(id) {
+        for session in self.tabs.close(id) {
             self.close_session(session);
         }
         // Tab indices moved: a press or hover on one would act on its neighbour.
@@ -678,14 +826,14 @@ impl Terminal {
         }
     }
 
-    /// A starter thread delivered `result` for `tab`.
+    /// A starter thread delivered `result` for the pane `pane`.
     pub(super) fn on_started(
         &mut self,
         window: &Window,
-        tab: TabId,
+        pane: PaneId,
         result: Result<Launched, StartError>,
     ) -> Control {
-        // Whether the session already ended: its `Exited` came before this result, when no tab
+        // Whether the session already ended: its `Exited` came before this result, when no pane
         // had the session, and was dropped. A session the manager no longer holds counts too.
         let exited = result.as_ref().ok().map(|launched| {
             with_session(&self.shared, Some(launched.session), |s| {
@@ -693,61 +841,66 @@ impl Terminal {
             })
             .unwrap_or(true)
         });
-        let launched = match (start_outcome(&self.tabs, tab, self.closing, exited), result) {
-            (StartOutcome::Attach, Ok(launched)) => launched,
-            (StartOutcome::Orphan, Ok(launched)) => {
-                // The tab was closed before its shell started.
-                self.close_session(launched.session);
-                return Control::Idle;
-            }
-            (StartOutcome::Fatal, Err(err)) => {
+        let outcome = start_outcome(&self.tabs, pane, self.closing, exited);
+        let (launched, tab) = match (outcome, result, self.tabs.tab_of(pane)) {
+            (StartOutcome::Attach, Ok(launched), Some(tab)) => (launched, tab),
+            (StartOutcome::Fatal, Err(err), _) => {
                 self.fatal = Some(Fatal::Start(err));
                 return Control::Exit;
             }
-            (StartOutcome::CloseTab, Ok(launched)) => {
+            (StartOutcome::CloseTab, Ok(launched), Some(tab)) => {
                 info!(
                     tab = tab.0,
+                    pane = pane.0,
                     session = launched.session.0,
                     "shell ended before its tab attached; tab closed"
                 );
                 self.close_session(launched.session);
                 return self.remove_tab(window, tab);
             }
-            (StartOutcome::CloseTab, Err(err)) => {
-                warn!(tab = tab.0, error = %err, "tab shell not started; tab closed");
+            (StartOutcome::CloseTab, Err(err), Some(tab)) => {
+                warn!(tab = tab.0, pane = pane.0, error = %err, "tab shell not started; tab closed");
                 return self.remove_tab(window, tab);
             }
-            // A closed tab whose start failed; the other pairs do not occur.
-            (StartOutcome::Orphan | StartOutcome::Attach | StartOutcome::Fatal, _) => {
+            (_, Ok(launched), _) => {
+                // The pane (or its tab) was closed before its shell started: only the session
+                // is closed, every other pane is untouched.
+                debug!(
+                    pane = pane.0,
+                    session = launched.session.0,
+                    "shell of a closed pane closed"
+                );
+                self.close_session(launched.session);
                 return Control::Idle;
             }
+            // A closed pane whose start failed; the other combinations do not occur.
+            (_, Err(_), _) => return Control::Idle,
         };
         let id = launched.session;
-        if !self.tabs.get(tab).is_some_and(Tab::is_terminal) {
-            // Only a terminal tab starts a shell; never reached, but a session is never left
-            // running without a tab.
+        let shared = &self.shared;
+        let Some(p) = self.tabs.pane_mut(tab, pane) else {
+            // Only a terminal tab's pane starts a shell; never reached, but a session is never
+            // left running without a pane.
             self.close_session(id);
             return Control::Idle;
-        }
-        let shared = &self.shared;
-        let Some(entry) = self.tabs.by_id(tab) else {
-            return Control::Idle;
         };
-        let Some(t) = entry.terminal_mut() else {
-            return Control::Idle;
-        };
-        debug!(tab = tab.0, session = id.0, "session started");
-        t.session = Some(id);
-        t.shell_name = launched.shell_name;
-        t.folder = launched.folder;
-        t.cwd = launched.cwd;
-        let grid = t.pane.grid();
-        if grid != t.spawn_grid
+        debug!(
+            tab = tab.0,
+            pane = pane.0,
+            session = id.0,
+            "session started"
+        );
+        p.session = Some(id);
+        p.shell_name = launched.shell_name;
+        p.folder = launched.folder;
+        p.cwd = launched.cwd;
+        let grid = p.screen.grid();
+        if grid != p.spawn_grid
             && let Some(Err(err)) = with_session(shared, Some(id), |s| s.resize(grid))
         {
             debug!(error = %err, "session resize not applied");
         }
-        for key in std::mem::take(&mut t.pending_keys) {
+        for key in std::mem::take(&mut p.pending_keys) {
             if !matches!(
                 with_session(shared, Some(id), |s| s.send_key(&key)),
                 Some(Ok(()))
@@ -757,17 +910,17 @@ impl Terminal {
             }
         }
         // The session's first events may have arrived before this result and were dropped (no
-        // tab had the session yet). Unacknowledged, they would hold back every later output
+        // pane had the session yet). Unacknowledged, they would hold back every later output
         // and title event, so the current state is taken now: reading the terminal
-        // acknowledges them, and an early OSC 52 copy, from before the tab existed, is dropped.
+        // acknowledges them, and an early OSC 52 copy, from before the pane existed, is dropped.
         let title = with_session(shared, Some(id), |s| {
             let _ = s.take_clipboard();
             s.with_terminal(|t| t.title().map(str::to_owned))
         })
         .flatten();
-        t.dirty = true;
-        entry.title = title.unwrap_or_default();
-        entry.changed_at = Instant::now();
+        p.dirty = true;
+        p.title = title.unwrap_or_default();
+        p.changed_at = Instant::now();
         if self.tabs.active().is_some_and(|t| t.id == tab) {
             return self.enter_active(window);
         }
@@ -777,7 +930,7 @@ impl Terminal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn grid() -> GridSize {
@@ -794,12 +947,17 @@ mod tests {
         tabs.active().unwrap().id
     }
 
+    /// The focused pane of the tab `tab`.
+    fn pane(tabs: &Tabs, tab: TabId) -> PaneId {
+        tabs.get(tab).unwrap().focused_pane_id().unwrap()
+    }
+
     #[test]
     fn closing_active_tab_activates_right_neighbour() {
         let (mut tabs, [a, b, c]) = three();
         assert!(tabs.activate(1));
         assert_eq!(active(&tabs), b);
-        assert_eq!(tabs.close(b), None, "b never had a session");
+        assert!(tabs.close(b).is_empty(), "b never had a session");
         assert_eq!(active(&tabs), c);
         let _ = tabs.close(c);
         assert_eq!(active(&tabs), a, "the last tab falls back to its left");
@@ -817,16 +975,16 @@ mod tests {
         assert!(tabs.activate(0));
         let _ = tabs.close(c);
         assert_eq!(active(&tabs), b);
-        assert_eq!(tabs.close(c), None, "already closed");
+        assert!(tabs.close(c).is_empty(), "already closed");
         assert_eq!(tabs.len(), 1);
     }
 
     #[test]
     fn close_returns_the_session() {
         let (mut tabs, [a, ..]) = three();
-        tabs.by_id(a).unwrap().terminal_mut().unwrap().session = Some(SessionId(7));
+        tabs.by_id(a).unwrap().focused_pane_mut().unwrap().session = Some(SessionId(7));
         assert!(tabs.by_session(SessionId(7)).is_some());
-        assert_eq!(tabs.close(a), Some(SessionId(7)));
+        assert_eq!(tabs.close(a), [SessionId(7)]);
         assert!(tabs.by_session(SessionId(7)).is_none());
     }
 
@@ -860,10 +1018,11 @@ mod tests {
 
     #[test]
     fn a_start_failure_is_fatal_only_for_the_only_tab() {
-        let (mut tabs, [a, b, c]) = three();
+        let (mut tabs, [ta, tb, tc]) = three();
+        let [a, b] = [ta, tb].map(|t| pane(&tabs, t));
         assert_eq!(start_outcome(&tabs, b, false, None), StartOutcome::CloseTab);
-        let _ = tabs.close(b);
-        let _ = tabs.close(c);
+        let _ = tabs.close(tb);
+        let _ = tabs.close(tc);
         // b was closed before its start failed: a, now alone, lives on.
         assert_eq!(start_outcome(&tabs, b, false, None), StartOutcome::Orphan);
         assert_eq!(start_outcome(&tabs, a, false, None), StartOutcome::Fatal);
@@ -876,7 +1035,8 @@ mod tests {
 
     #[test]
     fn a_shell_that_ended_before_its_tab_attached_closes_the_tab() {
-        let (mut tabs, [a, b, _]) = three();
+        let (mut tabs, [ta, tb, _]) = three();
+        let [a, b] = [ta, tb].map(|t| pane(&tabs, t));
         assert_eq!(
             start_outcome(&tabs, a, false, Some(false)),
             StartOutcome::Attach
@@ -885,7 +1045,7 @@ mod tests {
             start_outcome(&tabs, a, false, Some(true)),
             StartOutcome::CloseTab
         );
-        let _ = tabs.close(b);
+        let _ = tabs.close(tb);
         assert_eq!(
             start_outcome(&tabs, b, false, Some(false)),
             StartOutcome::Orphan
@@ -894,6 +1054,104 @@ mod tests {
             start_outcome(&tabs, b, false, Some(true)),
             StartOutcome::Orphan
         );
+    }
+
+    /// Splits the focused pane of the terminal tab `tab` (no session) and returns the new pane.
+    pub(crate) fn add_pane(tabs: &mut Tabs, tab: TabId) -> PaneId {
+        let id = tabs.next_pane_id();
+        let term = tabs.by_id(tab).unwrap().terminal_mut().unwrap();
+        let area = dolf_window::RectPx {
+            x: 0,
+            y: 0,
+            w: 4000,
+            h: 4000,
+        };
+        assert!(
+            term.tree
+                .split(term.focused, dolf_ui::SplitDir::Right, id, area, (8, 16))
+        );
+        term.panes.push(Pane::new(id, grid()));
+        id
+    }
+
+    fn pane_ids(tabs: &Tabs, tab: TabId) -> Vec<PaneId> {
+        tabs.get(tab).unwrap().terminal().unwrap().tree.leaves()
+    }
+
+    #[test]
+    fn by_session_finds_the_pane() {
+        let (mut tabs, [_, b, _]) = three();
+        assert!(tabs.activate(1));
+        let pane = tabs.focused_pane().unwrap().id;
+        assert_eq!(pane_ids(&tabs, b), [pane]);
+        assert_eq!(tabs.by_session(SessionId(4)), None, "not started yet");
+        tabs.focused_pane_mut().unwrap().session = Some(SessionId(4));
+        assert_eq!(tabs.by_session(SessionId(4)), Some((b, pane)));
+        assert!(tabs.pane_mut(b, pane).is_some());
+        assert!(tabs.pane_mut(b, PaneId(999)).is_none());
+    }
+
+    #[test]
+    fn close_returns_every_leaf_session() {
+        let (mut tabs, [a, b, _]) = three();
+        let _ = add_pane(&mut tabs, a);
+        let _ = add_pane(&mut tabs, a);
+        let panes = pane_ids(&tabs, a);
+        assert_eq!(panes.len(), 3);
+        for (i, &pane) in panes.iter().enumerate() {
+            tabs.pane_mut(a, pane).unwrap().session = Some(SessionId(10 + i as u64));
+        }
+        tabs.by_id(b).unwrap().focused_pane_mut().unwrap().session = Some(SessionId(20));
+        let mut closed = tabs.close(a);
+        closed.sort_unstable();
+        assert_eq!(closed, [SessionId(10), SessionId(11), SessionId(12)]);
+        assert_eq!(tabs.panes_mut().count(), 2, "the other tabs' panes remain");
+        assert_eq!(tabs.by_session(SessionId(20)).map(|(t, _)| t), Some(b));
+    }
+
+    #[test]
+    fn the_tab_shows_its_focused_pane() {
+        let (mut tabs, [a, b, _]) = three();
+        let first = pane(&tabs, a);
+        let second = add_pane(&mut tabs, a);
+        tabs.pane_mut(a, first).unwrap().title = "left".into();
+        tabs.pane_mut(a, second).unwrap().title = "right".into();
+        tabs.pane_mut(a, second).unwrap().bell = true;
+        assert_eq!(tabs.get(a).unwrap().title(), "left");
+        assert!(!tabs.get(a).unwrap().bell());
+        assert!(tabs.focus(0, second));
+        assert_eq!(tabs.get(a).unwrap().title(), "right");
+        assert!(tabs.get(a).unwrap().bell());
+        // A pane of another tab, or no tab at all, changes nothing.
+        assert!(!tabs.focus(0, pane(&tabs, b)));
+        assert!(!tabs.focus(7, second));
+        assert_eq!(tabs.get(a).unwrap().focused_pane_id(), Some(second));
+    }
+
+    #[test]
+    fn late_start_for_a_closed_pane_is_orphaned() {
+        let (mut tabs, [a, ..]) = three();
+        let kept = tabs.get(a).unwrap().focused_pane_id().unwrap();
+        let gone = add_pane(&mut tabs, a);
+        tabs.pane_mut(a, kept).unwrap().session = Some(SessionId(1));
+        // The pane is closed before its shell started.
+        let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+        assert_eq!(term.tree.remove(gone), Some(kept));
+        term.panes.retain(|p| p.id != gone);
+        term.focused = kept;
+        for exited in [Some(false), Some(true), None] {
+            assert_eq!(
+                start_outcome(&tabs, gone, false, exited),
+                StartOutcome::Orphan
+            );
+        }
+        // The rest is untouched.
+        assert_eq!(
+            start_outcome(&tabs, kept, false, Some(false)),
+            StartOutcome::Attach
+        );
+        assert_eq!(tabs.by_session(SessionId(1)), Some((a, kept)));
+        assert_eq!(tabs.len(), 3);
     }
 
     /// The Command Prompt, through the same resolution as the tabs.

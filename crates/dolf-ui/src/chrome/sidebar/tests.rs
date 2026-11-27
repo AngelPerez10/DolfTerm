@@ -11,6 +11,7 @@ const CLIENT: (f32, f32) = (1280.0, 800.0);
 fn row(tab: usize, group: &str) -> SessionRow {
     SessionRow {
         tab,
+        pane: crate::PaneId(tab as u64 + 1),
         title: format!("session {tab}"),
         logo: LogoId::Terminal,
         group: group.to_owned(),

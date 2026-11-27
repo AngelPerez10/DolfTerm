@@ -20,8 +20,8 @@ use std::time::Instant;
 
 use dolf_render::LogoId;
 use dolf_ui::{
-    AGENTS, ChromeHit, ChromeLayout, ChromeState, RowStatus, SessionRow, SidebarView, TabKind,
-    TabView, display_title,
+    AGENTS, ChromeHit, ChromeLayout, ChromeState, PaneId, RowStatus, SessionRow, SidebarView,
+    TabKind, TabView, display_title,
 };
 use dolf_window::{CaptionButton, ChromeRegions, Control, MouseButton, RectPx, Window};
 use tracing::debug;
@@ -61,8 +61,12 @@ impl Routed {
 /// A click on the chrome.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Action {
-    /// Activate the tab at this index (a tab or a sidebar row).
-    Activate(usize),
+    /// Activate the tab at this index (a tab or a sidebar row) and, if given, focus that pane
+    /// of it.
+    Activate {
+        tab: usize,
+        pane: Option<PaneId>,
+    },
     /// Close the tab at this index (its close glyph, or a middle click on it).
     Close(usize),
     /// `+` or New session: the New session view (E9).
@@ -133,7 +137,7 @@ fn as_hover(hit: Option<ChromeHit>) -> Option<ChromeHit> {
 fn action(hit: ChromeHit, button: MouseButton) -> Option<Action> {
     match (button, hit) {
         (MouseButton::Left, ChromeHit::Tab(i) | ChromeHit::SessionRow(i)) => {
-            Some(Action::Activate(i))
+            Some(Action::Activate { tab: i, pane: None })
         }
         (MouseButton::Left, ChromeHit::TabClose(i)) | (MouseButton::Middle, ChromeHit::Tab(i)) => {
             Some(Action::Close(i))
@@ -374,26 +378,32 @@ impl Chrome {
     }
 }
 
-/// The sidebar's session rows: one per terminal tab, with its index among all the tabs (what a
-/// click on the row activates), its folder as the group, and the logo and status of the agent
-/// running in it (`phase` is the spinner's). Views have no row.
+/// The sidebar's session rows: one per pane of every terminal tab (in the tree's reading
+/// order), with the tab's index among all the tabs and the pane (what a click on the row
+/// activates), its folder as the group, and the logo and status of the agent running in it
+/// (`phase` is the spinner's). Views have no row.
 pub(crate) fn session_rows(tabs: &Tabs, now: Instant, phase: u8) -> Vec<SessionRow> {
     tabs.iter()
         .enumerate()
-        .filter_map(|(i, tab)| {
-            let term = tab.terminal()?;
-            Some(SessionRow {
-                tab: i,
-                title: views::tab_label(tab).to_owned(),
-                logo: agent_logo(term.agent.agent()),
-                group: term.folder.clone(),
-                age: now.saturating_duration_since(tab.changed_at),
-                status: match term.agent.activity() {
-                    Activity::Idle => RowStatus::None,
-                    Activity::Working => RowStatus::Working { phase },
-                    Activity::Done => RowStatus::Done,
-                },
-            })
+        .filter_map(|(i, tab)| tab.terminal().map(|term| (i, term)))
+        .flat_map(|(i, term)| {
+            term.tree
+                .leaves()
+                .into_iter()
+                .filter_map(|id| term.pane(id))
+                .map(move |pane| SessionRow {
+                    tab: i,
+                    pane: pane.id,
+                    title: views::pane_label(pane).to_owned(),
+                    logo: agent_logo(pane.agent.agent()),
+                    group: pane.folder.clone(),
+                    age: now.saturating_duration_since(pane.changed_at),
+                    status: match pane.agent.activity() {
+                        Activity::Idle => RowStatus::None,
+                        Activity::Working => RowStatus::Working { phase },
+                        Activity::Done => RowStatus::Done,
+                    },
+                })
         })
         .collect()
 }
@@ -412,12 +422,13 @@ impl Terminal {
             .tabs
             .iter()
             .map(|tab| {
-                // The agent's logo, without its status; its title without the status symbols.
-                let agent = tab.terminal().and_then(|t| t.agent.agent());
+                // The focused pane's agent logo, without its status; its title without the
+                // status symbols.
+                let agent = tab.focused_pane().and_then(|t| t.agent.agent());
                 TabView {
                     title: display_title(views::tab_label(tab), agent.is_some()).to_owned(),
                     logo: agent_logo(agent),
-                    bell: tab.bell,
+                    bell: tab.bell(),
                     kind: match tab.content {
                         TabContent::Terminal(_) => TabKind::Terminal,
                         TabContent::NewSession(_) => TabKind::NewSession,
@@ -449,7 +460,7 @@ impl Terminal {
     pub(super) fn run_chrome_action(&mut self, window: &Window, action: Action) -> Control {
         debug!(?action, "chrome click");
         match action {
-            Action::Activate(index) => self.show_tab(window, index),
+            Action::Activate { tab, pane } => self.show_pane(window, tab, pane),
             Action::Close(index) => self.close_tab_at(window, index),
             Action::NewTab => self.open_new_session(window),
             Action::Usage => self.open_usage(window),
@@ -506,7 +517,7 @@ mod tests {
         );
         assert_eq!(
             c.on_up(LEFT, false, Some(ChromeHit::Tab(1))).action,
-            Some(Action::Activate(1))
+            Some(Action::Activate { tab: 1, pane: None })
         );
         // Released elsewhere: nothing.
         c.on_down(LEFT, false, Some(ChromeHit::NewTab));
@@ -520,14 +531,22 @@ mod tests {
     #[test]
     fn every_element_has_its_action() {
         let cases = [
-            (LEFT, ChromeHit::Tab(2), Some(Action::Activate(2))),
+            (
+                LEFT,
+                ChromeHit::Tab(2),
+                Some(Action::Activate { tab: 2, pane: None }),
+            ),
             (LEFT, ChromeHit::TabClose(2), Some(Action::Close(2))),
             (MIDDLE, ChromeHit::Tab(3), Some(Action::Close(3))),
             (MIDDLE, ChromeHit::TabClose(3), Some(Action::Close(3))),
             (LEFT, ChromeHit::NewTab, Some(Action::NewTab)),
             (LEFT, ChromeHit::NewSession, Some(Action::NewTab)),
             (LEFT, ChromeHit::SidebarToggle, Some(Action::ToggleSidebar)),
-            (LEFT, ChromeHit::SessionRow(4), Some(Action::Activate(4))),
+            (
+                LEFT,
+                ChromeHit::SessionRow(4),
+                Some(Action::Activate { tab: 4, pane: None }),
+            ),
             (LEFT, ChromeHit::Usage, Some(Action::Usage)),
             (MIDDLE, ChromeHit::Usage, None),
             (LEFT, ChromeHit::Activity, None),
@@ -642,11 +661,27 @@ mod tests {
     }
 
     #[test]
+    fn rows_carry_their_pane() {
+        use super::super::tabs::Tabs;
+        use super::super::tabs::tests::add_pane;
+        let grid = dolf_term::GridSize::new(80, 24);
+        let mut tabs = Tabs::default();
+        let a = tabs.new_tab(grid).unwrap();
+        let b = tabs.new_tab(grid).unwrap();
+        let first = tabs.get(a).unwrap().focused_pane_id().unwrap();
+        let second = add_pane(&mut tabs, a);
+        let other = tabs.get(b).unwrap().focused_pane_id().unwrap();
+        let rows = session_rows(&tabs, Instant::now(), 0);
+        let keys: Vec<_> = rows.iter().map(|r| (r.tab, r.pane)).collect();
+        assert_eq!(keys, [(0, first), (0, second), (1, other)]);
+    }
+
+    #[test]
     fn rows_show_the_agent_logo_and_status() {
         use super::super::agents::{AgentTrack, CALM};
         use super::super::tabs::Tabs;
         fn track(tabs: &mut Tabs, id: super::super::tabs::TabId) -> &mut AgentTrack {
-            &mut tabs.by_id(id).unwrap().terminal_mut().unwrap().agent
+            &mut tabs.by_id(id).unwrap().focused_pane_mut().unwrap().agent
         }
         let grid = dolf_term::GridSize::new(80, 24);
         let t0 = Instant::now();

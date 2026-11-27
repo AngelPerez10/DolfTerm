@@ -163,7 +163,7 @@ fn snaps_to_input(records: &[Win32Key]) -> bool {
 /// shortcut calls it before and after its command: a tab command may activate another tab,
 /// whose keyboard then gets the shortcut's `WM_CHAR` (0x14 for Ctrl+Shift+T).
 pub(super) fn consume_active(tabs: &mut Tabs) {
-    if let Some(tab) = tabs.active_terminal_mut() {
+    if let Some(tab) = tabs.focused_pane_mut() {
         tab.keyboard.consumed();
     }
 }
@@ -177,7 +177,7 @@ impl Terminal {
 
     /// Translates `event` with the active tab's keyboard; nothing without a tab.
     fn translate(&mut self, win32: bool, event: KeyboardEvent<'_>) -> Encoded {
-        match self.tabs.active_terminal_mut() {
+        match self.tabs.focused_pane_mut() {
             Some(tab) => tab.keyboard.translate(win32, event),
             None => Encoded::Vt(Vec::new()),
         }
@@ -203,7 +203,7 @@ impl Terminal {
         }
         let typed = self.metrics.is_some().then(Instant::now);
         let (win32, selected) = self.keyboard_state();
-        if let Some(tab) = self.tabs.active_terminal_mut() {
+        if let Some(tab) = self.tabs.focused_pane_mut() {
             tab.keyboard.set_mode(win32);
         }
         // Tabs have one pane until the pane commands are wired; till then the split chords are
@@ -262,13 +262,13 @@ impl Terminal {
         }
         if self
             .tabs
-            .active_terminal()
+            .focused_pane()
             .is_some_and(|t| t.composition.is_none())
         {
             // Composing is typing: draw it at the live cursor, not over scrolled-back history.
             self.snap_to_input();
         }
-        let Some(tab) = self.tabs.active_terminal_mut() else {
+        let Some(tab) = self.tabs.focused_pane_mut() else {
             return Control::Idle;
         };
         tab.composition = Some(Composition { text, cursor });
@@ -310,7 +310,7 @@ impl Terminal {
         self.ime_anchor = None;
         self.ime_area_due = false;
         self.tabs
-            .active_terminal_mut()
+            .focused_pane_mut()
             .is_some_and(|tab| tab.composition.take().is_some())
     }
 
@@ -358,7 +358,7 @@ impl Terminal {
     /// first clears the selection and brings the view back to the live screen. `false` if the
     /// key was dropped.
     pub(super) fn send_key(&mut self, key: KeyEvent, typed: Option<Instant>) -> bool {
-        let Some(tab) = self.tabs.active_terminal_mut() else {
+        let Some(tab) = self.tabs.focused_pane_mut() else {
             return false;
         };
         if tab.session.is_none() {
@@ -543,8 +543,8 @@ impl Terminal {
     /// The active tab's grid.
     fn grid(&self) -> dolf_term::GridSize {
         self.tabs
-            .active_terminal()
-            .map_or(self.spawn_grid, |tab| tab.pane.grid())
+            .focused_pane()
+            .map_or(self.spawn_grid, |tab| tab.screen.grid())
     }
 
     /// The cell under the client point (`x`, `y`).
@@ -623,7 +623,7 @@ impl Terminal {
             | WindowEvent::Wheel { x, y, .. } => self.hit(x, y),
             _ => return Control::Idle,
         };
-        let Some(tab) = self.tabs.active_terminal_mut() else {
+        let Some(tab) = self.tabs.focused_pane_mut() else {
             return Control::Idle;
         };
         let pointer = &mut tab.pointer;
@@ -743,14 +743,14 @@ impl Terminal {
         self.note_input(InputKind::Focus);
         let mut control = Control::Idle;
         if !focused {
-            if let Some(tab) = self.tabs.active_terminal_mut() {
+            if let Some(tab) = self.tabs.focused_pane_mut() {
                 tab.keyboard.reset();
             }
             if self.clear_composition() {
                 self.refresh();
             }
             // The buttons the application saw pressed are released before the focus-out report.
-            let releases = match self.tabs.active_terminal_mut() {
+            let releases = match self.tabs.focused_pane_mut() {
                 Some(tab) => tab.pointer.cancel(),
                 None => Vec::new(),
             };
@@ -944,7 +944,7 @@ mod keyboard_tests {
             consume_active(&mut tabs);
             tabs.next();
             consume_active(&mut tabs);
-            let tab = tabs.active_terminal_mut().unwrap();
+            let tab = tabs.focused_pane_mut().unwrap();
             let sent = tab.keyboard.translate(win32, KeyboardEvent::Text('\u{14}'));
             let nothing = if win32 {
                 Encoded::Win32(Vec::new())

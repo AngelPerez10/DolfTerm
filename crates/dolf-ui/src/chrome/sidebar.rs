@@ -20,6 +20,7 @@ use super::theme::{
     SURFACE_2, SURFACE_3, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY,
 };
 use super::{ChromeHit, ChromeLayout, ChromeState};
+use crate::PaneId;
 
 /// The agent CLIs looked for on `PATH`, with the logo that stands for each.
 pub const AGENTS: [(&str, LogoId); 8] = [
@@ -114,6 +115,8 @@ pub struct SidebarView {
 pub struct SessionRow {
     /// Index of the tab of the session.
     pub tab: usize,
+    /// The pane of that tab the session runs in.
+    pub pane: PaneId,
     pub title: String,
     pub logo: LogoId,
     /// Last component of the folder the tab was started in.

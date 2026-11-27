@@ -38,7 +38,7 @@ use dolf_window::{
 };
 use tracing::{debug, info, warn};
 
-use super::tabs::{Tab, TabContent, TabId, Tabs};
+use super::tabs::{Pane, Tab, TabContent, TabId, Tabs};
 use super::{Shared, Terminal, lock, merge};
 use crate::host::chrome_click_accepted;
 
@@ -499,26 +499,31 @@ pub(crate) fn initial_folder(
     fallback: impl FnOnce() -> Option<PathBuf>,
 ) -> PathBuf {
     last.and_then(|id| tabs.get(id))
-        .and_then(Tab::terminal)
+        .and_then(Tab::focused_pane)
         .and_then(|t| t.cwd.clone())
         .or_else(fallback)
         .unwrap_or_default()
 }
 
-/// The label of `tab` in the title bar and the sidebar (for a terminal, what `tab_label` shows).
+/// The label of `pane` in its sidebar row (what `tab_label` shows of its title or shell).
+pub(crate) fn pane_label(pane: &Pane) -> &str {
+    dolf_ui::tab_label(&pane.title, &pane.shell_name)
+}
+
+/// The label of `tab` in the title bar (for a terminal, its focused pane's label).
 pub(crate) fn tab_label(tab: &Tab) -> &str {
     match &tab.content {
-        TabContent::Terminal(t) => dolf_ui::tab_label(&tab.title, &t.shell_name),
+        TabContent::Terminal(_) => tab.focused_pane().map_or("", pane_label),
         TabContent::NewSession(_) => NEW_SESSION_TITLE,
         TabContent::Usage(_) => USAGE_TITLE,
     }
 }
 
-/// The title the window shows for `tab` (before the `" — DolfTerm"` suffix): the shell's title
-/// (none when empty), or the view's label.
+/// The title the window shows for `tab` (before the `" — DolfTerm"` suffix): the focused
+/// pane's shell title (none when empty), or the view's label.
 pub(crate) fn window_label(tab: &Tab) -> &str {
     match &tab.content {
-        TabContent::Terminal(_) => &tab.title,
+        TabContent::Terminal(_) => tab.title(),
         TabContent::NewSession(_) | TabContent::Usage(_) => tab_label(tab),
     }
 }
@@ -946,7 +951,10 @@ mod tests {
         // The last active terminal's folder wins.
         let term = tabs.new_tab(grid()).unwrap();
         let dir = PathBuf::from(r"C:\dev\project");
-        tabs.by_id(term).and_then(|t| t.terminal_mut()).unwrap().cwd = Some(dir.clone());
+        tabs.by_id(term)
+            .and_then(|t| t.focused_pane_mut())
+            .unwrap()
+            .cwd = Some(dir.clone());
         assert_eq!(
             initial_folder(&tabs, Some(term), || Some(home.clone())),
             dir
@@ -1014,7 +1022,7 @@ mod tests {
             // `on_view_key` consumes the key in whatever terminal is active now.
             let _ = tabs.close(view);
             consume_active(&mut tabs);
-            let term = tabs.active_terminal_mut().unwrap();
+            let term = tabs.focused_pane_mut().unwrap();
             let sent = term
                 .keyboard
                 .translate(win32, KeyboardEvent::Text('\u{1b}'));

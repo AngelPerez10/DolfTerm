@@ -37,8 +37,8 @@ use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
 use dolf_ui::chrome::theme::BG;
 use dolf_ui::views::usage::{UsageLayout, draw_usage};
 use dolf_ui::{
-    AGENTS, Command, NewSessionLayout, draw_new_session, draw_sidebar, draw_title_bar, grid_for,
-    overlay_composition, padding_px,
+    AGENTS, Command, NewSessionLayout, PaneId, draw_new_session, draw_sidebar, draw_title_bar,
+    grid_for, overlay_composition, padding_px,
 };
 use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions};
 use tracing::{debug, info, warn};
@@ -49,7 +49,7 @@ use crate::metrics::Recorder;
 use crate::shell::ShellError;
 
 // Children of this module, so that they reach the private state of [`Terminal`] (and, for
-// `procs`, the private `tabs::TabId`).
+// `procs`, the private `tabs` types).
 #[path = "agents.rs"]
 mod agents;
 #[path = "chrome.rs"]
@@ -69,7 +69,7 @@ use agents::{Activity, AgentTrack, InputKind};
 use chrome::Chrome;
 use deadline::Deadlines;
 use procs::ProcWorker;
-use tabs::{Launched, Tab, TabId, Tabs};
+use tabs::{Launched, Pane, Tab, TabId, Tabs};
 use views::BranchRead;
 
 /// Window title while the active tab has none; also the suffix of a tab's title.
@@ -118,15 +118,16 @@ pub(crate) struct Shared {
     /// The sessions of every tab (one manager, created before the first tab starts); the
     /// window's closer thread takes it to close them all.
     sessions: Mutex<Option<SessionManager>>,
-    /// What each starter thread delivered for its tab, in arrival order.
-    started: Mutex<VecDeque<(TabId, Result<Launched, StartError>)>>,
+    /// What each starter thread delivered for its pane, in arrival order.
+    started: Mutex<VecDeque<(PaneId, Result<Launched, StartError>)>>,
     /// Session events waiting for the UI thread.
     events: Mutex<VecDeque<SessionEvent>>,
     /// The agents found on `PATH`, once the `dolf-agents` thread looked.
     agents: Mutex<Option<Vec<LogoId>>>,
     /// Branches read by the `dolf-git` threads for New session tabs, in arrival order.
     branches: Mutex<VecDeque<BranchRead>>,
-    /// What the `dolf-procs` worker found: the agent under each tab's shell, in arrival order.
+    /// What the `dolf-procs` worker found: the agent under each pane's shell, in arrival
+    /// order.
     procs: Mutex<procs::Found>,
     /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
     threads: Mutex<Vec<JoinHandle<()>>>,
@@ -238,7 +239,11 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         },
     };
     let mut tabs = Tabs::default();
-    if let Some(first) = tabs.new_tab(grid) {
+    if let Some(first) = tabs
+        .new_tab(grid)
+        .and_then(|id| tabs.get(id))
+        .and_then(Tab::focused_pane_id)
+    {
         tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid, None)?;
     }
     spawn_agent_scan(shared, &waker);
@@ -538,20 +543,16 @@ struct Terminal {
     rows_dir: Option<PathBuf>,
 }
 
-/// What a tab's row shows of its agent: the logo and the status.
+/// What a pane's row shows of its agent: the logo and the status.
 fn seen(track: &AgentTrack) -> (Option<usize>, Activity) {
     (track.agent(), track.activity())
 }
 
-/// The agent bookkeeping of one session event of `tab`: output and title changes are activity
-/// and ask the `dolf-procs` worker which agent runs in the session; `OSC 9;4` progress goes to
-/// the agent's status (taking it also lets the next progress send a new event). True if what
-/// the tab's row shows changed.
-fn track_event(shared: &Shared, procs: &ProcWorker, tab: &mut Tab, event: &SessionEvent) -> bool {
-    let tab_id = tab.id;
-    let Some(term) = tab.terminal_mut() else {
-        return false;
-    };
+/// The agent bookkeeping of one session event of `pane`: output and title changes are
+/// activity and ask the `dolf-procs` worker which agent runs in the session; `OSC 9;4`
+/// progress goes to the agent's status (taking it also lets the next progress send a new
+/// event). True if what the pane's row shows changed.
+fn track_event(shared: &Shared, procs: &ProcWorker, term: &mut Pane, event: &SessionEvent) -> bool {
     let before = seen(&term.agent);
     let now = Instant::now();
     match event {
@@ -560,7 +561,7 @@ fn track_event(shared: &Shared, procs: &ProcWorker, tab: &mut Tab, event: &Sessi
         | SessionEvent::TitleReset(id) => {
             term.agent.on_output(now);
             if let Some(pid) = with_session(shared, Some(*id), Session::pid) {
-                procs.request(tab_id, pid);
+                procs.request(term.id, pid);
             }
         }
         SessionEvent::Progress(id, _) => {
@@ -660,8 +661,8 @@ impl Terminal {
     }
 
     /// Lays the chrome out for `client_px` and the current tabs, gives the window its regions,
-    /// and recomputes the grid of every tab for the pane, resizing each session whose grid
-    /// changed.
+    /// and recomputes the grid of every pane for the pane area, resizing each session whose
+    /// grid changed.
     fn relayout(&mut self, window: &Window, client_px: (u32, u32)) {
         self.client = client_px;
         if client_px.0 == 0 || client_px.1 == 0 {
@@ -683,12 +684,13 @@ impl Terminal {
         };
         let (pane, dpi, shared) = (self.chrome.pane_size(), self.dpi, &self.shared);
         let now = Instant::now();
-        for (id, term) in self.tabs.terminals_mut() {
-            if let Some(grid) = term.pane.on_layout(pane, cell, dpi) {
+        for (id, term) in self.tabs.panes_mut() {
+            if let Some(grid) = term.screen.on_layout(pane, cell, dpi) {
                 // The application redraws for its new size: not the agent working.
                 term.agent.on_user_input(now, InputKind::Resize);
                 debug!(
                     tab = id.0,
+                    pane = term.id.0,
                     cols = grid.cols,
                     rows = grid.rows,
                     "grid changed"
@@ -700,9 +702,9 @@ impl Terminal {
         }
     }
 
-    /// The session of the active tab, once started (never for a view).
+    /// The session of the active tab's focused pane, once started (never for a view).
     fn session(&self) -> Option<SessionId> {
-        self.tabs.active().and_then(Tab::session)
+        self.tabs.focused_pane().and_then(|p| p.session)
     }
 
     /// Whether the active tab is a terminal (not a view).
@@ -710,7 +712,7 @@ impl Terminal {
         self.tabs.active().is_some_and(Tab::is_terminal)
     }
 
-    /// Runs `f` on the terminal of the active tab's session, if there is one.
+    /// Runs `f` on the terminal of the focused pane's session, if there is one.
     fn with_terminal<R>(&self, f: impl FnOnce(&mut dolf_term::Terminal) -> R) -> Option<R> {
         with_session(&self.shared, self.session(), |s| s.with_terminal(f))
     }
@@ -728,13 +730,13 @@ impl Terminal {
         self.redraw()
     }
 
-    /// Renders the active tab's terminal into its pane's frame, with the IME composition (if
-    /// any) drawn at the cursor on top.
+    /// Renders the active tab's focused pane into its frame, with the IME composition (if any)
+    /// drawn at the cursor on top.
     fn render(&mut self) {
-        let Some(tab) = self.tabs.active_terminal_mut() else {
+        let Some(tab) = self.tabs.focused_pane_mut() else {
             return;
         };
-        let frame = tab.pane.frame_mut();
+        let frame = tab.screen.frame_mut();
         let live_cursor = with_session(&self.shared, tab.session, |s| {
             s.with_terminal(|t| {
                 t.render_into(frame);
@@ -851,7 +853,7 @@ impl Terminal {
         self.dpi = dpi;
         self.ime_area_due = self
             .tabs
-            .active_terminal()
+            .focused_pane()
             .is_some_and(|t| t.composition.is_some());
         let result = match &mut self.gfx {
             Some(gfx) => gfx
@@ -876,7 +878,7 @@ impl Terminal {
         {
             warn!(kind = ?err.kind(), "metrics not written");
         }
-        if self.tabs.iter().all(|tab| tab.session().is_none()) {
+        if self.tabs.panes().all(|pane| pane.session.is_none()) {
             // Nothing started yet: `main` waits for the starters and closes what they started.
             return Control::Exit;
         }
@@ -884,8 +886,8 @@ impl Terminal {
             tabs = self.tabs.len(),
             "close requested; closing the sessions"
         );
-        for tab in self.tabs.iter() {
-            let _ = with_session(&self.shared, tab.session(), Session::begin_close);
+        for pane in self.tabs.panes() {
+            let _ = with_session(&self.shared, pane.session, Session::begin_close);
         }
         let shared = Arc::clone(&self.shared);
         let waker = self.waker.clone();
@@ -917,8 +919,8 @@ impl Terminal {
         );
         let started = std::mem::take(&mut *lock(&self.shared.started));
         let mut control = Control::Idle;
-        for (tab, result) in started {
-            control = merge(control, self.on_started(window, tab, result));
+        for (pane, result) in started {
+            control = merge(control, self.on_started(window, pane, result));
             if control == Control::Exit {
                 return control;
             }
@@ -962,14 +964,14 @@ impl Terminal {
         control
     }
 
-    /// Applies what the `dolf-procs` worker found, for the tabs that still exist with their
-    /// session (a closed tab's result is dropped; a tab id is never reused, and a tab's session
-    /// never changes). True if a row changed.
+    /// Applies what the `dolf-procs` worker found, for the panes that still exist with their
+    /// session (a closed pane's result is dropped; a pane id is never reused, and a pane's
+    /// session never changes). True if a row changed.
     fn on_agent_results(&mut self, now: Instant) -> bool {
         let found = std::mem::take(&mut *lock(&self.shared.procs));
         let mut changed = false;
         for (id, agent) in found {
-            let Some(term) = self.tabs.by_id(id).and_then(Tab::terminal_mut) else {
+            let Some((tab, term)) = self.tabs.panes_mut().find(|(_, p)| p.id == id) else {
                 continue;
             };
             if term.session.is_none() {
@@ -978,7 +980,12 @@ impl Terminal {
             let before = seen(&term.agent);
             term.agent.on_agent(agent, now);
             if seen(&term.agent) != before {
-                debug!(tab = id.0, agent = agent.is_some(), "agent changed");
+                debug!(
+                    tab = tab.0,
+                    pane = id.0,
+                    agent = agent.is_some(),
+                    "agent changed"
+                );
                 changed = true;
             }
         }
@@ -990,7 +997,7 @@ impl Terminal {
     /// changed.
     fn on_agent_clock(&mut self, now: Instant) -> bool {
         let mut changed = false;
-        for (id, term) in self.tabs.terminals_mut() {
+        for (_, term) in self.tabs.panes_mut() {
             if term.agent.deadline().is_none_or(|at| at > now) {
                 continue;
             }
@@ -998,7 +1005,7 @@ impl Terminal {
             if term.agent.on_deadline(now)
                 && let Some(pid) = with_session(&self.shared, term.session, Session::pid)
             {
-                self.procs.request(id, pid);
+                self.procs.request(term.id, pid);
             }
             changed |= seen(&term.agent) != before;
         }
@@ -1016,8 +1023,7 @@ impl Terminal {
         let working = self.chrome.sidebar_open
             && self
                 .tabs
-                .iter()
-                .filter_map(Tab::terminal)
+                .panes()
                 .any(|t| t.agent.activity() == Activity::Working);
         agents::spinner_due(working, self.minimized, self.spinner_at, now)
     }
@@ -1031,20 +1037,18 @@ impl Terminal {
     /// the thread may have fired the one it had, so a pending one is given again.
     fn sync_deadline(&mut self, woke: bool) {
         let now = Instant::now();
-        let next = agents::next_deadline(
-            self.tabs.iter().filter_map(Tab::terminal).map(|t| &t.agent),
-            self.spinner_due(now),
-        );
+        let next =
+            agents::next_deadline(self.tabs.panes().map(|t| &t.agent), self.spinner_due(now));
         if next != self.deadline_set || (woke && next.is_some()) {
             self.deadlines.set(next);
             self.deadline_set = next;
         }
     }
 
-    /// The user acted on the active tab's session (`kind`): the agent's echo window opens, and
-    /// a key or a paste clears its Done.
+    /// The user acted on the focused pane's session (`kind`): the agent's echo window opens,
+    /// and a key or a paste clears its Done.
     fn note_input(&mut self, kind: InputKind) {
-        let Some(term) = self.tabs.active_terminal_mut() else {
+        let Some(term) = self.tabs.focused_pane_mut() else {
             return;
         };
         let before = seen(&term.agent);
@@ -1087,8 +1091,8 @@ impl Terminal {
         }
     }
 
-    /// Routes a session event to its tab by session id. Events of a session whose tab is gone
-    /// (closed, or after its `Exited`) are dropped.
+    /// Routes a session event to its pane by session id. Events of a session whose pane is
+    /// gone (closed, or after its `Exited`) are dropped.
     fn on_session_event(&mut self, window: &Window, event: SessionEvent) -> Control {
         let id = match &event {
             SessionEvent::Output(id)
@@ -1101,10 +1105,13 @@ impl Terminal {
         };
         let active = self.session() == Some(id);
         let shared = &self.shared;
-        let Some(tab) = self.tabs.by_session(id) else {
+        let Some((tab_id, pane_id)) = self.tabs.by_session(id) else {
             return Control::Idle;
         };
-        let agent_changed = track_event(shared, &self.procs, tab, &event);
+        let Some(pane) = self.tabs.pane_mut(tab_id, pane_id) else {
+            return Control::Idle;
+        };
+        let agent_changed = track_event(shared, &self.procs, pane, &event);
         let control = match event {
             SessionEvent::Output(_) if active => {
                 self.render();
@@ -1117,9 +1124,7 @@ impl Terminal {
                 // A background tab: acknowledge (or its session sends no more output events)
                 // without rendering, and render it when it is activated.
                 let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
-                if let Some(term) = tab.terminal_mut() {
-                    term.dirty = true;
-                }
+                pane.dirty = true;
                 Control::Idle
             }
             SessionEvent::TitleChanged(..) | SessionEvent::TitleReset(_) => {
@@ -1129,8 +1134,8 @@ impl Terminal {
                     s.with_terminal(|t| t.title().map(str::to_owned))
                 })
                 .flatten();
-                tab.title = title.unwrap_or_default();
-                tab.changed_at = Instant::now();
+                pane.title = title.unwrap_or_default();
+                pane.changed_at = Instant::now();
                 if active {
                     self.show_title(window);
                 }
@@ -1140,8 +1145,8 @@ impl Terminal {
             SessionEvent::Bell(_) => {
                 // Acknowledge so later bells are reported; a background tab keeps a mark.
                 let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
-                if !active && !tab.bell {
-                    tab.bell = true;
+                if !active && !pane.bell {
+                    pane.bell = true;
                     return self.redraw();
                 }
                 Control::Idle
@@ -1177,8 +1182,8 @@ impl Terminal {
                     code,
                     "session ended"
                 );
-                let tab = tab.id;
-                self.remove_tab(window, tab)
+                // A tab of one pane closes with its shell, as before panes.
+                self.remove_tab(window, tab_id)
             }
         };
         if agent_changed {
@@ -1279,7 +1284,7 @@ impl Terminal {
                         .is_some_and(|view| view.pressed.take().is_some());
                     usage || view
                 });
-                let releases = match self.tabs.active_terminal_mut() {
+                let releases = match self.tabs.focused_pane_mut() {
                     Some(tab) => tab.pointer.cancel(),
                     None => Vec::new(),
                 };
@@ -1363,7 +1368,7 @@ impl App for Terminal {
         };
         let usage = tab.usage().zip(usage_layout.as_ref());
         // A terminal's grid, or nothing for a view (its pane is drawn by the UI layer).
-        let frame = tab.terminal().map(|t| t.pane.frame());
+        let frame = tab.focused_pane().map(|t| t.screen.frame());
         let layout = self.chrome.layout();
         let mut laid: Option<NewSessionLayout> = None;
         let result = draw_and_present(
