@@ -228,6 +228,7 @@ impl ChromeLayout {
             close: px(self.caption[2]),
             interactive,
             text_area: Some(px(self.pane)),
+            ..ChromeRegions::default()
         }
     }
 }

@@ -71,7 +71,7 @@
 //!   pointer; a spoof clears a hover until the next move.
 //! - `WM_TIMER` with the drag timer's id: repeats the last pointer move, and only while that
 //!   timer runs and a button is held; otherwise it is ignored.
-//! - `WM_SETCURSOR`: only sets the I-beam cursor (over the client area).
+//! - `WM_SETCURSOR`: sets the I-beam, or a resize cursor over pane separators (client area).
 //! - Key messages: `WM_KEYDOWN`/`WM_SYSKEYDOWN` and `WM_KEYUP`/`WM_SYSKEYUP` become `Key` and
 //!   `KeyUp` events whose code, scan code and lParam flags are whatever the sender chose (the
 //!   modifiers and `control` come from this thread's key state). A spoof types like a spoofed
@@ -150,11 +150,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetMenuState, GetMessageTime, GetSystemMenu, GetSystemMetrics,
     GetWindowLongPtrW, HCURSOR, HICON, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLIENT, HTLEFT,
     HTNOWHERE, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_IBEAM,
-    IMAGE_ICON, InSendMessage, IsWindow, IsZoomed, KillTimer, LR_DEFAULTCOLOR, LoadCursorW,
-    LoadImageW, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, MINMAXINFO, RegisterClassExW,
-    RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CXFRAME, SM_CXICON,
-    SM_CXPADDEDBORDER, SM_CXSMICON, SM_CYDOUBLECLK, SPI_GETWHEELSCROLLLINES, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+    IDC_SIZENS, IDC_SIZEWE, IMAGE_ICON, InSendMessage, IsWindow, IsZoomed, KillTimer,
+    LR_DEFAULTCOLOR, LoadCursorW, LoadImageW, MF_BYCOMMAND, MF_DISABLED, MF_GRAYED, MINMAXINFO,
+    RegisterClassExW, RegisterWindowMessageW, SC_CLOSE, SIZE_MINIMIZED, SM_CXDOUBLECLK, SM_CXFRAME,
+    SM_CXICON, SM_CXPADDEDBORDER, SM_CXSMICON, SM_CYDOUBLECLK, SPI_GETWHEELSCROLLLINES,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
     SYSTEM_METRICS_INDEX, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SendMessageW, SetCursor, SetTimer,
     SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, SystemParametersInfoW,
     WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DPICHANGED, WM_ENTERMENULOOP,
@@ -168,7 +168,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-use crate::chrome::{self, CaptionButton, ChromeRegions};
+use crate::chrome::{self, CaptionButton, ChromeRegions, ResizeCursor};
 use crate::events::{ControlKeys, EventQueue, KeyLparam, Utf16Decoder, low_word};
 use crate::mouse::{ClickCounter, ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::waker::{WM_WAKE, WakeShared};
@@ -253,6 +253,9 @@ struct Globals {
     marker: u32,
     /// The shared system I-beam cursor (`HCURSOR` bits; never freed).
     ibeam: isize,
+    /// The shared system west-east and north-south resize cursors (`HCURSOR` bits).
+    size_we: isize,
+    size_ns: isize,
 }
 
 fn globals() -> Result<&'static Globals, WindowError> {
@@ -274,6 +277,12 @@ fn register() -> Result<Globals, WindowError> {
         .map_err(|e| WindowError::win32("LoadCursorW", &e))?;
     // SAFETY: IDC_IBEAM is a predefined system cursor; no instance is needed.
     let ibeam = unsafe { LoadCursorW(None, IDC_IBEAM) }
+        .map_err(|e| WindowError::win32("LoadCursorW", &e))?;
+    // SAFETY: IDC_SIZEWE is a predefined system cursor; no instance is needed.
+    let size_we = unsafe { LoadCursorW(None, IDC_SIZEWE) }
+        .map_err(|e| WindowError::win32("LoadCursorW", &e))?;
+    // SAFETY: IDC_SIZENS is a predefined system cursor; no instance is needed.
+    let size_ns = unsafe { LoadCursorW(None, IDC_SIZENS) }
         .map_err(|e| WindowError::win32("LoadCursorW", &e))?;
     let class = WNDCLASSEXW {
         cbSize: u32::try_from(size_of::<WNDCLASSEXW>()).unwrap_or(u32::MAX),
@@ -300,6 +309,8 @@ fn register() -> Result<Globals, WindowError> {
         hinstance: hinstance.0 as isize,
         marker,
         ibeam: ibeam.0 as isize,
+        size_we: size_we.0 as isize,
+        size_ns: size_ns.0 as isize,
     })
 }
 
@@ -345,6 +356,8 @@ pub(crate) struct State {
     panic: RefCell<Option<Box<dyn Any + Send>>>,
     /// The I-beam cursor shown over the client area (`HCURSOR` bits).
     ibeam: isize,
+    /// The west-east and north-south resize cursors (`HCURSOR` bits).
+    size_cursors: (isize, isize),
     /// Buttons pressed in this window and not yet released or cancelled; the window holds the
     /// mouse capture while any is set.
     buttons: Cell<MouseButtons>,
@@ -581,6 +594,7 @@ impl Window {
             modal_depth: Cell::new(0),
             panic: RefCell::new(None),
             ibeam: globals.ibeam,
+            size_cursors: (globals.size_we, globals.size_ns),
             buttons: Cell::new(MouseButtons::default()),
             clicks: Cell::new(ClickCounter::default()),
             drag: Cell::new(DragTimer::default()),
@@ -1363,14 +1377,43 @@ fn min_max_info(state: &State, hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
     Some(LRESULT(0))
 }
 
-/// `WM_SETCURSOR` with a custom frame: the I-beam only over the app's text area.
-fn cursor_in_text_area(state: &State, hwnd: HWND, hit: u32) -> bool {
+/// `WM_SETCURSOR` with a custom frame: the cursor the app's regions ask for (drag cursor,
+/// resize zones, then the I-beam of the text area); the arrow when the pointer cannot be mapped.
+fn custom_frame_cursor(state: &State, hwnd: HWND, hit: u32) -> chrome::CursorKind {
     let mut point = POINT::default();
     // SAFETY: valid out pointers; a window owned by this thread.
     let mapped = unsafe { GetCursorPos(&raw mut point) }.is_ok()
         // SAFETY: as above.
         && unsafe { ScreenToClient(hwnd, &raw mut point) }.as_bool();
-    mapped && chrome::wants_ibeam(hit, (point.x, point.y), &state.regions.borrow())
+    let regions = state.regions.borrow();
+    if mapped {
+        chrome::cursor_kind(hit, (point.x, point.y), &regions)
+    } else if hit == HTCLIENT {
+        // Without a position only the drag cursor can apply.
+        regions
+            .drag_cursor
+            .map_or(chrome::CursorKind::Arrow, chrome::CursorKind::Resize)
+    } else {
+        chrome::CursorKind::Arrow
+    }
+}
+
+/// `WM_SETCURSOR` over the client area: sets the cursor the window asks for. `None` leaves the
+/// class arrow to `DefWindowProcW`.
+fn set_cursor(state: &State, hwnd: HWND, hit: u32) -> Option<LRESULT> {
+    let cursor = if state.custom_frame {
+        match custom_frame_cursor(state, hwnd, hit) {
+            chrome::CursorKind::Arrow => return None,
+            chrome::CursorKind::IBeam => state.ibeam,
+            chrome::CursorKind::Resize(ResizeCursor::WestEast) => state.size_cursors.0,
+            chrome::CursorKind::Resize(ResizeCursor::NorthSouth) => state.size_cursors.1,
+        }
+    } else {
+        state.ibeam
+    };
+    // SAFETY: a shared system cursor loaded once, never freed.
+    let _ = unsafe { SetCursor(Some(HCURSOR(cursor as *mut c_void))) };
+    Some(LRESULT(1))
 }
 
 /// The maximized state after a `WM_SIZE` (custom frame): queues `Maximized` when it changes.
@@ -1723,13 +1766,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             if hit != HTCLIENT || wp != hwnd.0 as usize {
                 return None;
             }
-            if state.custom_frame && !cursor_in_text_area(state, hwnd, hit) {
-                // The class arrow, from DefWindowProcW.
-                return None;
-            }
-            // SAFETY: a shared system cursor loaded once, never freed.
-            let _ = unsafe { SetCursor(Some(HCURSOR(state.ibeam as *mut c_void))) };
-            return Some(LRESULT(1));
+            return set_cursor(state, hwnd, hit);
         }
         WM_SIZE => {
             if state.custom_frame {

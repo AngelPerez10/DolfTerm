@@ -12,7 +12,7 @@ mod run;
 mod waker;
 mod window;
 
-pub use chrome::{CaptionButton, ChromeRegions, RectPx};
+pub use chrome::{CaptionButton, ChromeRegions, RectPx, ResizeCursor};
 pub use dialog::show_error;
 pub use events::{Control, KeyInput, KeyMods, MouseButton, MouseButtons, WindowEvent};
 pub use ime::MAX_COMPOSITION_CHARS;

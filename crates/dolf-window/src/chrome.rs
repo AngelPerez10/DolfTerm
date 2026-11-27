@@ -49,6 +49,48 @@ pub struct ChromeRegions {
     pub interactive: Vec<RectPx>,
     /// Where the pointer shows the I-beam (the terminal); `None` shows the arrow everywhere.
     pub text_area: Option<RectPx>,
+    /// Zones (pane separators) where the pointer shows a resize cursor; they win over
+    /// `text_area`.
+    pub resize: Vec<(RectPx, ResizeCursor)>,
+    /// While a separator is being dragged, the cursor shown over the whole client area.
+    pub drag_cursor: Option<ResizeCursor>,
+}
+
+/// A resize cursor of a pane separator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeCursor {
+    /// Horizontal arrows (`IDC_SIZEWE`): a vertical separator.
+    WestEast,
+    /// Vertical arrows (`IDC_SIZENS`): a horizontal separator.
+    NorthSouth,
+}
+
+/// What `WM_SETCURSOR` shows over the client area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CursorKind {
+    Resize(ResizeCursor),
+    IBeam,
+    Arrow,
+}
+
+/// The cursor for the client point `p`: the drag cursor, then the resize zones, then the I-beam
+/// of the text area, then the arrow. Only `HTCLIENT` gets a say.
+#[must_use]
+pub(crate) fn cursor_kind(hit: u32, p: (i32, i32), r: &ChromeRegions) -> CursorKind {
+    if hit != HTCLIENT {
+        return CursorKind::Arrow;
+    }
+    if let Some(c) = r.drag_cursor {
+        return CursorKind::Resize(c);
+    }
+    if let Some((_, c)) = r.resize.iter().find(|(rect, _)| rect.contains(p)) {
+        return CursorKind::Resize(*c);
+    }
+    if wants_ibeam(hit, p, r) {
+        CursorKind::IBeam
+    } else {
+        CursorKind::Arrow
+    }
 }
 
 /// A caption button drawn by the app.
@@ -205,6 +247,7 @@ mod tests {
             close: rect(954, 0, 46, 44),
             interactive: vec![rect(100, 0, 200, 44)],
             text_area: Some(rect(0, 44, 1000, 556)),
+            ..ChromeRegions::default()
         }
     }
 
@@ -299,6 +342,26 @@ mod tests {
             (500, 300),
             &ChromeRegions::default()
         ));
+    }
+
+    #[test]
+    fn cursor_priority_is_drag_then_resize_then_ibeam_then_arrow() {
+        let mut r = regions();
+        r.resize = vec![(rect(100, 50, 6, 350), ResizeCursor::WestEast)];
+        let in_zone = (102, 100);
+        let text = (500, 300);
+        assert_eq!(
+            cursor_kind(HTCLIENT, in_zone, &r),
+            CursorKind::Resize(ResizeCursor::WestEast)
+        );
+        assert_eq!(cursor_kind(HTCLIENT, text, &r), CursorKind::IBeam);
+        assert_eq!(cursor_kind(HTCLIENT, (150, 30), &r), CursorKind::Arrow);
+        assert_eq!(cursor_kind(HTCAPTION, in_zone, &r), CursorKind::Arrow);
+        r.drag_cursor = Some(ResizeCursor::NorthSouth);
+        let ns = CursorKind::Resize(ResizeCursor::NorthSouth);
+        assert_eq!(cursor_kind(HTCLIENT, in_zone, &r), ns);
+        assert_eq!(cursor_kind(HTCLIENT, text, &r), ns);
+        assert_eq!(cursor_kind(HTCLIENT, (150, 30), &r), ns);
     }
 
     #[test]

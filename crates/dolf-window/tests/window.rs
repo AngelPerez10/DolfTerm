@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use dolf_window::{
     App, CaptionButton, ChromeRegions, Control, KeyInput, KeyMods, MouseButton, MouseButtons,
-    RectPx, Window, WindowEvent, WindowOptions, run,
+    RectPx, ResizeCursor, Window, WindowEvent, WindowOptions, run,
 };
 use windows::Win32::Foundation::{FILETIME, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -1734,6 +1734,7 @@ fn test_regions(w: i32) -> ChromeRegions {
             w,
             h: 400,
         }),
+        ..ChromeRegions::default()
     }
 }
 
@@ -2191,4 +2192,67 @@ fn folder_picker_cancel_returns_none() {
     let cancelled = helper.join().unwrap();
     assert!(cancelled, "the dialog was never found and cancelled");
     assert_eq!(picked, None);
+}
+
+/// Sends `WM_SETCURSOR` over the client area of a window of this process and returns the result.
+fn set_cursor_result(hwnd: isize) -> isize {
+    send(
+        hwnd,
+        WM_SETCURSOR,
+        hwnd.cast_unsigned(),
+        HTCLIENT | (isize::try_from(WM_MOUSEMOVE).unwrap() << 16),
+    )
+}
+
+#[test]
+fn separator_zone_shows_the_resize_cursor() {
+    // The pointer position is the real one (nothing is injected), so only the handled result is
+    // checked here; the zone choice is covered by the pure `cursor_kind` tests.
+    let window = chrome_window();
+    let mut regions = test_regions(1000);
+    regions.resize = vec![(
+        RectPx {
+            x: 100,
+            y: 50,
+            w: 6,
+            h: 350,
+        },
+        ResizeCursor::WestEast,
+    )];
+    regions.drag_cursor = Some(ResizeCursor::WestEast);
+    window.set_chrome_regions(regions);
+    assert_eq!(
+        set_cursor_result(window.hwnd()),
+        1,
+        "handled with a resize cursor"
+    );
+}
+
+#[test]
+fn drag_cursor_wins_everywhere() {
+    let window = chrome_window();
+    window.set_chrome_regions(ChromeRegions {
+        drag_cursor: Some(ResizeCursor::NorthSouth),
+        ..ChromeRegions::default()
+    });
+    assert_eq!(set_cursor_result(window.hwnd()), 1);
+}
+
+#[test]
+fn text_area_still_gets_the_ibeam() {
+    let window = chrome_window();
+    window.set_chrome_regions(ChromeRegions {
+        text_area: Some(RectPx {
+            x: -100_000,
+            y: -100_000,
+            w: 200_000,
+            h: 200_000,
+        }),
+        ..ChromeRegions::default()
+    });
+    assert_eq!(
+        set_cursor_result(window.hwnd()),
+        1,
+        "I-beam over a text area"
+    );
 }
