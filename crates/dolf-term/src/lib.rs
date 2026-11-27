@@ -22,7 +22,7 @@ pub use mouse::{
     MouseButton, MouseEncoding, MouseEventKind, MouseModes, MouseReport, MouseTracking,
     encode_focus, encode_mouse,
 };
-pub use osc_guard::MAX_OSC_BYTES;
+pub use osc_guard::{MAX_OSC_BYTES, Progress};
 pub use paste::encode_paste;
 pub use render::{CellFlags, CursorShape, RenderCell, RenderCursor, RenderFrame, Rgb};
 pub use sanitize::MAX_TITLE_CHARS;

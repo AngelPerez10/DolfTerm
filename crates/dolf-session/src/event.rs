@@ -1,5 +1,7 @@
 //! Session identity, lifecycle states and the events a session sends to the application.
 
+use dolf_term::Progress;
+
 /// Application-assigned identifier of a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub u64);
@@ -22,7 +24,8 @@ pub enum ExitStatus {
 /// acknowledged the previous one, by reading the terminal with
 /// [`Session::with_terminal`](crate::Session::with_terminal) (`Output`, `Bell`, title events)
 /// or by taking the text with [`Session::take_clipboard`](crate::Session::take_clipboard)
-/// (`ClipboardStore`).
+/// (`ClipboardStore`) or the value with [`Session::take_progress`](crate::Session::take_progress)
+/// (`Progress`).
 ///
 /// [`SessionEvent::Exited`] is final: a consumer must ignore any event for a session that
 /// arrives after its `Exited` (another thread of the session may still be draining its last
@@ -43,6 +46,9 @@ pub enum SessionEvent {
     /// taken with `take_clipboard`, which always returns the latest copy. Not sent again until
     /// `take_clipboard` has emptied the slot.
     ClipboardStore(SessionId),
+    /// The child reported OSC 9;4 progress; it carries the value at send time. The latest value
+    /// is taken with `take_progress`; not sent again until `take_progress` has emptied the slot.
+    Progress(SessionId, Progress),
     /// The session finished; sent exactly once, never coalesced.
     Exited(SessionId, ExitStatus),
 }

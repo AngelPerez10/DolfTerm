@@ -115,4 +115,35 @@ proptest! {
         expected_input.extend_from_slice(FLUSH);
         prop_assert_eq!(guarded(&hostile, chunk), raw(&expected_input));
     }
+
+    /// An OSC 9;4, valid or not, never reaches the parser: it behaves as if replaced by `ESC \`,
+    /// and only a valid one ended by BEL or `ESC \` is reported.
+    #[test]
+    fn progress_osc_is_equivalent_to_an_st(
+        prefix in proptest::collection::vec(byte(), 0..40),
+        suffix in proptest::collection::vec(byte(), 0..40),
+        tail in proptest::collection::vec(
+            proptest::sample::select(vec![b'0', b'1', b'3', b'5', b'9', b';', b'x']),
+            0..8,
+        ),
+        term in 0usize..4,
+        chunk in 1usize..8,
+    ) {
+        let terminator: &[u8] = [b"\x07".as_slice(), b"\x18", b"\x1a", b"\x1b\\"][term];
+        let mut hostile = prefix.clone();
+        hostile.extend_from_slice(b"\x1b]9;4");
+        // `9;4` alone or followed by `;` and the fields (`9;40` would be another OSC).
+        if !tail.is_empty() {
+            hostile.push(b';');
+        }
+        hostile.extend_from_slice(&tail);
+        hostile.extend_from_slice(terminator);
+        hostile.extend_from_slice(&suffix);
+        hostile.extend_from_slice(FLUSH);
+        let mut expected_input = prefix;
+        expected_input.extend_from_slice(b"\x1b\\");
+        expected_input.extend_from_slice(&suffix);
+        expected_input.extend_from_slice(FLUSH);
+        prop_assert_eq!(guarded(&hostile, chunk), raw(&expected_input));
+    }
 }

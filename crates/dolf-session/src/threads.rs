@@ -13,14 +13,14 @@
 use std::any::Any;
 use std::io::{self, ErrorKind, Read, Write};
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{ProcessHandle, Pty, PtyReader, PtySize, PtyWriter};
-use dolf_term::{GridSize, Terminal, TerminalEvent};
+use dolf_term::{GridSize, Progress, Terminal, TerminalEvent};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 use crate::session::{CLOSE_GRACE, READ_CHUNK};
@@ -29,6 +29,9 @@ const READER_STACK: usize = 256 * 1024;
 const CONTROL_STACK: usize = 128 * 1024;
 const WAITER_STACK: usize = 64 * 1024;
 const KILLER_STACK: usize = 64 * 1024;
+
+/// `Shared::logged_state` before any OSC 9;4 (valid states are 0-4).
+const NO_STATE: u8 = u8::MAX;
 
 /// Messages to the control thread.
 pub(crate) enum Control {
@@ -83,6 +86,11 @@ pub(crate) struct Shared {
     /// Latest OSC 52 text not yet taken by the application; `ClipboardStore` is sent when it
     /// goes from empty to full.
     clipboard: Mutex<Option<String>>,
+    /// Latest OSC 9;4 progress not yet taken by the application; `Progress` is sent when it goes
+    /// from empty to full.
+    progress: Mutex<Option<Progress>>,
+    /// OSC 9;4 state last logged (`NO_STATE` before the first), so a flood of one state logs once.
+    logged_state: AtomicU8,
     state: Mutex<SessionState>,
     events: Sender<SessionEvent>,
     /// Set by `begin_close`; the control thread checks it after every message, so a close is
@@ -101,6 +109,8 @@ impl Shared {
             bell_pending: AtomicBool::new(false),
             title_pending: AtomicBool::new(false),
             clipboard: Mutex::new(None),
+            progress: Mutex::new(None),
+            logged_state: AtomicU8::new(NO_STATE),
             state: Mutex::new(SessionState::Running),
             events,
             close_requested: AtomicBool::new(false),
@@ -157,7 +167,8 @@ impl Shared {
     }
 
     /// Forwards terminal notifications, coalesced like `Output` (§5.3): a bell or a title event
-    /// only while none of its kind is pending, a clipboard event only when the slot fills.
+    /// only while none of its kind is pending, a clipboard or progress event only when its slot
+    /// fills.
     pub(crate) fn publish(&self, events: Vec<TerminalEvent>) {
         let id = self.id;
         for event in events {
@@ -173,6 +184,16 @@ impl Shared {
                     let was_empty = self.clipboard_slot().replace(text).is_none();
                     if was_empty {
                         self.emit(SessionEvent::ClipboardStore(id));
+                    }
+                }
+                TerminalEvent::Progress(progress) => {
+                    let state = progress.state();
+                    if self.logged_state.swap(state, Ordering::AcqRel) != state {
+                        tracing::debug!(session = id.0, state, "progress osc");
+                    }
+                    let was_empty = self.progress_slot().replace(progress).is_none();
+                    if was_empty {
+                        self.emit(SessionEvent::Progress(id, progress));
                     }
                 }
             }
@@ -208,6 +229,15 @@ impl Shared {
     /// Takes the latest OSC 52 text; the next copy sends a new `ClipboardStore`.
     pub(crate) fn take_clipboard(&self) -> Option<String> {
         self.clipboard_slot().take()
+    }
+
+    fn progress_slot(&self) -> MutexGuard<'_, Option<Progress>> {
+        self.progress.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes the latest OSC 9;4 progress; the next one sends a new `Progress`.
+    pub(crate) fn take_progress(&self) -> Option<Progress> {
+        self.progress_slot().take()
     }
 }
 
@@ -685,5 +715,50 @@ fn kill_after_grace(shared: &Shared, process: &ProcessHandle) {
     match process.terminate(1) {
         Ok(()) => tracing::debug!(session = shared.id.0, "process terminated after grace"),
         Err(err) => tracing::warn!(session = shared.id.0, error = %err, "terminate failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use dolf_term::{GridSize, Progress, Terminal, TerminalConfig};
+
+    use super::Shared;
+    use crate::event::{SessionEvent, SessionId};
+
+    #[test]
+    fn progress_flood_coalesces_to_one_event() {
+        let (tx, rx) = mpsc::channel();
+        let terminal = Terminal::new(GridSize::new(80, 24), &TerminalConfig::default());
+        let shared = Shared::new(SessionId(1), terminal, tx);
+        for i in 0..1000u32 {
+            let osc = format!("\x1b]9;4;1;{}\x07", i % 101);
+            let events = {
+                let mut t = shared.terminal();
+                t.advance(osc.as_bytes());
+                t.take_events()
+            };
+            shared.publish(events);
+        }
+        let seen: Vec<SessionEvent> = rx.try_iter().collect();
+        assert_eq!(
+            seen,
+            [SessionEvent::Progress(SessionId(1), Progress::Normal(0))]
+        );
+        // The last OSC carried 999 % 101 = 90.
+        assert_eq!(shared.take_progress(), Some(Progress::Normal(90)));
+        assert_eq!(shared.take_progress(), None);
+        // Once taken, the next progress sends a new event.
+        let events = {
+            let mut t = shared.terminal();
+            t.advance(b"\x1b]9;4;0\x07");
+            t.take_events()
+        };
+        shared.publish(events);
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [SessionEvent::Progress(SessionId(1), Progress::Clear)]
+        );
     }
 }

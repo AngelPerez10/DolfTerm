@@ -3,6 +3,9 @@
 //! The guard sits in front of the parser. Plain bytes pass straight through; an OSC sequence is
 //! buffered until it terminates and is forwarded whole, or dropped entirely if it outgrows
 //! [`MAX_OSC_BYTES`], so the parser never sees an unterminated, unbounded string.
+//!
+//! OSC 9;4 (`ConEmu` / Windows Terminal progress) is consumed here: the engine has no use for
+//! it, so the guard parses it into a [`Progress`] and hands the parser a no-op `ESC \` instead.
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
@@ -12,6 +15,76 @@ const BACKSLASH: u8 = 0x5c;
 
 /// Maximum size of one buffered OSC sequence, `ESC ]` included.
 pub const MAX_OSC_BYTES: usize = 65_536;
+
+/// Largest OSC 9;4 payload after the `9;4;` head; longer ones are dropped without an event.
+const MAX_PROGRESS_OSC_PAYLOAD: usize = 32;
+
+/// Taskbar-style progress reported with `ESC ] 9 ; 4 ; state [; percent] ST`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Progress {
+    /// State 0: no progress.
+    Clear,
+    /// State 1, with its percentage (0-100).
+    Normal(u8),
+    /// State 2, with its percentage (0-100).
+    Error(u8),
+    /// State 3: busy without a known percentage.
+    Indeterminate,
+    /// State 4, with its percentage (0-100).
+    Warning(u8),
+}
+
+impl Progress {
+    /// The OSC 9;4 state number (0-4).
+    #[must_use]
+    pub fn state(self) -> u8 {
+        match self {
+            Progress::Clear => 0,
+            Progress::Normal(_) => 1,
+            Progress::Error(_) => 2,
+            Progress::Indeterminate => 3,
+            Progress::Warning(_) => 4,
+        }
+    }
+}
+
+/// Decimal number made only of ASCII digits; `None` if empty, not numeric or too large.
+fn number(field: &[u8]) -> Option<u32> {
+    if field.is_empty() {
+        return None;
+    }
+    field.iter().try_fold(0u32, |n, &b| {
+        if b.is_ascii_digit() {
+            n.checked_mul(10)?.checked_add(u32::from(b - b'0'))
+        } else {
+            None
+        }
+    })
+}
+
+/// Parses what follows `9;4` in an OSC payload: `;state` or `;state;percent` (a missing or
+/// empty percent is 0).
+fn parse_progress(rest: &[u8]) -> Option<Progress> {
+    let fields = rest.strip_prefix(b";")?;
+    let mut parts = fields.split(|&b| b == b';');
+    let state = number(parts.next()?)?;
+    let percent = match parts.next() {
+        None | Some([]) => 0,
+        Some(field) => number(field)?,
+    };
+    if parts.next().is_some() || percent > 100 {
+        return None;
+    }
+    let percent = u8::try_from(percent).ok()?;
+    Some(match state {
+        0 => Progress::Clear,
+        1 => Progress::Normal(percent),
+        2 => Progress::Error(percent),
+        3 => Progress::Indeterminate,
+        4 => Progress::Warning(percent),
+        _ => return None,
+    })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -36,6 +109,10 @@ pub(crate) struct OscGuard {
     /// Incomplete UTF-8 sequence (at most 3 bytes) held back at the end of the last call, so the
     /// parser is never handed a split valid sequence (its partial-sequence path drops bytes).
     pend: Vec<u8>,
+    /// Latest valid OSC 9;4 since the last [`OscGuard::take_progress`].
+    progress: Option<Progress>,
+    /// An OSC 9;4 ended by `ESC`: it counts only if the next byte completes the ST.
+    held: Option<Progress>,
 }
 
 /// Length of the UTF-8 sequence a lead byte starts (0 if it is not a lead byte).
@@ -88,7 +165,14 @@ impl OscGuard {
             state: State::Ground,
             buf: Vec::new(),
             pend: Vec::new(),
+            progress: None,
+            held: None,
         }
+    }
+
+    /// Takes the latest valid OSC 9;4 seen since the previous call.
+    pub(crate) fn take_progress(&mut self) -> Option<Progress> {
+        self.progress.take()
     }
 
     /// Bytes currently held in the OSC buffer (tests only).
@@ -183,6 +267,10 @@ impl OscGuard {
                     i += n;
                     if let Some(&term) = input.get(i) {
                         i += 1;
+                        if self.is_progress() {
+                            self.end_progress(term, sink);
+                            continue;
+                        }
                         sink(&self.buf);
                         self.buf.clear();
                         if term == ESC {
@@ -215,10 +303,57 @@ impl OscGuard {
         used
     }
 
-    /// Advance through the dropped part of an oversized OSC; returns the bytes consumed.
+    /// Payload offset in `buf` (after `ESC ]`, or after `]` when the `ESC` was delivered).
+    fn base(&self) -> usize {
+        if self.buf.first() == Some(&ESC) { 2 } else { 1 }
+    }
+
+    /// The bytes after the `9;4` head if the buffered OSC is an OSC 9;4.
+    fn progress_rest(&self) -> Option<&[u8]> {
+        let rest = self.buf.get(self.base()..)?.strip_prefix(b"9;4")?;
+        (rest.is_empty() || rest[0] == b';').then_some(rest)
+    }
+
+    fn is_progress(&self) -> bool {
+        self.progress_rest().is_some()
+    }
+
+    /// Consumes a terminated OSC 9;4. The parser gets a no-op ST in its place, so whatever the
+    /// OSC interrupted is closed exactly as the OSC would have closed it. Only BEL or `ESC \`
+    /// make it count; CAN and SUB abort it.
+    fn end_progress(&mut self, term: u8, sink: &mut impl FnMut(&[u8])) {
+        let parsed = self.progress_rest().and_then(parse_progress);
+        // With only `]` buffered the parser already holds the ESC: the backslash alone is the ST.
+        if self.base() == 2 {
+            sink(&[ESC, BACKSLASH]);
+        } else {
+            sink(&[BACKSLASH]);
+        }
+        self.buf.clear();
+        match term {
+            ESC => {
+                self.held = parsed;
+                self.state = State::DiscardEsc;
+            }
+            BEL => {
+                if parsed.is_some() {
+                    self.progress = parsed;
+                }
+                self.state = State::Ground;
+            }
+            _ => self.state = State::Ground,
+        }
+    }
+
+    /// Advance through the dropped part of an oversized OSC (or the ST after an OSC 9;4);
+    /// returns the bytes consumed.
     fn discard_step(&mut self, rest: &[u8]) -> usize {
         if self.state == State::DiscardEsc {
+            let held = self.held.take();
             if rest[0] == BACKSLASH {
+                if held.is_some() {
+                    self.progress = held;
+                }
                 self.state = State::Ground;
                 return 1;
             }
@@ -245,7 +380,10 @@ impl OscGuard {
 
     /// Size limit of the OSC being buffered: titles get a much smaller one.
     fn limit(&self) -> usize {
-        let base = if self.buf.first() == Some(&ESC) { 2 } else { 1 };
+        let base = self.base();
+        if self.buf.get(base..base + 4) == Some(&b"9;4;"[..]) {
+            return base + 4 + MAX_PROGRESS_OSC_PAYLOAD;
+        }
         match self.buf.get(base..base + 2) {
             Some([b'0' | b'1' | b'2', b';']) => base + 2 + MAX_TITLE_OSC_PAYLOAD,
             _ => MAX_OSC_BYTES,
@@ -254,6 +392,7 @@ impl OscGuard {
 
     /// Drop the buffered OSC and everything up to its terminator.
     fn start_discard(&mut self, sink: &mut impl FnMut(&[u8])) {
+        self.held = None;
         self.buf.clear();
         self.buf.shrink_to(MAX_OSC_BYTES);
         // ESC takes every parser state (open OSC, DCS, APC, half a CSI) to Escape and a backslash

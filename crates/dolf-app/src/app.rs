@@ -872,6 +872,7 @@ impl Terminal {
             | SessionEvent::TitleReset(id)
             | SessionEvent::Bell(id)
             | SessionEvent::ClipboardStore(id)
+            | SessionEvent::Progress(id, _)
             | SessionEvent::Exited(id, _) => *id,
         };
         let active = self.session() == Some(id);
@@ -936,6 +937,11 @@ impl Terminal {
                         );
                     }
                 }
+                Control::Idle
+            }
+            SessionEvent::Progress(..) => {
+                // Not shown yet; taking the value lets the next progress send a new event.
+                let _ = with_session(shared, Some(id), Session::take_progress);
                 Control::Idle
             }
             SessionEvent::Exited(_, status) => {
