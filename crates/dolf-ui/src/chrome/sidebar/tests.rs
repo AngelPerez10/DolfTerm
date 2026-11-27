@@ -405,7 +405,7 @@ fn working_row_has_subtitle_and_spinner() {
     let dots: Vec<(RectF, Color)> = c.fills().filter(|(r, _)| inside(*r, zone)).collect();
     assert_eq!(dots.len(), 8, "{dots:?}");
     for (k, (r, col)) in dots.iter().enumerate() {
-        assert!(near(r.w, 1.5) && near(r.h, 1.5), "{r:?}");
+        assert!(near(r.w, 2.0) && near(r.h, 2.0), "{r:?}");
         let want = match k {
             2 => TEXT,
             1 => TEXT_SECONDARY,
@@ -414,6 +414,19 @@ fn working_row_has_subtitle_and_spinner() {
         assert_eq!(*col, want, "dot {k}");
     }
     assert_eq!(row_texts(&c, rect, "Done").len(), 0);
+    // Under the dots, a 10 DIP disc in the row's fill (the row is active), centred on the
+    // status square, drawn before them.
+    let centre = center(zone);
+    let disc = c.ops.iter().position(|op| {
+        matches!(*op,
+        Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 10.0) && near(r.h, 10.0)
+            && near(center(r).0, centre.0) && near(center(r).1, centre.1))
+    });
+    let first_dot = c.ops.iter().position(|op| {
+        matches!(*op,
+        Op::FillRoundRect { r, .. } if near(r.w, 2.0))
+    });
+    assert!(disc.expect("disc") < first_dot.expect("dot"));
 }
 
 #[test]
@@ -486,4 +499,41 @@ fn subtitle_never_overlaps_the_age() {
         assert!(r.x + r.w <= age.x - ROW_TITLE_GAP + 1e-3, "{t}: {r:?}");
         assert!(*drawn <= r.w);
     }
+}
+
+#[test]
+fn agent_titles_drop_leading_status_symbols() {
+    assert_eq!(display_title("\u{2733} Claude Code", true), "Claude Code");
+    assert_eq!(display_title("\u{2810}\u{2802}  Codex", true), "Codex");
+    assert_eq!(display_title("\u{00B7} \u{25CF} build", true), "build");
+    assert_eq!(display_title("\u{25D1}x", true), "x");
+    // Only for agent rows.
+    assert_eq!(
+        display_title("\u{2733} Claude Code", false),
+        "\u{2733} Claude Code"
+    );
+    // Letters, digits and symbols elsewhere stay.
+    assert_eq!(display_title("Claude \u{2733}", true), "Claude \u{2733}");
+    assert_eq!(display_title("42 tasks", true), "42 tasks");
+    assert_eq!(display_title("\u{2776} first", true), "\u{2776} first");
+    assert_eq!(display_title(" pwsh", true), " pwsh");
+    // Never empty.
+    assert_eq!(display_title("\u{2733} ", true), "\u{2733} ");
+    assert_eq!(display_title("", true), "");
+}
+
+#[test]
+fn agent_row_title_drops_the_symbol_but_terminal_row_keeps_it() {
+    let s = status_state(
+        LogoId::Claude,
+        RowStatus::Working { phase: 0 },
+        "\u{2733} Claude Code",
+    );
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    assert_eq!(row_texts(&c, rect, "Claude Code").len(), 1);
+    let s = status_state(LogoId::Terminal, RowStatus::None, "\u{2733} Claude Code");
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    assert_eq!(row_texts(&c, rect, "\u{2733} Claude Code").len(), 1);
 }

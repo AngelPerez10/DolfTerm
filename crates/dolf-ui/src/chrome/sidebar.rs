@@ -86,7 +86,11 @@ pub const STATUS_OFFSET: f32 = 3.0;
 /// Number of dots of the Working spinner.
 pub const SPINNER_DOTS: u8 = 8;
 /// Diameter of a spinner dot.
-const SPINNER_DOT: f32 = 1.5;
+const SPINNER_DOT: f32 = 2.0;
+/// Radius of the circle the spinner dots sit on (to their centres).
+const SPINNER_RADIUS: f32 = 3.0;
+/// Diameter of the disc in the row's fill under the spinner, which hides the logo behind it.
+const SPINNER_DISC: f32 = 10.0;
 /// Diameter of the Done dot.
 const DONE_DOT: f32 = 7.0;
 /// Width of the ring in the row's fill around the Done dot.
@@ -534,7 +538,7 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
     };
     match view.status {
         RowStatus::None => {}
-        RowStatus::Working { phase } => draw_spinner(c, status, phase),
+        RowStatus::Working { phase } => draw_spinner(c, status, phase, fill),
         RowStatus::Done => draw_done_dot(c, status, fill),
     }
     let age = relative_age(view.age);
@@ -562,8 +566,9 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         RowStatus::Working { .. } => Some(("Working", TEXT_SECONDARY)),
         RowStatus::Done => Some(("Done", DONE_GREEN)),
     };
+    let title = display_title(&view.title, view.logo != LogoId::Terminal);
     let Some((label, label_color)) = subtitle else {
-        c.text(column, &view.title, TextStyle::Body, fg, Align::Start);
+        c.text(column, title, TextStyle::Body, fg, Align::Start);
         return;
     };
     c.text(
@@ -572,7 +577,7 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
             h: STATUS_TITLE_H,
             ..column
         },
-        &view.title,
+        title,
         TextStyle::Body,
         fg,
         Align::Start,
@@ -590,17 +595,62 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
     );
 }
 
-/// The Working spinner in the status square `sq`: [`SPINNER_DOTS`] dots on a circle, clockwise
-/// from the top. The dot `phase` is lit, the one before it fades, the rest are dim (the canvas
-/// has no alpha, so the trail is three solid colours).
-fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8) {
+/// The title a row shows. An agent row (`agent_row`) drops the status symbols agents put in
+/// front of their title (Claude Code's `✳`, braille spinners, bullets) and the spaces after
+/// them: the row already shows the agent's state. Letters and digits are never dropped, and a
+/// title made only of such symbols is shown whole.
+#[must_use]
+pub fn display_title(title: &str, agent_row: bool) -> &str {
+    if !agent_row {
+        return title;
+    }
+    let Some(first) = title.chars().next() else {
+        return title;
+    };
+    if !is_status_symbol(first) {
+        return title;
+    }
+    let rest = title.trim_start_matches(|ch: char| is_status_symbol(ch) || ch.is_whitespace());
+    if rest.is_empty() { title } else { rest }
+}
+
+/// Whether `ch` is a symbol agents use to show their state in the title.
+fn is_status_symbol(ch: char) -> bool {
+    !ch.is_alphanumeric()
+        && matches!(ch,
+            '\u{2700}'..='\u{27BF}'
+            | '\u{00B7}'
+            | '\u{2022}'
+            | '\u{25CF}'
+            | '\u{25CB}'
+            | '\u{25D0}'..='\u{25D3}'
+            | '\u{2800}'..='\u{28FF}')
+}
+
+/// The Working spinner in the status square `sq`, over a disc in the row's fill `fill` that
+/// hides the logo behind it: [`SPINNER_DOTS`] dots on a circle, clockwise from the top. The dot
+/// `phase` is lit, the one before it fades, the rest are dim (the canvas has no alpha, so the
+/// trail is three solid colours).
+fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8, fill: Color) {
     let lit = phase % SPINNER_DOTS;
     let trail = (lit + SPINNER_DOTS - 1) % SPINNER_DOTS;
     let (cx, cy) = (sq.x + sq.w / 2.0, sq.y + sq.h / 2.0);
-    let radius = (sq.w - SPINNER_DOT) / 2.0;
+    c.fill_round_rect(
+        RectF {
+            x: cx - SPINNER_DISC / 2.0,
+            y: cy - SPINNER_DISC / 2.0,
+            w: SPINNER_DISC,
+            h: SPINNER_DISC,
+        },
+        SPINNER_DISC / 2.0,
+        fill,
+    );
     for k in 0..SPINNER_DOTS {
         let angle = f32::from(k) * std::f32::consts::TAU / f32::from(SPINNER_DOTS);
-        let (x, y) = (cx + radius * angle.sin(), cy - radius * angle.cos());
+        let (x, y) = (
+            cx + SPINNER_RADIUS * angle.sin(),
+            cy - SPINNER_RADIUS * angle.cos(),
+        );
         let color = if k == lit {
             TEXT
         } else if k == trail {
