@@ -645,7 +645,9 @@ fn golden_box_drawing() {
 fn full_blocks_leave_no_seam() {
     let gpu = Gpu::new(GpuPreference::Warp).unwrap();
     let frame = frame_without_cursor(6, 4, "\x1b[97m████\r\n████\r\n████".as_bytes());
-    for dpi in [96, 120, 144] {
+    // The scales Windows offers (100 % to 200 %). At 168 and 192 DPI the font's own '█' leaves a
+    // seam between neighbouring cells; only the hand-drawn tile fills the cell at every scale.
+    for dpi in [96, 120, 144, 168, 192] {
         let mut r = renderer_at(&gpu, dpi);
         let img = draw(&gpu, &mut r, &frame, true);
         let off = pixels_off(&r, &img, 0..4, 0..3, [0xff, 0xff, 0xff]);
@@ -706,7 +708,8 @@ fn styles_and_wide_keys_draw_the_same_shape() {
     frame.cells[4].flags = frame.cells[4].flags | CellFlags::WIDE;
     frame.cells[5].flags = frame.cells[5].flags | CellFlags::WIDE_SPACER;
     let gpu = Gpu::new(GpuPreference::Warp).unwrap();
-    let mut r = renderer(&gpu);
+    // 168 DPI (175 %): the font's own '█', in every style, leaves a seam at this size.
+    let mut r = renderer_at(&gpu, 168);
     let img = draw(&gpu, &mut r, &frame, true);
     let white = [0xff, 0xff, 0xff];
     for col in 0..3 {
