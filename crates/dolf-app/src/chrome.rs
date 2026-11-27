@@ -213,6 +213,23 @@ impl Chrome {
         )
     }
 
+    /// The pane area in client pixels: where a terminal tab lays out its panes.
+    pub(crate) fn pane_rect(&self) -> RectPx {
+        self.pane_px
+    }
+
+    /// The client pixel rectangle `r` in DIPs.
+    pub(crate) fn rect_to_dip(&self, r: RectPx) -> dolf_render::RectF {
+        #[allow(clippy::cast_precision_loss)]
+        let rect = dolf_render::RectF {
+            x: r.x as f32 / self.scale,
+            y: r.y as f32 / self.scale,
+            w: r.w as f32 / self.scale,
+            h: r.h as f32 / self.scale,
+        };
+        rect
+    }
+
     /// The pane's top-left corner in client pixels.
     pub(crate) fn pane_origin(&self) -> (f32, f32) {
         #[allow(clippy::cast_precision_loss)]

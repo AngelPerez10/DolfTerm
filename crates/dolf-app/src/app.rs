@@ -29,16 +29,17 @@ use std::time::Instant;
 use dolf_config::state::State;
 use dolf_config::{ClipboardSetting, Config};
 use dolf_render::{
-    CellMetrics, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, RenderError, Surface,
-    TextSystem, UiRenderer,
+    CellMetrics, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, PaneDraw, RectF, RenderError,
+    Surface, TextSystem, UiRenderer,
 };
 use dolf_session::{ExitStatus, Session, SessionError, SessionEvent, SessionId, SessionManager};
 use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
 use dolf_ui::chrome::theme::BG;
+use dolf_ui::chrome::theme::PANE_SEPARATOR;
 use dolf_ui::views::usage::{UsageLayout, draw_usage};
 use dolf_ui::{
-    AGENTS, Command, NewSessionLayout, PaneId, draw_new_session, draw_sidebar, draw_title_bar,
-    grid_for, overlay_composition, padding_px,
+    AGENTS, Command, FocusDir, NewSessionLayout, PaneId, SplitDir, draw_new_session, draw_sidebar,
+    draw_title_bar, grid_for, overlay_composition, padding_px,
 };
 use dolf_window::{App, Control, Waker, Window, WindowError, WindowEvent, WindowOptions};
 use tracing::{debug, info, warn};
@@ -631,6 +632,51 @@ fn merge(a: Control, b: Control) -> Control {
     }
 }
 
+/// The top-left corner of `r`, in client pixels.
+fn rect_origin(r: dolf_window::RectPx) -> (f32, f32) {
+    #[allow(clippy::cast_precision_loss)]
+    let origin = (r.x as f32, r.y as f32);
+    origin
+}
+
+/// What the grid renderer draws of the terminal tab `term`: every pane, its first cell at its
+/// rectangle's corner plus the padding `pad`, and nothing outside its rectangle. The focused pane
+/// draws the block cursor while the window has the focus (`focused`), the others a hollow one.
+fn pane_draws(term: &tabs::TerminalTab, focused: bool, pad: f32) -> Vec<PaneDraw<'_>> {
+    term.panes
+        .iter()
+        .map(|p| {
+            let (x, y) = rect_origin(p.rect);
+            PaneDraw {
+                frame: p.screen.frame(),
+                origin_px: (x + pad, y + pad),
+                clip_px: clip_rect(p.rect),
+                focused: focused && p.id == term.focused,
+            }
+        })
+        .collect()
+}
+
+/// The lines between the panes of `term`, in DIPs, laid out in the chrome's pane area.
+fn separator_rects(term: &tabs::TerminalTab, chrome: &Chrome) -> Vec<RectF> {
+    term.tree
+        .layout(chrome.pane_rect(), tabs::SEPARATOR_PX)
+        .separators
+        .iter()
+        .map(|s| chrome.rect_to_dip(s.rect))
+        .collect()
+}
+
+/// `r` as the renderer's clip rectangle.
+fn clip_rect(r: dolf_window::RectPx) -> dolf_render::RectPx {
+    dolf_render::RectPx {
+        x: r.x,
+        y: r.y,
+        w: r.w,
+        h: r.h,
+    }
+}
+
 fn exit_kind(status: &ExitStatus) -> &'static str {
     match status {
         ExitStatus::Exited(_) => "exited",
@@ -652,17 +698,20 @@ impl Terminal {
         }
     }
 
-    /// Client pixel of the top-left corner of the first cell: the pane's origin plus the
-    /// padding.
+    /// Client pixel of the top-left corner of the focused pane's first cell: the pane's origin
+    /// plus the padding (the pane area's without a terminal tab).
     fn terminal_origin(&self) -> (f32, f32) {
         let pad = padding_px(self.dpi);
-        let (x, y) = self.chrome.pane_origin();
+        let (x, y) = self
+            .tabs
+            .focused_pane()
+            .map_or_else(|| self.chrome.pane_origin(), |p| rect_origin(p.rect));
         (x + pad, y + pad)
     }
 
     /// Lays the chrome out for `client_px` and the current tabs, gives the window its regions,
-    /// and recomputes the grid of every pane for the pane area, resizing each session whose
-    /// grid changed.
+    /// lays every terminal tab's panes out in the pane area and recomputes the grid of every
+    /// pane for its rectangle (at least 1 x 1), resizing each session whose grid changed.
     fn relayout(&mut self, window: &Window, client_px: (u32, u32)) {
         self.client = client_px;
         if client_px.0 == 0 || client_px.1 == 0 {
@@ -682,10 +731,15 @@ impl Terminal {
         let Some(cell) = self.metrics() else {
             return;
         };
-        let (pane, dpi, shared) = (self.chrome.pane_size(), self.dpi, &self.shared);
+        let (area, dpi, shared) = (self.chrome.pane_rect(), self.dpi, &self.shared);
         let now = Instant::now();
-        for (id, term) in self.tabs.panes_mut() {
-            if let Some(grid) = term.screen.on_layout(pane, cell, dpi) {
+        for (id, tab) in self.tabs.terminals_mut() {
+            tab.place(area);
+            for term in &mut tab.panes {
+                let Some(grid) = term.screen.on_layout(tabs::rect_size(term.rect), cell, dpi)
+                else {
+                    continue;
+                };
                 // The application redraws for its new size: not the agent working.
                 term.agent.on_user_input(now, InputKind::Resize);
                 debug!(
@@ -733,9 +787,35 @@ impl Terminal {
     /// Renders the active tab's focused pane into its frame, with the IME composition (if any)
     /// drawn at the cursor on top.
     fn render(&mut self) {
-        let Some(tab) = self.tabs.focused_pane_mut() else {
+        if let Some(pane) = self.tabs.active().and_then(Tab::focused_pane_id) {
+            self.render_pane(pane);
+        }
+    }
+
+    /// Renders every pane of the active tab (all of them are visible), which then has no pane
+    /// left with output it has not shown.
+    fn render_visible(&mut self) {
+        let panes = self
+            .tabs
+            .active()
+            .and_then(Tab::terminal)
+            .map_or_else(Vec::new, |t| t.tree.leaves());
+        for pane in panes {
+            self.render_pane(pane);
+        }
+    }
+
+    /// Renders the pane `pane` of the active tab into its frame; the focused pane gets its IME
+    /// composition (if any) drawn at the cursor on top.
+    fn render_pane(&mut self, pane: PaneId) {
+        let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) else {
             return;
         };
+        let focused = term.focused == pane;
+        let Some(tab) = term.pane_mut(pane) else {
+            return;
+        };
+        tab.dirty = false;
         let frame = tab.screen.frame_mut();
         let live_cursor = with_session(&self.shared, tab.session, |s| {
             s.with_terminal(|t| {
@@ -744,6 +824,9 @@ impl Terminal {
                 (at.row, at.col)
             })
         });
+        if !focused {
+            return;
+        }
         let (Some(composition), Some(live_cursor)) = (&tab.composition, live_cursor) else {
             return;
         };
@@ -1103,19 +1186,22 @@ impl Terminal {
             | SessionEvent::Progress(id, _)
             | SessionEvent::Exited(id, _) => *id,
         };
+        // The focused pane of the active tab: it gets the input, the clipboard and the window
+        // title. Every pane of the active tab is visible.
         let active = self.session() == Some(id);
         let shared = &self.shared;
         let Some((tab_id, pane_id)) = self.tabs.by_session(id) else {
             return Control::Idle;
         };
+        let visible = self.tabs.active().is_some_and(|t| t.id == tab_id);
         let Some(pane) = self.tabs.pane_mut(tab_id, pane_id) else {
             return Control::Idle;
         };
         let agent_changed = track_event(shared, &self.procs, pane, &event);
         let control = match event {
-            SessionEvent::Output(_) if active => {
-                self.render();
-                if let Some(metrics) = self.metrics.as_mut() {
+            SessionEvent::Output(_) if visible => {
+                self.render_pane(pane_id);
+                if active && let Some(metrics) = self.metrics.as_mut() {
                     metrics.on_output(Instant::now());
                 }
                 self.redraw()
@@ -1182,8 +1268,9 @@ impl Terminal {
                     code,
                     "session ended"
                 );
-                // A tab of one pane closes with its shell, as before panes.
-                self.remove_tab(window, tab_id)
+                // The pane closes with its shell and its sibling takes its place; a tab's last
+                // pane closes the tab, as before panes.
+                self.close_pane(window, tab_id, pane_id)
             }
         };
         if agent_changed {
@@ -1197,23 +1284,23 @@ impl Terminal {
     fn run_tab_command(&mut self, window: &Window, command: Command) -> Control {
         match command {
             Command::NewTab => self.open_new_session(window),
-            Command::CloseTab => self.close_active_tab(window),
+            // The focused pane; a tab's last pane closes the tab (E12).
+            Command::CloseTab => self.close_focused_pane(window),
             Command::NextTab => self.cycle_tab(window, true),
             Command::PrevTab => self.cycle_tab(window, false),
-            Command::Copy
-            | Command::Paste
-            | Command::Scroll(_)
-            | Command::SplitAuto
-            | Command::SplitDown
-            | Command::SplitRight
-            | Command::FocusPane(_) => Control::Idle,
+            Command::SplitAuto => self.split_pane(window, None),
+            Command::SplitDown => self.split_pane(window, Some(SplitDir::Down)),
+            Command::SplitRight => self.split_pane(window, Some(SplitDir::Right)),
+            Command::FocusPane(dir) => self.move_focus(window, dir),
+            Command::Copy | Command::Paste | Command::Scroll(_) => Control::Idle,
         }
     }
 
     /// `"DolfTerm.TestCommand"` (debug builds with `--test-host-dir` only): wParam 1 =
     /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`,
     /// 4 = `PrevTab`, 5 = write the sidebar rows to the test host's folder (debug builds only,
-    /// `Terminal::dump_rows`); anything else is ignored.
+    /// `Terminal::dump_rows`), 6 = `SplitRight`, 7 = `SplitDown`, 8 to 11 = `FocusPane` left,
+    /// right, up and down; anything else is ignored.
     fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -1228,6 +1315,12 @@ impl Terminal {
                 self.dump_rows();
                 return Control::Idle;
             }
+            6 => Command::SplitRight,
+            7 => Command::SplitDown,
+            8 => Command::FocusPane(FocusDir::Left),
+            9 => Command::FocusPane(FocusDir::Right),
+            10 => Command::FocusPane(FocusDir::Up),
+            11 => Command::FocusPane(FocusDir::Down),
             _ => {
                 debug!(code, "unknown test command ignored");
                 return Control::Idle;
@@ -1343,7 +1436,7 @@ impl App for Terminal {
         if self.minimized {
             return Control::Idle;
         }
-        let origin = self.terminal_origin();
+        let pad = padding_px(self.dpi);
         let (dpi, focused) = (self.dpi, self.focused);
         let state = self.chrome_state();
         // New session's model; its layout is computed while drawing (it measures text).
@@ -1367,21 +1460,27 @@ impl App for Terminal {
             return Control::Idle;
         };
         let usage = tab.usage().zip(usage_layout.as_ref());
-        // A terminal's grid, or nothing for a view (its pane is drawn by the UI layer).
-        let frame = tab.focused_pane().map(|t| t.screen.frame());
+        // A terminal's panes, or nothing for a view (its pane is drawn by the UI layer).
+        let term = tab.terminal();
+        let panes = term.map_or_else(Vec::new, |t| pane_draws(t, focused, pad));
+        // The lines between the panes, drawn by the UI layer.
+        let separators = term.map_or_else(Vec::new, |t| separator_rects(t, &self.chrome));
+        let grid_drawn = !panes.is_empty();
         let layout = self.chrome.layout();
         let mut laid: Option<NewSessionLayout> = None;
         let result = draw_and_present(
             &mut self.frame_token,
             gfx,
             |gfx| {
-                if let Some(frame) = frame {
-                    gfx.renderer
-                        .draw(&gfx.gpu, &gfx.surface, frame, origin, focused)?;
+                if grid_drawn {
+                    gfx.renderer.draw_panes(&gfx.gpu, &gfx.surface, &panes)?;
                 }
                 // The chrome over the grid; the target is never cleared in between.
                 let ui = gfx.ui.draw(&gfx.gpu, &gfx.surface, dpi, |c| {
-                    if frame.is_none() {
+                    for &line in &separators {
+                        c.fill_rect(line, PANE_SEPARATOR);
+                    }
+                    if !grid_drawn {
                         // A view: no grid was drawn, so the UI layer covers the whole target.
                         c.fill_rect(layout.client, BG);
                         if let Some(model) = &view {
@@ -1398,7 +1497,7 @@ impl App for Terminal {
                         draw_sidebar(c, layout, &state);
                     }
                 });
-                ui_layer_result(ui, frame.is_some(), |err| gfx.is_lost(err))
+                ui_layer_result(ui, grid_drawn, |err| gfx.is_lost(err))
             },
             |gfx| gfx.surface.present(),
         );

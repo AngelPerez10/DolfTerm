@@ -207,6 +207,14 @@ pub(crate) const NEW_TAB: u32 = 1;
 pub(crate) const CLOSE_TAB: u32 = 2;
 pub(crate) const NEXT_TAB: u32 = 3;
 pub(crate) const PREV_TAB: u32 = 4;
+/// The pane commands of `"DolfTerm.TestCommand"` (wParam): split the focused pane, the new one
+/// to the right or below, and move the focus to a neighbouring pane.
+pub(crate) const SPLIT_RIGHT: u32 = 6;
+pub(crate) const SPLIT_DOWN: u32 = 7;
+pub(crate) const FOCUS_LEFT: u32 = 8;
+pub(crate) const FOCUS_RIGHT: u32 = 9;
+pub(crate) const FOCUS_UP: u32 = 10;
+pub(crate) const FOCUS_DOWN: u32 = 11;
 
 impl Dolfterm {
     /// Posts a tab command (`NEW_TAB`, ...) to the app's own window. Only a debug build

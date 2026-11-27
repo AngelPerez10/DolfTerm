@@ -12,6 +12,8 @@ pub const SURFACE_2: Color = Color(0x0014_1414);
 pub const SURFACE_3: Color = Color(0x001f_1f1f);
 /// Hairlines and separators.
 pub const HAIRLINE: Color = Color(0x001a_1a1a);
+/// The 1 px line between two split panes (E12).
+pub const PANE_SEPARATOR: Color = Color(0x0026_2626);
 /// Primary text.
 pub const TEXT: Color = Color(0x00ed_eded);
 /// Secondary text.

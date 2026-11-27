@@ -1836,3 +1836,155 @@ fn result_for_a_closed_tab_is_dropped() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
+
+// Split panes (E12). The pane commands go through the debug-only `"DolfTerm.TestCommand"` hook
+// like the tab commands: `Alt+Shift` chords cannot be posted (the modifiers are read with
+// `GetKeyState`).
+#[cfg(debug_assertions)]
+mod panes {
+    use std::thread;
+    use std::time::Duration;
+
+    use dolf_render::RectF;
+    use dolf_uiprobe as ui_probe;
+
+    use super::common::{
+        CLOSE_TAB, Dolfterm, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, SPLIT_DOWN, SPLIT_RIGHT,
+    };
+    use super::{SHELL_START, changed_inside, keep_capture, wait_shell_ready, wait_tab_ready};
+
+    /// A shell titled `izq`, split to the right: a second shell titled `der` in the new pane,
+    /// which has the focus.
+    fn two_panes(app: &Dolfterm, hwnd: isize) {
+        wait_shell_ready(app, hwnd);
+        wait_tab_ready(app, hwnd, "izq");
+        app.tab_command(hwnd, SPLIT_RIGHT);
+        assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+        wait_tab_ready(app, hwnd, "der");
+    }
+
+    #[test]
+    fn split_right_starts_a_second_shell_side_by_side() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        app.type_text(hwnd, "echo right pane\r");
+        thread::sleep(Duration::from_millis(500));
+        keep_capture(&app, hwnd, "task-5-panes.bmp");
+        // Alt+Left: the left pane has the focus again, and the tab shows its title.
+        app.tab_command(hwnd, FOCUS_LEFT);
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        // Typing goes to the focused pane.
+        wait_tab_ready(&app, hwnd, "izq2");
+        app.tab_command(hwnd, FOCUS_RIGHT);
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "der");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn closing_a_pane_keeps_the_tab_and_focuses_the_sibling() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        // Ctrl+Shift+W closes the focused pane only.
+        app.tab_command(hwnd, CLOSE_TAB);
+        assert_eq!(
+            app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
+            Ok(())
+        );
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        assert!(app.is_running(), "closing a pane closed the window");
+        // The pane left takes the keys, and closing it now closes the window.
+        wait_tab_ready(&app, hwnd, "solo");
+        app.tab_command(hwnd, CLOSE_TAB);
+        let status = app
+            .wait_exit(Duration::from_secs(8))
+            .expect("closing the last pane did not close the window");
+        assert_eq!(status.code(), Some(0));
+    }
+
+    #[test]
+    fn exit_in_one_pane_collapses_it() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        app.type_text(hwnd, "exit\r");
+        assert_eq!(
+            app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
+            Ok(())
+        );
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        assert!(app.is_running(), "a pane's exit closed the window");
+        app.type_text(hwnd, "exit\r");
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn unfocused_visible_pane_renders_its_output() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        // About two seconds of silence, then output, while the left pane has the focus.
+        app.type_text(hwnd, "ping -n 3 127.0.0.1 > nul & echo FIN\r");
+        app.tab_command(hwnd, FOCUS_LEFT);
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        let before = app
+            .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(2))
+            .expect("the window did not settle");
+        let pane = app.chrome(hwnd, 1, true).pane;
+        let right = RectF {
+            x: pane.x + pane.w / 2.0 + 2.0,
+            w: pane.w / 2.0 - 2.0,
+            ..pane
+        };
+        thread::sleep(Duration::from_secs(4));
+        let after = ui_probe::capture_client(hwnd, app.pid).unwrap();
+        assert!(
+            changed_inside(hwnd, &before, &after, right),
+            "the right pane's output was not drawn while it had no focus"
+        );
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn eight_panes_is_the_limit() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        wait_shell_ready(&app, hwnd);
+        // Four quadrants, then each split again to the right: 2 rows of 4 panes.
+        for cmd in [
+            SPLIT_RIGHT, // A | B, focus B
+            SPLIT_DOWN,  // B over C, focus C
+            FOCUS_LEFT,  // A
+            SPLIT_DOWN,  // A over D, focus D
+            SPLIT_RIGHT, // D | E, focus E
+            FOCUS_UP,    // A
+            SPLIT_RIGHT, // A | F, focus F
+            FOCUS_RIGHT, // B
+            SPLIT_RIGHT, // B | G, focus G
+            FOCUS_DOWN,  // C
+            SPLIT_RIGHT, // C | H, focus H
+        ] {
+            app.tab_command(hwnd, cmd);
+        }
+        assert_eq!(
+            app.wait_children("cmd.exe", 8, Duration::from_secs(20)),
+            Ok(())
+        );
+        // An eighth split is ignored.
+        app.tab_command(hwnd, SPLIT_DOWN);
+        app.tab_command(hwnd, SPLIT_RIGHT);
+        thread::sleep(Duration::from_secs(2));
+        assert_eq!(app.count_children("cmd.exe"), 8);
+        assert!(app.is_running());
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(10)).is_some());
+    }
+}

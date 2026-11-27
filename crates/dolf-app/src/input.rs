@@ -11,7 +11,7 @@ use dolf_term::{
 };
 use dolf_ui::{
     CellHit, Command, Composition, KeyTranslator, PastePlan, PointerAction, PointerContext,
-    Win32KeyTranslator, cell_at, plan_paste, shortcut, tab_chord,
+    Win32KeyTranslator, cell_at, pane_chord, plan_paste, shortcut, tab_chord,
 };
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
 use tracing::{debug, info};
@@ -206,17 +206,17 @@ impl Terminal {
         if let Some(tab) = self.tabs.focused_pane_mut() {
             tab.keyboard.set_mode(win32);
         }
-        // Tabs have one pane until the pane commands are wired; till then the split chords are
-        // not shortcuts here and reach the shell as before.
-        if let Some(command) = shortcut(key, selected, 1).filter(|c| !is_pane_command(*c)) {
+        let panes = self.tabs.active().map_or(1, |tab| tab.panes().len());
+        if let Some(command) = shortcut(key, selected, panes) {
             self.consume_key();
             let control = self.run_command(window, command);
             // A tab command may have activated another tab, which gets the key's `WM_CHAR`.
             self.consume_key();
             return control;
         }
-        if tab_chord(key).is_some() {
-            // An auto-repeated tab shortcut does nothing (S19) but never reaches the PTY.
+        if chord_consumed(key, panes) {
+            // An auto-repeated tab or pane shortcut does nothing (S19) but never reaches the
+            // PTY.
             self.consume_key();
             return self.pending_frame();
         }
@@ -424,13 +424,14 @@ impl Terminal {
                     Control::Idle
                 }
             }
-            Command::NewTab | Command::CloseTab | Command::NextTab | Command::PrevTab => {
-                self.run_tab_command(window, command)
-            }
-            Command::SplitAuto
+            Command::NewTab
+            | Command::CloseTab
+            | Command::NextTab
+            | Command::PrevTab
+            | Command::SplitAuto
             | Command::SplitDown
             | Command::SplitRight
-            | Command::FocusPane(_) => Control::Idle,
+            | Command::FocusPane(_) => self.run_tab_command(window, command),
         }
     }
 
@@ -756,22 +757,28 @@ impl Terminal {
             };
             control = self.apply_pointer(window, releases);
         }
+        self.focus_report(focused);
+        merge(control, self.redraw())
+    }
+
+    /// Sends the focused pane's application a focus-in (`focused`) or focus-out report, if it
+    /// asked for them (mode 1004).
+    pub(super) fn focus_report(&self, focused: bool) {
         let report = self
             .with_terminal(|t| encode_focus(focused, t.mouse_modes()))
             .flatten();
         if let Some(bytes) = report {
             self.write_report(bytes.to_vec());
         }
-        merge(control, self.redraw())
     }
 }
 
-/// Whether `command` acts on the panes of a tab (not wired yet: every tab has one pane).
-fn is_pane_command(command: Command) -> bool {
-    matches!(
-        command,
-        Command::SplitAuto | Command::SplitDown | Command::SplitRight | Command::FocusPane(_)
-    )
+/// Whether a key-down that is no shortcut ([`shortcut`] gave none) is still the UI's, so it never
+/// reaches the shell: an auto-repeated tab chord or pane split chord, and an auto-repeated
+/// `Alt+arrow` in a tab of `panes > 1` panes (with one pane, `Alt+arrows` belong to the shell).
+fn chord_consumed(key: &KeyInput, panes: usize) -> bool {
+    tab_chord(key).is_some()
+        || pane_chord(key).is_some_and(|c| panes > 1 || !matches!(c, Command::FocusPane(_)))
 }
 
 #[cfg(test)]
@@ -996,6 +1003,38 @@ mod keyboard_tests {
             panic!("VT");
         };
         assert_eq!(keys, [text('日'), text('本')]);
+    }
+
+    #[test]
+    fn single_pane_alt_arrows_reach_the_shell() {
+        use dolf_ui::{Command, FocusDir, shortcut};
+        let mut left = key(0x25, None, true);
+        left.mods.alt = true;
+        // One pane: Alt+Left is no shortcut and is not consumed, so it reaches the shell.
+        assert_eq!(shortcut(&left, false, 1), None);
+        assert!(!super::chord_consumed(&left, 1));
+        // Two panes: it moves the focus, and its auto-repeat is consumed too.
+        assert_eq!(
+            shortcut(&left, false, 2),
+            Some(Command::FocusPane(FocusDir::Left))
+        );
+        left.repeat = true;
+        assert_eq!(shortcut(&left, false, 2), None);
+        assert!(super::chord_consumed(&left, 2));
+        // A split chord is consumed with any number of panes (Alt+Shift+D repeated).
+        let mut split = key(0x44, None, false);
+        split.mods.alt = true;
+        split.mods.shift = true;
+        split.repeat = true;
+        assert!(super::chord_consumed(&split, 1));
+        assert!(super::chord_consumed(&split, 8));
+        // Ctrl+Shift+T repeated, as before.
+        let mut tab = key(0x54, None, false);
+        tab.mods.ctrl = true;
+        tab.mods.shift = true;
+        tab.repeat = true;
+        assert!(super::chord_consumed(&tab, 1));
+        assert!(!super::chord_consumed(&key(0x41, Some('a'), false), 2));
     }
 
     #[test]

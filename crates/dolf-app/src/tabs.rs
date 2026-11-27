@@ -17,21 +17,27 @@ use std::thread;
 use std::time::Instant;
 
 use dolf_config::Config;
+use dolf_render::CellMetrics;
 use dolf_session::{
     Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec, SessionState,
 };
 use dolf_term::{GridSize, KeyEvent, TerminalConfig};
 use dolf_ui::{
-    Composition, PaneId, PaneTree, PointerController, TerminalPane, grid_for, padding_px,
+    Composition, FocusDir, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerController, SplitDir,
+    TerminalPane, grid_for, padding_px,
 };
-use dolf_window::{Control, Waker, Window, wheel_scroll_lines};
+use dolf_window::{Control, RectPx, Waker, Window, wheel_scroll_lines};
 use tracing::{debug, info, warn};
 
-use super::agents::AgentTrack;
+use super::agents::{AgentTrack, InputKind};
+use super::chrome::Chrome;
 use super::input::Keyboard;
 use super::views::{self, NewSessionState, UsageState};
 use super::{Fatal, Shared, StartError, Terminal, lock, merge, thread_error, with_session};
 use crate::shell;
+
+/// Width of the line between two panes, in physical pixels (E12: 1 px).
+pub(crate) const SEPARATOR_PX: u32 = 1;
 
 /// Most tabs open at once (S19). One more `NewTab` does nothing.
 pub(crate) const MAX_TABS: usize = 32;
@@ -95,6 +101,76 @@ impl TerminalTab {
     pub(crate) fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
         self.panes.iter_mut().find(|p| p.id == id)
     }
+
+    /// Splits the focused pane 50/50, putting the pane `new` (no session yet) to its right or
+    /// below it; the focus stays where it is. Refused, changing nothing, when the tab has
+    /// `MAX_PANES` already or when either half of the focused pane, laid out in `area`, would
+    /// hold fewer than [`MIN_COLS`] x [`MIN_ROWS`] cells of `cell` inside the padding `pad_px`.
+    pub(crate) fn split(
+        &mut self,
+        new: PaneId,
+        dir: SplitDir,
+        area: RectPx,
+        cell: CellMetrics,
+        pad_px: f32,
+    ) -> bool {
+        let Some(grid) = self.focused_pane().map(|p| p.screen.grid()) else {
+            return false;
+        };
+        // The tree checks whole cells without the padding; the padding is checked below.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let cell_px = (
+            cell.width_px.ceil().max(1.0) as u32,
+            cell.height_px.ceil().max(1.0) as u32,
+        );
+        let mut tree = self.tree.clone();
+        if !tree.split(self.focused, dir, new, area, cell_px) {
+            return false;
+        }
+        let fits = tree
+            .layout(area, SEPARATOR_PX)
+            .panes
+            .iter()
+            .filter(|(id, _)| *id == self.focused || *id == new)
+            .all(|&(_, r)| {
+                grid_for(rect_size(r), cell, pad_px)
+                    .is_some_and(|g| g.cols >= MIN_COLS && g.rows >= MIN_ROWS)
+            });
+        if !fits {
+            return false;
+        }
+        self.tree = tree;
+        // The focused pane's grid until the next layout gives it its own.
+        self.panes.push(Pane::new(new, grid));
+        true
+    }
+
+    /// Removes the pane `pane`: its sibling takes its place in the tree and, if `pane` had the
+    /// focus, the focus. Returns the removed pane; `None`, changing nothing, when `pane` is the
+    /// only pane (closing it closes the tab) or not in this tab.
+    pub(crate) fn remove(&mut self, pane: PaneId) -> Option<Pane> {
+        let index = self.panes.iter().position(|p| p.id == pane)?;
+        let sibling = self.tree.remove(pane)?;
+        if self.focused == pane {
+            self.focused = sibling;
+        }
+        Some(self.panes.swap_remove(index))
+    }
+
+    /// Places every pane in `area` (the client pixels of the tab's pane area).
+    pub(crate) fn place(&mut self, area: RectPx) {
+        for (id, rect) in self.tree.layout(area, SEPARATOR_PX).panes {
+            if let Some(pane) = self.pane_mut(id) {
+                pane.rect = rect;
+            }
+        }
+    }
+}
+
+/// The size of `r` in pixels, at least 1 x 1 (a pane always has a grid).
+pub(crate) fn rect_size(r: RectPx) -> (u32, u32) {
+    let side = |v: i32| u32::try_from(v).unwrap_or(0).max(1);
+    (side(r.w), side(r.h))
 }
 
 /// One pane of a terminal tab: its grid, its input state and (once its starter thread
@@ -102,6 +178,8 @@ impl TerminalTab {
 #[derive(Debug)]
 pub(crate) struct Pane {
     pub(crate) id: PaneId,
+    /// Where the pane lies in the client area, in pixels, from the last layout.
+    pub(crate) rect: RectPx,
     /// The title the shell set (sanitised by `dolf-term`); empty if none. Never logged (S17).
     pub(crate) title: String,
     /// When the title last changed (or the pane opened).
@@ -141,6 +219,7 @@ impl Pane {
     fn new(id: PaneId, grid: GridSize) -> Pane {
         Pane {
             id,
+            rect: RectPx::default(),
             title: String::new(),
             changed_at: Instant::now(),
             bell: false,
@@ -273,7 +352,8 @@ impl Tabs {
         self.push(content)
     }
 
-    fn next_pane_id(&mut self) -> PaneId {
+    /// A pane id never given before (a refused split just leaves one unused).
+    pub(crate) fn next_pane_id(&mut self) -> PaneId {
         self.next_pane += 1;
         PaneId(self.next_pane)
     }
@@ -421,6 +501,14 @@ impl Tabs {
         self.list.iter().flat_map(Tab::panes)
     }
 
+    /// Every terminal tab's panes, with the tab's id.
+    pub(crate) fn terminals_mut(&mut self) -> impl Iterator<Item = (TabId, &mut TerminalTab)> {
+        self.list.iter_mut().filter_map(|t| {
+            let id = t.id;
+            t.terminal_mut().map(|term| (id, term))
+        })
+    }
+
     /// Every pane of every terminal tab, with its tab's id.
     pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = (TabId, &mut Pane)> {
         self.list.iter_mut().flat_map(|t| {
@@ -563,8 +651,8 @@ enum StartOutcome {
     Attach,
     /// The pane (or its tab) was closed before: only its session, if one started, is closed.
     Orphan,
-    /// The pane's tab is closed: its shell already ended, or could not start while other tabs
-    /// remain (or the window is closing).
+    /// The pane is closed (with its tab, if it is the tab's last): its shell already ended, or
+    /// could not start while other panes remain (or the window is closing).
     CloseTab,
     /// The only pane of the only tab could not start its shell: the app ends and reports it.
     Fatal,
@@ -586,16 +674,230 @@ fn start_outcome(tabs: &Tabs, pane: PaneId, closing: bool, exited: Option<bool>)
     }
 }
 
+/// What taking a pane out of its tab left to do.
+#[derive(Debug)]
+pub(crate) struct TakenPane {
+    /// The pane's session, once started: the caller closes it.
+    pub(crate) session: Option<SessionId>,
+    /// The pane had the focus of the active tab: its sibling has it now.
+    pub(crate) refocused: bool,
+}
+
+/// Takes the pane `pane` out of the terminal tab `tab`, which keeps its other panes; `None`,
+/// changing nothing, when it is the tab's only pane (closing it closes the tab) or unknown.
+///
+/// A press the pane owned (it had the focus of the active tab) ends without a release: the pane
+/// and its session are going, so nothing is reported to it, and the buttons go back to the
+/// chrome's router. The sibling that takes the focus never got that press.
+pub(crate) fn take_pane(
+    tabs: &mut Tabs,
+    chrome: &mut Chrome,
+    tab: TabId,
+    pane: PaneId,
+) -> Option<TakenPane> {
+    let active = tabs.active().is_some_and(|t| t.id == tab);
+    let term = tabs.by_id(tab)?.terminal_mut()?;
+    let focused = term.focused == pane;
+    let removed = term.remove(pane)?;
+    let refocused = active && focused;
+    if refocused {
+        chrome.on_terminal_cancel();
+    }
+    Some(TakenPane {
+        session: removed.session,
+        refocused,
+    })
+}
+
 impl Terminal {
-    /// The grid a new terminal tab starts with: the active pane's, else the pane's from the
-    /// cell metrics (a view is active), else the first tab's.
+    /// The grid a new terminal tab starts with: the whole pane area's from the cell metrics,
+    /// else the focused pane's, else the first tab's.
     fn new_tab_grid(&self) -> GridSize {
-        if let Some(pane) = self.tabs.focused_pane() {
-            return pane.screen.grid();
-        }
-        self.metrics()
-            .and_then(|cell| grid_for(self.chrome.pane_size(), cell, padding_px(self.dpi)))
+        let full = self
+            .metrics()
+            .and_then(|cell| grid_for(self.chrome.pane_size(), cell, padding_px(self.dpi)));
+        full.or_else(|| self.tabs.focused_pane().map(|pane| pane.screen.grid()))
             .unwrap_or(self.spawn_grid)
+    }
+
+    /// `SplitAuto` (`dir` is `None`: along the focused pane's longer side), `SplitDown` or
+    /// `SplitRight` (E12): splits the active tab's focused pane, and the new pane, which takes
+    /// the focus, starts the default shell in the folder the focused pane's shell started in.
+    /// Refused, doing nothing, at `MAX_PANES` or when a half would be under the minimum size.
+    pub(super) fn split_pane(&mut self, window: &Window, dir: Option<SplitDir>) -> Control {
+        let Some(cell) = self.metrics() else {
+            return Control::Idle;
+        };
+        let (area, pad) = (self.chrome.pane_rect(), padding_px(self.dpi));
+        let Some(tab) = self.tabs.active().filter(|t| t.is_terminal()).map(|t| t.id) else {
+            return Control::Idle;
+        };
+        let new = self.tabs.next_pane_id();
+        let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) else {
+            return Control::Idle;
+        };
+        let Some(from) = term.focused_pane() else {
+            return Control::Idle;
+        };
+        let (from_id, cwd) = (from.id, from.cwd.clone());
+        let dir = dir.unwrap_or_else(|| PaneTree::auto_dir(from.rect));
+        if !term.split(new, dir, area, cell, pad) {
+            debug!(
+                tab = tab.0,
+                pane = from_id.0,
+                panes = term.panes.len(),
+                "split refused: no room or the pane limit"
+            );
+            return Control::Idle;
+        }
+        let panes = term.panes.len();
+        self.relayout(window, self.client);
+        let Some(pane) = self.tabs.pane_mut(tab, new) else {
+            return Control::Idle;
+        };
+        // The session is spawned with the grid the layout gave the new pane.
+        pane.spawn_grid = pane.screen.grid();
+        let grid = pane.spawn_grid;
+        let started = spawn_starter(
+            &self.shared,
+            &self.waker,
+            &self.config,
+            self.session_config.clone(),
+            new,
+            grid,
+            cwd,
+        );
+        if let Err(err) = started {
+            warn!(error = %err, "pane not opened");
+            if let Some(term) = self.tabs.by_id(tab).and_then(Tab::terminal_mut) {
+                let _ = term.remove(new);
+            }
+            self.relayout(window, self.client);
+            self.render_visible();
+            return self.redraw();
+        }
+        info!(tab = tab.0, pane = new.0, panes, "pane split");
+        self.switch_pane(window, new)
+    }
+
+    /// `FocusPane` (`Alt+arrows`, E12): focuses the active tab's pane next to the focused one in
+    /// `dir`, if there is one.
+    pub(super) fn move_focus(&mut self, window: &Window, dir: FocusDir) -> Control {
+        let area = self.chrome.pane_rect();
+        let next =
+            self.tabs.active().and_then(Tab::terminal).and_then(|t| {
+                PaneTree::neighbour(&t.tree.layout(area, SEPARATOR_PX), t.focused, dir)
+            });
+        match next {
+            Some(pane) => self.switch_pane(window, pane),
+            None => Control::Idle,
+        }
+    }
+
+    /// Moves the focus of the active tab to its pane `to` (a split, `Alt+arrows`, a sidebar
+    /// row): the old pane gets what it gets on a focus loss, the new one what it gets on
+    /// activation. Nothing when `to` is the focused pane or not in the active tab.
+    pub(super) fn switch_pane(&mut self, window: &Window, to: PaneId) -> Control {
+        let index = self.tabs.active_index();
+        let other = self
+            .tabs
+            .active()
+            .and_then(Tab::terminal)
+            .is_some_and(|t| t.focused != to && t.tree.contains(to));
+        if !other {
+            return Control::Idle;
+        }
+        let left = self.leave_pane(window);
+        self.tabs.focus(index, to);
+        debug!(pane = to.0, "pane focused");
+        merge(left, self.enter_pane(window))
+    }
+
+    /// Before the focused pane of the active tab gives the focus to another pane: the buttons
+    /// its application saw pressed are released, then it gets a focus-out report (mode 1004,
+    /// when it asked for them and the window has the focus); the keys its translators hold
+    /// pending and its composition are forgotten.
+    fn leave_pane(&mut self, window: &Window) -> Control {
+        let releases = match self.tabs.focused_pane_mut() {
+            Some(pane) => {
+                pane.keyboard.reset();
+                // The application may redraw on the report: not the agent working.
+                pane.agent.on_user_input(Instant::now(), InputKind::Focus);
+                pane.pointer.cancel()
+            }
+            None => Vec::new(),
+        };
+        self.chrome.on_terminal_cancel();
+        let control = self.apply_pointer(window, releases);
+        self.clear_composition();
+        if self.focused {
+            self.focus_report(false);
+        }
+        control
+    }
+
+    /// The focused pane of the active tab just got the focus from another pane: its bell and
+    /// its agent's Done are seen (cleared), it gets a focus-in report (as in
+    /// [`Terminal::leave_pane`]) and shows its title, and every pane is rendered again (the old
+    /// one may have lost a composition).
+    fn enter_pane(&mut self, window: &Window) -> Control {
+        if let Some(pane) = self.tabs.focused_pane_mut() {
+            let now = Instant::now();
+            pane.bell = false;
+            pane.agent.on_activate(now);
+            pane.agent.on_user_input(now, InputKind::Focus);
+        }
+        if self.focused {
+            self.focus_report(true);
+        }
+        self.render_visible();
+        self.show_title(window);
+        self.redraw()
+    }
+
+    /// `CloseTab` (`Ctrl+Shift+W`, E12): closes the focused pane of the active tab. A tab's last
+    /// pane (or a view) closes the tab, and the last tab the window.
+    pub(super) fn close_focused_pane(&mut self, window: &Window) -> Control {
+        let target = self.tabs.active().and_then(|t| {
+            let term = t.terminal().filter(|term| term.panes.len() > 1)?;
+            Some((t.id, term.focused))
+        });
+        match target {
+            Some((tab, pane)) => self.close_pane(window, tab, pane),
+            None => self.close_active_tab(window),
+        }
+    }
+
+    /// Closes the pane `pane` of the tab `tab` and its session: its sibling takes its place
+    /// and, if it had the focus, the focus. A tab's last pane closes the tab (see
+    /// [`Terminal::remove_tab`]).
+    pub(super) fn close_pane(&mut self, window: &Window, tab: TabId, pane: PaneId) -> Control {
+        let active = self.tabs.active().is_some_and(|t| t.id == tab);
+        if active && self.tabs.focused_pane().is_some_and(|p| p.id == pane) {
+            self.clear_composition();
+        }
+        let Some(taken) = take_pane(&mut self.tabs, &mut self.chrome, tab, pane) else {
+            return self.remove_tab(window, tab);
+        };
+        if let Some(session) = taken.session {
+            self.close_session(session);
+        }
+        let panes = self.tabs.get(tab).map_or(0, |t| t.panes().len());
+        info!(tab = tab.0, pane = pane.0, panes, "pane closed");
+        if self.closing {
+            return Control::Idle;
+        }
+        // The sibling grows into the room.
+        self.relayout(window, self.client);
+        if !active {
+            // Its sidebar row is gone.
+            return self.redraw();
+        }
+        if taken.refocused {
+            return self.enter_pane(window);
+        }
+        self.render_visible();
+        self.redraw()
     }
 
     /// `NewTab` (`+`, `Ctrl+Shift+T` and the sidebar's New session, E9): opens the New session
@@ -708,7 +1010,7 @@ impl Terminal {
     }
 
     /// Activates the tab at `index` and, if `pane` is another pane of it, focuses that pane (a
-    /// sidebar row). With one pane per tab, the row's pane is always the focused one.
+    /// sidebar row): within the active tab as any focus move (`Terminal::switch_pane`).
     pub(super) fn show_pane(
         &mut self,
         window: &Window,
@@ -720,6 +1022,9 @@ impl Terminal {
         let Some(pane) = other else {
             return self.show_tab(window, index);
         };
+        if index == self.tabs.active_index() {
+            return self.switch_pane(window, pane);
+        }
         let left = self.leave_active(window);
         self.tabs.activate(index);
         self.tabs.focus(index, pane);
@@ -749,22 +1054,21 @@ impl Terminal {
         control
     }
 
-    /// The tab just activated: the chrome laid out again (the tab count may have changed), the
-    /// tab rendered, its focused pane's bell cleared and its title shown. A terminal tab becomes
-    /// the one whose folder the next New session starts in, and its focused pane's agent Done is
-    /// seen (cleared).
+    /// The tab just activated: the chrome laid out again (the tab count may have changed), every
+    /// pane of the tab rendered, its focused pane's bell cleared and its title shown. A terminal
+    /// tab becomes the one whose folder the next New session starts in, and its focused pane's
+    /// agent Done is seen (cleared).
     fn enter_active(&mut self, window: &Window) -> Control {
         self.relayout(window, self.client);
         if let Some(tab) = self.tabs.active_mut() {
             let id = tab.id;
             if let Some(pane) = tab.focused_pane_mut() {
                 pane.bell = false;
-                pane.dirty = false;
                 pane.agent.on_activate(Instant::now());
                 self.last_shell_tab = Some(id);
             }
         }
-        self.render();
+        self.render_visible();
         self.show_title(window);
         self.redraw()
     }
@@ -853,14 +1157,15 @@ impl Terminal {
                     tab = tab.0,
                     pane = pane.0,
                     session = launched.session.0,
-                    "shell ended before its tab attached; tab closed"
+                    "shell ended before its pane attached; pane closed"
                 );
                 self.close_session(launched.session);
-                return self.remove_tab(window, tab);
+                // Only the pane, unless it is its tab's last.
+                return self.close_pane(window, tab, pane);
             }
             (StartOutcome::CloseTab, Err(err), Some(tab)) => {
-                warn!(tab = tab.0, pane = pane.0, error = %err, "tab shell not started; tab closed");
-                return self.remove_tab(window, tab);
+                warn!(tab = tab.0, pane = pane.0, error = %err, "pane shell not started; pane closed");
+                return self.close_pane(window, tab, pane);
             }
             (_, Ok(launched), _) => {
                 // The pane (or its tab) was closed before its shell started: only the session
@@ -1056,22 +1361,120 @@ pub(crate) mod tests {
         );
     }
 
+    /// Cells of 8 x 16 pixels.
+    fn cell() -> CellMetrics {
+        CellMetrics {
+            width_px: 8.0,
+            height_px: 16.0,
+            baseline_px: 12.0,
+            underline_y_px: 13.0,
+            underline_h_px: 1.0,
+            strike_y_px: 8.0,
+        }
+    }
+
+    fn area(w: i32, h: i32) -> RectPx {
+        RectPx { x: 0, y: 0, w, h }
+    }
+
     /// Splits the focused pane of the terminal tab `tab` (no session) and returns the new pane.
     pub(crate) fn add_pane(tabs: &mut Tabs, tab: TabId) -> PaneId {
         let id = tabs.next_pane_id();
         let term = tabs.by_id(tab).unwrap().terminal_mut().unwrap();
-        let area = dolf_window::RectPx {
-            x: 0,
-            y: 0,
-            w: 4000,
-            h: 4000,
-        };
-        assert!(
-            term.tree
-                .split(term.focused, dolf_ui::SplitDir::Right, id, area, (8, 16))
-        );
-        term.panes.push(Pane::new(id, grid()));
+        // Wide enough for eight halvings of the same pane.
+        assert!(term.split(id, SplitDir::Right, area(100_000, 4000), cell(), 10.0));
         id
+    }
+
+    #[test]
+    fn a_split_keeps_the_tree_and_the_panes_in_step() {
+        let (mut tabs, [a, b, _]) = three();
+        let first = pane(&tabs, a);
+        let second = add_pane(&mut tabs, a);
+        let term = tabs.get(a).unwrap().terminal().unwrap();
+        assert_eq!(term.tree.leaves(), [first, second]);
+        assert_eq!(term.panes.len(), 2);
+        assert_eq!(term.focused, first, "a split does not move the focus");
+        // 350 px: a 174 px half holds 21 cells of 8 px, but only 19 inside the 10 px padding.
+        let id = tabs.next_pane_id();
+        let small = tabs.by_id(b).unwrap().terminal_mut().unwrap();
+        assert!(!small.split(id, SplitDir::Right, area(350, 600), cell(), 10.0));
+        // 5 rows of 16 px plus the padding: 100 px per half and the separator.
+        assert!(!small.split(id, SplitDir::Down, area(600, 200), cell(), 10.0));
+        assert_eq!((small.tree.len(), small.panes.len()), (1, 1));
+        assert!(small.split(id, SplitDir::Down, area(600, 201), cell(), 10.0));
+        assert_eq!((small.tree.len(), small.panes.len()), (2, 1 + 1));
+        // At most eight panes.
+        for _ in 2..dolf_ui::MAX_PANES {
+            let _ = add_pane(&mut tabs, a);
+        }
+        let id = tabs.next_pane_id();
+        let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+        assert!(!term.split(id, SplitDir::Down, area(4000, 4000), cell(), 10.0));
+        assert_eq!(term.panes.len(), dolf_ui::MAX_PANES);
+        // Removing keeps them in step; the focus moves only off a removed focused pane.
+        let removed = term.remove(second).unwrap();
+        assert_eq!(removed.id, second);
+        assert_eq!(term.focused, first);
+        assert_eq!(term.panes.len(), term.tree.len());
+        assert!(term.pane(second).is_none() && !term.tree.contains(second));
+    }
+
+    #[test]
+    fn removing_the_focused_pane_focuses_its_sibling() {
+        let (mut tabs, [a, ..]) = three();
+        let first = pane(&tabs, a);
+        let second = add_pane(&mut tabs, a);
+        assert!(tabs.focus(0, second));
+        let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+        assert_eq!(term.remove(second).map(|p| p.id), Some(second));
+        assert_eq!(term.focused, first);
+        assert!(term.remove(first).is_none(), "the last pane stays");
+        assert!(term.remove(PaneId(999)).is_none());
+        assert_eq!((term.tree.len(), term.panes.len()), (1, 1));
+    }
+
+    #[test]
+    fn closing_a_pane_mid_drag_cancels_cleanly() {
+        use dolf_term::Side;
+        use dolf_ui::{CellHit, PointerContext};
+        use dolf_window::{KeyMods, MouseButton};
+
+        let (mut tabs, [a, ..]) = three();
+        let first = pane(&tabs, a);
+        let second = add_pane(&mut tabs, a);
+        assert!(tabs.focus(0, second));
+        let mut chrome = Chrome::new();
+        // A press in the focused pane: the button is the terminal's, which starts a selection.
+        assert!(chrome.on_down(MouseButton::Left, true, None).terminal);
+        let ctx = PointerContext {
+            modes: dolf_term::MouseModes::default(),
+            has_selection: false,
+            rows: 24,
+        };
+        let at = CellHit {
+            row: 0,
+            col: 0,
+            side: Side::Left,
+        };
+        let pointer = &mut tabs.focused_pane_mut().unwrap().pointer;
+        let started = pointer.on_down(MouseButton::Left, at, KeyMods::default(), 1, &ctx);
+        assert_eq!(started.len(), 1, "a selection starts");
+        assert!(chrome.terminal_held());
+        // The pane closes with the button still down.
+        let taken = take_pane(&mut tabs, &mut chrome, a, second).unwrap();
+        assert!(taken.refocused);
+        assert_eq!(tabs.focused_pane().unwrap().id, first);
+        assert!(!chrome.terminal_held(), "the button is the router's again");
+        assert!(
+            tabs.focused_pane_mut().unwrap().pointer.cancel().is_empty(),
+            "the sibling holds no press"
+        );
+        // The release of the cancelled press reaches no terminal.
+        assert!(!chrome.on_up(MouseButton::Left, true, None).terminal);
+        // The last pane is never taken out: closing it closes the tab.
+        assert!(take_pane(&mut tabs, &mut chrome, a, first).is_none());
+        assert_eq!(tabs.get(a).unwrap().panes().len(), 1);
     }
 
     fn pane_ids(tabs: &Tabs, tab: TabId) -> Vec<PaneId> {
@@ -1136,9 +1539,8 @@ pub(crate) mod tests {
         tabs.pane_mut(a, kept).unwrap().session = Some(SessionId(1));
         // The pane is closed before its shell started.
         let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
-        assert_eq!(term.tree.remove(gone), Some(kept));
-        term.panes.retain(|p| p.id != gone);
-        term.focused = kept;
+        assert_eq!(term.remove(gone).map(|p| p.id), Some(gone));
+        assert_eq!(term.focused, kept);
         for exited in [Some(false), Some(true), None] {
             assert_eq!(
                 start_outcome(&tabs, gone, false, exited),
