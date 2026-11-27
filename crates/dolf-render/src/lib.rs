@@ -17,7 +17,7 @@ mod ui;
 
 pub use error::RenderError;
 pub use gpu::{Gpu, GpuPreference};
-pub use grid::{GridRenderer, SELECTION_BG};
+pub use grid::{GridRenderer, PaneDraw, RectPx, SELECTION_BG};
 pub use target::{Offscreen, RenderTarget, Surface};
 pub use text::{CellMetrics, FontSpec, TextSystem};
 pub use ui::{Align, Canvas, Color, LogoId, RectF, TextStyle, UiRenderer};

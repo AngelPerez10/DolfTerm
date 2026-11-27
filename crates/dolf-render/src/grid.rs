@@ -4,9 +4,11 @@
 //! colour glyph is drawn (`color_atlas.rs`).
 //!
 //! Implements the CPU side of the contract in `shaders/grid.hlsl` (cell records, constants,
-//! cursor overlay, pipeline state). Each `draw` clears the target to `#000000`, rebuilds the cell
-//! records of the frame, rasterises the glyphs it has not seen yet into the atlas, uploads the
-//! records with `Map(WRITE_DISCARD)` and issues a single `DrawInstanced` call.
+//! cursor overlay, pipeline state). Each `draw_panes` clears the target to `#000000` once and,
+//! for every pane, rebuilds the cell records of its frame, rasterises the glyphs it has not seen
+//! yet into the atlas, uploads the records with `Map(WRITE_DISCARD)` and issues a single
+//! `DrawInstanced` call clipped to the pane by a scissor rectangle. `draw` is one pane that
+//! covers the whole target.
 //!
 //! Dim text (`CellFlags::DIM`) is resolved on upload: its foreground is `Rgb::dimmed` (2/3
 //! intensity, the same factor `dolf-term` uses for the named `Dim*` colours).
@@ -14,14 +16,14 @@
 use std::fmt;
 
 use dolf_term::{CellFlags, CursorShape, RenderCell, RenderFrame, Rgb};
-use windows::Win32::Foundation::E_POINTER;
+use windows::Win32::Foundation::{E_POINTER, RECT};
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC,
     D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_MAP_WRITE_DISCARD,
     D3D11_MAPPED_SUBRESOURCE, D3D11_RASTERIZER_DESC, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED,
     D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT, ID3D11Buffer, ID3D11Device, ID3D11PixelShader,
-    ID3D11RasterizerState, ID3D11ShaderResourceView, ID3D11VertexShader,
+    ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11ShaderResourceView, ID3D11VertexShader,
 };
 
 use crate::atlas::{AtlasSlot, GlyphAtlas, GlyphKey};
@@ -69,6 +71,63 @@ const CURSOR_BEAM: u32 = 3;
 
 /// One cell record: `glyph_xy`, `fg_rgba`, `bg_rgba`, `pos_flags`.
 type Record = [u32; 4];
+
+/// A rectangle in physical pixels of a render target; it contains `x..x + w` by `y..y + h`.
+///
+/// It has the same fields and meaning as `dolf_window::RectPx` (and the pane rectangles of
+/// `dolf-ui`): `dolf-render` depends on neither crate, so the caller converts field by field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RectPx {
+    /// Left edge.
+    pub x: i32,
+    /// Top edge.
+    pub y: i32,
+    /// Width; zero or negative is empty.
+    pub w: i32,
+    /// Height; zero or negative is empty.
+    pub h: i32,
+}
+
+impl RectPx {
+    /// Whether `p` lies inside (the right and bottom edges are outside). An empty or negative
+    /// size contains nothing.
+    #[must_use]
+    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
+        x >= self.x
+            && y >= self.y
+            && i64::from(x) < i64::from(self.x) + i64::from(self.w)
+            && i64::from(y) < i64::from(self.y) + i64::from(self.h)
+    }
+
+    /// The part of the rectangle inside a target of `width` x `height` pixels, as a scissor
+    /// rectangle; `None` if that part is empty.
+    fn scissor(&self, (width, height): (u32, u32)) -> Option<RECT> {
+        let clamp = |v: i64, max: u32| i32::try_from(v.clamp(0, i64::from(max))).ok();
+        let left = clamp(i64::from(self.x), width)?;
+        let top = clamp(i64::from(self.y), height)?;
+        let right = clamp(i64::from(self.x) + i64::from(self.w), width)?;
+        let bottom = clamp(i64::from(self.y) + i64::from(self.h), height)?;
+        (left < right && top < bottom).then_some(RECT {
+            left,
+            top,
+            right,
+            bottom,
+        })
+    }
+}
+
+/// One pane of `GridRenderer::draw_panes`.
+#[derive(Debug, Clone, Copy)]
+pub struct PaneDraw<'a> {
+    /// The frame of the pane's terminal.
+    pub frame: &'a RenderFrame,
+    /// Where cell (0, 0) goes, in target pixels (snapped to whole pixels).
+    pub origin_px: (f32, f32),
+    /// The pane's rectangle: nothing of the pane is drawn outside it.
+    pub clip_px: RectPx,
+    /// Whether the pane has the keyboard focus (block cursor) or not (hollow cursor).
+    pub focused: bool,
+}
 
 /// The structured buffer of cell records and its view.
 struct CellBuffer {
@@ -157,6 +216,8 @@ impl GridRenderer {
             // Required: the winding of the triangle strip is not part of the shader contract.
             CullMode: D3D11_CULL_NONE,
             DepthClipEnable: true.into(),
+            // Every draw sets a scissor rectangle: the pane's clip (the whole target for `draw`).
+            ScissorEnable: true.into(),
             ..Default::default()
         };
         let constants_desc = D3D11_BUFFER_DESC {
@@ -256,6 +317,8 @@ impl GridRenderer {
     /// of the renderer or of `target`, if `target` has no view (a `Surface` after a failed
     /// resize), if the frame is wider or taller than 4096 cells or if `origin_px` is not finite;
     /// `RenderError::Hresult` if a graphics call fails.
+    ///
+    /// The same as `draw_panes` with one pane whose clip is the whole target.
     pub fn draw(
         &mut self,
         gpu: &Gpu,
@@ -264,20 +327,82 @@ impl GridRenderer {
         origin_px: (f32, f32),
         focused: bool,
     ) -> Result<(), RenderError> {
+        let (width, height) = target.size_px();
+        let pane = PaneDraw {
+            frame,
+            origin_px,
+            clip_px: RectPx {
+                x: 0,
+                y: 0,
+                w: i32::try_from(width).unwrap_or(i32::MAX),
+                h: i32::try_from(height).unwrap_or(i32::MAX),
+            },
+            focused,
+        };
+        self.draw_panes(gpu, target, &[pane])
+    }
+
+    /// Clears `target` to `#000000` once and draws every pane of `panes`, in order, each with
+    /// cell (0, 0) of its frame at its `origin_px` (snapped to whole pixels) and nothing outside
+    /// its `clip_px` (a D3D11 scissor rectangle). A clip that is empty or lies outside the target
+    /// draws nothing. Cursors and glyphs that do not fit in the atlas are drawn as in `draw`;
+    /// the atlas starts a new frame for every pane, so each pane alone must fit in it.
+    ///
+    /// The scissor test is part of this renderer's rasteriser state; the rasteriser state and
+    /// the scissor rectangles of the context are reset to their defaults afterwards, so the
+    /// Direct2D UI drawn next on the same context is not clipped.
+    ///
+    /// # Errors
+    /// As `draw`, for any pane. The panes are validated before the target is cleared, so an
+    /// invalid pane leaves the target untouched; a graphics failure while drawing can leave it
+    /// partly drawn.
+    pub fn draw_panes(
+        &mut self,
+        gpu: &Gpu,
+        target: &dyn RenderTarget,
+        panes: &[PaneDraw<'_>],
+    ) -> Result<(), RenderError> {
         gpu.check_device()?;
         ensure_same_device(&self.device, gpu)?;
-        let rtv = target.render_view(gpu)?;
-        if frame.cols > MAX_GRID_DIM
-            || frame.rows > MAX_GRID_DIM
-            || !(origin_px.0.is_finite() && origin_px.1.is_finite())
-        {
+        let rtv = target.render_view(gpu)?.clone();
+        if panes.iter().any(|p| {
+            p.frame.cols > MAX_GRID_DIM
+                || p.frame.rows > MAX_GRID_DIM
+                || !(p.origin_px.0.is_finite() && p.origin_px.1.is_finite())
+        }) {
             return Err(invalid_arg());
         }
         let ctx = gpu.context();
         // SAFETY: the view belongs to this device (checked above); the colour outlives the call.
-        unsafe { ctx.ClearRenderTargetView(rtv, &clear_color(BACKGROUND)) };
+        unsafe { ctx.ClearRenderTargetView(&rtv, &clear_color(BACKGROUND)) };
 
-        self.build_records(gpu, frame, focused)?;
+        let size = target.size_px();
+        let result = panes
+            .iter()
+            .try_for_each(|pane| match pane.clip_px.scissor(size) {
+                Some(scissor) => self.draw_pane(gpu, &rtv, size, pane, scissor),
+                None => Ok(()),
+            });
+        // SAFETY: resets the rasteriser state and the scissor rectangles of this device's
+        // immediate context to their defaults (scissor test off); no resource is referenced.
+        unsafe {
+            ctx.RSSetState(None);
+            ctx.RSSetScissorRects(None);
+        }
+        result
+    }
+
+    /// Draws one pane into `rtv` (a target of `width` x `height` pixels), clipped to `scissor`.
+    fn draw_pane(
+        &mut self,
+        gpu: &Gpu,
+        rtv: &ID3D11RenderTargetView,
+        (width, height): (u32, u32),
+        pane: &PaneDraw<'_>,
+        scissor: RECT,
+    ) -> Result<(), RenderError> {
+        let (frame, origin_px) = (pane.frame, pane.origin_px);
+        self.build_records(gpu, frame, pane.focused)?;
         if self.records.is_empty() {
             return Ok(());
         }
@@ -288,7 +413,6 @@ impl GridRenderer {
         let capacity = usize::from(frame.cols) * usize::from(frame.rows) + 1;
         let cells_view = self.upload_records(gpu, capacity)?;
 
-        let (width, height) = target.size_px();
         let constants = self.constants(origin_px, (width, height));
         write_discard(
             gpu,
@@ -315,17 +439,19 @@ impl GridRenderer {
             MaxDepth: 1.0,
         };
         let count = u32::try_from(self.records.len()).map_err(|_| invalid_arg())?;
+        let ctx = gpu.context();
         // SAFETY: every bound object belongs to this device (the renderer, the atlas and the
         // target were checked against `gpu`); the shaders read only the bound buffers, within
-        // `count` records of a buffer that holds at least that many. The views are unbound
-        // after the draw so the atlas can be a Direct2D target again and the swap chain buffers
-        // can be resized.
+        // `count` records of a buffer that holds at least that many. The scissor rectangle lies
+        // inside the target (`RectPx::scissor`). The views are unbound after the draw so the
+        // atlas can be a Direct2D target again and the swap chain buffers can be resized.
         unsafe {
             ctx.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
             ctx.OMSetBlendState(None, None, u32::MAX);
             ctx.OMSetDepthStencilState(None, 0);
             ctx.RSSetViewports(Some(&[viewport]));
             ctx.RSSetState(&self.raster);
+            ctx.RSSetScissorRects(Some(&[scissor]));
             ctx.IASetInputLayout(None);
             ctx.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             ctx.VSSetShader(&self.vs, None);

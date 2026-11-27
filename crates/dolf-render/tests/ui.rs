@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use dolf_render::testing::{images_match, read_png, write_png};
 use dolf_render::{
-    Align, Canvas, Color, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, Offscreen, RectF,
-    RenderError, TextStyle, TextSystem, UiRenderer,
+    Align, Canvas, Color, FontSpec, Gpu, GpuPreference, GridRenderer, LogoId, Offscreen, PaneDraw,
+    RectF, RectPx, RenderError, TextStyle, TextSystem, UiRenderer,
 };
 use dolf_term::{GridSize, RenderFrame, Rgb, Terminal, TerminalConfig};
 
@@ -384,6 +384,47 @@ fn ui_draws_over_the_grid_without_clearing() {
             }
         }
     }
+}
+
+#[test]
+fn ui_after_clipped_panes_is_not_clipped() {
+    // The grid's scissor rectangle of the last pane must not clip the UI drawn next.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let text = TextSystem::new().unwrap();
+    let mut grid = GridRenderer::new(&gpu, &text, FontSpec::terminal(96)).unwrap();
+    let mut r = UiRenderer::new(&gpu, &text).unwrap();
+    let (width, height) = (200, 60);
+    let target = Offscreen::new(&gpu, width, height).unwrap();
+    let frame = frame_of(20, 2, b"\x1b[42mPS C:\\> echo hola");
+    let pane = PaneDraw {
+        frame: &frame,
+        origin_px: (110.0, 10.0),
+        clip_px: RectPx {
+            x: 100,
+            y: 5,
+            w: 40,
+            h: 20,
+        },
+        focused: true,
+    };
+    grid.draw_panes(&gpu, &target, &[pane]).unwrap();
+    #[expect(clippy::cast_precision_loss, reason = "small test sizes")]
+    let all = RectF {
+        x: 0.0,
+        y: 0.0,
+        w: width as f32,
+        h: height as f32,
+    };
+    r.draw(&gpu, &target, 96, |c| c.fill_rect(all, CLOSE_HOVER))
+        .unwrap();
+    let after = target.read_rgba(&gpu).unwrap();
+    assert!(
+        after
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0xc4, 0x2b, 0x1c, 0xff])
+    );
 }
 
 #[test]
