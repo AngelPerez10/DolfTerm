@@ -7,8 +7,6 @@
 //! still seen. Without pending requests the thread blocks in `recv()`.
 //!
 //! Only image names, PIDs, parent PIDs and creation times are read; only counts are logged.
-// Wired into the app by the next step (Task 5); until then only the tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::io;

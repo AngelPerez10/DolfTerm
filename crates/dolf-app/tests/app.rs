@@ -1571,3 +1571,259 @@ fn claude_mascot_renders_without_seams() {
     app.type_text(hwnd, "exit\r");
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
 }
+
+// Agent status in the sidebar. A fake agent (the `fake_agent` example, built by `cargo test`)
+// is copied into the launch directory as `claude.exe` and started from the shell with typed
+// text posted to the app's own window: the real Claude Code or Codex never runs. The rows are
+// read back with the debug-only test command 5, which writes them to `rows.txt` in the test
+// host's folder.
+
+/// `"DolfTerm.TestCommand"` 5: write the sidebar rows to `<host>/rows.txt`.
+#[cfg(debug_assertions)]
+const DUMP_ROWS: u32 = 5;
+/// How long a fake agent may take to be seen: one snapshot window (2 s) plus slack.
+#[cfg(debug_assertions)]
+const AGENT_SEEN: Duration = Duration::from_secs(8);
+
+/// Copies the `fake_agent` example next to the app's shell as `claude.exe`.
+#[cfg(debug_assertions)]
+fn install_fake_claude(app: &Dolfterm) {
+    assert!(!fake_claude(app).exists());
+    let bin = common::exe();
+    let fake = bin
+        .parent()
+        .unwrap()
+        .join("examples")
+        .join("fake_agent.exe");
+    assert!(
+        fake.is_file(),
+        "{} is missing: run the whole package's tests (`cargo test -p dolf-app`), which build the examples",
+        fake.display()
+    );
+    std::fs::copy(&fake, fake_claude(app)).unwrap();
+}
+
+/// Where [`install_fake_claude`] puts the fake agent.
+#[cfg(debug_assertions)]
+fn fake_claude(app: &Dolfterm) -> PathBuf {
+    app.work_dir().join("claude.exe")
+}
+
+/// The command line that runs the fake agent with `steps`. Always by its full path: a bare
+/// `claude.exe` may find the real Claude Code on `PATH` (cmd skips the current folder when
+/// `NoDefaultCurrentDirectoryInExePath` is set), and the real one must never run.
+#[cfg(debug_assertions)]
+fn run_fake(app: &Dolfterm, steps: &str) -> String {
+    let path = fake_claude(app);
+    assert!(path.is_file());
+    format!("\"{}\" {steps}\r", path.display())
+}
+
+/// The sidebar rows now, one `tab=<i> logo=<idx|terminal> status=<idle|working|done>` each.
+#[cfg(debug_assertions)]
+fn rows(app: &Dolfterm, hwnd: isize) -> Option<Vec<String>> {
+    let path = app.host_dir().join("rows.txt");
+    let _ = std::fs::remove_file(&path);
+    app.tab_command(hwnd, DUMP_ROWS);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            return Some(text.lines().map(str::to_owned).collect());
+        }
+        if std::time::Instant::now() >= deadline {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits up to `timeout` for the rows to satisfy `pred`; returns the last ones.
+#[cfg(debug_assertions)]
+fn wait_rows(
+    app: &Dolfterm,
+    hwnd: isize,
+    timeout: Duration,
+    pred: impl Fn(&[String]) -> bool,
+) -> Result<Vec<String>, Vec<String>> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let now = rows(app, hwnd).unwrap_or_default();
+        if pred(&now) {
+            return Ok(now);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(now);
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Whether `rows` has the row of tab `tab` with exactly `logo` and `status`.
+#[cfg(debug_assertions)]
+fn has_row(rows: &[String], tab: usize, logo: &str, status: &str) -> bool {
+    let want = format!("tab={tab} logo={logo} status={status}");
+    rows.contains(&want)
+}
+
+/// The logo of Claude in the rows: its index in `AGENTS`.
+#[cfg(debug_assertions)]
+const CLAUDE: &str = "0";
+
+/// Saves the client area as a BMP when `DOLF_E2E_CAPTURE_DIR` is set (for a report).
+#[cfg(debug_assertions)]
+fn keep_capture(app: &Dolfterm, hwnd: isize, name: &str) {
+    if let Some(dir) = std::env::var_os("DOLF_E2E_CAPTURE_DIR") {
+        let shot = ui_probe::capture_client(hwnd, app.pid).unwrap();
+        write_bmp(&PathBuf::from(dir).join(name), &shot);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn fake_claude_with_osc_shows_working_then_done() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    install_fake_claude(&app);
+    assert!(has_row(&rows(&app, hwnd).unwrap(), 0, "terminal", "idle"));
+    // Seen by a snapshot during the first wait; then the OSC decides: Working through 4 s of
+    // silence (longer than the calm), and Done while it keeps printing.
+    app.type_text(
+        hwnd,
+        &run_fake(
+            &app,
+            "banner wait:4000 osc:3 wait:4000 osc:0 text:3000 wait:10000",
+        ),
+    );
+    let working = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "working"));
+    assert!(working.is_ok(), "never working: {working:?}");
+    thread::sleep(Duration::from_millis(500));
+    keep_capture(&app, hwnd, "task-5-working.bmp");
+    // Still Working 3.5 s into the silence (the output calm would have said Done).
+    thread::sleep(Duration::from_millis(3000));
+    let still = rows(&app, hwnd).unwrap();
+    assert!(has_row(&still, 0, CLAUDE, "working"), "{still:?}");
+    let done = wait_rows(&app, hwnd, Duration::from_secs(4), |r| {
+        has_row(r, 0, CLAUDE, "done")
+    });
+    assert!(done.is_ok(), "never done: {done:?}");
+    // The text after the OSC does not bring Working back.
+    thread::sleep(Duration::from_millis(1500));
+    let after = rows(&app, hwnd).unwrap();
+    assert!(has_row(&after, 0, CLAUDE, "done"), "{after:?}");
+    keep_capture(&app, hwnd, "task-5-done.bmp");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn fake_claude_without_osc_uses_output_activity() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    install_fake_claude(&app);
+    app.type_text(
+        hwnd,
+        &run_fake(&app, "banner wait:5000 text:1500 wait:20000"),
+    );
+    // Seen while silent: the agent's logo, nothing to say yet.
+    let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
+    assert!(seen.is_ok(), "never seen: {seen:?}");
+    let working = wait_rows(&app, hwnd, Duration::from_secs(5), |r| {
+        has_row(r, 0, CLAUDE, "working")
+    });
+    assert!(working.is_ok(), "never working: {working:?}");
+    let started = std::time::Instant::now();
+    // The text lasts 1.5 s, then 3 s of calm: Done.
+    let done = wait_rows(&app, hwnd, Duration::from_secs(8), |r| {
+        has_row(r, 0, CLAUDE, "done")
+    });
+    assert!(done.is_ok(), "never done: {done:?}");
+    assert!(
+        started.elapsed() >= Duration::from_secs(3),
+        "done before the calm: {:?}",
+        started.elapsed()
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn agent_exit_restores_the_terminal_logo() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    install_fake_claude(&app);
+    app.type_text(hwnd, &run_fake(&app, "banner wait:3000 text:2000"));
+    let working = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "working"));
+    assert!(working.is_ok(), "never working: {working:?}");
+    // The fake ends with the text; the shell's prompt asks for a snapshot, which finds none.
+    let gone = wait_rows(&app, hwnd, Duration::from_secs(7), |r| {
+        has_row(r, 0, "terminal", "idle")
+    });
+    assert!(gone.is_ok(), "the agent's logo stayed: {gone:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn activating_the_tab_clears_done() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    install_fake_claude(&app);
+    // The agent of the first tab works while the second tab is active.
+    app.type_text(
+        hwnd,
+        &run_fake(&app, "banner wait:5000 text:1500 wait:30000"),
+    );
+    let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
+    assert!(seen.is_ok(), "never seen: {seen:?}");
+    app.open_terminal_tab(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "DOLFTWO");
+    let done = wait_rows(&app, hwnd, Duration::from_secs(12), |r| {
+        has_row(r, 0, CLAUDE, "done")
+    });
+    assert!(done.is_ok(), "never done in the background: {done:?}");
+    // Done stays while the tab is not looked at.
+    thread::sleep(Duration::from_millis(500));
+    assert!(has_row(&rows(&app, hwnd).unwrap(), 0, CLAUDE, "done"));
+    app.tab_command(hwnd, PREV_TAB);
+    let cleared = wait_rows(&app, hwnd, Duration::from_secs(3), |r| {
+        has_row(r, 0, CLAUDE, "idle")
+    });
+    assert!(cleared.is_ok(), "Done was not cleared: {cleared:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn result_for_a_closed_tab_is_dropped() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    install_fake_claude(&app);
+    app.open_terminal_tab(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "DOLFTWO");
+    // Output in the second tab asks for snapshots; the tab closes while they are pending.
+    app.type_text(hwnd, &run_fake(&app, "text:3000"));
+    thread::sleep(Duration::from_millis(700));
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert_eq!(
+        app.wait_children("cmd.exe", 1, Duration::from_secs(8)),
+        Ok(())
+    );
+    // Past the snapshot window: the result for the closed tab came and went.
+    thread::sleep(Duration::from_secs(3));
+    assert!(app.is_running(), "the app ended");
+    let left = rows(&app, hwnd).unwrap();
+    assert_eq!(left, ["tab=0 logo=terminal status=idle"]);
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}

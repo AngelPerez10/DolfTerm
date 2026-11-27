@@ -16,6 +16,7 @@ use dolf_ui::{
 use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
 use tracing::{debug, info};
 
+use super::agents::InputKind;
 use super::chrome::Chrome;
 use super::tabs::Tabs;
 use super::{Terminal, merge, with_session};
@@ -217,6 +218,7 @@ impl Terminal {
             self.consume_key();
             return self.pending_frame();
         }
+        self.note_input(InputKind::Key);
         let encoded = self.translate(win32, KeyboardEvent::Down(key));
         self.send_encoded(encoded, typed);
         self.pending_frame()
@@ -240,6 +242,7 @@ impl Terminal {
             return self.pending_frame();
         }
         let typed = self.metrics.is_some().then(Instant::now);
+        self.note_input(InputKind::Key);
         let (win32, _) = self.keyboard_state();
         let encoded = self.translate(win32, KeyboardEvent::Text(ch));
         self.send_encoded(encoded, typed);
@@ -278,6 +281,7 @@ impl Terminal {
             return self.pending_frame();
         }
         let typed = self.metrics.is_some().then(Instant::now);
+        self.note_input(InputKind::Key);
         let composing = self.clear_composition();
         let (win32, _) = self.keyboard_state();
         let encoded = self.translate(win32, KeyboardEvent::Commit(text));
@@ -507,6 +511,7 @@ impl Terminal {
 
     /// Writes an encoded paste (from [`prepare_paste`]) after returning to the live screen.
     fn send_paste(&mut self, bytes: Vec<u8>) -> Control {
+        self.note_input(InputKind::Paste);
         self.snap_to_input();
         let len = bytes.len();
         match with_session(&self.shared, self.session(), |s| s.write(bytes)) {
@@ -724,6 +729,8 @@ impl Terminal {
 
     pub(super) fn on_focus(&mut self, window: &Window, focused: bool) -> Control {
         self.focused = focused;
+        // The application may redraw on a focus report: that output is not the agent working.
+        self.note_input(InputKind::Focus);
         let mut control = Control::Idle;
         if !focused {
             if let Some(tab) = self.tabs.active_terminal_mut() {

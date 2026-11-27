@@ -1,8 +1,6 @@
 //! A one-shot deadline scheduler: the `dolf-deadline` thread wakes the UI once when the
 //! deadline set last arrives. Without a deadline it blocks in `recv()` with no timeout, so it
 //! never wakes at rest (spec: concrete deadlines, no periodic timers).
-// Wired into the app by the next step (Task 5); until then only the tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};

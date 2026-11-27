@@ -3,8 +3,6 @@
 //! working or done. Every method takes the current time explicitly, so the tests use synthetic
 //! instants; the caller turns [`AgentTrack::deadline`] into a wake-up of the `dolf-deadline`
 //! thread.
-// Wired into the app by the next step (Task 5); until then only the tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::time::{Duration, Instant};
 
@@ -156,7 +154,8 @@ impl AgentTrack {
 
     /// When one more process snapshot is due because the session went calm ([`CALM`] after the
     /// last output while an agent is detected, latched or not), so an agent that died silently
-    /// is cleared.
+    /// is cleared. Part of [`AgentTrack::deadline`]; on its own only the tests look at it.
+    #[cfg(test)]
     pub(crate) fn snapshot_check_at(&self) -> Option<Instant> {
         self.check_at
     }
@@ -205,6 +204,20 @@ pub(crate) fn spinner_due(
     now: Instant,
 ) -> Option<Instant> {
     (any_working_visible && !minimized).then(|| (last + SPINNER_FRAME).max(now))
+}
+
+/// The one deadline the `dolf-deadline` thread waits for: the earliest of the `tracks`'
+/// deadlines and the `spinner`'s next frame. None when nothing is pending (no agent, no frame),
+/// so an app without agents never wakes.
+pub(crate) fn next_deadline<'a>(
+    tracks: impl IntoIterator<Item = &'a AgentTrack>,
+    spinner: Option<Instant>,
+) -> Option<Instant> {
+    tracks
+        .into_iter()
+        .filter_map(AgentTrack::deadline)
+        .chain(spinner)
+        .min()
 }
 
 /// The phase (0-7) of the spinner after `frames` frames.
@@ -486,5 +499,33 @@ mod tests {
         assert_eq!(spinner_phase(7), 7);
         assert_eq!(spinner_phase(8), 0);
         assert_eq!(spinner_phase(u64::MAX), 7);
+    }
+
+    #[test]
+    fn idle_app_without_agents_schedules_nothing() {
+        let t0 = Instant::now();
+        // Tabs whose sessions write, get keys and progress, without an agent.
+        let mut tracks = vec![AgentTrack::default(); 3];
+        for (i, a) in tracks.iter_mut().enumerate() {
+            let at = t0 + ms(100 * i as u64);
+            a.on_output(at);
+            a.on_user_input(at, InputKind::Key);
+            a.on_progress(Progress::Indeterminate, at);
+            a.on_activate(at);
+        }
+        let working = tracks.iter().any(|a| a.activity() == Activity::Working);
+        assert!(!working);
+        let spinner = spinner_due(working, false, t0, t0 + s(1));
+        assert_eq!(next_deadline(&tracks, spinner), None);
+        assert_eq!(next_deadline(&[], None), None);
+        // With an agent at work: its calm, and the spinner's next frame if it is sooner.
+        tracks[1].on_agent(CLAUDE, t0);
+        tracks[1].on_output(t0 + s(1));
+        assert_eq!(next_deadline(&tracks, None), Some(t0 + s(1) + CALM));
+        let frame = spinner_due(true, false, t0 + s(1), t0 + s(1));
+        assert_eq!(
+            next_deadline(&tracks, frame),
+            Some(t0 + s(1) + SPINNER_FRAME)
+        );
     }
 }

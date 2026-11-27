@@ -23,6 +23,7 @@ use dolf_ui::{Composition, PointerController, TerminalPane, grid_for, padding_px
 use dolf_window::{Control, Waker, Window, wheel_scroll_lines};
 use tracing::{debug, info, warn};
 
+use super::agents::AgentTrack;
 use super::input::Keyboard;
 use super::views::{self, NewSessionState, UsageState};
 use super::{Fatal, Shared, StartError, Terminal, lock, merge, thread_error, with_session};
@@ -87,6 +88,8 @@ pub(crate) struct TerminalTab {
     pub(crate) dirty: bool,
     /// The grid the session is spawned with (the pane's grid when the tab opened).
     pub(crate) spawn_grid: GridSize,
+    /// The agent running in the session and what it is doing, for the sidebar.
+    pub(crate) agent: AgentTrack,
 }
 
 impl TerminalTab {
@@ -103,6 +106,7 @@ impl TerminalTab {
             cwd: None,
             dirty: false,
             spawn_grid: grid,
+            agent: AgentTrack::default(),
         }
     }
 }
@@ -601,13 +605,14 @@ impl Terminal {
 
     /// The tab just activated: the chrome laid out again (the tab count may have changed), the
     /// tab rendered, its bell cleared and its title shown. A terminal tab becomes the one whose
-    /// folder the next New session starts in.
+    /// folder the next New session starts in, and its agent's Done is seen (cleared).
     fn enter_active(&mut self, window: &Window) -> Control {
         self.relayout(window, self.client);
         if let Some(tab) = self.tabs.active_mut() {
             tab.bell = false;
             if let Some(term) = tab.terminal_mut() {
                 term.dirty = false;
+                term.agent.on_activate(Instant::now());
                 self.last_shell_tab = Some(tab.id);
             }
         }

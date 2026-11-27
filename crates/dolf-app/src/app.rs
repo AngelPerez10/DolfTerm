@@ -8,7 +8,11 @@
 //! - a forwarder thread moves the events of every session from their one channel to a queue
 //!   and wakes the UI, which routes each to its tab by session id;
 //! - closing a tab closes its session on a thread of its own; closing the window runs the
-//!   bounded `SessionManager::close_all` on a closer thread.
+//!   bounded `SessionManager::close_all` on a closer thread;
+//! - the `dolf-procs` worker ([`procs`]) looks for the agent under each session's shell when the
+//!   session shows activity, and the `dolf-deadline` thread ([`deadline`]) wakes the UI once at
+//!   the next agent deadline (the calm, the check after it, the spinner's next frame). Without an
+//!   agent neither has anything to do and both block.
 //!
 //! The session manager lives in [`Shared`], outside the UI thread's stack, so that `main` can
 //! close every session even after a panic in the UI thread (security rule S7).
@@ -61,7 +65,10 @@ mod tabs;
 #[path = "views.rs"]
 mod views;
 
+use agents::{Activity, AgentTrack, InputKind};
 use chrome::Chrome;
+use deadline::Deadlines;
+use procs::ProcWorker;
 use tabs::{Launched, Tab, TabId, Tabs};
 use views::BranchRead;
 
@@ -119,6 +126,8 @@ pub(crate) struct Shared {
     agents: Mutex<Option<Vec<LogoId>>>,
     /// Branches read by the `dolf-git` threads for New session tabs, in arrival order.
     branches: Mutex<VecDeque<BranchRead>>,
+    /// What the `dolf-procs` worker found: the agent under each tab's shell, in arrival order.
+    procs: Mutex<procs::Found>,
     /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The closer thread finished closing every session.
@@ -233,6 +242,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid, None)?;
     }
     spawn_agent_scan(shared, &waker);
+    let (procs, deadlines) = spawn_agent_status(shared, &waker)?;
     #[cfg(debug_assertions)]
     if let Some(after) = options.test_panic_after {
         arm_test_panic(shared, &waker, after)?;
@@ -281,8 +291,15 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state_path,
         state_tx: None,
         view_keys: views::ViewHeld::default(),
+        procs,
+        deadlines,
+        deadline_set: None,
+        spinner_at: Instant::now(),
+        spinner_frames: 0,
         #[cfg(debug_assertions)]
         usage_fixture: options.dev_usage_fixture,
+        #[cfg(debug_assertions)]
+        rows_dir: options.test_host_dir.clone(),
     };
     app.relayout(&window, client);
     // The first frame (the empty grid) is drawn without waiting for the session.
@@ -407,6 +424,26 @@ fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) {
     }
 }
 
+/// Starts the two threads of the agent status: the `dolf-procs` worker, whose findings go to
+/// [`Shared::procs`], and the `dolf-deadline` thread. Both wake the UI and block when idle.
+fn spawn_agent_status(
+    shared: &Arc<Shared>,
+    waker: &Waker,
+) -> Result<(ProcWorker, Deadlines), Fatal> {
+    let procs = {
+        let shared = Arc::clone(shared);
+        let waker = waker.clone();
+        ProcWorker::spawn(move |found| {
+            lock(&shared.procs).extend(found);
+            waker.wake();
+        })
+        .map_err(|e| thread_error(&e))?
+    };
+    let waker = waker.clone();
+    let deadlines = Deadlines::spawn(move || waker.wake()).map_err(|e| thread_error(&e))?;
+    Ok((procs, deadlines))
+}
+
 /// `--test-panic-after-ms` (debug builds only): after `after`, the UI thread panics on its next
 /// wake, so the test can check that `main` still closes the sessions.
 #[cfg(debug_assertions)]
@@ -484,9 +521,56 @@ struct Terminal {
     /// The keys that went down in a view and are not released yet: their repeats and releases
     /// never reach a terminal.
     view_keys: views::ViewHeld,
+    /// The `dolf-procs` worker: which agent runs under each session's shell.
+    procs: ProcWorker,
+    /// The `dolf-deadline` thread: wakes the UI at `deadline_set`.
+    deadlines: Deadlines,
+    /// The deadline last given to `deadlines` (None: it waits for nothing).
+    deadline_set: Option<Instant>,
+    /// When the spinner of the Working rows last moved, and how many frames it has moved.
+    spinner_at: Instant,
+    spinner_frames: u64,
     /// Debug builds only (`--dev-usage-fixture`, S24): Agent usage shows the sample data.
     #[cfg(debug_assertions)]
     usage_fixture: bool,
+    /// Debug builds only (`--test-host-dir`): where test command 5 writes the sidebar rows.
+    #[cfg(debug_assertions)]
+    rows_dir: Option<PathBuf>,
+}
+
+/// What a tab's row shows of its agent: the logo and the status.
+fn seen(track: &AgentTrack) -> (Option<usize>, Activity) {
+    (track.agent(), track.activity())
+}
+
+/// The agent bookkeeping of one session event of `tab`: output and title changes are activity
+/// and ask the `dolf-procs` worker which agent runs in the session; `OSC 9;4` progress goes to
+/// the agent's status (taking it also lets the next progress send a new event). True if what
+/// the tab's row shows changed.
+fn track_event(shared: &Shared, procs: &ProcWorker, tab: &mut Tab, event: &SessionEvent) -> bool {
+    let tab_id = tab.id;
+    let Some(term) = tab.terminal_mut() else {
+        return false;
+    };
+    let before = seen(&term.agent);
+    let now = Instant::now();
+    match event {
+        SessionEvent::Output(id)
+        | SessionEvent::TitleChanged(id, _)
+        | SessionEvent::TitleReset(id) => {
+            term.agent.on_output(now);
+            if let Some(pid) = with_session(shared, Some(*id), Session::pid) {
+                procs.request(tab_id, pid);
+            }
+        }
+        SessionEvent::Progress(id, _) => {
+            if let Some(p) = with_session(shared, Some(*id), Session::take_progress).flatten() {
+                term.agent.on_progress(p, now);
+            }
+        }
+        SessionEvent::Bell(_) | SessionEvent::ClipboardStore(_) | SessionEvent::Exited(..) => {}
+    }
+    seen(&term.agent) != before
 }
 
 /// Draws one frame with `draw` and presents it with `present`, keeping `token` (the frame
@@ -598,8 +682,11 @@ impl Terminal {
             return;
         };
         let (pane, dpi, shared) = (self.chrome.pane_size(), self.dpi, &self.shared);
+        let now = Instant::now();
         for (id, term) in self.tabs.terminals_mut() {
             if let Some(grid) = term.pane.on_layout(pane, cell, dpi) {
+                // The application redraws for its new size: not the agent working.
+                term.agent.on_user_input(now, InputKind::Resize);
                 debug!(
                     tab = id.0,
                     cols = grid.cols,
@@ -853,6 +940,7 @@ impl Terminal {
             }
         }
         control = merge(control, self.on_branches());
+        let mut agents_changed = self.on_agent_results(Instant::now());
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
         while let Some(event) = self.inbox.pop_front() {
             control = merge(control, self.on_session_event(window, event));
@@ -864,10 +952,139 @@ impl Terminal {
         if self.shared.closed.load(Ordering::SeqCst) {
             return Control::Exit;
         }
+        agents_changed |= self.on_agent_clock(Instant::now());
+        if agents_changed {
+            control = merge(control, self.redraw());
+        }
         if self.needs_frame {
             control = merge(control, Control::Redraw);
         }
         control
+    }
+
+    /// Applies what the `dolf-procs` worker found, for the tabs that still exist with their
+    /// session (a closed tab's result is dropped; a tab id is never reused, and a tab's session
+    /// never changes). True if a row changed.
+    fn on_agent_results(&mut self, now: Instant) -> bool {
+        let found = std::mem::take(&mut *lock(&self.shared.procs));
+        let mut changed = false;
+        for (id, agent) in found {
+            let Some(term) = self.tabs.by_id(id).and_then(Tab::terminal_mut) else {
+                continue;
+            };
+            if term.session.is_none() {
+                continue;
+            }
+            let before = seen(&term.agent);
+            term.agent.on_agent(agent, now);
+            if seen(&term.agent) != before {
+                debug!(tab = id.0, agent = agent.is_some(), "agent changed");
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Runs the agent deadlines that came due by `now` (a calm ends in Done; the check after it
+    /// asks for one more snapshot) and moves the spinner when its frame is due. True if a row
+    /// changed.
+    fn on_agent_clock(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        for (id, term) in self.tabs.terminals_mut() {
+            if term.agent.deadline().is_none_or(|at| at > now) {
+                continue;
+            }
+            let before = seen(&term.agent);
+            if term.agent.on_deadline(now)
+                && let Some(pid) = with_session(&self.shared, term.session, Session::pid)
+            {
+                self.procs.request(id, pid);
+            }
+            changed |= seen(&term.agent) != before;
+        }
+        if self.spinner_due(now).is_some_and(|at| at <= now) {
+            self.spinner_frames = self.spinner_frames.wrapping_add(1);
+            self.spinner_at = now;
+            changed = true;
+        }
+        changed
+    }
+
+    /// When the spinner's next frame is due: only while a row of the open sidebar is Working
+    /// and the window is not minimized.
+    fn spinner_due(&self, now: Instant) -> Option<Instant> {
+        let working = self.chrome.sidebar_open
+            && self
+                .tabs
+                .iter()
+                .filter_map(Tab::terminal)
+                .any(|t| t.agent.activity() == Activity::Working);
+        agents::spinner_due(working, self.minimized, self.spinner_at, now)
+    }
+
+    /// The phase of the spinner the Working rows draw.
+    fn spinner_phase(&self) -> u8 {
+        agents::spinner_phase(self.spinner_frames)
+    }
+
+    /// Gives the `dolf-deadline` thread the next agent deadline, if it changed. After a wake
+    /// the thread may have fired the one it had, so a pending one is given again.
+    fn sync_deadline(&mut self, woke: bool) {
+        let now = Instant::now();
+        let next = agents::next_deadline(
+            self.tabs.iter().filter_map(Tab::terminal).map(|t| &t.agent),
+            self.spinner_due(now),
+        );
+        if next != self.deadline_set || (woke && next.is_some()) {
+            self.deadlines.set(next);
+            self.deadline_set = next;
+        }
+    }
+
+    /// The user acted on the active tab's session (`kind`): the agent's echo window opens, and
+    /// a key or a paste clears its Done.
+    fn note_input(&mut self, kind: InputKind) {
+        let Some(term) = self.tabs.active_terminal_mut() else {
+            return;
+        };
+        let before = seen(&term.agent);
+        term.agent.on_user_input(Instant::now(), kind);
+        if seen(&term.agent) != before {
+            self.needs_frame = true;
+        }
+    }
+
+    /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
+    /// `rows.txt` in the test host's folder, one `tab=<i> logo=<agent index|terminal>
+    /// status=<idle|working|done>` line each (no titles or folders).
+    #[cfg(debug_assertions)]
+    fn dump_rows(&self) {
+        use std::fmt::Write as _;
+
+        use dolf_ui::RowStatus;
+        let Some(dir) = &self.rows_dir else {
+            return;
+        };
+        let mut text = String::new();
+        for row in chrome::session_rows(&self.tabs, Instant::now(), 0) {
+            let logo = AGENTS
+                .iter()
+                .position(|&(_, logo)| logo == row.logo)
+                .map_or_else(|| "terminal".to_owned(), |i| i.to_string());
+            let status = match row.status {
+                RowStatus::None => "idle",
+                RowStatus::Working { .. } => "working",
+                RowStatus::Done => "done",
+            };
+            let _ = writeln!(text, "tab={} logo={logo} status={status}", row.tab);
+        }
+        // Written whole, then renamed, so a reader never sees half of it.
+        let tmp = dir.join("rows.txt.tmp");
+        let written =
+            std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, dir.join("rows.txt")));
+        if let Err(err) = written {
+            debug!(kind = ?err.kind(), "rows not written");
+        }
     }
 
     /// Routes a session event to its tab by session id. Events of a session whose tab is gone
@@ -887,7 +1104,8 @@ impl Terminal {
         let Some(tab) = self.tabs.by_session(id) else {
             return Control::Idle;
         };
-        match event {
+        let agent_changed = track_event(shared, &self.procs, tab, &event);
+        let control = match event {
             SessionEvent::Output(_) if active => {
                 self.render();
                 if let Some(metrics) = self.metrics.as_mut() {
@@ -946,11 +1164,8 @@ impl Terminal {
                 }
                 Control::Idle
             }
-            SessionEvent::Progress(..) => {
-                // Not shown yet; taking the value lets the next progress send a new event.
-                let _ = with_session(shared, Some(id), Session::take_progress);
-                Control::Idle
-            }
+            // Taken by `track_event`.
+            SessionEvent::Progress(..) => Control::Idle,
             SessionEvent::Exited(_, status) => {
                 let code = match status {
                     ExitStatus::Exited(code) => Some(code),
@@ -965,6 +1180,11 @@ impl Terminal {
                 let tab = tab.id;
                 self.remove_tab(window, tab)
             }
+        };
+        if agent_changed {
+            merge(control, self.redraw())
+        } else {
+            control
         }
     }
 
@@ -981,7 +1201,8 @@ impl Terminal {
 
     /// `"DolfTerm.TestCommand"` (debug builds with `--test-host-dir` only): wParam 1 =
     /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`,
-    /// 4 = `PrevTab`; anything else is ignored.
+    /// 4 = `PrevTab`, 5 = write the sidebar rows to the test host's folder (debug builds only,
+    /// `Terminal::dump_rows`); anything else is ignored.
     fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -991,6 +1212,11 @@ impl Terminal {
             2 => Command::CloseTab,
             3 => Command::NextTab,
             4 => Command::PrevTab,
+            #[cfg(debug_assertions)]
+            5 => {
+                self.dump_rows();
+                return Control::Idle;
+            }
             _ => {
                 debug!(code, "unknown test command ignored");
                 return Control::Idle;
@@ -1001,8 +1227,9 @@ impl Terminal {
     }
 }
 
-impl App for Terminal {
-    fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
+impl Terminal {
+    /// Handles one window event.
+    fn dispatch(&mut self, window: &Window, event: WindowEvent) -> Control {
         match event {
             WindowEvent::Key(key) => self.on_key(window, &key),
             WindowEvent::Text(ch) => self.on_text(ch),
@@ -1079,6 +1306,17 @@ impl App for Terminal {
                 self.chrome_changed(changed)
             }
         }
+    }
+}
+
+impl App for Terminal {
+    fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
+        let woke = matches!(event, WindowEvent::Wake);
+        let control = self.dispatch(window, event);
+        // Any event may have changed an agent deadline or the spinner (a key, a minimize, the
+        // sidebar toggled, a wake with output).
+        self.sync_deadline(woke);
+        control
     }
 
     fn frame(&mut self, window: &Window) -> Control {

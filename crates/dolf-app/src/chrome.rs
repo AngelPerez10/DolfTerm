@@ -20,11 +20,13 @@ use std::time::Instant;
 
 use dolf_render::LogoId;
 use dolf_ui::{
-    ChromeHit, ChromeLayout, ChromeState, RowStatus, SessionRow, SidebarView, TabKind, TabView,
+    AGENTS, ChromeHit, ChromeLayout, ChromeState, RowStatus, SessionRow, SidebarView, TabKind,
+    TabView, display_title,
 };
 use dolf_window::{CaptionButton, ChromeRegions, Control, MouseButton, RectPx, Window};
 use tracing::debug;
 
+use super::agents::Activity;
 use super::tabs::{TabContent, Tabs};
 use super::views;
 use super::{Terminal, merge};
@@ -373,8 +375,9 @@ impl Chrome {
 }
 
 /// The sidebar's session rows: one per terminal tab, with its index among all the tabs (what a
-/// click on the row activates) and its folder as the group. Views have no row.
-pub(crate) fn session_rows(tabs: &Tabs, now: Instant) -> Vec<SessionRow> {
+/// click on the row activates), its folder as the group, and the logo and status of the agent
+/// running in it (`phase` is the spinner's). Views have no row.
+pub(crate) fn session_rows(tabs: &Tabs, now: Instant, phase: u8) -> Vec<SessionRow> {
     tabs.iter()
         .enumerate()
         .filter_map(|(i, tab)| {
@@ -382,13 +385,24 @@ pub(crate) fn session_rows(tabs: &Tabs, now: Instant) -> Vec<SessionRow> {
             Some(SessionRow {
                 tab: i,
                 title: views::tab_label(tab).to_owned(),
-                logo: LogoId::Terminal,
+                logo: agent_logo(term.agent.agent()),
                 group: term.folder.clone(),
                 age: now.saturating_duration_since(tab.changed_at),
-                status: RowStatus::None,
+                status: match term.agent.activity() {
+                    Activity::Idle => RowStatus::None,
+                    Activity::Working => RowStatus::Working { phase },
+                    Activity::Done => RowStatus::Done,
+                },
             })
         })
         .collect()
+}
+
+/// The logo of the agent at `agent` in [`AGENTS`], or the terminal's without one.
+fn agent_logo(agent: Option<usize>) -> LogoId {
+    agent
+        .and_then(|i| AGENTS.get(i))
+        .map_or(LogoId::Terminal, |&(_, logo)| logo)
 }
 
 impl Terminal {
@@ -397,15 +411,19 @@ impl Terminal {
         let tabs = self
             .tabs
             .iter()
-            .map(|tab| TabView {
-                title: views::tab_label(tab).to_owned(),
-                logo: LogoId::Terminal,
-                bell: tab.bell,
-                kind: match tab.content {
-                    TabContent::Terminal(_) => TabKind::Terminal,
-                    TabContent::NewSession(_) => TabKind::NewSession,
-                    TabContent::Usage(_) => TabKind::Usage,
-                },
+            .map(|tab| {
+                // The agent's logo, without its status; its title without the status symbols.
+                let agent = tab.terminal().and_then(|t| t.agent.agent());
+                TabView {
+                    title: display_title(views::tab_label(tab), agent.is_some()).to_owned(),
+                    logo: agent_logo(agent),
+                    bell: tab.bell,
+                    kind: match tab.content {
+                        TabContent::Terminal(_) => TabKind::Terminal,
+                        TabContent::NewSession(_) => TabKind::NewSession,
+                        TabContent::Usage(_) => TabKind::Usage,
+                    },
+                }
             })
             .collect();
         ChromeState {
@@ -417,7 +435,7 @@ impl Terminal {
             hover: self.chrome.hover,
             pressed: self.chrome.pressed_hit(),
             sidebar: SidebarView {
-                rows: session_rows(&self.tabs, Instant::now()),
+                rows: session_rows(&self.tabs, Instant::now(), self.spinner_phase()),
                 agents: self.chrome.agents.clone(),
             },
             usage_active: self
@@ -618,9 +636,37 @@ mod tests {
             std::path::PathBuf::from(r"C:\dev"),
         )));
         let _ = tabs.new_tab(grid);
-        let rows = session_rows(&tabs, Instant::now());
+        let rows = session_rows(&tabs, Instant::now(), 0);
         let indices: Vec<usize> = rows.iter().map(|r| r.tab).collect();
         assert_eq!(indices, [0, 2]);
+    }
+
+    #[test]
+    fn rows_show_the_agent_logo_and_status() {
+        use super::super::agents::{AgentTrack, CALM};
+        use super::super::tabs::Tabs;
+        fn track(tabs: &mut Tabs, id: super::super::tabs::TabId) -> &mut AgentTrack {
+            &mut tabs.by_id(id).unwrap().terminal_mut().unwrap().agent
+        }
+        let grid = dolf_term::GridSize::new(80, 24);
+        let t0 = Instant::now();
+        let mut tabs = Tabs::default();
+        let ids: Vec<_> = (0..3).filter_map(|_| tabs.new_tab(grid)).collect();
+        let claude = dolf_ui::AGENTS.iter().position(|(n, _)| *n == "claude");
+        let codex = dolf_ui::AGENTS.iter().position(|(n, _)| *n == "codex");
+        // Tab 1: Claude working; tab 2: Codex done; tab 0: no agent.
+        track(&mut tabs, ids[1]).on_agent(claude, t0);
+        track(&mut tabs, ids[1]).on_output(t0);
+        track(&mut tabs, ids[2]).on_agent(codex, t0);
+        track(&mut tabs, ids[2]).on_output(t0);
+        track(&mut tabs, ids[2]).on_deadline(t0 + CALM);
+        let rows = session_rows(&tabs, t0, 5);
+        assert_eq!(rows[0].logo, LogoId::Terminal);
+        assert_eq!(rows[0].status, RowStatus::None);
+        assert_eq!(rows[1].logo, LogoId::Claude);
+        assert_eq!(rows[1].status, RowStatus::Working { phase: 5 });
+        assert_eq!(rows[2].logo, LogoId::OpenAi);
+        assert_eq!(rows[2].status, RowStatus::Done);
     }
 
     #[test]
