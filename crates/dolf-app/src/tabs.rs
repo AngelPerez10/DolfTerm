@@ -174,6 +174,13 @@ fn whole_cell(cell: CellMetrics) -> (u32, u32) {
     px
 }
 
+/// Whether a relayout that took the composing pane's corner from `before` to `after` (both
+/// [`Tabs::composing_origin`]) must move the IME windows: the composition's cell may be the
+/// same while the pane moved (a separator drag, a neighbour closing, the sidebar toggling).
+pub(crate) fn ime_moved(before: Option<(i32, i32)>, after: Option<(i32, i32)>) -> bool {
+    after.is_some() && after != before
+}
+
 /// The tree of `term` with the separator `sep` (from its layout in `area`) dragged so its line
 /// starts at `to_px` (E12): as far towards it as keeps every pane at [`MIN_COLS`] x
 /// [`MIN_ROWS`] cells of `cell` inside the padding `pad_px` (a pane already smaller is not made
@@ -473,6 +480,14 @@ impl Tabs {
 
     pub(crate) fn focused_pane_mut(&mut self) -> Option<&mut Pane> {
         self.active_mut().and_then(Tab::focused_pane_mut)
+    }
+
+    /// The client pixel of the active tab's focused pane's corner while that pane composes:
+    /// where its IME windows are measured from.
+    pub(crate) fn composing_origin(&self) -> Option<(i32, i32)> {
+        self.focused_pane()
+            .filter(|p| p.composition.is_some())
+            .map(|p| (p.rect.x, p.rect.y))
     }
 
     pub(crate) fn active_index(&self) -> usize {
@@ -1812,6 +1827,32 @@ pub(crate) mod tests {
             ..sep
         };
         assert!(dragged_tree(term, &stale, 400, space, cell(), 10.0).is_none());
+    }
+
+    #[test]
+    fn a_composing_pane_that_moves_needs_its_ime_window_moved() {
+        let space = area(800, 600);
+        let (mut tabs, a, _, right) = side_by_side(space);
+        // Not composing: nothing to move, wherever the pane is.
+        assert_eq!(tabs.composing_origin(), None);
+        tabs.pane_mut(a, right).unwrap().composition = Some(Composition {
+            text: "x".into(),
+            cursor: 1,
+        });
+        let before = tabs.composing_origin();
+        assert!(before.is_some());
+        // A relayout that leaves the pane where it is moves no IME window.
+        tabs.by_id(a).unwrap().terminal_mut().unwrap().place(space);
+        assert!(!ime_moved(before, tabs.composing_origin()));
+        // The separator on its left is dragged: the pane's corner moves, its cell does not.
+        let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+        let sep = term.tree.layout(space, SEPARATOR_PX).separators[0];
+        term.tree = dragged_tree(term, &sep, sep.rect.x - 40, space, cell(), 10.0).unwrap();
+        term.place(space);
+        assert!(ime_moved(before, tabs.composing_origin()));
+        // The composition ended: nothing to move.
+        tabs.pane_mut(a, right).unwrap().composition = None;
+        assert!(!ime_moved(before, tabs.composing_origin()));
     }
 
     #[test]

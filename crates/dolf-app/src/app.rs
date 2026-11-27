@@ -725,6 +725,7 @@ impl Terminal {
         if client_px.0 == 0 || client_px.1 == 0 {
             return;
         }
+        let composing = self.tabs.composing_origin();
         let mut regions = self.chrome.relayout(client_px, self.dpi, self.tabs.len());
         if !self.terminal_active() {
             // A view's pane holds buttons, not text: the arrow cursor there.
@@ -740,10 +741,18 @@ impl Terminal {
         if let Some(usage) = self.tabs.active_mut().and_then(Tab::usage_mut) {
             let _ = usage.layout(pane);
         }
+        let area = self.chrome.pane_rect();
+        if let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) {
+            term.place(area);
+        }
+        // The composing pane moved: its IME windows follow on the next frame.
+        if tabs::ime_moved(composing, self.tabs.composing_origin()) {
+            self.ime_area_due = true;
+        }
         let Some(cell) = self.metrics() else {
             return;
         };
-        let (area, dpi, shared) = (self.chrome.pane_rect(), self.dpi, &self.shared);
+        let (dpi, shared) = (self.dpi, &self.shared);
         let now = Instant::now();
         for (id, tab) in self.tabs.terminals_mut() {
             tab.place(area);
