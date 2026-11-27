@@ -331,23 +331,27 @@ fn double_rects(arms: [Line; 4], w: u32, h: u32) -> Vec<Rect> {
 ///
 /// The gaps are all `gap` whole pixels, including the one across the cell boundary: the cell
 /// starts with `gap / 2` and ends with the rest, so tiled cells keep the rhythm. The dashes
-/// share what is left, the first ones one pixel longer when it does not divide evenly. With a
-/// 1-pixel gap the first dash starts at the edge; a cell too short for `count` dashes gets a
-/// solid line.
+/// share what is left; when it does not divide evenly, the pixels left over are spread among
+/// them (dash `i` ends at `round((i + 1) * total / count)`), so lengths differ by at most one
+/// and the longer dashes are not bunched at one end. With a 1-pixel gap the first dash starts
+/// at the edge (equal gaps leave no room for half a pixel there); a cell too short for `count`
+/// dashes gets a solid line.
 fn dash_runs(n: u32, count: u32) -> Vec<(u32, u32)> {
     let gap = (n / (2 * count)).max(1);
     if n < count * (gap + 1) {
         return vec![(0, n)];
     }
     let total = n - count * gap;
-    let (base, extra) = (total / count, total % count);
-    let mut pos = gap / 2;
+    // Where the dashes end, in dash pixels from the first one (rounded to the nearest pixel).
+    let end = |i: u32| {
+        let at = (u64::from(i) * u64::from(total) + u64::from(count / 2)) / u64::from(count);
+        u32::try_from(at).unwrap_or(total)
+    };
+    let first = gap / 2;
     (0..count)
         .map(|i| {
-            let len = base + u32::from(i < extra);
-            let run = (pos, pos + len);
-            pos += len + gap;
-            run
+            let (a, b) = (end(i), end(i + 1));
+            (first + a + i * gap, first + b + i * gap)
         })
         .collect()
 }
@@ -1047,6 +1051,101 @@ mod tests {
             };
             assert_eq!(outside, inside, "{ch} draws outside its band");
         }
+    }
+
+    #[test]
+    fn leftover_dash_pixels_are_spread() {
+        // 9 px, 4 dashes, 1-px gaps: 5 dash pixels, so one dash is longer, and not the first.
+        assert_eq!(dash_runs(9, 4), vec![(0, 1), (2, 4), (5, 6), (7, 8)]);
+        // 3 dashes with 2 pixels left over: the outer two are longer, symmetrically.
+        assert_eq!(dash_runs(11, 3), vec![(0, 3), (4, 6), (7, 10)]);
+        for n in 4..=48 {
+            for count in 2..=4 {
+                let r = dash_runs(n, count);
+                if r.len() == 1 {
+                    continue;
+                }
+                let lens: Vec<u32> = r.iter().map(|&(a, b)| b - a).collect();
+                let (min, max) = (*lens.iter().min().unwrap(), *lens.iter().max().unwrap());
+                assert!(max - min <= 1, "{n} px, {count} dashes: {lens:?}");
+                // Never all the longer dashes first, when some are shorter (two dashes with one
+                // pixel left over cannot be symmetric).
+                let long = lens.iter().filter(|&&l| l == max).count();
+                if min < max && count > 2 {
+                    assert!(lens[..long].contains(&min), "{n}/{count}: {lens:?}");
+                }
+                // Equal gaps, across the cell boundary too.
+                let gaps: Vec<u32> = r.windows(2).map(|p| p[1].0 - p[0].1).collect();
+                assert!(gaps.iter().all(|&g| g == gaps[0]), "{n}/{count}: {gaps:?}");
+                assert_eq!(n - r[r.len() - 1].1 + r[0].0, gaps[0], "{n}/{count}");
+            }
+        }
+    }
+
+    /// Weight of the arm that leaves the cell on `side` (0 left, 1 right, 2 up, 3 down), read
+    /// from the pixels: the first line of pixels with coverage, within a quarter of the cell
+    /// from that edge, classified by its runs (`.` none, `l` one light run, `h` one heavy run,
+    /// `d` two light runs).
+    fn drawn_arm(c: &[u8], w: u32, h: u32, side: usize) -> char {
+        let (light, heavy) = thickness(w);
+        let (depth, across) = if side < 2 { (w / 4, h) } else { (h / 4, w) };
+        for inset in 0..depth {
+            let at = |pos: u32| match side {
+                0 => px(c, w, inset, pos),
+                1 => px(c, w, w - 1 - inset, pos),
+                2 => px(c, w, pos, inset),
+                _ => px(c, w, pos, h - 1 - inset),
+            };
+            let found = runs((0..across).map(|pos| if at(pos) >= 128 { 255 } else { 0 }));
+            if found.is_empty() {
+                continue;
+            }
+            let lens: Vec<u32> = found.iter().map(|&(start, end)| end - start).collect();
+            return match lens.as_slice() {
+                [len] if *len == light => 'l',
+                [len] if *len == heavy => 'h',
+                [first, second] if *first == light && *second == light => 'd',
+                _ => '?',
+            };
+        }
+        '.'
+    }
+    #[test]
+    fn drawn_arms_match_the_unicode_names() {
+        // `[left, right, up, down]` of every box-drawing character, from its Unicode name
+        // (`.` none, `l` light or single, `h` heavy, `d` double), checked against the pixels
+        // at each edge. The diagonals have no arms and are left out.
+        let expected = [
+            "─ll.. ━hh.. │..ll ┃..hh ┄ll.. ┅hh.. ┆..ll ┇..hh",
+            "┈ll.. ┉hh.. ┊..ll ┋..hh ┌.l.l ┍.h.l ┎.l.h ┏.h.h",
+            "┐l..l ┑h..l ┒l..h ┓h..h └.ll. ┕.hl. ┖.lh. ┗.hh.",
+            "┘l.l. ┙h.l. ┚l.h. ┛h.h. ├.lll ┝.hll ┞.lhl ┟.llh",
+            "┠.lhh ┡.hhl ┢.hlh ┣.hhh ┤l.ll ┥h.ll ┦l.hl ┧l.lh",
+            "┨l.hh ┩h.hl ┪h.lh ┫h.hh ┬ll.l ┭hl.l ┮lh.l ┯hh.l",
+            "┰ll.h ┱hl.h ┲lh.h ┳hh.h ┴lll. ┵hll. ┶lhl. ┷hhl.",
+            "┸llh. ┹hlh. ┺lhh. ┻hhh. ┼llll ┽hlll ┾lhll ┿hhll",
+            "╀llhl ╁lllh ╂llhh ╃hlhl ╄lhhl ╅hllh ╆lhlh ╇hhhl",
+            "╈hhlh ╉hlhh ╊lhhh ╋hhhh ╌ll.. ╍hh.. ╎..ll ╏..hh",
+            "═dd.. ║..dd ╒.d.l ╓.l.d ╔.d.d ╕d..l ╖l..d ╗d..d",
+            "╘.dl. ╙.ld. ╚.dd. ╛d.l. ╜l.d. ╝d.d. ╞.dll ╟.ldd",
+            "╠.ddd ╡d.ll ╢l.dd ╣d.dd ╤dd.l ╥ll.d ╦dd.d ╧ddl.",
+            "╨lld. ╩ddd. ╪ddll ╫lldd ╬dddd ╭.l.l ╮l..l ╯l.l.",
+            "╰.ll. ╴l... ╵..l. ╶.l.. ╷...l",
+            "╸h... ╹..h. ╺.h.. ╻...h ╼lh.. ╽..lh ╾hl.. ╿..hl",
+        ];
+        // t = 2, T = 4: the three weights and the double line have distinct runs.
+        let (w, h) = (16, 32);
+        let mut seen = 0;
+        for entry in expected.iter().flat_map(|row| row.split(' ')) {
+            let mut chars = entry.chars();
+            let ch = chars.next().unwrap();
+            let want: String = chars.collect();
+            let c = coverage(ch, w, h).unwrap();
+            let got: String = (0..4).map(|side| drawn_arm(&c, w, h, side)).collect();
+            assert_eq!(got, want, "{ch} (U+{:04X})", ch as u32);
+            seen += 1;
+        }
+        assert_eq!(seen, 128 - 3);
     }
 
     #[test]
