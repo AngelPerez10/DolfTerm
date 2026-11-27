@@ -521,3 +521,12 @@ fn emoji_presentation_still_draws_in_colour() {
         "U+FE0F asks for colour; {coloured} coloured pixels"
     );
 }
+
+#[test]
+fn bmp_emoji_presentation_chars_draw_in_colour() {
+    // Emoji_Presentation=Yes below U+1F000: check mark button, star, high voltage.
+    for s in ["\u{2705}", "\u{2B50}", "\u{26A1}"] {
+        let (_, coloured) = green_and_coloured(&white_text(s));
+        assert!(coloured >= 20, "{s:?}: only {coloured} coloured pixels");
+    }
+}

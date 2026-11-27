@@ -616,6 +616,8 @@ pub fn display_title(title: &str, agent_row: bool) -> &str {
 
 /// Whether `ch` is a symbol agents use to show their state in the title.
 fn is_status_symbol(ch: char) -> bool {
+    // The Dingbats block also holds the circled digits U+2776-U+2793, which are numeric: a
+    // title such as "➊ step" keeps its digit.
     !ch.is_alphanumeric()
         && matches!(ch,
             '\u{2700}'..='\u{27BF}'

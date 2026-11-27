@@ -455,20 +455,27 @@ fn done_row_is_green() {
     let (sub, col, style) = text_of(&c, rect, "Done");
     assert_eq!((col, style), (GREEN, TextStyle::Small));
     assert!(near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
-    let (dot, radius) = c
+    let (dot_at, dot, radius) = c
         .ops
         .iter()
-        .find_map(|op| match *op {
-            Op::FillRoundRect { r, radius, c } if c == GREEN => Some((r, radius)),
+        .enumerate()
+        .find_map(|(i, op)| match *op {
+            Op::FillRoundRect { r, radius, c } if c == GREEN => Some((i, r, radius)),
             _ => None,
         })
         .expect("green dot");
     assert!(near(dot.w, 7.0) && near(dot.h, 7.0) && near(radius, 3.5));
     assert!(inside(dot, overlay_rect(rect)));
-    // Under it, a 1 DIP ring in the row's fill (the row is active).
-    assert!(c.ops.iter().any(|op| matches!(*op,
+    // Under it, a 1 DIP ring in the row's fill (the row is active), drawn before the dot.
+    let ring_at = c.ops.iter().position(|op| {
+        matches!(*op,
         Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 9.0)
-            && near(r.x, dot.x - 1.0) && near(r.y, dot.y - 1.0))));
+            && near(r.x, dot.x - 1.0) && near(r.y, dot.y - 1.0))
+    });
+    assert!(
+        ring_at.is_some_and(|i| i < dot_at),
+        "ring at {ring_at:?}, dot at {dot_at}"
+    );
     assert_eq!(row_texts(&c, rect, "Working").len(), 0);
 }
 
