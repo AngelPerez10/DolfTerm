@@ -454,3 +454,70 @@ fn rect_helpers() {
     let empty = r.inset(100.0);
     assert!(empty.w == 0.0 && empty.h == 0.0, "{empty:?}");
 }
+
+/// Draws `s` in white `Body` text on black, 200 x 40 DIP at 96 DPI.
+fn white_text(s: &str) -> Image {
+    render(200, 40, 96, |c| {
+        c.text(
+            RectF {
+                x: 4.0,
+                y: 0.0,
+                w: 192.0,
+                h: 40.0,
+            },
+            s,
+            TextStyle::Body,
+            Color(0x00ff_ffff),
+            Align::Start,
+        );
+    })
+}
+
+/// Pixels whose green channel exceeds red by more than 40, and pixels whose channels differ by
+/// more than 40 (any colour at all).
+fn green_and_coloured(img: &Image) -> (usize, usize) {
+    let mut green = 0;
+    let mut coloured = 0;
+    for px in img.rgba.as_chunks::<4>().0 {
+        let (r, g, b) = (i32::from(px[0]), i32::from(px[1]), i32::from(px[2]));
+        if g > r + 40 {
+            green += 1;
+        }
+        if (r - g).abs() > 40 || (g - b).abs() > 40 || (r - b).abs() > 40 {
+            coloured += 1;
+        }
+    }
+    (green, coloured)
+}
+
+#[test]
+fn text_presentation_chars_use_the_text_colour() {
+    // U+2733 (eight spoked asterisk) has a green colour glyph in Segoe UI Emoji; as text it
+    // must take the brush colour.
+    let img = white_text("\u{2733} Claude Code");
+    let (green, _) = green_and_coloured(&img);
+    assert_eq!(green, 0, "the asterisk was drawn as a colour emoji");
+    assert!(
+        lit_pixels(
+            &img,
+            RectF {
+                x: 4.0,
+                y: 0.0,
+                w: 16.0,
+                h: 40.0
+            },
+            1.0
+        ) >= 10
+    );
+}
+
+#[test]
+fn emoji_presentation_still_draws_in_colour() {
+    let (_, coloured) = green_and_coloured(&white_text("\u{1F600}"));
+    assert!(coloured >= 20, "only {coloured} coloured pixels");
+    let (_, coloured) = green_and_coloured(&white_text("\u{2733}\u{FE0F}"));
+    assert!(
+        coloured >= 20,
+        "U+FE0F asks for colour; {coloured} coloured pixels"
+    );
+}

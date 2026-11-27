@@ -15,6 +15,7 @@ fn row(tab: usize, group: &str) -> SessionRow {
         logo: LogoId::Terminal,
         group: group.to_owned(),
         age: Duration::from_secs(5),
+        status: RowStatus::None,
     }
 }
 
@@ -313,4 +314,176 @@ fn closed_sidebar_draws_nothing() {
     s.sidebar_open = false;
     let (_, c) = draw(&s);
     assert_eq!(c.ops.len(), 0);
+}
+
+/// Green of the `Done` dot and subtitle (#4ADE80).
+const GREEN: Color = Color(0x004a_de80);
+
+/// One `dev` row for tab 0 (active) with `logo`, `status` and `title`.
+fn status_state(logo: LogoId, status: RowStatus, title: &str) -> ChromeState {
+    let mut s = state(&["dev"], 0);
+    s.sidebar.rows[0].logo = logo;
+    s.sidebar.rows[0].status = status;
+    s.sidebar.rows[0].title = title.to_owned();
+    s
+}
+
+/// The logo rectangle of the row `r`.
+fn logo_rect(r: RectF) -> RectF {
+    RectF {
+        x: r.x + ROW_LOGO_X,
+        y: r.y + (r.h - LOGO) / 2.0,
+        w: LOGO,
+        h: LOGO,
+    }
+}
+
+/// The 8 DIP status square of the row `r`: its top-right corner is the logo's, moved 3 DIP
+/// right and 3 DIP up.
+fn overlay_rect(r: RectF) -> RectF {
+    let logo = logo_rect(r);
+    RectF {
+        x: logo.x + logo.w - 8.0 + 3.0,
+        y: logo.y - 3.0,
+        w: 8.0,
+        h: 8.0,
+    }
+}
+
+fn inside(inner: RectF, outer: RectF) -> bool {
+    inner.x >= outer.x - 1e-3
+        && inner.y >= outer.y - 1e-3
+        && inner.x + inner.w <= outer.x + outer.w + 1e-3
+        && inner.y + inner.h <= outer.y + outer.h + 1e-3
+}
+
+/// The `text` calls inside the row `row` that drew `s` (the segmented control also says
+/// `Working`).
+fn row_texts<'a>(c: &'a RecordingCanvas, row: RectF, s: &'a str) -> Vec<&'a Op> {
+    c.texts_of(s)
+        .filter(|op| matches!(op, Op::Text { r, .. } if inside(*r, row)))
+        .collect()
+}
+
+/// The rectangle, colour and style of the only `text` call inside `row` that drew `s`.
+fn text_of(c: &RecordingCanvas, row: RectF, s: &str) -> (RectF, Color, TextStyle) {
+    let all = row_texts(c, row, s);
+    assert_eq!(all.len(), 1, "{s}");
+    let Op::Text { r, c, style, .. } = all[0] else {
+        unreachable!()
+    };
+    (*r, *c, *style)
+}
+
+#[test]
+fn agent_row_draws_its_logo() {
+    let s = status_state(LogoId::Claude, RowStatus::None, "Claude Code");
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    assert!(
+        c.ops
+            .iter()
+            .any(|op| matches!(op, Op::Logo { id: LogoId::Claude, r } if *r == logo_rect(rect)))
+    );
+}
+
+#[test]
+fn working_row_has_subtitle_and_spinner() {
+    let s = status_state(
+        LogoId::Claude,
+        RowStatus::Working { phase: 2 },
+        "Claude Code",
+    );
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    let (sub, col, style) = text_of(&c, rect, "Working");
+    assert_eq!((col, style), (TEXT_SECONDARY, TextStyle::Small));
+    assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
+    let (title, _, _) = text_of(&c, rect, "Claude Code");
+    assert!(near(title.x, sub.x) && near(title.y, rect.y + 6.0) && near(title.h, 18.0));
+    let zone = overlay_rect(rect);
+    let dots: Vec<(RectF, Color)> = c.fills().filter(|(r, _)| inside(*r, zone)).collect();
+    assert_eq!(dots.len(), 8, "{dots:?}");
+    for (k, (r, col)) in dots.iter().enumerate() {
+        assert!(near(r.w, 1.5) && near(r.h, 1.5), "{r:?}");
+        let want = match k {
+            2 => TEXT,
+            1 => TEXT_SECONDARY,
+            _ => DISABLED,
+        };
+        assert_eq!(*col, want, "dot {k}");
+    }
+    assert_eq!(row_texts(&c, rect, "Done").len(), 0);
+}
+
+#[test]
+fn working_phase_wraps_around() {
+    let s = status_state(
+        LogoId::Claude,
+        RowStatus::Working { phase: 0 },
+        "Claude Code",
+    );
+    let (l, c) = draw(&s);
+    let zone = overlay_rect(row_rect(&l, &s, 0).expect("row"));
+    let cols: Vec<Color> = c
+        .fills()
+        .filter(|(r, _)| inside(*r, zone))
+        .map(|(_, col)| col)
+        .collect();
+    assert_eq!(cols.len(), 8);
+    assert_eq!((cols[0], cols[7]), (TEXT, TEXT_SECONDARY));
+}
+
+#[test]
+fn done_row_is_green() {
+    let s = status_state(LogoId::Claude, RowStatus::Done, "Claude Code");
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    let (sub, col, style) = text_of(&c, rect, "Done");
+    assert_eq!((col, style), (GREEN, TextStyle::Small));
+    assert!(near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
+    let (dot, radius) = c
+        .ops
+        .iter()
+        .find_map(|op| match *op {
+            Op::FillRoundRect { r, radius, c } if c == GREEN => Some((r, radius)),
+            _ => None,
+        })
+        .expect("green dot");
+    assert!(near(dot.w, 7.0) && near(dot.h, 7.0) && near(radius, 3.5));
+    assert!(inside(dot, overlay_rect(rect)));
+    // Under it, a 1 DIP ring in the row's fill (the row is active).
+    assert!(c.ops.iter().any(|op| matches!(*op,
+        Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 9.0)
+            && near(r.x, dot.x - 1.0) && near(r.y, dot.y - 1.0))));
+    assert_eq!(row_texts(&c, rect, "Working").len(), 0);
+}
+
+#[test]
+fn plain_row_is_unchanged() {
+    let s = status_state(LogoId::Terminal, RowStatus::None, "session 0");
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    assert!(row_texts(&c, rect, "Working").is_empty() && row_texts(&c, rect, "Done").is_empty());
+    let (title, _, style) = text_of(&c, rect, "session 0");
+    assert_eq!(style, TextStyle::Body);
+    assert!(near(title.y, rect.y) && near(title.h, rect.h));
+    // No status marks.
+    assert!(!c.fills().any(|(r, _)| inside(r, overlay_rect(rect))));
+}
+
+#[test]
+fn subtitle_never_overlaps_the_age() {
+    let long = "y".repeat(200);
+    let s = status_state(LogoId::Claude, RowStatus::Done, &long);
+    let (l, c) = draw(&s);
+    let rect = row_rect(&l, &s, 0).expect("row");
+    let (age, _, _) = text_of(&c, rect, "now");
+    for t in [long.as_str(), "Done"] {
+        let Some(Op::Text { r, drawn, .. }) = row_texts(&c, rect, t).first().copied() else {
+            panic!("{t}")
+        };
+        assert!(r.x + r.w <= age.x - ROW_TITLE_GAP + 1e-3, "{t}: {r:?}");
+        assert!(*drawn <= r.w);
+    }
 }

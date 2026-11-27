@@ -16,8 +16,8 @@ use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use super::draw::{glyph, hline, vline};
 use super::theme::{
-    BG, CHIP_BORDER, DISABLED, GLYPH_ADD, HAIRLINE, ICON, SEARCH_BORDER, SURFACE_1, SURFACE_2,
-    SURFACE_3, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY,
+    BG, CHIP_BORDER, DISABLED, DONE_GREEN, GLYPH_ADD, HAIRLINE, ICON, SEARCH_BORDER, SURFACE_1,
+    SURFACE_2, SURFACE_3, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY,
 };
 use super::{ChromeHit, ChromeLayout, ChromeState};
 
@@ -79,6 +79,24 @@ pub const AGENT_STRIDE: f32 = 33.0;
 pub const ARCHIVED_FROM_BOTTOM: f32 = 22.0;
 /// Space between the list and the footer hairline.
 const LIST_BOTTOM_GAP: f32 = 8.0;
+/// Side of the status square on a row logo.
+pub const STATUS: f32 = 8.0;
+/// How far the status square sticks out of the logo's top-right corner, right and up.
+pub const STATUS_OFFSET: f32 = 3.0;
+/// Number of dots of the Working spinner.
+pub const SPINNER_DOTS: u8 = 8;
+/// Diameter of a spinner dot.
+const SPINNER_DOT: f32 = 1.5;
+/// Diameter of the Done dot.
+const DONE_DOT: f32 = 7.0;
+/// Width of the ring in the row's fill around the Done dot.
+const DONE_RING: f32 = 1.0;
+/// Offset and height of the title of a row with a status.
+const STATUS_TITLE_Y: f32 = 6.0;
+const STATUS_TITLE_H: f32 = 18.0;
+/// Offset and height of the status subtitle.
+const SUBTITLE_Y: f32 = 22.0;
+const SUBTITLE_H: f32 = 16.0;
 
 /// What the sidebar shows: one row per session and the agents found on `PATH`.
 #[derive(Debug, Clone, Default)]
@@ -98,6 +116,20 @@ pub struct SessionRow {
     pub group: String,
     /// Time since the session last changed.
     pub age: Duration,
+    /// What the agent of the session is doing.
+    pub status: RowStatus,
+}
+
+/// What a session row says about its agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowStatus {
+    /// No agent, or nothing to say: the title alone, centred.
+    None,
+    /// The agent is working: a spinner on the logo whose lit dot is `phase` (taken modulo
+    /// [`SPINNER_DOTS`]), and a `Working` subtitle.
+    Working { phase: u8 },
+    /// The agent finished: a green dot on the logo and a green `Done` subtitle.
+    Done,
 }
 
 /// Where the fixed parts of an open sidebar go, in DIPs.
@@ -477,20 +509,34 @@ fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeState) {
 fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
     let view = &s.sidebar.rows[row];
     let active = view.tab == s.active;
-    if active {
-        c.fill_round_rect(r, ROW_RADIUS, TAB_ACTIVE);
+    let fill = if active {
+        TAB_ACTIVE
     } else if s.hover == Some(ChromeHit::SessionRow(view.tab)) {
-        c.fill_round_rect(r, ROW_RADIUS, TAB_HOVER);
+        TAB_HOVER
+    } else {
+        BG
+    };
+    if fill != BG {
+        c.fill_round_rect(r, ROW_RADIUS, fill);
     }
-    c.logo(
-        view.logo,
-        RectF {
-            x: r.x + ROW_LOGO_X,
-            y: r.y + (r.h - LOGO) / 2.0,
-            w: LOGO,
-            h: LOGO,
-        },
-    );
+    let logo = RectF {
+        x: r.x + ROW_LOGO_X,
+        y: r.y + (r.h - LOGO) / 2.0,
+        w: LOGO,
+        h: LOGO,
+    };
+    c.logo(view.logo, logo);
+    let status = RectF {
+        x: logo.x + logo.w - STATUS + STATUS_OFFSET,
+        y: logo.y - STATUS_OFFSET,
+        w: STATUS,
+        h: STATUS,
+    };
+    match view.status {
+        RowStatus::None => {}
+        RowStatus::Working { phase } => draw_spinner(c, status, phase),
+        RowStatus::Done => draw_done_dot(c, status, fill),
+    }
     let age = relative_age(view.age);
     let age_w = c.measure(&age, TextStyle::Small).ceil();
     let age_x = r.x + r.w - ROW_AGE_PAD - age_w;
@@ -506,17 +552,88 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         Align::End,
     );
     let fg: Color = if active { TEXT } else { ICON };
+    let column = RectF {
+        x: r.x + ROW_TITLE_X,
+        w: (age_x - ROW_TITLE_GAP - r.x - ROW_TITLE_X).max(0.0),
+        ..r
+    };
+    let subtitle = match view.status {
+        RowStatus::None => None,
+        RowStatus::Working { .. } => Some(("Working", TEXT_SECONDARY)),
+        RowStatus::Done => Some(("Done", DONE_GREEN)),
+    };
+    let Some((label, label_color)) = subtitle else {
+        c.text(column, &view.title, TextStyle::Body, fg, Align::Start);
+        return;
+    };
     c.text(
         RectF {
-            x: r.x + ROW_TITLE_X,
-            w: (age_x - ROW_TITLE_GAP - r.x - ROW_TITLE_X).max(0.0),
-            ..r
+            y: r.y + STATUS_TITLE_Y,
+            h: STATUS_TITLE_H,
+            ..column
         },
         &view.title,
         TextStyle::Body,
         fg,
         Align::Start,
     );
+    c.text(
+        RectF {
+            y: r.y + SUBTITLE_Y,
+            h: SUBTITLE_H,
+            ..column
+        },
+        label,
+        TextStyle::Small,
+        label_color,
+        Align::Start,
+    );
+}
+
+/// The Working spinner in the status square `sq`: [`SPINNER_DOTS`] dots on a circle, clockwise
+/// from the top. The dot `phase` is lit, the one before it fades, the rest are dim (the canvas
+/// has no alpha, so the trail is three solid colours).
+fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8) {
+    let lit = phase % SPINNER_DOTS;
+    let trail = (lit + SPINNER_DOTS - 1) % SPINNER_DOTS;
+    let (cx, cy) = (sq.x + sq.w / 2.0, sq.y + sq.h / 2.0);
+    let radius = (sq.w - SPINNER_DOT) / 2.0;
+    for k in 0..SPINNER_DOTS {
+        let angle = f32::from(k) * std::f32::consts::TAU / f32::from(SPINNER_DOTS);
+        let (x, y) = (cx + radius * angle.sin(), cy - radius * angle.cos());
+        let color = if k == lit {
+            TEXT
+        } else if k == trail {
+            TEXT_SECONDARY
+        } else {
+            DISABLED
+        };
+        c.fill_round_rect(
+            RectF {
+                x: x - SPINNER_DOT / 2.0,
+                y: y - SPINNER_DOT / 2.0,
+                w: SPINNER_DOT,
+                h: SPINNER_DOT,
+            },
+            SPINNER_DOT / 2.0,
+            color,
+        );
+    }
+}
+
+/// The Done dot, centred in the status square `sq`, over a ring in the row's fill `fill` that
+/// sets it apart from the logo.
+fn draw_done_dot(c: &mut dyn Canvas, sq: RectF, fill: Color) {
+    let (cx, cy) = (sq.x + sq.w / 2.0, sq.y + sq.h / 2.0);
+    let disc = |d: f32| RectF {
+        x: cx - d / 2.0,
+        y: cy - d / 2.0,
+        w: d,
+        h: d,
+    };
+    let ring = DONE_DOT + 2.0 * DONE_RING;
+    c.fill_round_rect(disc(ring), ring / 2.0, fill);
+    c.fill_round_rect(disc(DONE_DOT), DONE_DOT / 2.0, DONE_GREEN);
 }
 
 fn draw_empty(c: &mut dyn Canvas, list: RectF) {

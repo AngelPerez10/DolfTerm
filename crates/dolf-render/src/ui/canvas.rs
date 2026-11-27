@@ -4,7 +4,8 @@ use std::fmt;
 
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS,
+    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_DRAW_TEXT_OPTIONS_NONE,
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1Device, ID2D1DeviceContext, ID2D1SolidColorBrush,
 };
@@ -238,6 +239,22 @@ fn color_f(c: Color) -> D2D1_COLOR_F {
 
 fn finite(r: RectF) -> bool {
     r.x.is_finite() && r.y.is_finite() && r.w.is_finite() && r.h.is_finite()
+}
+
+/// How `s` is drawn: with colour fonts only when it holds an emoji-presentation character (any
+/// character from U+1F000 up) or the emoji variation selector U+FE0F. Otherwise symbols such as
+/// U+2733 that also have a colour glyph in Segoe UI Emoji (agent titles use them) are drawn in
+/// the text colour, like the rest of the string.
+fn text_options(s: &str) -> D2D1_DRAW_TEXT_OPTIONS {
+    if wants_colour(s) {
+        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT
+    } else {
+        D2D1_DRAW_TEXT_OPTIONS_NONE
+    }
+}
+
+fn wants_colour(s: &str) -> bool {
+    s.chars().any(|ch| ch >= '\u{1F000}' || ch == '\u{FE0F}')
 }
 
 /// The canvas handed to the closure of `UiRenderer::draw`; only exists between `BeginDraw` and
@@ -518,7 +535,7 @@ impl Canvas for D2dCanvas<'_> {
                 Default::default(),
                 &layout.layout,
                 self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                text_options(s),
             );
             set_transform(self.ctx, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
         }

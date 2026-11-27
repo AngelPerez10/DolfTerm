@@ -40,6 +40,8 @@ pub const SEARCH_BORDER: Color = Color(0x001c_1c1c);
 pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
 /// Accent: the bell dot of a tab.
 pub const ACCENT: Color = Color(0x004c_9ffe);
+/// A session whose agent finished: the dot on its logo and its `Done` subtitle (#4ADE80).
+pub const DONE_GREEN: Color = Color(0x004a_de80);
 
 /// Active Agent usage icon: fill and glyph.
 pub const USAGE_ACTIVE_BG: Color = Color(0x001d_2a3d);

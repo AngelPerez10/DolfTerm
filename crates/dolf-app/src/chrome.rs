@@ -19,7 +19,9 @@
 use std::time::Instant;
 
 use dolf_render::LogoId;
-use dolf_ui::{ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarView, TabKind, TabView};
+use dolf_ui::{
+    ChromeHit, ChromeLayout, ChromeState, RowStatus, SessionRow, SidebarView, TabKind, TabView,
+};
 use dolf_window::{CaptionButton, ChromeRegions, Control, MouseButton, RectPx, Window};
 use tracing::debug;
 
@@ -383,6 +385,7 @@ pub(crate) fn session_rows(tabs: &Tabs, now: Instant) -> Vec<SessionRow> {
                 logo: LogoId::Terminal,
                 group: term.folder.clone(),
                 age: now.saturating_duration_since(tab.changed_at),
+                status: RowStatus::None,
             })
         })
         .collect()

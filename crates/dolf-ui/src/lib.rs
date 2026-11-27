@@ -15,8 +15,8 @@ pub mod views;
 mod win32_keys;
 
 pub use chrome::{
-    AGENTS, ChromeHit, ChromeLayout, ChromeState, SessionRow, SidebarParts, SidebarView, TabKind,
-    TabView, draw_sidebar, draw_title_bar, group_rows, relative_age, tab_label,
+    AGENTS, ChromeHit, ChromeLayout, ChromeState, RowStatus, SessionRow, SidebarParts, SidebarView,
+    TabKind, TabView, draw_sidebar, draw_title_bar, group_rows, relative_age, tab_label,
 };
 pub use composition::{Composition, overlay_composition};
 pub use keys::KeyTranslator;
