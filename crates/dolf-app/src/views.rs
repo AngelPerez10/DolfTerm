@@ -652,16 +652,20 @@ impl Terminal {
     /// terminal tab active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         self.view_keys.view_down(key.vk);
-        let control = if let Some(command) = dolf_ui::shortcut(key, false) {
+        let control = if let Some(command) = dolf_ui::shortcut(key, false, 1) {
             match command {
                 dolf_ui::Command::NewTab
                 | dolf_ui::Command::CloseTab
                 | dolf_ui::Command::NextTab
                 | dolf_ui::Command::PrevTab => self.run_tab_command(window, command),
-                // Nothing to copy, paste or scroll in a view.
-                dolf_ui::Command::Copy | dolf_ui::Command::Paste | dolf_ui::Command::Scroll(_) => {
-                    Control::Idle
-                }
+                // Nothing to copy, paste, scroll or split in a view.
+                dolf_ui::Command::Copy
+                | dolf_ui::Command::Paste
+                | dolf_ui::Command::Scroll(_)
+                | dolf_ui::Command::SplitAuto
+                | dolf_ui::Command::SplitDown
+                | dolf_ui::Command::SplitRight
+                | dolf_ui::Command::FocusPane(_) => Control::Idle,
             }
         } else {
             match view_key(key) {

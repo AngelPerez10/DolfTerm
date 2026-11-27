@@ -8,6 +8,7 @@ mod composition;
 mod keys;
 mod layout;
 mod pane;
+mod panes;
 mod paste;
 mod pointer;
 mod shortcuts;
@@ -23,8 +24,12 @@ pub use composition::{Composition, overlay_composition};
 pub use keys::KeyTranslator;
 pub use layout::{CellHit, cell_at, grid_for, padding_px};
 pub use pane::TerminalPane;
+pub use panes::{
+    FocusDir, MAX_PANES, MIN_COLS, MIN_ROWS, PaneHit, PaneId, PaneLayout, PaneTree, Separator,
+    SplitDir,
+};
 pub use paste::{MAX_PASTE_BYTES, PREVIEW_CHARS, PREVIEW_LINES, PastePlan, plan_paste};
 pub use pointer::{PointerAction, PointerContext, PointerController};
-pub use shortcuts::{Command, shortcut, tab_chord};
+pub use shortcuts::{Command, pane_chord, shortcut, tab_chord};
 pub use views::{NewSessionHit, NewSessionLayout, NewSessionModel, draw_new_session};
 pub use win32_keys::Win32KeyTranslator;

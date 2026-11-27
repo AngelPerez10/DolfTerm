@@ -1195,7 +1195,13 @@ impl Terminal {
             Command::CloseTab => self.close_active_tab(window),
             Command::NextTab => self.cycle_tab(window, true),
             Command::PrevTab => self.cycle_tab(window, false),
-            Command::Copy | Command::Paste | Command::Scroll(_) => Control::Idle,
+            Command::Copy
+            | Command::Paste
+            | Command::Scroll(_)
+            | Command::SplitAuto
+            | Command::SplitDown
+            | Command::SplitRight
+            | Command::FocusPane(_) => Control::Idle,
         }
     }
 

@@ -3,6 +3,8 @@
 use dolf_term::Scroll;
 use dolf_window::KeyInput;
 
+use crate::panes::FocusDir;
+
 /// A UI command triggered by a key chord.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -17,6 +19,15 @@ pub enum Command {
     NextTab,
     /// Activates the previous tab, wrapping (`Ctrl+Shift+Tab`).
     PrevTab,
+    /// Splits the focused pane along its longer side (`Alt+Shift+D`, E12).
+    SplitAuto,
+    /// Splits the focused pane, the new one below (`Alt+Shift+-`).
+    SplitDown,
+    /// Splits the focused pane, the new one to the right (`Alt+Shift++`, `Alt+Shift+=` on a US
+    /// keyboard).
+    SplitRight,
+    /// Moves the focus to the neighbouring pane (`Alt+arrows`; only with more than one pane).
+    FocusPane(FocusDir),
 }
 
 const VK_TAB: u16 = 0x09;
@@ -24,22 +35,33 @@ const VK_PRIOR: u16 = 0x21;
 const VK_NEXT: u16 = 0x22;
 const VK_END: u16 = 0x23;
 const VK_HOME: u16 = 0x24;
+const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
+const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
 const VK_INSERT: u16 = 0x2D;
 const VK_C: u16 = 0x43;
+const VK_D: u16 = 0x44;
 const VK_T: u16 = 0x54;
 const VK_V: u16 = 0x56;
 const VK_W: u16 = 0x57;
+const VK_OEM_PLUS: u16 = 0xBB;
+const VK_OEM_MINUS: u16 = 0xBD;
 
 /// Maps a key-down to a UI command (exact modifiers; never with `AltGr`).
 ///
-/// A tab chord ([`tab_chord`]) that is an auto-repeat gives `None` (S19: holding the keys never
-/// opens or closes tabs); the caller still consumes it, so it never reaches the application.
+/// A tab chord ([`tab_chord`]) or pane chord ([`pane_chord`]) that is an auto-repeat gives
+/// `None` (S19: holding the keys never opens or closes tabs or panes); the caller still consumes
+/// it, so it never reaches the application. `Alt+arrows` focus a pane only when the tab has
+/// `pane_count > 1`; with one pane they are not a shortcut and reach the shell.
 #[must_use]
-pub fn shortcut(k: &KeyInput, has_selection: bool) -> Option<Command> {
+pub fn shortcut(k: &KeyInput, has_selection: bool, pane_count: usize) -> Option<Command> {
     if let Some(command) = tab_chord(k) {
         return (!k.repeat).then_some(command);
+    }
+    if let Some(command) = pane_chord(k) {
+        let wanted = pane_count > 1 || !matches!(command, Command::FocusPane(_));
+        return (wanted && !k.repeat).then_some(command);
     }
     let m = k.mods;
     if m.alt_gr || m.alt {
@@ -76,6 +98,27 @@ pub fn tab_chord(k: &KeyInput) -> Option<Command> {
     }
 }
 
+/// The pane command of a key-down, auto-repeat or not: `Alt` alone as modifier (never `Ctrl` or
+/// `AltGr`), with `Shift` for the splits and without it for the focus moves. A split chord is
+/// always consumed by the UI; a focus chord only when the tab has more than one pane.
+#[must_use]
+pub fn pane_chord(k: &KeyInput) -> Option<Command> {
+    let m = k.mods;
+    if !m.alt || m.ctrl || m.alt_gr {
+        return None;
+    }
+    match (m.shift, k.vk) {
+        (true, VK_D) => Some(Command::SplitAuto),
+        (true, VK_OEM_MINUS) => Some(Command::SplitDown),
+        (true, VK_OEM_PLUS) => Some(Command::SplitRight),
+        (false, VK_LEFT) => Some(Command::FocusPane(FocusDir::Left)),
+        (false, VK_RIGHT) => Some(Command::FocusPane(FocusDir::Right)),
+        (false, VK_UP) => Some(Command::FocusPane(FocusDir::Up)),
+        (false, VK_DOWN) => Some(Command::FocusPane(FocusDir::Down)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,15 +143,21 @@ mod tests {
 
     #[test]
     fn ctrl_c_copies_only_with_selection() {
-        assert_eq!(shortcut(&key(VK_C, true, false), true), Some(Command::Copy));
-        assert_eq!(shortcut(&key(VK_C, true, false), false), None);
+        assert_eq!(
+            shortcut(&key(VK_C, true, false), true, 1),
+            Some(Command::Copy)
+        );
+        assert_eq!(shortcut(&key(VK_C, true, false), false, 1), None);
     }
 
     #[test]
     fn copy_and_paste_chords() {
-        assert_eq!(shortcut(&key(VK_C, true, true), false), Some(Command::Copy));
         assert_eq!(
-            shortcut(&key(VK_INSERT, true, false), false),
+            shortcut(&key(VK_C, true, true), false, 1),
+            Some(Command::Copy)
+        );
+        assert_eq!(
+            shortcut(&key(VK_INSERT, true, false), false, 1),
             Some(Command::Copy)
         );
         for k in [
@@ -116,7 +165,7 @@ mod tests {
             key(VK_V, true, true),
             key(VK_INSERT, false, true),
         ] {
-            assert_eq!(shortcut(&k, false), Some(Command::Paste));
+            assert_eq!(shortcut(&k, false, 1), Some(Command::Paste));
         }
     }
 
@@ -131,7 +180,7 @@ mod tests {
             (key(VK_END, true, true), Scroll::Bottom),
         ];
         for (k, s) in cases {
-            assert_eq!(shortcut(&k, false), Some(Command::Scroll(s)));
+            assert_eq!(shortcut(&k, false, 1), Some(Command::Scroll(s)));
         }
     }
 
@@ -140,7 +189,7 @@ mod tests {
         for vk in [VK_C, VK_V] {
             let mut k = key(vk, false, false);
             k.mods.alt_gr = true;
-            assert_eq!(shortcut(&k, true), None);
+            assert_eq!(shortcut(&k, true, 1), None);
         }
     }
 
@@ -153,8 +202,12 @@ mod tests {
             (key(VK_TAB, true, true), Command::PrevTab),
         ];
         for (k, c) in cases {
-            assert_eq!(shortcut(&k, false), Some(c));
-            assert_eq!(shortcut(&k, true), Some(c), "a selection changes nothing");
+            assert_eq!(shortcut(&k, false, 1), Some(c));
+            assert_eq!(
+                shortcut(&k, true, 1),
+                Some(c),
+                "a selection changes nothing"
+            );
             assert_eq!(tab_chord(&k), Some(c));
         }
     }
@@ -162,14 +215,14 @@ mod tests {
     #[test]
     fn ctrl_w_alone_is_not_a_shortcut() {
         // Ctrl+W deletes the previous word in readline and PSReadLine (E3): it reaches the shell.
-        assert_eq!(shortcut(&key(VK_W, true, false), false), None);
+        assert_eq!(shortcut(&key(VK_W, true, false), false, 1), None);
         assert_eq!(tab_chord(&key(VK_W, true, false)), None);
-        assert_eq!(shortcut(&key(VK_T, true, false), false), None);
-        assert_eq!(shortcut(&key(VK_TAB, false, false), false), None);
-        assert_eq!(shortcut(&key(VK_TAB, false, true), false), None);
+        assert_eq!(shortcut(&key(VK_T, true, false), false, 1), None);
+        assert_eq!(shortcut(&key(VK_TAB, false, false), false, 1), None);
+        assert_eq!(shortcut(&key(VK_TAB, false, true), false, 1), None);
         let mut alt = key(VK_T, true, true);
         alt.mods.alt = true;
-        assert_eq!(shortcut(&alt, false), None);
+        assert_eq!(shortcut(&alt, false, 1), None);
         assert_eq!(tab_chord(&alt), None);
     }
 
@@ -180,22 +233,103 @@ mod tests {
         for vk in [VK_T, VK_W, VK_TAB] {
             let mut k = key(vk, true, true);
             k.repeat = true;
-            assert_eq!(shortcut(&k, false), None, "{vk:#x}");
+            assert_eq!(shortcut(&k, false, 1), None, "{vk:#x}");
             assert!(tab_chord(&k).is_some(), "{vk:#x}");
         }
         // Other shortcuts keep repeating (scrolling with a held key).
         let mut up = key(VK_UP, true, true);
         up.repeat = true;
         assert_eq!(
-            shortcut(&up, false),
+            shortcut(&up, false, 1),
             Some(Command::Scroll(Scroll::Lines(1)))
         );
     }
 
+    fn alt_key(vk: u16, shift: bool) -> KeyInput {
+        let mut k = key(vk, false, shift);
+        k.mods.alt = true;
+        k
+    }
+
+    #[test]
+    fn pane_chords_map_and_respect_altgr_and_repeat() {
+        let cases = [
+            (alt_key(VK_D, true), Command::SplitAuto),
+            (alt_key(VK_OEM_MINUS, true), Command::SplitDown),
+            (alt_key(VK_OEM_PLUS, true), Command::SplitRight),
+        ];
+        for (k, c) in cases {
+            assert_eq!(pane_chord(&k), Some(c));
+            assert_eq!(shortcut(&k, false, 1), Some(c));
+            assert_eq!(shortcut(&k, true, 3), Some(c));
+        }
+        let focus = [
+            (VK_LEFT, FocusDir::Left),
+            (VK_RIGHT, FocusDir::Right),
+            (VK_UP, FocusDir::Up),
+            (VK_DOWN, FocusDir::Down),
+        ];
+        for (vk, dir) in focus {
+            let k = alt_key(vk, false);
+            assert_eq!(pane_chord(&k), Some(Command::FocusPane(dir)));
+            assert_eq!(shortcut(&k, false, 2), Some(Command::FocusPane(dir)));
+            assert_eq!(
+                shortcut(&k, false, 1),
+                None,
+                "one pane: the key reaches the shell"
+            );
+            // Shift changes an arrow into a plain key for the shell.
+            assert_eq!(pane_chord(&alt_key(vk, true)), None);
+        }
+        let mut gr = key(VK_D, false, true);
+        gr.mods.alt_gr = true;
+        assert_eq!(pane_chord(&gr), None);
+        assert_eq!(shortcut(&gr, false, 2), None);
+        // Ctrl+Alt is not a pane chord; neither is Alt+D without Shift.
+        let mut ctrl_alt = alt_key(VK_D, true);
+        ctrl_alt.mods.ctrl = true;
+        assert_eq!(pane_chord(&ctrl_alt), None);
+        assert_eq!(pane_chord(&alt_key(VK_D, false)), None);
+        assert_eq!(pane_chord(&key(VK_D, false, true)), None);
+        // An auto-repeat does nothing but is still a pane chord (consumed).
+        let mut held = alt_key(VK_D, true);
+        held.repeat = true;
+        assert_eq!(shortcut(&held, false, 2), None);
+        assert_eq!(pane_chord(&held), Some(Command::SplitAuto));
+    }
+
+    #[test]
+    fn altgr_and_repeat_never_split() {
+        for vk in [
+            VK_LEFT,
+            VK_RIGHT,
+            VK_UP,
+            VK_DOWN,
+            VK_D,
+            VK_OEM_MINUS,
+            VK_OEM_PLUS,
+        ] {
+            for shift in [false, true] {
+                let mut gr = key(vk, false, shift);
+                gr.mods.alt_gr = true;
+                assert_eq!(pane_chord(&gr), None, "{vk:#x}");
+                assert_eq!(shortcut(&gr, false, 8), None, "{vk:#x}");
+            }
+        }
+        for vk in [VK_D, VK_OEM_MINUS, VK_OEM_PLUS] {
+            let mut k = alt_key(vk, true);
+            k.repeat = true;
+            assert_eq!(shortcut(&k, false, 8), None, "{vk:#x}");
+        }
+        let mut k = alt_key(VK_LEFT, false);
+        k.repeat = true;
+        assert_eq!(shortcut(&k, false, 8), None);
+    }
+
     #[test]
     fn plain_keys_are_not_shortcuts() {
-        assert_eq!(shortcut(&key(VK_C, false, false), true), None);
-        assert_eq!(shortcut(&key(u16::from(b'X'), true, false), true), None);
-        assert_eq!(shortcut(&key(VK_PRIOR, false, false), true), None);
+        assert_eq!(shortcut(&key(VK_C, false, false), true, 1), None);
+        assert_eq!(shortcut(&key(u16::from(b'X'), true, false), true, 1), None);
+        assert_eq!(shortcut(&key(VK_PRIOR, false, false), true, 1), None);
     }
 }

@@ -206,7 +206,9 @@ impl Terminal {
         if let Some(tab) = self.tabs.active_terminal_mut() {
             tab.keyboard.set_mode(win32);
         }
-        if let Some(command) = shortcut(key, selected) {
+        // Tabs have one pane until the pane commands are wired; till then the split chords are
+        // not shortcuts here and reach the shell as before.
+        if let Some(command) = shortcut(key, selected, 1).filter(|c| !is_pane_command(*c)) {
             self.consume_key();
             let control = self.run_command(window, command);
             // A tab command may have activated another tab, which gets the key's `WM_CHAR`.
@@ -425,6 +427,10 @@ impl Terminal {
             Command::NewTab | Command::CloseTab | Command::NextTab | Command::PrevTab => {
                 self.run_tab_command(window, command)
             }
+            Command::SplitAuto
+            | Command::SplitDown
+            | Command::SplitRight
+            | Command::FocusPane(_) => Control::Idle,
         }
     }
 
@@ -1006,4 +1012,12 @@ mod keyboard_tests {
             record(0, 0xE9, false)
         ]));
     }
+}
+
+/// Whether `command` acts on the panes of a tab (not wired yet: every tab has one pane).
+fn is_pane_command(command: Command) -> bool {
+    matches!(
+        command,
+        Command::SplitAuto | Command::SplitDown | Command::SplitRight | Command::FocusPane(_)
+    )
 }
