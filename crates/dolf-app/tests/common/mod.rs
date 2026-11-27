@@ -336,6 +336,14 @@ impl Dolfterm {
         ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEWHEEL, wparam, x, y).unwrap();
     }
 
+    /// Posts one wheel message of `delta` over the client point `at` (the message carries the
+    /// point in screen coordinates).
+    pub(crate) fn wheel_at(&self, hwnd: isize, at: (i32, i32), delta: i16) {
+        let wparam = usize::from(delta.cast_unsigned()) << 16;
+        let (x, y) = ui_probe::client_to_screen(hwnd, self.pid, at).unwrap();
+        ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEWHEEL, wparam, x, y).unwrap();
+    }
+
     /// Posts a pointer move to the client point `at`, with `buttons` (`MK_*`) held.
     pub(crate) fn mouse_move(&self, hwnd: isize, at: (i32, i32), buttons: usize) {
         ui_probe::post_mouse(hwnd, self.pid, WM_MOUSEMOVE, buttons, at.0, at.1).unwrap();

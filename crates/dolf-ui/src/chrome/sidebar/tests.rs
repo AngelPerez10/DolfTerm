@@ -12,6 +12,7 @@ fn row(tab: usize, group: &str) -> SessionRow {
     SessionRow {
         tab,
         pane: crate::PaneId(tab as u64 + 1),
+        focused: true,
         title: format!("session {tab}"),
         logo: LogoId::Terminal,
         group: group.to_owned(),
@@ -74,6 +75,17 @@ fn row_rect(l: &ChromeLayout, s: &ChromeState, tab: usize) -> Option<RectF> {
         })
 }
 
+/// The rectangle of the row at `index` in the rows of `s`, if it is visible.
+fn row_rect_at(l: &ChromeLayout, s: &ChromeState, index: usize) -> Option<RectF> {
+    let parts = l.sidebar_parts?;
+    list_items(parts.list, s)
+        .into_iter()
+        .find_map(|it| match it {
+            ListItem::Row { row, rect } if row == index => Some(rect),
+            _ => None,
+        })
+}
+
 #[test]
 fn rows_group_by_folder_in_tab_order() {
     let rows = vec![row(0, "dev"), row(1, "DolfTerm"), row(2, "dev")];
@@ -113,7 +125,10 @@ fn empty_sidebar_shows_no_agents_running() {
 #[test]
 fn active_row_is_highlighted() {
     let mut s = state(&["dev", "dev", "other"], 1);
-    s.hover = Some(ChromeHit::SessionRow(2));
+    s.hover = Some(ChromeHit::SessionRow {
+        tab: 2,
+        pane: crate::PaneId(3),
+    });
     let (l, c) = draw(&s);
     let active = row_rect(&l, &s, 1).expect("active row");
     let hovered = row_rect(&l, &s, 2).expect("hovered row");
@@ -141,6 +156,39 @@ fn active_row_is_highlighted() {
 }
 
 #[test]
+fn only_the_focused_pane_of_the_active_tab_is_highlighted() {
+    // Tab 0 has two panes (rows 0 and 1); its second pane has the focus.
+    let mut s = state(&["dev", "dev"], 0);
+    s.sidebar.rows[1].tab = 0;
+    s.sidebar.rows[0].focused = false;
+    s.tabs.truncate(1);
+    s.hover = Some(ChromeHit::SessionRow {
+        tab: 0,
+        pane: crate::PaneId(1),
+    });
+    let (l, c) = draw(&s);
+    let unfocused = row_rect_at(&l, &s, 0).expect("row of the first pane");
+    let focused = row_rect_at(&l, &s, 1).expect("row of the second pane");
+    assert!(c.fills().any(|(r, col)| r == focused && col == TAB_ACTIVE));
+    assert!(c.fills().any(|(r, col)| r == unfocused && col == TAB_HOVER));
+    // Each row's hit names its pane.
+    assert_eq!(
+        l.hit(&s, center(unfocused)),
+        Some(ChromeHit::SessionRow {
+            tab: 0,
+            pane: crate::PaneId(1)
+        })
+    );
+    assert_eq!(
+        l.hit(&s, center(focused)),
+        Some(ChromeHit::SessionRow {
+            tab: 0,
+            pane: crate::PaneId(2)
+        })
+    );
+}
+
+#[test]
 fn session_row_hit_returns_its_tab() {
     let s = state(&["dev", "DolfTerm", "dev"], 0);
     let l = ChromeLayout::compute(CLIENT, 3, true);
@@ -149,9 +197,27 @@ fn session_row_hit_returns_its_tab() {
     let r1 = row_rect(&l, &s, 1).expect("row of tab 1");
     let r0 = row_rect(&l, &s, 0).expect("row of tab 0");
     assert!(r0.y < r2.y && r2.y < r1.y);
-    assert_eq!(l.hit(&s, center(r2)), Some(ChromeHit::SessionRow(2)));
-    assert_eq!(l.hit(&s, center(r1)), Some(ChromeHit::SessionRow(1)));
-    assert_eq!(l.hit(&s, center(r0)), Some(ChromeHit::SessionRow(0)));
+    assert_eq!(
+        l.hit(&s, center(r2)),
+        Some(ChromeHit::SessionRow {
+            tab: 2,
+            pane: crate::PaneId(3)
+        })
+    );
+    assert_eq!(
+        l.hit(&s, center(r1)),
+        Some(ChromeHit::SessionRow {
+            tab: 1,
+            pane: crate::PaneId(2)
+        })
+    );
+    assert_eq!(
+        l.hit(&s, center(r0)),
+        Some(ChromeHit::SessionRow {
+            tab: 0,
+            pane: crate::PaneId(1)
+        })
+    );
     // A header hits nothing.
     assert_eq!(l.hit(&s, (20.0, r0.y - 10.0)), None);
     let parts = l.sidebar_parts.expect("parts");

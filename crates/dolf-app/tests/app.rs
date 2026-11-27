@@ -1626,7 +1626,8 @@ fn run_fake(app: &Dolfterm, steps: &str) -> String {
     format!("\"{shown}\" {steps}\r")
 }
 
-/// The sidebar rows now, one `tab=<i> logo=<idx|terminal> status=<idle|working|done>` each.
+/// The sidebar rows now, one `tab=<i> logo=<idx|terminal> status=<idle|working|done>
+/// pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>` each.
 #[cfg(debug_assertions)]
 fn rows(app: &Dolfterm, hwnd: isize) -> Option<Vec<String>> {
     let path = app.host_dir().join("rows.txt");
@@ -1665,11 +1666,12 @@ fn wait_rows(
     }
 }
 
-/// Whether `rows` has the row of tab `tab` with exactly `logo` and `status`.
+/// Whether `rows` has a row of tab `tab` with exactly `logo` and `status` (the pane fields
+/// that follow do not matter here).
 #[cfg(debug_assertions)]
 fn has_row(rows: &[String], tab: usize, logo: &str, status: &str) -> bool {
-    let want = format!("tab={tab} logo={logo} status={status}");
-    rows.contains(&want)
+    let want = format!("tab={tab} logo={logo} status={status} ");
+    rows.iter().any(|r| r.starts_with(&want))
 }
 
 /// The logo of Claude in the rows: its index in `AGENTS`.
@@ -1832,7 +1834,10 @@ fn result_for_a_closed_tab_is_dropped() {
     thread::sleep(Duration::from_secs(3));
     assert!(app.is_running(), "the app ended");
     let left = rows(&app, hwnd).unwrap();
-    assert_eq!(left, ["tab=0 logo=terminal status=idle"]);
+    assert!(
+        left.len() == 1 && has_row(&left, 0, "terminal", "idle"),
+        "{left:?}"
+    );
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
@@ -1848,10 +1853,82 @@ mod panes {
     use dolf_render::RectF;
     use dolf_uiprobe as ui_probe;
 
+    use dolf_ui::chrome::sidebar::{HEADER_H, ROW_H};
+
     use super::common::{
-        CLOSE_TAB, Dolfterm, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, SPLIT_DOWN, SPLIT_RIGHT,
+        CLOSE_TAB, Dolfterm, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, MK_LBUTTON, SPLIT_DOWN,
+        SPLIT_RIGHT,
     };
-    use super::{SHELL_START, changed_inside, keep_capture, wait_shell_ready, wait_tab_ready};
+    use super::{
+        SHELL_START, changed_inside, keep_capture, open_new_session_view, pick_folder_in_view,
+        rows, wait_shell_ready, wait_tab_ready,
+    };
+
+    /// One pane's row of the debug dump (test command 5).
+    #[derive(Debug, Clone, Copy)]
+    struct PaneRow {
+        tab: usize,
+        pane: u64,
+        focused: bool,
+        cols: u16,
+        /// The pane's rectangle in client pixels: x, y, w, h.
+        rect: (i32, i32, i32, i32),
+    }
+
+    impl PaneRow {
+        fn parse(line: &str) -> PaneRow {
+            let field = |key: &str| {
+                line.split_whitespace()
+                    .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
+                    .unwrap_or_else(|| panic!("no {key} in {line:?}"))
+            };
+            let r: Vec<i32> = field("rect")
+                .split(',')
+                .map(|v| v.parse().unwrap())
+                .collect();
+            PaneRow {
+                tab: field("tab").parse().unwrap(),
+                pane: field("pane").parse().unwrap(),
+                focused: field("focused") == "1",
+                cols: field("cols").parse().unwrap(),
+                rect: (r[0], r[1], r[2], r[3]),
+            }
+        }
+
+        fn center(&self) -> (i32, i32) {
+            let (x, y, w, h) = self.rect;
+            (x + w / 2, y + h / 2)
+        }
+    }
+
+    /// The sidebar rows now, one per pane in reading order.
+    fn pane_rows(app: &Dolfterm, hwnd: isize) -> Vec<PaneRow> {
+        rows(app, hwnd)
+            .expect("the rows were not written")
+            .iter()
+            .map(|l| PaneRow::parse(l))
+            .collect()
+    }
+
+    /// Waits up to `timeout` for the pane rows to satisfy `pred`; returns the last ones.
+    fn wait_pane_rows(
+        app: &Dolfterm,
+        hwnd: isize,
+        timeout: Duration,
+        pred: impl Fn(&[PaneRow]) -> bool,
+    ) -> Result<Vec<PaneRow>, Vec<PaneRow>> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            let now = pane_rows(app, hwnd);
+            if pred(&now) {
+                return Ok(now);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(now);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
 
     /// A shell titled `izq`, split to the right: a second shell titled `der` in the new pane,
     /// which has the focus.
@@ -1929,8 +2006,8 @@ mod panes {
         let mut app = Dolfterm::launch_with_test_host(None);
         let hwnd = app.window();
         two_panes(&app, hwnd);
-        // About two seconds of silence, then output, while the left pane has the focus.
-        app.type_text(hwnd, "ping -n 3 127.0.0.1 > nul & echo FIN\r");
+        // About five seconds of silence, then output, while the left pane has the focus.
+        app.type_text(hwnd, "ping -n 6 127.0.0.1 > nul & echo FIN\r");
         app.tab_command(hwnd, FOCUS_LEFT);
         let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
         assert!(title.is_ok(), "title stayed {title:?}");
@@ -1943,7 +2020,7 @@ mod panes {
             w: pane.w / 2.0 - 2.0,
             ..pane
         };
-        thread::sleep(Duration::from_secs(4));
+        thread::sleep(Duration::from_secs(7));
         let after = ui_probe::capture_client(hwnd, app.pid).unwrap();
         assert!(
             changed_inside(hwnd, &before, &after, right),
@@ -1978,13 +2055,208 @@ mod panes {
             app.wait_children("cmd.exe", 8, Duration::from_secs(20)),
             Ok(())
         );
-        // An eighth split is ignored.
+        // A ninth pane is refused by the cap alone: H (a quarter of the width, half the
+        // height) still has room for a split down, which the minimum would allow.
         app.tab_command(hwnd, SPLIT_DOWN);
-        app.tab_command(hwnd, SPLIT_RIGHT);
         thread::sleep(Duration::from_secs(2));
         assert_eq!(app.count_children("cmd.exe"), 8);
         assert!(app.is_running());
         ui_probe::post_close(hwnd, app.pid).unwrap();
         assert!(app.wait_exit(Duration::from_secs(10)).is_some());
+    }
+
+    #[test]
+    fn click_focuses_the_pane_under_the_pointer() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        let panes = pane_rows(&app, hwnd);
+        assert_eq!(panes.len(), 2, "{panes:?}");
+        let left = panes[0];
+        assert!(!left.focused && panes[1].focused, "{panes:?}");
+        // A click (with the focus a real activation gives) in the middle of the left pane.
+        app.chrome_click(hwnd, left.center());
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        // The keys go to the pane clicked.
+        wait_tab_ready(&app, hwnd, "izq2");
+        let panes = pane_rows(&app, hwnd);
+        assert!(panes[0].focused && !panes[1].focused, "{panes:?}");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn an_unfocused_window_click_does_not_move_the_pane_focus() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        let left = pane_rows(&app, hwnd)[0];
+        // As if the window were in the background (S20): a posted click focuses nothing.
+        ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+        app.left_click(hwnd, left.center());
+        thread::sleep(Duration::from_millis(1000));
+        let panes = pane_rows(&app, hwnd);
+        assert!(!panes[0].focused && panes[1].focused, "{panes:?}");
+        wait_tab_ready(&app, hwnd, "der2");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn dragging_the_separator_resizes_both_panes() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        let before = pane_rows(&app, hwnd);
+        let (left, right) = (before[0], before[1]);
+        // The separator's line starts right after the left pane.
+        let (x, y) = (left.rect.0 + left.rect.2, left.center().1);
+        ui_probe::post_focus(hwnd, app.pid).unwrap();
+        app.left_down(hwnd, (x, y));
+        app.mouse_move(hwnd, (x + 100, y), MK_LBUTTON);
+        app.mouse_move(hwnd, (x + 200, y), MK_LBUTTON);
+        app.left_up(hwnd, (x + 200, y));
+        let after = wait_pane_rows(&app, hwnd, Duration::from_secs(5), |p| {
+            p.len() == 2 && p[0].cols > left.cols && p[1].cols < right.cols
+        });
+        assert!(after.is_ok(), "before {before:?}, after {after:?}");
+        let after = after.unwrap();
+        assert_eq!(
+            after[0].rect.2 + after[1].rect.2,
+            left.rect.2 + right.rect.2
+        );
+        // A press on the separator moves no focus.
+        assert!(after[1].focused, "{after:?}");
+        // The drag ended with the release: a later move resizes nothing.
+        app.mouse_move(hwnd, (x - 100, y), 0);
+        thread::sleep(Duration::from_millis(500));
+        let later = pane_rows(&app, hwnd);
+        assert_eq!(later[0].cols, after[0].cols, "{later:?}");
+        // Dragged far past the window's edge, the right pane keeps its 20 columns (E12).
+        let x = after[0].rect.0 + after[0].rect.2;
+        app.left_down(hwnd, (x, y));
+        app.mouse_move(hwnd, (x + 3000, y), MK_LBUTTON);
+        app.left_up(hwnd, (x + 3000, y));
+        let edge = wait_pane_rows(&app, hwnd, Duration::from_secs(5), |p| p[1].cols == 20);
+        assert!(edge.is_ok(), "{edge:?}");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn sidebar_has_one_row_per_pane_and_click_focuses_it() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        let panes = pane_rows(&app, hwnd);
+        assert_eq!(panes.len(), 2, "{panes:?}");
+        assert!(panes.iter().all(|p| p.tab == 0), "{panes:?}");
+        assert_ne!(panes[0].pane, panes[1].pane);
+        // Both panes started in the same folder: one group header, then the two rows.
+        let list = app
+            .chrome(hwnd, 1, true)
+            .sidebar_parts
+            .expect("the sidebar starts open")
+            .list;
+        let first = RectF {
+            y: list.y + HEADER_H,
+            h: ROW_H,
+            ..list
+        };
+        app.chrome_click(hwnd, Dolfterm::center_px(hwnd, first));
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        let panes = pane_rows(&app, hwnd);
+        assert!(panes[0].focused && !panes[1].focused, "{panes:?}");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn wheel_over_an_unfocused_pane_scrolls_it() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        wait_shell_ready(&app, hwnd);
+        // History in the left pane, then the split: the right pane has the focus.
+        app.type_text(hwnd, "for /l %i in (1,1,200) do @echo %i\r");
+        wait_tab_ready(&app, hwnd, "izq");
+        app.tab_command(hwnd, SPLIT_RIGHT);
+        assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+        wait_tab_ready(&app, hwnd, "der");
+        let left = pane_rows(&app, hwnd)[0];
+        let live = app
+            .wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
+            .expect("the window did not settle");
+        app.wheel_at(hwnd, left.center(), 120);
+        let scrolled = app
+            .wait_capture_other_than(hwnd, &live, Duration::from_secs(3))
+            .expect("the wheel did not scroll the left pane");
+        let scale = super::common::scale(hwnd);
+        #[allow(clippy::cast_precision_loss)]
+        let (x, w) = (left.rect.0 as f32 / scale, left.rect.2 as f32 / scale);
+        let pane = app.chrome(hwnd, 1, true).pane;
+        let left_dip = RectF { x, w, ..pane };
+        assert!(
+            changed_inside(hwnd, &live, &scrolled, left_dip),
+            "the left pane did not scroll"
+        );
+        // The focus stayed on the right pane.
+        let panes = pane_rows(&app, hwnd);
+        assert!(!panes[0].focused && panes[1].focused, "{panes:?}");
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(1), |t| t == "der");
+        assert!(title.is_ok(), "title is {title:?}");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn a_split_down_stacks_two_panes_beside_the_first() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        app.tab_command(hwnd, SPLIT_DOWN);
+        assert_eq!(app.wait_children("cmd.exe", 3, SHELL_START), Ok(()));
+        wait_tab_ready(&app, hwnd, "abajo");
+        app.type_text(hwnd, "echo bottom pane\r");
+        let panes = wait_pane_rows(&app, hwnd, Duration::from_secs(5), |p| p.len() == 3);
+        let panes = panes.expect("three rows");
+        let (left, top, bottom) = (panes[0], panes[1], panes[2]);
+        // The left pane keeps the whole height; the right half is split top and bottom, with a
+        // 1 px line between them, and the new bottom pane has the focus.
+        assert_eq!(top.rect.0, bottom.rect.0, "{panes:?}");
+        assert_eq!(top.rect.1 + top.rect.3 + 1, bottom.rect.1, "{panes:?}");
+        assert_eq!(left.rect.3, top.rect.3 + 1 + bottom.rect.3, "{panes:?}");
+        assert!(bottom.focused && !top.focused && !left.focused, "{panes:?}");
+        thread::sleep(Duration::from_millis(500));
+        keep_capture(&app, hwnd, "task-6-panes.bmp");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn a_split_starts_in_the_focused_panes_folder() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        wait_shell_ready(&app, hwnd);
+        // A second tab in another folder than the configured one (the fallback).
+        let picked = tempfile::tempdir().unwrap();
+        std::fs::write(picked.path().join("marker.txt"), "x").unwrap();
+        open_new_session_view(&app, hwnd);
+        pick_folder_in_view(&app, hwnd, picked.path());
+        app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
+        assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+        wait_tab_ready(&app, hwnd, "dos");
+        app.tab_command(hwnd, SPLIT_RIGHT);
+        assert_eq!(app.wait_children("cmd.exe", 3, SHELL_START), Ok(()));
+        // The new pane (focused) runs in the picked folder.
+        app.type_text(hwnd, "if exist marker.txt title OK\r");
+        let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "OK");
+        assert!(
+            title.is_ok(),
+            "the new pane is not in the folder: {title:?}"
+        );
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
     }
 }

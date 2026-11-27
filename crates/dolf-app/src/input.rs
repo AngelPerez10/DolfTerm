@@ -1,24 +1,28 @@
 //! The input wiring of the window app: keys and text (VT or win32-input-mode, chosen per event),
-//! shortcuts, the IME composition, the pointer (selection, mouse reports, wheel), copy and
-//! paste, and the focus. All of it acts on the active tab.
+//! shortcuts, the IME composition, the pointer (selection, mouse reports, wheel, the panes'
+//! separators), copy and paste, and the focus. All of it acts on the active tab: the keys on
+//! its focused pane, the pointer on the pane under it (E12).
 
 use std::time::Instant;
 
-use dolf_session::SessionError;
+use dolf_session::{SessionError, SessionId};
 use dolf_term::{
-    InputModes, KeyEvent, Modifiers, Scroll, Side, Win32Key, encode_focus, encode_mouse,
-    encode_paste, encode_win32_key,
+    InputModes, KeyEvent, Modifiers, MouseModes, Scroll, Side, Win32Key, encode_focus,
+    encode_mouse, encode_paste, encode_win32_key,
 };
 use dolf_ui::{
-    CellHit, Command, Composition, KeyTranslator, PastePlan, PointerAction, PointerContext,
-    Win32KeyTranslator, cell_at, pane_chord, plan_paste, shortcut, tab_chord,
+    CellHit, Command, Composition, KeyTranslator, PaneHit, PaneId, PaneTree, PastePlan,
+    PointerAction, PointerContext, Separator, SplitDir, Win32KeyTranslator, cell_at, padding_px,
+    pane_chord, plan_paste, shortcut, tab_chord,
 };
-use dolf_window::{KeyInput, Window, WindowEvent, wheel_scroll_lines};
+use dolf_window::{
+    KeyInput, MouseButton, RectPx, ResizeCursor, Window, WindowEvent, wheel_scroll_lines,
+};
 use tracing::{debug, info};
 
 use super::agents::InputKind;
 use super::chrome::Chrome;
-use super::tabs::Tabs;
+use super::tabs::{SEPARATOR_GRAB_DIP, SEPARATOR_PX, Tab, TabId, Tabs, TerminalTab, dragged_tree};
 use super::{Terminal, merge, with_session};
 use crate::host::{
     ClipboardRead, chrome_click_accepted, clears_selection_after_copy, right_click_accepted,
@@ -157,6 +161,110 @@ fn snaps_to_input(records: &[Win32Key]) -> bool {
                 0x10..=0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5
             )
     })
+}
+
+/// What lies under a point of a terminal tab's pane area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Under {
+    Pane(PaneId),
+    /// Within the grab zone of this separator (of the tab's current layout).
+    Separator(Separator),
+}
+
+/// What lies under the client point `p` of the terminal tab `term` laid out in `area`; a
+/// separator wins within `grab_px` around its line (E12).
+pub(super) fn under_pointer(
+    term: &TerminalTab,
+    area: RectPx,
+    p: (i32, i32),
+    grab_px: u32,
+) -> Option<Under> {
+    let layout = term.tree.layout(area, SEPARATOR_PX);
+    match PaneTree::hit(&layout, p, grab_px)? {
+        PaneHit::Pane(id) => Some(Under::Pane(id)),
+        PaneHit::Separator(i) => layout.separators.get(i).copied().map(Under::Separator),
+    }
+}
+
+/// The pane of `term` the wheel at `p` scrolls: the pane under the pointer, without moving the
+/// focus; over a separator, the focused pane. `None` outside the pane area.
+pub(super) fn wheel_target(
+    term: &TerminalTab,
+    area: RectPx,
+    p: (i32, i32),
+    grab_px: u32,
+) -> Option<PaneId> {
+    match under_pointer(term, area, p, grab_px)? {
+        Under::Pane(id) => Some(id),
+        Under::Separator(_) => Some(term.focused),
+    }
+}
+
+/// The focus report (mode 1004) a pane gets when the focus moves between panes: a focus-in
+/// (`gained`) or focus-out, only while the window has the focus (`window_focused`) and the
+/// pane's application asked for them (`modes`).
+pub(super) fn switch_report(
+    window_focused: bool,
+    gained: bool,
+    modes: MouseModes,
+) -> Option<&'static [u8]> {
+    if window_focused {
+        encode_focus(gained, modes)
+    } else {
+        None
+    }
+}
+
+/// Where a press drags the separator `sep`: its line widened by half of `grab_px` on either
+/// side, as [`PaneTree::hit`] finds it.
+pub(super) fn grab_zone(sep: &Separator, grab_px: u32) -> RectPx {
+    let half = i32::try_from(grab_px / 2).unwrap_or(0);
+    let r = sep.rect;
+    match sep.dir {
+        SplitDir::Right => RectPx {
+            x: r.x - half,
+            w: r.w + 2 * half,
+            ..r
+        },
+        SplitDir::Down => RectPx {
+            y: r.y - half,
+            h: r.h + 2 * half,
+            ..r
+        },
+    }
+}
+
+/// The resize cursor of a separator between the halves of a `dir` split.
+fn resize_cursor(dir: SplitDir) -> ResizeCursor {
+    match dir {
+        SplitDir::Right => ResizeCursor::WestEast,
+        SplitDir::Down => ResizeCursor::NorthSouth,
+    }
+}
+
+/// A separator being dragged (E12): it owns every pointer event until its button is released
+/// or the press is cancelled.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SeparatorDrag {
+    /// The tab whose separator it is; the drag ends if another tab becomes active.
+    tab: TabId,
+    /// The split it moves ([`Separator::between`]), found again in every new layout.
+    between: (PaneId, PaneId),
+    dir: SplitDir,
+    button: MouseButton,
+    /// Where the pointer pressed it, from the start of its line (along the drag).
+    offset: i32,
+}
+
+impl SeparatorDrag {
+    /// The dragged separator in the layout of `term` in `area`, if its split still exists.
+    fn find(&self, term: &TerminalTab, area: RectPx) -> Option<Separator> {
+        term.tree
+            .layout(area, SEPARATOR_PX)
+            .separators
+            .into_iter()
+            .find(|s| s.between == self.between && s.dir == self.dir)
+    }
 }
 
 /// Marks the current key-down as consumed in the keyboard of the active tab of `tabs`. A
@@ -529,30 +637,69 @@ impl Terminal {
         self.pending_frame()
     }
 
-    /// What the pointer controller needs to know about the terminal now.
-    fn pointer_context(&self) -> PointerContext {
+    /// The focused pane of the active tab (never for a view).
+    fn focused_pane_id(&self) -> Option<PaneId> {
+        self.tabs.active().and_then(Tab::focused_pane_id)
+    }
+
+    /// The session of the active tab's pane `pane`, once started.
+    fn pane_session(&self, pane: PaneId) -> Option<SessionId> {
+        self.tabs
+            .active()
+            .and_then(Tab::terminal)
+            .and_then(|t| t.pane(pane))
+            .and_then(|p| p.session)
+    }
+
+    /// Runs `f` on the terminal of the active tab's pane `pane`, if it has a session.
+    fn with_pane_terminal<R>(
+        &self,
+        pane: PaneId,
+        f: impl FnOnce(&mut dolf_term::Terminal) -> R,
+    ) -> Option<R> {
+        with_session(&self.shared, self.pane_session(pane), |s| {
+            s.with_terminal(f)
+        })
+    }
+
+    /// What the pointer controller of the pane `pane` needs to know about its terminal now.
+    fn pointer_context(&self, pane: PaneId) -> PointerContext {
         let (modes, has_selection) = self
-            .with_terminal(|t| (t.mouse_modes(), t.has_selection()))
+            .with_pane_terminal(pane, |t| (t.mouse_modes(), t.has_selection()))
             .unwrap_or_default();
         PointerContext {
             modes,
             has_selection,
-            rows: self.grid().rows,
+            rows: self.pane_grid(pane).rows,
         }
     }
 
-    /// The active tab's grid.
-    fn grid(&self) -> dolf_term::GridSize {
+    /// The grid of the active tab's pane `pane`.
+    fn pane_grid(&self, pane: PaneId) -> dolf_term::GridSize {
         self.tabs
-            .focused_pane()
-            .map_or(self.spawn_grid, |tab| tab.screen.grid())
+            .active()
+            .and_then(Tab::terminal)
+            .and_then(|t| t.pane(pane))
+            .map_or(self.spawn_grid, |p| p.screen.grid())
     }
 
-    /// The cell under the client point (`x`, `y`).
-    fn hit(&self, x: i32, y: i32) -> CellHit {
-        match self.metrics() {
-            Some(cell) => cell_at((x, y), cell, self.terminal_origin(), self.grid()),
-            None => CellHit {
+    /// The cell of the pane `pane` under the client point (`x`, `y`), from that pane's first
+    /// cell (its rectangle's corner plus the padding) and grid; clamped to the grid outside it.
+    fn hit(&self, pane: PaneId, x: i32, y: i32) -> CellHit {
+        let rect = self
+            .tabs
+            .active()
+            .and_then(Tab::terminal)
+            .and_then(|t| t.pane(pane))
+            .map(|p| p.rect);
+        match (self.metrics(), rect) {
+            (Some(cell), Some(r)) => {
+                let pad = padding_px(self.dpi);
+                #[allow(clippy::cast_precision_loss)]
+                let origin = (r.x as f32 + pad, r.y as f32 + pad);
+                cell_at((x, y), cell, origin, self.pane_grid(pane))
+            }
+            _ => CellHit {
                 row: 0,
                 col: 0,
                 side: Side::Left,
@@ -560,8 +707,26 @@ impl Terminal {
         }
     }
 
-    /// Handles a mouse button, move or wheel event: the chrome decides whether it goes to the
-    /// active tab's terminal (see `chrome`), redraws or carries out a click.
+    /// The separator grab zone at the window's DPI, in pixels (E12: 6 DIP).
+    pub(super) fn grab_px(&self) -> u32 {
+        (SEPARATOR_GRAB_DIP * self.dpi).div_ceil(96).max(1)
+    }
+
+    /// The pane or separator of the active terminal tab under the client point (`x`, `y`).
+    fn under(&self, x: i32, y: i32) -> Option<Under> {
+        let term = self.tabs.active().and_then(Tab::terminal)?;
+        under_pointer(term, self.chrome.pane_rect(), (x, y), self.grab_px())
+    }
+
+    /// Handles a mouse button, move or wheel event: a separator drag takes every event until it
+    /// ends; otherwise the chrome decides whether it goes to the active tab's terminal (see
+    /// `chrome`), redraws or carries out a click.
+    ///
+    /// In a terminal tab of several panes (E12), a press on a separator starts its drag, and a
+    /// press in another pane than the focused one first focuses it (only with the window
+    /// focused, S20); the button then belongs to that pane until it is released. The wheel goes
+    /// to the pane under the pointer without moving the focus, and so do the moves with no
+    /// button held.
     pub(super) fn on_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
         let (WindowEvent::MouseDown { x, y, .. }
         | WindowEvent::MouseUp { x, y, .. }
@@ -570,7 +735,34 @@ impl Terminal {
         else {
             return Control::Idle;
         };
+        if self.separator_drag.is_some() {
+            return self.separator_pointer(window, event, (x, y));
+        }
         let in_pane = self.chrome.in_pane(x, y);
+        // What is under the pointer in the pane area, while no button is held there.
+        let under = if in_pane && self.chrome.is_free() {
+            self.under(x, y)
+        } else {
+            None
+        };
+        let mut control = Control::Idle;
+        if let WindowEvent::MouseDown { button, .. } = *event {
+            match under {
+                Some(Under::Separator(sep)) => {
+                    return self.start_separator_drag(window, &sep, button, (x, y));
+                }
+                Some(Under::Pane(pane)) if Some(pane) != self.focused_pane_id() => {
+                    // Security rule S20, as for the chrome: a real click on an inactive window
+                    // activates it first, so only a posted one arrives without the focus.
+                    if !chrome_click_accepted(self.focused) {
+                        debug!("pane click ignored: window not focused");
+                        return self.pending_frame();
+                    }
+                    control = self.switch_pane(window, pane);
+                }
+                _ => {}
+            }
+        }
         // The element under the pointer matters only to the chrome: outside the pane and with
         // no terminal drag.
         let hit = if in_pane || self.chrome.terminal_held() {
@@ -585,11 +777,9 @@ impl Terminal {
             WindowEvent::MouseMove { .. } => self.chrome.on_move(in_pane, hit),
             _ => Chrome::on_wheel(in_pane),
         };
-        let mut control = if routed.redraw {
-            self.redraw()
-        } else {
-            Control::Idle
-        };
+        if routed.redraw {
+            control = merge(control, self.redraw());
+        }
         if let Some(action) = routed.action {
             // Security rule S20: only a click posted to a background window arrives without
             // the focus.
@@ -600,9 +790,13 @@ impl Terminal {
             }
         }
         if routed.terminal {
-            // The pane's pointer goes to the active tab: its terminal, or its view.
+            // The pane's pointer goes to the active tab: one of its terminal's panes, or its
+            // view.
             let pane = if self.terminal_active() {
-                self.terminal_pointer(window, event)
+                match self.pointer_pane(event, under, (x, y)) {
+                    Some(pane) => self.terminal_pointer(window, event, pane),
+                    None => Control::Idle,
+                }
             } else {
                 self.view_pointer(window, event)
             };
@@ -614,17 +808,47 @@ impl Terminal {
         merge(control, self.pending_frame())
     }
 
-    /// A pointer event of the active tab's terminal.
-    fn terminal_pointer(&mut self, window: &Window, event: &WindowEvent) -> Control {
-        let ctx = self.pointer_context();
+    /// The pane of the active terminal tab a pointer event the chrome gave the terminal goes to:
+    /// the wheel to the pane under the pointer, a move with no button held to the pane under
+    /// it (none over a separator), and a press, a release or a move with a button held to the
+    /// focused pane, which the press focused and which owns the button until it is released.
+    fn pointer_pane(
+        &self,
+        event: &WindowEvent,
+        under: Option<Under>,
+        at: (i32, i32),
+    ) -> Option<PaneId> {
+        match *event {
+            WindowEvent::Wheel { .. } => {
+                let term = self.tabs.active().and_then(Tab::terminal)?;
+                wheel_target(term, self.chrome.pane_rect(), at, self.grab_px())
+                    .or(Some(term.focused))
+            }
+            WindowEvent::MouseMove { .. } if !self.chrome.terminal_held() => match under {
+                Some(Under::Pane(pane)) => Some(pane),
+                Some(Under::Separator(_)) => None,
+                None => self.focused_pane_id(),
+            },
+            _ => self.focused_pane_id(),
+        }
+    }
+
+    /// A pointer event of the active tab's pane `pane`, in that pane's cells.
+    fn terminal_pointer(&mut self, window: &Window, event: &WindowEvent, pane: PaneId) -> Control {
+        let ctx = self.pointer_context(pane);
         let at = match *event {
             WindowEvent::MouseDown { x, y, .. }
             | WindowEvent::MouseUp { x, y, .. }
             | WindowEvent::MouseMove { x, y, .. }
-            | WindowEvent::Wheel { x, y, .. } => self.hit(x, y),
+            | WindowEvent::Wheel { x, y, .. } => self.hit(pane, x, y),
             _ => return Control::Idle,
         };
-        let Some(tab) = self.tabs.focused_pane_mut() else {
+        let Some(tab) = self
+            .tabs
+            .active_mut()
+            .and_then(Tab::terminal_mut)
+            .and_then(|t| t.pane_mut(pane))
+        else {
             return Control::Idle;
         };
         let pointer = &mut tab.pointer;
@@ -646,14 +870,31 @@ impl Terminal {
             }
             _ => Vec::new(),
         };
-        self.apply_pointer(window, actions)
+        self.apply_pointer_to(window, pane, actions)
     }
 
+    /// Applies pointer actions of the focused pane of the active tab.
     pub(super) fn apply_pointer(
         &mut self,
         window: &Window,
         actions: Vec<PointerAction>,
     ) -> Control {
+        match self.focused_pane_id() {
+            Some(pane) => self.apply_pointer_to(window, pane, actions),
+            None => self.pending_frame(),
+        }
+    }
+
+    /// Applies pointer actions of the active tab's pane `pane` to its terminal. Copy and paste
+    /// act only for the focused pane (a press focuses its pane first, so only the wheel and
+    /// the hover reach another one).
+    fn apply_pointer_to(
+        &mut self,
+        window: &Window,
+        pane: PaneId,
+        actions: Vec<PointerAction>,
+    ) -> Control {
+        let focused = self.focused_pane_id() == Some(pane);
         let mut changed = false;
         let mut control = Control::Idle;
         for action in actions {
@@ -665,7 +906,7 @@ impl Terminal {
                     kind,
                 } => {
                     changed |= self
-                        .with_terminal(|t| {
+                        .with_pane_terminal(pane, |t| {
                             let at = t.viewport_point(row, col);
                             t.start_selection(at, side, kind);
                         })
@@ -673,11 +914,14 @@ impl Terminal {
                 }
                 PointerAction::ExtendSelection { row, col, side } => {
                     changed |= self
-                        .with_terminal(|t| {
+                        .with_pane_terminal(pane, |t| {
                             let to = t.viewport_point(row, col);
                             t.update_selection(to, side);
                         })
                         .is_some();
+                }
+                PointerAction::FinishSelection | PointerAction::CopyOrPaste if !focused => {
+                    debug!("copy or paste of an unfocused pane ignored");
                 }
                 // Copy-on-select: the selection stays highlighted.
                 PointerAction::FinishSelection => {
@@ -685,7 +929,7 @@ impl Terminal {
                 }
                 PointerAction::ClearSelection => {
                     changed |= self
-                        .with_terminal(dolf_term::Terminal::clear_selection)
+                        .with_pane_terminal(pane, dolf_term::Terminal::clear_selection)
                         .is_some();
                 }
                 // Security rule S11: a real click on an inactive window activates it first, so
@@ -704,16 +948,18 @@ impl Terminal {
                 }
                 PointerAction::Report(report) => {
                     let bytes = self
-                        .with_terminal(|t| encode_mouse(&report, t.mouse_modes()))
+                        .with_pane_terminal(pane, |t| encode_mouse(&report, t.mouse_modes()))
                         .flatten();
                     if let Some(bytes) = bytes {
                         // The application redraws on a report: that is not the agent working.
-                        self.note_input(InputKind::Pointer);
-                        self.write_report(bytes);
+                        self.note_pane_input(pane, InputKind::Pointer);
+                        self.write_report_to(pane, bytes);
                     }
                 }
                 PointerAction::Scroll(scroll) => {
-                    changed |= self.with_terminal(|t| t.scroll(scroll)).is_some();
+                    changed |= self
+                        .with_pane_terminal(pane, |t| t.scroll(scroll))
+                        .is_some();
                 }
                 PointerAction::Keys { key, count } => {
                     let key = KeyEvent {
@@ -723,9 +969,14 @@ impl Terminal {
                         scan: 0,
                     };
                     // The wheel on the alternate screen scrolls the application, which redraws.
-                    self.note_input(InputKind::Pointer);
+                    self.note_pane_input(pane, InputKind::Pointer);
                     for _ in 0..count {
-                        if !self.send_key(key, None) {
+                        let sent = if focused {
+                            self.send_key(key, None)
+                        } else {
+                            self.send_pane_key(pane, key)
+                        };
+                        if !sent {
                             break;
                         }
                     }
@@ -733,9 +984,191 @@ impl Terminal {
             }
         }
         if changed {
-            control = merge(control, self.refresh());
+            if focused {
+                control = merge(control, self.refresh());
+            } else {
+                self.render_pane(pane);
+                control = merge(control, self.redraw());
+            }
         }
         merge(control, self.pending_frame())
+    }
+
+    /// The user acted on the active tab's pane `pane` with the pointer (`kind`), as
+    /// [`Terminal::note_input`] for the focused pane.
+    fn note_pane_input(&mut self, pane: PaneId, kind: InputKind) {
+        let Some(p) = self
+            .tabs
+            .active_mut()
+            .and_then(Tab::terminal_mut)
+            .and_then(|t| t.pane_mut(pane))
+        else {
+            return;
+        };
+        let before = (p.agent.agent(), p.agent.activity());
+        p.agent.on_user_input(Instant::now(), kind);
+        if (p.agent.agent(), p.agent.activity()) != before {
+            self.needs_frame = true;
+        }
+    }
+
+    /// Writes a mouse report to the session of the active tab's pane `pane`.
+    fn write_report_to(&self, pane: PaneId, bytes: Vec<u8>) {
+        let written = with_session(&self.shared, self.pane_session(pane), |s| s.write(bytes));
+        if let Some(Err(err)) = written {
+            debug!(error = %err, "report not sent");
+        }
+    }
+
+    /// Sends `key` (the wheel on an alternate screen) to the session of the unfocused pane
+    /// `pane`; `false` if it was dropped.
+    fn send_pane_key(&self, pane: PaneId, key: KeyEvent) -> bool {
+        match with_session(&self.shared, self.pane_session(pane), |s| s.send_key(&key)) {
+            Some(Ok(())) => true,
+            Some(Err(err)) => {
+                debug!(error = %err, "key not sent");
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// A press on the separator `sep` of the active tab (E12): with the window focused (S20)
+    /// the left button starts its drag, which owns every pointer event until the button is
+    /// released or the press is cancelled; any other press there does nothing.
+    fn start_separator_drag(
+        &mut self,
+        window: &Window,
+        sep: &Separator,
+        button: MouseButton,
+        at: (i32, i32),
+    ) -> Control {
+        if !chrome_click_accepted(self.focused) {
+            debug!("separator press ignored: window not focused");
+            return self.pending_frame();
+        }
+        let Some(tab) = self.tabs.active().map(|t| t.id) else {
+            return self.pending_frame();
+        };
+        if button != MouseButton::Left {
+            return self.pending_frame();
+        }
+        let (line, along) = match sep.dir {
+            SplitDir::Right => (sep.rect.x, at.0),
+            SplitDir::Down => (sep.rect.y, at.1),
+        };
+        self.separator_drag = Some(SeparatorDrag {
+            tab,
+            between: sep.between,
+            dir: sep.dir,
+            button,
+            offset: along - line,
+        });
+        debug!(tab = tab.0, "separator drag started");
+        // The window shows the drag cursor over the whole client area.
+        self.relayout(window, self.client);
+        self.pending_frame()
+    }
+
+    /// A pointer event during a separator drag: a move drags it, the release of its button ends
+    /// it, and anything else does nothing.
+    fn separator_pointer(
+        &mut self,
+        window: &Window,
+        event: &WindowEvent,
+        at: (i32, i32),
+    ) -> Control {
+        let Some(drag) = self.separator_drag else {
+            return Control::Idle;
+        };
+        match *event {
+            WindowEvent::MouseMove { .. } => self.drag_separator(window, drag, at),
+            WindowEvent::MouseUp { button, .. } if button == drag.button => {
+                self.end_separator_drag(window);
+                self.pending_frame()
+            }
+            _ => self.pending_frame(),
+        }
+    }
+
+    /// Moves the dragged separator to follow the pointer at `at`, down to the minimum pane
+    /// size, and lays the panes out again (each session whose grid changed is resized). A drag
+    /// whose separator is gone ends.
+    fn drag_separator(&mut self, window: &Window, drag: SeparatorDrag, at: (i32, i32)) -> Control {
+        let Some(cell) = self.metrics() else {
+            return self.pending_frame();
+        };
+        let (area, pad) = (self.chrome.pane_rect(), padding_px(self.dpi));
+        let Some(term) = self
+            .tabs
+            .active_mut()
+            .filter(|t| t.id == drag.tab)
+            .and_then(Tab::terminal_mut)
+        else {
+            self.end_separator_drag(window);
+            return self.pending_frame();
+        };
+        let Some(sep) = drag.find(term, area) else {
+            self.end_separator_drag(window);
+            return self.pending_frame();
+        };
+        let along = match drag.dir {
+            SplitDir::Right => at.0,
+            SplitDir::Down => at.1,
+        };
+        let Some(tree) = dragged_tree(term, &sep, along - drag.offset, area, cell, pad) else {
+            return self.pending_frame();
+        };
+        term.tree = tree;
+        self.relayout(window, self.client);
+        self.render_visible();
+        self.redraw()
+    }
+
+    /// Ends the separator drag, if there is one: the window stops showing the drag cursor.
+    pub(super) fn end_separator_drag(&mut self, window: &Window) {
+        if self.separator_drag.take().is_some() {
+            debug!("separator drag ended");
+            self.relayout(window, self.client);
+        }
+    }
+
+    /// Forgets a separator drag whose tab is no longer active or whose separator is gone (a
+    /// pane closed or split meanwhile); the next regions then carry no drag cursor.
+    pub(super) fn check_separator_drag(&mut self) {
+        let Some(drag) = self.separator_drag else {
+            return;
+        };
+        let area = self.chrome.pane_rect();
+        let alive = self
+            .tabs
+            .active()
+            .filter(|t| t.id == drag.tab)
+            .and_then(Tab::terminal)
+            .and_then(|term| drag.find(term, area))
+            .is_some();
+        if !alive {
+            debug!("separator drag ended: its separator is gone");
+            self.separator_drag = None;
+        }
+    }
+
+    /// The resize zones of the active tab's separators and the drag cursor, for the window's
+    /// regions.
+    pub(super) fn separator_regions(&self) -> (Vec<(RectPx, ResizeCursor)>, Option<ResizeCursor>) {
+        let zones = self
+            .tabs
+            .active()
+            .and_then(Tab::terminal)
+            .map_or_else(Vec::new, |term| {
+                term.tree
+                    .layout(self.chrome.pane_rect(), SEPARATOR_PX)
+                    .separators
+                    .iter()
+                    .map(|s| (grab_zone(s, self.grab_px()), resize_cursor(s.dir)))
+                    .collect()
+            });
+        (zones, self.separator_drag.map(|d| resize_cursor(d.dir)))
     }
 
     pub(super) fn on_focus(&mut self, window: &Window, focused: bool) -> Control {
@@ -744,6 +1177,8 @@ impl Terminal {
         self.note_input(InputKind::Focus);
         let mut control = Control::Idle;
         if !focused {
+            // The window reports a cancel with buttons held; a drag never outlives the focus.
+            self.end_separator_drag(window);
             if let Some(tab) = self.tabs.focused_pane_mut() {
                 tab.keyboard.reset();
             }
@@ -759,6 +1194,18 @@ impl Terminal {
         }
         self.focus_report(focused);
         merge(control, self.redraw())
+    }
+
+    /// The focus moved between panes: the focused pane gets a focus-in (`gained`) or a
+    /// focus-out report (see [`switch_report`]).
+    pub(super) fn pane_switch_report(&self, gained: bool) {
+        let window_focused = self.focused;
+        let report = self
+            .with_terminal(|t| switch_report(window_focused, gained, t.mouse_modes()))
+            .flatten();
+        if let Some(bytes) = report {
+            self.write_report(bytes.to_vec());
+        }
     }
 
     /// Sends the focused pane's application a focus-in (`focused`) or focus-out report, if it

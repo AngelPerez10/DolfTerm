@@ -232,13 +232,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     let (tx, rx) = mpsc::channel();
     spawn_forwarder(shared, rx, &waker)?;
     *lock(&shared.sessions) = Some(SessionManager::new(tx));
-    let terminal = TerminalConfig {
-        scrollback_lines: config.scrollback_lines,
-        clipboard: match config.clipboard {
-            ClipboardSetting::Disabled => ClipboardPolicy::Disabled,
-            ClipboardSetting::CopyOnly => ClipboardPolicy::CopyOnly,
-        },
-    };
+    let terminal = terminal_config(config);
     let mut tabs = Tabs::default();
     if let Some(first) = tabs
         .new_tab(grid)
@@ -297,6 +291,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state_path,
         state_tx: None,
         view_keys: views::ViewHeld::default(),
+        separator_drag: None,
         procs,
         deadlines,
         deadline_set: None,
@@ -312,6 +307,17 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     waker.wake();
     dolf_window::run(&window, &mut app)?;
     app.fatal.map_or(Ok(()), Err)
+}
+
+/// What every session's terminal is made with, from the configuration.
+fn terminal_config(config: &Config) -> TerminalConfig {
+    TerminalConfig {
+        scrollback_lines: config.scrollback_lines,
+        clipboard: match config.clipboard {
+            ClipboardSetting::Disabled => ClipboardPolicy::Disabled,
+            ClipboardSetting::CopyOnly => ClipboardPolicy::CopyOnly,
+        },
+    }
 }
 
 /// The clipboard and dialogs: the real ones, or the test host's files with `--test-host-dir`
@@ -527,6 +533,8 @@ struct Terminal {
     /// The keys that went down in a view and are not released yet: their repeats and releases
     /// never reach a terminal.
     view_keys: views::ViewHeld,
+    /// The separator being dragged, if any (E12).
+    separator_drag: Option<input::SeparatorDrag>,
     /// The `dolf-procs` worker: which agent runs under each session's shell.
     procs: ProcWorker,
     /// The `dolf-deadline` thread: wakes the UI at `deadline_set`.
@@ -722,6 +730,10 @@ impl Terminal {
             // A view's pane holds buttons, not text: the arrow cursor there.
             regions.text_area = None;
         }
+        // The separators of the active tab show a resize cursor, and the whole client area
+        // while one is dragged; the window never clears that cursor itself.
+        self.check_separator_drag();
+        (regions.resize, regions.drag_cursor) = self.separator_regions();
         window.set_chrome_regions(regions);
         // The pane changed size: Agent usage's scroll stays within its content.
         let pane = self.chrome.layout().pane;
@@ -1143,7 +1155,8 @@ impl Terminal {
 
     /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
     /// `rows.txt` in the test host's folder, one `tab=<i> logo=<agent index|terminal>
-    /// status=<idle|working|done>` line each (no titles or folders).
+    /// status=<idle|working|done> pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>`
+    /// line each (the pane's grid and its rectangle in client pixels; no titles or folders).
     #[cfg(debug_assertions)]
     fn dump_rows(&self) {
         use std::fmt::Write as _;
@@ -1163,7 +1176,28 @@ impl Terminal {
                 RowStatus::Working { .. } => "working",
                 RowStatus::Done => "done",
             };
-            let _ = writeln!(text, "tab={} logo={logo} status={status}", row.tab);
+            let pane = self
+                .tabs
+                .iter()
+                .nth(row.tab)
+                .and_then(Tab::terminal)
+                .and_then(|t| t.pane(row.pane));
+            let (grid, r) = pane.map_or((self.spawn_grid, dolf_window::RectPx::default()), |p| {
+                (p.screen.grid(), p.rect)
+            });
+            let _ = writeln!(
+                text,
+                "tab={} logo={logo} status={status} pane={} focused={} cols={} rows={} rect={},{},{},{}",
+                row.tab,
+                row.pane.0,
+                u8::from(row.focused),
+                grid.cols,
+                grid.rows,
+                r.x,
+                r.y,
+                r.w,
+                r.h
+            );
         }
         // Written whole, then renamed, so a reader never sees half of it.
         let tmp = dir.join("rows.txt.tmp");
@@ -1366,6 +1400,8 @@ impl Terminal {
             // press): forget the press, whose release the window drops, and release the buttons
             // the application saw pressed.
             WindowEvent::MouseCancel => {
+                // A separator drag ends where it is, and its cursor goes.
+                self.end_separator_drag(window);
                 self.chrome.on_cancel();
                 // A view's pressed button is drawn: it goes back to normal on the next frame.
                 let view_pressed = self.tabs.active_mut().is_some_and(|tab| {

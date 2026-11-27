@@ -23,8 +23,8 @@ use dolf_session::{
 };
 use dolf_term::{GridSize, KeyEvent, TerminalConfig};
 use dolf_ui::{
-    Composition, FocusDir, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerController, SplitDir,
-    TerminalPane, grid_for, padding_px,
+    Composition, FocusDir, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerAction, PointerController,
+    Separator, SplitDir, TerminalPane, grid_for, padding_px,
 };
 use dolf_window::{Control, RectPx, Waker, Window, wheel_scroll_lines};
 use tracing::{debug, info, warn};
@@ -38,6 +38,8 @@ use crate::shell;
 
 /// Width of the line between two panes, in physical pixels (E12: 1 px).
 pub(crate) const SEPARATOR_PX: u32 = 1;
+/// Width of the zone around a separator where a press drags it, in DIPs (E12: 6 DIP).
+pub(crate) const SEPARATOR_GRAB_DIP: u32 = 6;
 
 /// Most tabs open at once (S19). One more `NewTab` does nothing.
 pub(crate) const MAX_TABS: usize = 32;
@@ -118,13 +120,8 @@ impl TerminalTab {
             return false;
         };
         // The tree checks whole cells without the padding; the padding is checked below.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let cell_px = (
-            cell.width_px.ceil().max(1.0) as u32,
-            cell.height_px.ceil().max(1.0) as u32,
-        );
         let mut tree = self.tree.clone();
-        if !tree.split(self.focused, dir, new, area, cell_px) {
+        if !tree.split(self.focused, dir, new, area, whole_cell(cell)) {
             return false;
         }
         let fits = tree
@@ -165,6 +162,94 @@ impl TerminalTab {
             }
         }
     }
+}
+
+/// The cell size in whole pixels, rounded up: what [`PaneTree`] checks its minimum with.
+fn whole_cell(cell: CellMetrics) -> (u32, u32) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let px = (
+        cell.width_px.ceil().max(1.0) as u32,
+        cell.height_px.ceil().max(1.0) as u32,
+    );
+    px
+}
+
+/// The tree of `term` with the separator `sep` (from its layout in `area`) dragged so its line
+/// starts at `to_px` (E12): as far towards it as keeps every pane at [`MIN_COLS`] x
+/// [`MIN_ROWS`] cells of `cell` inside the padding `pad_px` (a pane already smaller is not made
+/// smaller). `None` when nothing moves: the separator is there already, its split is gone, or
+/// the minimum holds it.
+pub(crate) fn dragged_tree(
+    term: &TerminalTab,
+    sep: &Separator,
+    to_px: i32,
+    area: RectPx,
+    cell: CellMetrics,
+    pad_px: f32,
+) -> Option<PaneTree> {
+    let grids = |tree: &PaneTree| -> Vec<(PaneId, GridSize)> {
+        tree.layout(area, SEPARATOR_PX)
+            .panes
+            .iter()
+            .map(|&(id, r)| {
+                let grid = grid_for(rect_size(r), cell, pad_px).unwrap_or(GridSize::new(1, 1));
+                (id, grid)
+            })
+            .collect()
+    };
+    let before = grids(&term.tree);
+    let fits = |tree: &PaneTree| {
+        grids(tree).iter().all(|(id, g)| {
+            before.iter().find(|(b, _)| b == id).is_none_or(|(_, b)| {
+                g.cols >= b.cols.min(MIN_COLS) && g.rows >= b.rows.min(MIN_ROWS)
+            })
+        })
+    };
+    // The tree stops the line at the minimum of bare cells; the padding is checked here.
+    let moved = |to: i32| {
+        let mut tree = term.tree.clone();
+        tree.drag(sep, to, area, whole_cell(cell));
+        tree
+    };
+    let mut tree = moved(to_px);
+    if !fits(&tree) {
+        // The farthest position towards `to_px` that fits; where the line is now always does.
+        let mut ok = match sep.dir {
+            SplitDir::Right => sep.rect.x,
+            SplitDir::Down => sep.rect.y,
+        };
+        let mut bad = to_px;
+        while (bad - ok).abs() > 1 {
+            let mid = ok + (bad - ok) / 2;
+            if fits(&moved(mid)) {
+                ok = mid;
+            } else {
+                bad = mid;
+            }
+        }
+        tree = moved(ok);
+    }
+    // Compared by the layout: the same line at another ratio is no move.
+    let changed = tree.layout(area, SEPARATOR_PX) != term.tree.layout(area, SEPARATOR_PX);
+    changed.then_some(tree)
+}
+
+/// What the focused pane `pane` gets when another pane takes the focus: its translators forget
+/// the keys they hold pending, its agent is told (the application may redraw on the focus
+/// report: not the agent working) and its press ends. Returns the releases its application
+/// must get.
+pub(crate) fn leave_state(pane: &mut Pane, now: Instant) -> Vec<PointerAction> {
+    pane.keyboard.reset();
+    pane.agent.on_user_input(now, InputKind::Focus);
+    pane.pointer.cancel()
+}
+
+/// What the pane `pane` gets when it takes the focus from another pane: its bell and its
+/// agent's Done are seen (cleared).
+pub(crate) fn enter_state(pane: &mut Pane, now: Instant) {
+    pane.bell = false;
+    pane.agent.on_activate(now);
+    pane.agent.on_user_input(now, InputKind::Focus);
 }
 
 /// The size of `r` in pixels, at least 1 x 1 (a pane always has a grid).
@@ -819,20 +904,13 @@ impl Terminal {
     /// pending and its composition are forgotten.
     fn leave_pane(&mut self, window: &Window) -> Control {
         let releases = match self.tabs.focused_pane_mut() {
-            Some(pane) => {
-                pane.keyboard.reset();
-                // The application may redraw on the report: not the agent working.
-                pane.agent.on_user_input(Instant::now(), InputKind::Focus);
-                pane.pointer.cancel()
-            }
+            Some(pane) => leave_state(pane, Instant::now()),
             None => Vec::new(),
         };
         self.chrome.on_terminal_cancel();
         let control = self.apply_pointer(window, releases);
         self.clear_composition();
-        if self.focused {
-            self.focus_report(false);
-        }
+        self.pane_switch_report(false);
         control
     }
 
@@ -842,14 +920,9 @@ impl Terminal {
     /// one may have lost a composition).
     fn enter_pane(&mut self, window: &Window) -> Control {
         if let Some(pane) = self.tabs.focused_pane_mut() {
-            let now = Instant::now();
-            pane.bell = false;
-            pane.agent.on_activate(now);
-            pane.agent.on_user_input(now, InputKind::Focus);
+            enter_state(pane, Instant::now());
         }
-        if self.focused {
-            self.focus_report(true);
-        }
+        self.pane_switch_report(true);
         self.render_visible();
         self.show_title(window);
         self.redraw()
@@ -1633,5 +1706,185 @@ pub(crate) mod tests {
         assert_eq!(folder_name(Some(Path::new(r"C:\Users\someone\dev"))), "dev");
         assert_eq!(folder_name(Some(Path::new(r"C:\"))), r"C:\");
         assert_ne!(folder_name(None), "");
+    }
+
+    /// A tab of two panes side by side in `space`, the second focused: (tabs, tab, left, right).
+    fn side_by_side(space: RectPx) -> (Tabs, TabId, PaneId, PaneId) {
+        let (mut tabs, [a, ..]) = three();
+        let first = pane(&tabs, a);
+        let second = add_pane(&mut tabs, a);
+        assert!(tabs.focus(0, second));
+        tabs.by_id(a).unwrap().terminal_mut().unwrap().place(space);
+        (tabs, a, first, second)
+    }
+
+    #[test]
+    fn a_press_finds_the_pane_or_the_separator_under_it() {
+        use super::super::input::{Under, under_pointer};
+        let space = area(800, 600);
+        let (tabs, a, left, right) = side_by_side(space);
+        let term = tabs.get(a).unwrap().terminal().unwrap();
+        let sep = term.tree.layout(space, SEPARATOR_PX).separators[0];
+        let x = sep.rect.x;
+        // The grab zone of 6 px: 3 px either side of the 1 px line.
+        for p in [x - 3, x, x + 3] {
+            assert_eq!(
+                under_pointer(term, space, (p, 300), 6),
+                Some(Under::Separator(sep)),
+                "{p}"
+            );
+        }
+        assert_eq!(
+            under_pointer(term, space, (x - 4, 300), 6),
+            Some(Under::Pane(left))
+        );
+        assert_eq!(
+            under_pointer(term, space, (x + 4, 300), 6),
+            Some(Under::Pane(right))
+        );
+        assert_eq!(under_pointer(term, space, (900, 300), 6), None);
+    }
+
+    #[test]
+    fn the_resize_zone_is_the_grab_zone() {
+        use super::super::input::{Under, grab_zone, under_pointer};
+        let space = area(800, 600);
+        let (tabs, a, ..) = side_by_side(space);
+        let term = tabs.get(a).unwrap().terminal().unwrap();
+        let sep = term.tree.layout(space, SEPARATOR_PX).separators[0];
+        // 6 DIP at 100 %, 125 % and 150 %.
+        for grab in [6, 8, 9] {
+            let zone = grab_zone(&sep, grab);
+            for x in sep.rect.x - 6..=sep.rect.x + 6 {
+                let on = matches!(
+                    under_pointer(term, space, (x, 300), grab),
+                    Some(Under::Separator(_))
+                );
+                assert_eq!(zone.contains((x, 300)), on, "grab {grab}, x {x}");
+            }
+        }
+    }
+
+    #[test]
+    fn wheel_scrolls_the_pane_under_the_pointer() {
+        use super::super::input::wheel_target;
+        use dolf_term::Side;
+        use dolf_ui::{CellHit, PointerAction, PointerContext};
+        use dolf_window::KeyMods;
+        let space = area(800, 600);
+        let (mut tabs, a, left, right) = side_by_side(space);
+        let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+        // Over the left pane, which has no focus: the wheel is the left pane's.
+        let target = wheel_target(term, space, (200, 300), 6);
+        assert_eq!(target, Some(left));
+        let ctx = PointerContext {
+            modes: dolf_term::MouseModes::default(),
+            has_selection: false,
+            rows: 24,
+        };
+        let at = CellHit {
+            row: 5,
+            col: 5,
+            side: Side::Left,
+        };
+        let pointer = &mut term.pane_mut(left).unwrap().pointer;
+        let actions = pointer.on_wheel(120, at, KeyMods::default(), &ctx);
+        assert!(
+            matches!(actions.as_slice(), [PointerAction::Scroll(_)]),
+            "{actions:?}"
+        );
+        assert_eq!(term.focused, right, "the wheel moves no focus");
+        // Over the right pane, and over the separator, the focused pane's.
+        assert_eq!(wheel_target(term, space, (700, 300), 6), Some(right));
+        let sep = term.tree.layout(space, SEPARATOR_PX).separators[0].rect;
+        assert_eq!(wheel_target(term, space, (sep.x, 300), 6), Some(right));
+    }
+
+    #[test]
+    fn a_separator_drag_stops_at_the_padded_minimum() {
+        let space = area(800, 600);
+        let (tabs, a, left, right) = side_by_side(space);
+        let term = tabs.get(a).unwrap().terminal().unwrap();
+        let sep = term.tree.layout(space, SEPARATOR_PX).separators[0];
+        let rect = |t: &PaneTree, id: PaneId| {
+            t.layout(space, SEPARATOR_PX)
+                .panes
+                .iter()
+                .find(|(p, _)| *p == id)
+                .unwrap()
+                .1
+        };
+        let cols = |r: RectPx| grid_for(rect_size(r), cell(), 10.0).unwrap().cols;
+        // A small move follows the pointer.
+        let tree = dragged_tree(term, &sep, sep.rect.x + 16, space, cell(), 10.0).unwrap();
+        assert!((rect(&tree, left).w - (sep.rect.x + 16)).abs() <= 1);
+        // Far to the right: the right pane keeps 20 columns inside its padding (180 px), not
+        // the 160 px of 20 bare cells the tree alone allows.
+        let tree = dragged_tree(term, &sep, 790, space, cell(), 10.0).unwrap();
+        assert_eq!(cols(rect(&tree, right)), MIN_COLS);
+        assert!(rect(&tree, right).w <= 181, "{:?}", rect(&tree, right));
+        // Far to the left, the left pane.
+        let tree = dragged_tree(term, &sep, 5, space, cell(), 10.0).unwrap();
+        assert_eq!(cols(rect(&tree, left)), MIN_COLS);
+        // Where it already is, or with a split that is gone, nothing moves.
+        assert!(dragged_tree(term, &sep, sep.rect.x, space, cell(), 10.0).is_none());
+        let stale = dolf_ui::Separator {
+            between: (right, left),
+            ..sep
+        };
+        assert!(dragged_tree(term, &stale, 400, space, cell(), 10.0).is_none());
+    }
+
+    #[test]
+    fn a_pane_switch_resets_the_old_pane_and_activates_the_new_one() {
+        use super::super::input::switch_report;
+        use dolf_term::{MouseModes, MouseTracking, Side};
+        use dolf_ui::{CellHit, PointerAction, PointerContext};
+        use dolf_window::{KeyMods, MouseButton};
+        let (mut tabs, a, left, right) = side_by_side(area(800, 600));
+        let now = Instant::now();
+        // The left pane rang the bell in the background, and the right one's application saw a
+        // button go down.
+        tabs.pane_mut(a, left).unwrap().bell = true;
+        let reporting = PointerContext {
+            modes: MouseModes {
+                tracking: MouseTracking::Click,
+                ..MouseModes::default()
+            },
+            has_selection: false,
+            rows: 24,
+        };
+        let at = CellHit {
+            row: 1,
+            col: 1,
+            side: Side::Left,
+        };
+        let pressed = tabs.pane_mut(a, right).unwrap().pointer.on_down(
+            MouseButton::Left,
+            at,
+            KeyMods::default(),
+            1,
+            &reporting,
+        );
+        assert!(matches!(pressed.as_slice(), [PointerAction::Report(_)]));
+        // Leaving the right pane releases that button to its application.
+        let releases = leave_state(tabs.pane_mut(a, right).unwrap(), now);
+        assert!(
+            matches!(releases.as_slice(), [PointerAction::Report(_)]),
+            "{releases:?}"
+        );
+        assert!(tabs.focus(0, left));
+        enter_state(tabs.pane_mut(a, left).unwrap(), now);
+        assert!(!tabs.pane_mut(a, left).unwrap().bell, "the bell is seen");
+        // Mode 1004: a focus-out to the old pane and a focus-in to the new one, only while the
+        // window has the focus and the application asked for them.
+        let on = MouseModes {
+            focus_events: true,
+            ..MouseModes::default()
+        };
+        assert_eq!(switch_report(true, false, on), Some(&b"\x1b[O"[..]));
+        assert_eq!(switch_report(true, true, on), Some(&b"\x1b[I"[..]));
+        assert_eq!(switch_report(false, true, on), None);
+        assert_eq!(switch_report(true, true, MouseModes::default()), None);
     }
 }

@@ -25,6 +25,8 @@ pub use titlebar::{draw_title_bar, tab_label};
 use dolf_render::LogoId;
 use dolf_window::CaptionButton;
 
+use crate::PaneId;
+
 /// What kind of view a tab holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabKind {
@@ -84,6 +86,9 @@ pub enum ChromeHit {
     /// Sidebar controls.
     NewSession,
     Folder,
-    /// A session row of the sidebar, by tab index.
-    SessionRow(usize),
+    /// A session row of the sidebar: the index of its tab and its pane.
+    SessionRow {
+        tab: usize,
+        pane: PaneId,
+    },
 }

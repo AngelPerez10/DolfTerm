@@ -10,6 +10,10 @@
 //!   pressed on;
 //! - the wheel scrolls the terminal only over the pane.
 //!
+//! Which pane of a split tab gets the terminal's events, and the separator drags, are decided
+//! in `input` (E12). The sidebar has one row per pane: hovering a row and clicking it act on
+//! that pane (`ChromeHit::SessionRow` carries the tab and the pane).
+//!
 //! The hover redraws only when it changes, and the disabled targets (activity, globe, folder)
 //! never count as a hover, so passing over them draws nothing. The Agent usage icon opens or
 //! activates the one Agent usage tab.
@@ -136,9 +140,11 @@ fn as_hover(hit: Option<ChromeHit>) -> Option<ChromeHit> {
 /// What releasing `button` over `hit`, pressed there, does.
 fn action(hit: ChromeHit, button: MouseButton) -> Option<Action> {
     match (button, hit) {
-        (MouseButton::Left, ChromeHit::Tab(i) | ChromeHit::SessionRow(i)) => {
-            Some(Action::Activate { tab: i, pane: None })
-        }
+        (MouseButton::Left, ChromeHit::Tab(i)) => Some(Action::Activate { tab: i, pane: None }),
+        (MouseButton::Left, ChromeHit::SessionRow { tab, pane }) => Some(Action::Activate {
+            tab,
+            pane: Some(pane),
+        }),
         (MouseButton::Left, ChromeHit::TabClose(i)) | (MouseButton::Middle, ChromeHit::Tab(i)) => {
             Some(Action::Close(i))
         }
@@ -244,6 +250,12 @@ impl Chrome {
     /// Whether the terminal owns a button (a press inside the pane not yet released).
     pub(crate) fn terminal_held(&self) -> bool {
         self.terminal.any()
+    }
+
+    /// Whether no button is held, neither by the terminal nor on the chrome: a press now is
+    /// a new one.
+    pub(crate) fn is_free(&self) -> bool {
+        !self.terminal.any() && self.pressed.is_none()
     }
 
     /// The client pixel (`x`, `y`) in DIPs.
@@ -411,6 +423,7 @@ pub(crate) fn session_rows(tabs: &Tabs, now: Instant, phase: u8) -> Vec<SessionR
                 .map(move |pane| SessionRow {
                     tab: i,
                     pane: pane.id,
+                    focused: pane.id == term.focused,
                     title: views::pane_label(pane).to_owned(),
                     logo: agent_logo(pane.agent.agent()),
                     group: pane.folder.clone(),
@@ -561,8 +574,14 @@ mod tests {
             (LEFT, ChromeHit::SidebarToggle, Some(Action::ToggleSidebar)),
             (
                 LEFT,
-                ChromeHit::SessionRow(4),
-                Some(Action::Activate { tab: 4, pane: None }),
+                ChromeHit::SessionRow {
+                    tab: 4,
+                    pane: PaneId(7),
+                },
+                Some(Action::Activate {
+                    tab: 4,
+                    pane: Some(PaneId(7)),
+                }),
             ),
             (LEFT, ChromeHit::Usage, Some(Action::Usage)),
             (MIDDLE, ChromeHit::Usage, None),
@@ -578,6 +597,45 @@ mod tests {
             c.on_down(button, false, Some(hit));
             assert_eq!(c.on_up(button, false, Some(hit)).action, want, "{hit:?}");
         }
+    }
+
+    #[test]
+    fn each_row_of_a_tab_is_its_own_hover() {
+        let mut c = Chrome::new();
+        let row = |pane| ChromeHit::SessionRow {
+            tab: 0,
+            pane: PaneId(pane),
+        };
+        assert!(c.on_move(false, Some(row(1))).redraw);
+        assert!(!c.on_move(false, Some(row(1))).redraw);
+        // The next row of the same tab is another hover.
+        assert!(c.on_move(false, Some(row(2))).redraw);
+        // A press and release on it activates the tab and focuses that pane.
+        c.on_down(LEFT, false, Some(row(2)));
+        assert_eq!(
+            c.on_up(LEFT, false, Some(row(2))).action,
+            Some(Action::Activate {
+                tab: 0,
+                pane: Some(PaneId(2))
+            })
+        );
+        // Released over the other row of the tab: nothing.
+        c.on_down(LEFT, false, Some(row(2)));
+        assert_eq!(c.on_up(LEFT, false, Some(row(1))).action, None);
+    }
+
+    #[test]
+    fn a_new_press_needs_every_button_free() {
+        let mut c = Chrome::new();
+        assert!(c.is_free());
+        c.on_down(LEFT, true, None);
+        assert!(!c.is_free());
+        c.on_up(LEFT, true, None);
+        assert!(c.is_free());
+        c.on_down(LEFT, false, Some(ChromeHit::NewTab));
+        assert!(!c.is_free());
+        c.on_cancel();
+        assert!(c.is_free());
     }
 
     #[test]

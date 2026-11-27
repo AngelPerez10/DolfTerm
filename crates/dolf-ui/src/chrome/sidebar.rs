@@ -117,6 +117,8 @@ pub struct SessionRow {
     pub tab: usize,
     /// The pane of that tab the session runs in.
     pub pane: PaneId,
+    /// The pane has its tab's focus: in the active tab, its row is the highlighted one.
+    pub focused: bool,
     pub title: String,
     pub logo: LogoId,
     /// Last component of the folder the tab was started in.
@@ -270,7 +272,7 @@ pub(super) fn list_items(list: RectF, s: &ChromeState) -> Vec<ListItem> {
             std::iter::once((g, None)).chain(members.iter().map(move |&r| (g, Some(r))))
         })
         .collect();
-    let active_row = s.sidebar.rows.iter().position(|r| r.tab == s.active);
+    let active_row = s.sidebar.rows.iter().position(|r| is_active(s, r));
     let bottom = list.y + list.h;
     let place = |start: usize| -> Vec<ListItem> {
         let mut items = Vec::new();
@@ -334,7 +336,11 @@ pub(super) fn hit(l: &ChromeLayout, s: &ChromeState, p: (f32, f32)) -> Option<Ch
         .into_iter()
         .find_map(|it| match it {
             ListItem::Row { row, rect } if rect.contains(p) => {
-                Some(ChromeHit::SessionRow(s.sidebar.rows[row].tab))
+                let r = &s.sidebar.rows[row];
+                Some(ChromeHit::SessionRow {
+                    tab: r.tab,
+                    pane: r.pane,
+                })
             }
             _ => None,
         })
@@ -513,12 +519,22 @@ fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeState) {
     }
 }
 
+/// Whether `row` is the row of the active tab's focused pane.
+fn is_active(s: &ChromeState, row: &SessionRow) -> bool {
+    row.tab == s.active && row.focused
+}
+
 fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
     let view = &s.sidebar.rows[row];
-    let active = view.tab == s.active;
+    let hovered = s.hover
+        == Some(ChromeHit::SessionRow {
+            tab: view.tab,
+            pane: view.pane,
+        });
+    let active = is_active(s, view);
     let fill = if active {
         TAB_ACTIVE
-    } else if s.hover == Some(ChromeHit::SessionRow(view.tab)) {
+    } else if hovered {
         TAB_HOVER
     } else {
         BG
