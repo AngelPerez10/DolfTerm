@@ -1,12 +1,12 @@
 //! OSC 9;4 (`ConEmu` / Windows Terminal progress): parsing, validation and per-batch coalescing.
 
-use dolf_term::{GridSize, Progress, Terminal, TerminalConfig, TerminalEvent};
+use dolf_term::{GridSize, Progress, ProgressReport, Terminal, TerminalConfig, TerminalEvent};
 
 fn term() -> Terminal {
     Terminal::new(GridSize::new(20, 5), &TerminalConfig::default())
 }
 
-fn progress_events(t: &mut Terminal) -> Vec<Progress> {
+fn reports(t: &mut Terminal) -> Vec<ProgressReport> {
     t.take_events()
         .into_iter()
         .filter_map(|e| match e {
@@ -14,6 +14,11 @@ fn progress_events(t: &mut Terminal) -> Vec<Progress> {
             _ => None,
         })
         .collect()
+}
+
+/// The latest progress of each report.
+fn progress_events(t: &mut Terminal) -> Vec<Progress> {
+    reports(t).into_iter().map(|r| r.last).collect()
 }
 
 #[test]
@@ -65,6 +70,28 @@ fn last_progress_of_a_batch_wins() {
     t.advance(b"\x1b]9;4;1;10\x07\x1b]9;4;1;20\x07\x1b]9;4;0\x07");
     assert_eq!(progress_events(&mut t), [Progress::Clear]);
     assert_eq!(progress_events(&mut t), []);
+}
+
+#[test]
+fn a_run_that_ends_in_the_same_batch_is_reported_as_worked() {
+    let worked = |last| ProgressReport { last, worked: true };
+    let mut t = term();
+    // In one read.
+    t.advance(b"\x1b]9;4;3\x07\x1b]9;4;0\x07");
+    assert_eq!(reports(&mut t), [worked(Progress::Clear)]);
+    // In two reads of one batch.
+    t.advance(b"\x1b]9;4;1;5\x07");
+    t.advance(b"\x1b]9;4;2;5\x1b\\");
+    assert_eq!(reports(&mut t), [worked(Progress::Error(5))]);
+    // A reset on its own did no work.
+    t.advance(b"\x1b]9;4;0\x07");
+    assert_eq!(
+        reports(&mut t),
+        [ProgressReport {
+            last: Progress::Clear,
+            worked: false
+        }]
+    );
 }
 
 #[test]

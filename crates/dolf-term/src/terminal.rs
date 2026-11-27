@@ -5,7 +5,7 @@ use crate::history::{
 use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
 use crate::mouse::{MouseEncoding, MouseModes, MouseTracking};
-use crate::osc_guard::{OscGuard, Progress};
+use crate::osc_guard::{OscGuard, ProgressReport};
 use crate::palette;
 use crate::win32_input::ModeScanner;
 use alacritty_terminal::event::WindowSize;
@@ -90,8 +90,8 @@ pub enum TerminalEvent {
     Bell,
     /// The latest OSC 52 copy of the batch (only with [`ClipboardPolicy::CopyOnly`]).
     ClipboardStore(String),
-    /// The latest valid OSC 9;4 progress of the batch.
-    Progress(Progress),
+    /// The valid OSC 9;4 progress of the batch: the latest, and whether any reported work.
+    Progress(ProgressReport),
 }
 
 /// Cursor position, zero-based, relative to the visible screen.
@@ -202,7 +202,7 @@ impl Terminal {
         scanner.scan(bytes);
         guard.filter(bytes, &mut |chunk| processor.advance(term, chunk));
         if let Some(progress) = guard.take_progress() {
-            lock(&self.outbox).progress = Some(progress);
+            ProgressReport::merge_into(&mut lock(&self.outbox).progress, progress);
         }
         self.absorb();
     }
@@ -413,7 +413,9 @@ impl Terminal {
     /// Drain pending host notifications, collapsed since the previous call: at most one
     /// [`TerminalEvent::Bell`], only the final title state ([`TerminalEvent::TitleChanged`] or
     /// [`TerminalEvent::TitleReset`]), at most one [`TerminalEvent::ClipboardStore`] with the
-    /// latest text and at most one [`TerminalEvent::Progress`] with the latest value. Pending notifications take constant memory however many arrive.
+    /// latest text and at most one [`TerminalEvent::Progress`] with the latest value (and
+    /// whether any value of the batch reported work). Pending notifications take constant
+    /// memory however many arrive.
     pub fn take_events(&mut self) -> Vec<TerminalEvent> {
         lock(&self.outbox).take_events()
     }

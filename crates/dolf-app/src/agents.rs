@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use dolf_term::Progress;
+use dolf_term::ProgressReport;
 use dolf_ui::AGENTS;
 
 /// Output within this time after user input (or activating the tab) is echo or a redraw, not
@@ -50,6 +50,9 @@ pub(crate) enum InputKind {
     Paste,
     Resize,
     Focus,
+    /// A mouse report or the wheel sent as arrow keys on the alternate screen: the application
+    /// redraws, but the user has not acted on a finished run.
+    Pointer,
 }
 
 /// The agent status of one tab.
@@ -85,7 +88,7 @@ impl AgentTrack {
         self.calm_at = Some(now + CALM);
     }
 
-    /// The user acted on the session (a key, a paste, a resize or a focus change).
+    /// The user acted on the session (a key, a paste, a resize, a focus change or the pointer).
     pub(crate) fn on_user_input(&mut self, now: Instant, kind: InputKind) {
         self.input(now);
         if matches!(kind, InputKind::Key | InputKind::Paste) {
@@ -112,21 +115,20 @@ impl AgentTrack {
     ///
     /// States 1, 3 and 4 are Working. States 0 and 2 end a Working run as Done; they do not
     /// turn Idle into Done, so a reset sent at start-up (or after Done was seen) shows nothing.
-    pub(crate) fn on_progress(&mut self, p: Progress, _now: Instant) {
+    /// A report that coalesced a working state and then an end (both arrived before the UI took
+    /// them) is that run: Working, then Done.
+    pub(crate) fn on_progress(&mut self, p: impl Into<ProgressReport>, _now: Instant) {
         if self.agent.is_none() {
             return;
         }
+        let p = p.into();
         self.latched = true;
         self.calm_at = None;
-        match p {
-            Progress::Normal(_) | Progress::Indeterminate | Progress::Warning(_) => {
-                self.activity = Some(Activity::Working);
-            }
-            Progress::Clear | Progress::Error(_) => {
-                if self.activity == Some(Activity::Working) {
-                    self.activity = Some(Activity::Done);
-                }
-            }
+        if p.worked {
+            self.activity = Some(Activity::Working);
+        }
+        if !p.last.is_working() && self.activity == Some(Activity::Working) {
+            self.activity = Some(Activity::Done);
         }
     }
 
@@ -230,7 +232,7 @@ pub(crate) fn spinner_phase(frames: u64) -> u8 {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use dolf_term::Progress;
+    use dolf_term::{Progress, ProgressReport};
 
     use super::*;
 
@@ -313,6 +315,20 @@ mod tests {
         w.on_output(t0);
         w.on_user_input(t0 + ms(100), InputKind::Key);
         assert_eq!(w.activity(), Activity::Working);
+    }
+
+    #[test]
+    fn pointer_input_opens_the_echo_window_and_keeps_done() {
+        let t0 = Instant::now();
+        let mut a = done_at(t0);
+        let t = t0 + ms(10_000);
+        // A mouse report or a wheel turned into arrow keys makes a full-screen TUI redraw.
+        a.on_user_input(t, InputKind::Pointer);
+        assert_eq!(a.activity(), Activity::Done);
+        a.on_output(t + ms(300));
+        assert_eq!(a.activity(), Activity::Done);
+        a.on_output(t + ms(600));
+        assert_eq!(a.activity(), Activity::Working);
     }
 
     #[test]
@@ -443,6 +459,38 @@ mod tests {
         a.on_progress(Progress::Normal(10), t0);
         a.on_progress(Progress::Error(30), t0 + ms(10));
         assert_eq!(a.activity(), Activity::Done);
+    }
+
+    #[test]
+    fn a_run_coalesced_into_one_report_still_ends_in_done() {
+        let t0 = Instant::now();
+        let mut a = AgentTrack::default();
+        a.on_agent(CLAUDE, t0);
+        // `9;4;3` and `9;4;0` arrived before the UI took the slot.
+        a.on_progress(
+            ProgressReport {
+                last: Progress::Clear,
+                worked: true,
+            },
+            t0,
+        );
+        assert_eq!(a.activity(), Activity::Done);
+        // A report that ends in Working stays Working.
+        let mut b = AgentTrack::default();
+        b.on_agent(CLAUDE, t0);
+        b.on_progress(
+            ProgressReport {
+                last: Progress::Indeterminate,
+                worked: true,
+            },
+            t0,
+        );
+        assert_eq!(b.activity(), Activity::Working);
+        // A reset alone still shows nothing.
+        let mut c = AgentTrack::default();
+        c.on_agent(CLAUDE, t0);
+        c.on_progress(Progress::Clear, t0);
+        assert_eq!(c.activity(), Activity::Idle);
     }
 
     #[test]

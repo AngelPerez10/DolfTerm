@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{ProcessHandle, Pty, PtyError, PtySize, SpawnRequest};
-use dolf_term::{GridSize, KeyEvent, Progress, Terminal, TerminalConfig, encode_key};
+use dolf_term::{GridSize, KeyEvent, ProgressReport, Terminal, TerminalConfig, encode_key};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 #[cfg(test)]
@@ -329,10 +329,11 @@ impl Session {
         self.shared.take_clipboard()
     }
 
-    /// Takes the latest OSC 9;4 progress the child reported, if any (earlier values not taken in
-    /// time are replaced). After this, the next progress sends a new [`SessionEvent::Progress`].
+    /// Takes the OSC 9;4 progress the child reported, if any: the latest value, and whether any
+    /// value since the previous take reported work (so a run that started and ended in between
+    /// is not lost). After this, the next progress sends a new [`SessionEvent::Progress`].
     #[must_use]
-    pub fn take_progress(&self) -> Option<Progress> {
+    pub fn take_progress(&self) -> Option<ProgressReport> {
         self.shared.take_progress()
     }
 

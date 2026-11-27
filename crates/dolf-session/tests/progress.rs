@@ -41,7 +41,7 @@ fn progress_of(id: SessionId, script: &str) -> Option<Progress> {
     let got = wait_progress(&rx, id, Duration::from_secs(5));
     if got.is_some() {
         assert!(start.elapsed() <= Duration::from_secs(5));
-        assert_eq!(session.take_progress(), got);
+        assert_eq!(session.take_progress().map(|r| r.last), got);
     }
     let status = session.close();
     assert!(matches!(status, ExitStatus::Exited(_) | ExitStatus::Killed));

@@ -20,7 +20,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{ProcessHandle, Pty, PtyReader, PtySize, PtyWriter};
-use dolf_term::{GridSize, Progress, Terminal, TerminalEvent};
+use dolf_term::{GridSize, ProgressReport, Terminal, TerminalEvent};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 use crate::session::{CLOSE_GRACE, READ_CHUNK};
@@ -86,9 +86,9 @@ pub(crate) struct Shared {
     /// Latest OSC 52 text not yet taken by the application; `ClipboardStore` is sent when it
     /// goes from empty to full.
     clipboard: Mutex<Option<String>>,
-    /// Latest OSC 9;4 progress not yet taken by the application; `Progress` is sent when it goes
-    /// from empty to full.
-    progress: Mutex<Option<Progress>>,
+    /// OSC 9;4 progress not yet taken by the application, coalesced (the latest, and whether any
+    /// reported work); `Progress` is sent when it goes from empty to full.
+    progress: Mutex<Option<ProgressReport>>,
     /// OSC 9;4 state last logged (`NO_STATE` before the first), so a flood of one state logs once.
     logged_state: AtomicU8,
     state: Mutex<SessionState>,
@@ -186,14 +186,20 @@ impl Shared {
                         self.emit(SessionEvent::ClipboardStore(id));
                     }
                 }
-                TerminalEvent::Progress(progress) => {
-                    let state = progress.state();
+                TerminalEvent::Progress(report) => {
+                    let state = report.last.state();
                     if self.logged_state.swap(state, Ordering::AcqRel) != state {
                         tracing::debug!(session = id.0, state, "progress osc");
                     }
-                    let was_empty = self.progress_slot().replace(progress).is_none();
+                    let was_empty = {
+                        let mut slot = self.progress_slot();
+                        let was_empty = slot.is_none();
+                        // A run that ended before the application looked must still count.
+                        ProgressReport::merge_into(&mut slot, report);
+                        was_empty
+                    };
                     if was_empty {
-                        self.emit(SessionEvent::Progress(id, progress));
+                        self.emit(SessionEvent::Progress(id, report.last));
                     }
                 }
             }
@@ -231,12 +237,12 @@ impl Shared {
         self.clipboard_slot().take()
     }
 
-    fn progress_slot(&self) -> MutexGuard<'_, Option<Progress>> {
+    fn progress_slot(&self) -> MutexGuard<'_, Option<ProgressReport>> {
         self.progress.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes the latest OSC 9;4 progress; the next one sends a new `Progress`.
-    pub(crate) fn take_progress(&self) -> Option<Progress> {
+    /// Takes the coalesced OSC 9;4 progress; the next one sends a new `Progress`.
+    pub(crate) fn take_progress(&self) -> Option<ProgressReport> {
         self.progress_slot().take()
     }
 }
@@ -722,7 +728,7 @@ fn kill_after_grace(shared: &Shared, process: &ProcessHandle) {
 mod tests {
     use std::sync::mpsc;
 
-    use dolf_term::{GridSize, Progress, Terminal, TerminalConfig};
+    use dolf_term::{GridSize, Progress, ProgressReport, Terminal, TerminalConfig};
 
     use super::Shared;
     use crate::event::{SessionEvent, SessionId};
@@ -747,7 +753,13 @@ mod tests {
             [SessionEvent::Progress(SessionId(1), Progress::Normal(0))]
         );
         // The last OSC carried 999 % 101 = 90.
-        assert_eq!(shared.take_progress(), Some(Progress::Normal(90)));
+        assert_eq!(
+            shared.take_progress(),
+            Some(ProgressReport {
+                last: Progress::Normal(90),
+                worked: true
+            })
+        );
         assert_eq!(shared.take_progress(), None);
         // Once taken, the next progress sends a new event.
         let events = {
@@ -759,6 +771,36 @@ mod tests {
         assert_eq!(
             rx.try_iter().collect::<Vec<_>>(),
             [SessionEvent::Progress(SessionId(1), Progress::Clear)]
+        );
+    }
+
+    #[test]
+    fn a_run_that_ends_before_it_is_taken_is_reported_as_worked() {
+        let (tx, rx) = mpsc::channel();
+        let terminal = Terminal::new(GridSize::new(80, 24), &TerminalConfig::default());
+        let shared = Shared::new(SessionId(1), terminal, tx);
+        // Two batches before the application takes the slot: Working, then the end.
+        for osc in [&b"\x1b]9;4;3\x07"[..], b"\x1b]9;4;0\x07"] {
+            let events = {
+                let mut t = shared.terminal();
+                t.advance(osc);
+                t.take_events()
+            };
+            shared.publish(events);
+        }
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            [SessionEvent::Progress(
+                SessionId(1),
+                Progress::Indeterminate
+            )]
+        );
+        assert_eq!(
+            shared.take_progress(),
+            Some(ProgressReport {
+                last: Progress::Clear,
+                worked: true
+            })
         );
     }
 }

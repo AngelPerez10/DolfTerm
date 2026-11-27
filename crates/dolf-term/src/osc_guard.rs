@@ -46,6 +46,54 @@ impl Progress {
             Progress::Warning(_) => 4,
         }
     }
+
+    /// Whether the state reports work going on (states 1, 3 and 4).
+    #[must_use]
+    pub fn is_working(self) -> bool {
+        matches!(
+            self,
+            Progress::Normal(_) | Progress::Indeterminate | Progress::Warning(_)
+        )
+    }
+}
+
+/// Several OSC 9;4 reports coalesced into one: the latest, and whether any of them reported
+/// work. A run that starts and ends before the host looks (`9;4;3` then `9;4;0` in one read)
+/// still shows that it worked, so the host can see it end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgressReport {
+    /// The latest report.
+    pub last: Progress,
+    /// Some report since the previous take was a working state (1, 3 or 4).
+    pub worked: bool,
+}
+
+impl ProgressReport {
+    /// This report followed by the `later` one.
+    #[must_use]
+    pub fn then(self, later: ProgressReport) -> ProgressReport {
+        ProgressReport {
+            last: later.last,
+            worked: self.worked || later.worked,
+        }
+    }
+
+    /// Adds `later` to the coalesced report in `slot` (or fills it).
+    pub fn merge_into(slot: &mut Option<ProgressReport>, later: ProgressReport) {
+        *slot = Some(match *slot {
+            Some(earlier) => earlier.then(later),
+            None => later,
+        });
+    }
+}
+
+impl From<Progress> for ProgressReport {
+    fn from(last: Progress) -> ProgressReport {
+        ProgressReport {
+            last,
+            worked: last.is_working(),
+        }
+    }
 }
 
 /// Decimal number made only of ASCII digits; `None` if empty, not numeric or too large.
@@ -109,8 +157,8 @@ pub(crate) struct OscGuard {
     /// Incomplete UTF-8 sequence (at most 3 bytes) held back at the end of the last call, so the
     /// parser is never handed a split valid sequence (its partial-sequence path drops bytes).
     pend: Vec<u8>,
-    /// Latest valid OSC 9;4 since the last [`OscGuard::take_progress`].
-    progress: Option<Progress>,
+    /// Valid OSC 9;4 reports since the last [`OscGuard::take_progress`], coalesced.
+    progress: Option<ProgressReport>,
     /// An OSC 9;4 ended by `ESC`: it counts only if the next byte completes the ST.
     held: Option<Progress>,
 }
@@ -170,8 +218,8 @@ impl OscGuard {
         }
     }
 
-    /// Takes the latest valid OSC 9;4 seen since the previous call.
-    pub(crate) fn take_progress(&mut self) -> Option<Progress> {
+    /// Takes the valid OSC 9;4 reports seen since the previous call, coalesced.
+    pub(crate) fn take_progress(&mut self) -> Option<ProgressReport> {
         self.progress.take()
     }
 
@@ -336,8 +384,8 @@ impl OscGuard {
                 self.state = State::DiscardEsc;
             }
             BEL => {
-                if parsed.is_some() {
-                    self.progress = parsed;
+                if let Some(p) = parsed {
+                    ProgressReport::merge_into(&mut self.progress, p.into());
                 }
                 self.state = State::Ground;
             }
@@ -351,8 +399,8 @@ impl OscGuard {
         if self.state == State::DiscardEsc {
             let held = self.held.take();
             if rest[0] == BACKSLASH {
-                if held.is_some() {
-                    self.progress = held;
+                if let Some(p) = held {
+                    ProgressReport::merge_into(&mut self.progress, p.into());
                 }
                 self.state = State::Ground;
                 return 1;

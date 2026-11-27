@@ -700,6 +700,8 @@ impl Terminal {
                         .with_terminal(|t| encode_mouse(&report, t.mouse_modes()))
                         .flatten();
                     if let Some(bytes) = bytes {
+                        // The application redraws on a report: that is not the agent working.
+                        self.note_input(InputKind::Pointer);
                         self.write_report(bytes);
                     }
                 }
@@ -713,6 +715,8 @@ impl Terminal {
                         vk: 0,
                         scan: 0,
                     };
+                    // The wheel on the alternate screen scrolls the application, which redraws.
+                    self.note_input(InputKind::Pointer);
                     for _ in 0..count {
                         if !self.send_key(key, None) {
                             break;
