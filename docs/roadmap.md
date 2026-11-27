@@ -44,6 +44,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 - **Glifos de bloque y recuadro dibujados a mano — completado.** U+2500–U+259F se rasterizan a
   mano en el atlas y encajan sin rayas entre celdas (la mascota de Claude Code y su caja `╭─╮`
   se ven como en Windows Terminal); D67 en la arquitectura.
+- **Estado de los agentes en la sidebar — completado.** Una pestaña con `claude.exe` o
+  `codex.exe` muestra su logo y «Working»/«Done» (`OSC 9;4` o, sin él, la actividad de la salida),
+  detectados por árbol de procesos sin timers en reposo; §4.13 y D68-D73 en la arquitectura.
 - **3.3b Paneles y búsqueda — siguiente.** Paneles divididos, **búsqueda** en el scrollback
   (`Ctrl+Shift+F`, enmienda E2: necesita caja de texto), campo de texto del buscador de la sidebar
   (y el del prompt de New session, E8) y *tooltips*.

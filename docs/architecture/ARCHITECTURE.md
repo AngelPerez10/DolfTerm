@@ -67,16 +67,16 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 
 | Crate | Responsabilidad | `unsafe` | Fase |
 |---|---|---|---|
-| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. Desde el 3.4, `paths::data_dir` (`%LOCALAPPDATA%\DolfTerm`), `fsutil` (`read_bounded`, lectura acotada; `write_atomic`, temporal en la misma carpeta y `rename`) y `git::branch_of` (rama desde `.git/HEAD`, S23). | Sí | 1-2, 3.2a, 3.4 |
+| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. Desde el 3.4, `paths::data_dir` (`%LOCALAPPDATA%\DolfTerm`), `fsutil` (`read_bounded`, lectura acotada; `write_atomic`, temporal en la misma carpeta y `rename`) y `git::branch_of` (rama desde `.git/HEAD`, S23). Desde el estado de agentes, `process` (`snapshot_processes`, `find_descendant`, `process_creation_time`; S25, §4.13). | Sí | 1-2, 3.2a, 3.4 |
 | `dolf-conpty` | Wrapper seguro de ConPTY: crear pseudoconsola, lanzar proceso, pipes, resize, espera de salida, cierre ordenado. | Sí | 2 |
-| `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). | No | 2, 3.2a |
-| `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. | No | 2 |
+| `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). Desde el estado de agentes, `Progress` y el análisis de `OSC 9;4` en el `OscGuard` (§4.13). | No | 2, 3.2a, 3.3a |
+| `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. Desde el estado de agentes, `SessionEvent::Progress` (`OSC 9;4`, coalescido como el portapapeles) y `Session::take_progress` (§4.13). | No | 2, 3.3a |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. Desde el 3.4, `state` (`State`: último agente y carpetas recientes de `state.toml`, S21) y `validate_starting_directory` público; depende de `dolf-platform` para la E/S acotada y atómica. | No | 1, 3.4 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
 | `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). | Sí | 3.1, 3.3a, 3.4 |
 | `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). | Sí | 3.1, 3.2a, 3.3a, 3.4 |
 | `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. | No | 3.1, 3.2a, 3.3a, 3.4 |
-| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). | No | 3.1, 3.2a, 3.3a, 3.4 |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. | No | 3.1, 3.2a, 3.3a, 3.4 |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
@@ -360,6 +360,48 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   `text` sigue recortando al ancho del rectángulo redondeado hacia abajo, así que un rectángulo
   tan ancho como su medida dibuja el texto entero («No ag…» ya no aparece) y un título nunca
   pasa de su caja (S17).
+
+### 4.13 Estado de los agentes en la sidebar
+
+Spec: `docs/superpowers/specs/2026-11-26-estado-de-agentes-en-sidebar-design.md`. Adelanta de la
+fase 4 sólo la **detección por árbol de procesos**; no lee nada del agente (ni archivos de sesión
+ni salida) y no hay adaptadores.
+
+- **Qué se ve:** la fila de una sesión con un agente lleva el logo del agente en vez de `>_` y,
+  debajo del título, «Working» (gris, con un círculo de 8 puntos girando sobre la esquina del
+  logo) o «Done» (verde `#4ADE80`, con un punto verde). El título de una fila con agente pierde
+  los símbolos de estado iniciales que el agente pone (`display_title`). La pestaña usa el mismo
+  logo, sin estado.
+- **Detección** (D68): el hilo `dolf-procs` toma una instantánea Toolhelp32 del sistema y busca
+  el descendiente más cercano de la shell de cada pestaña pedida cuyo nombre de imagen sea
+  `claude.exe` o `codex.exe` (sin distinguir mayúsculas; `find_descendant` compara también la
+  hora de creación para no confundir PIDs reutilizados). Las peticiones salen de la UI con cada
+  salida o cambio de título de una pestaña de terminal, y al vencer la comprobación tras la calma;
+  se agrupan por pestaña y hay como mucho una instantánea cada 2 s para todas, más una final si
+  llegaron peticiones durante la espera. Sin peticiones el hilo está bloqueado en `recv()`. Los
+  resultados van a `Shared::procs` y despiertan la UI, que sólo los aplica si la pestaña sigue
+  existiendo con su sesión (D72).
+- **Working y Done** (D69, D70), con un agente detectado:
+  - `OSC 9;4` con estado 1, 3 o 4 → Working; 0 o 2 terminan un Working en Done. Desde el primero,
+    en esa ejecución del agente manda la secuencia y la salida ya no cuenta. Sin agente se ignora;
+  - sin `OSC 9;4`, la salida (o un cambio de título) pasa a Working y 3 s sin salida a Done;
+  - la salida de los 500 ms siguientes a una tecla, un pegado, un cambio de tamaño, un cambio de
+    foco o la activación de la pestaña es eco, no trabajo. Mientras la salida manda, esa entrada
+    también aplaza la calma, así que escribir no da un Done falso;
+  - «Done» se quita al activar la pestaña o con la primera tecla o pegado en ella;
+  - si la instantánea ya no ve el agente (o ve otro), la fila vuelve a `>_` y el mando de
+    `OSC 9;4` se reinicia. Tras la calma se pide una instantánea más, para ver un agente que salió
+    sin más salida.
+- **Plazos** (D71): un único plazo para toda la app en el hilo `dolf-deadline`: el mínimo de las
+  calmas y comprobaciones de todas las pestañas y del próximo fotograma del círculo. La UI lo
+  recalcula tras cada evento y sólo lo envía si cambia (o tras despertar, porque el hilo pudo
+  haberlo consumido). Al vencer, la UI ejecuta lo vencido y redibuja sólo si una fila cambió. El
+  círculo gira a 10 fps sólo mientras la sidebar está abierta con alguna fila en Working y la
+  ventana no está minimizada; cada fotograma avanza la fase y la hora del último, así que nunca
+  se reprograma en el acto. **Sin agentes no hay plazo**: ni despertares ni frames en reposo.
+- **Pruebas** (D73): la máquina de estados, los plazos y el trabajador se prueban con instantes
+  sintéticos; los e2e lanzan un agente simulado (el ejemplo `fake_agent`, copiado como
+  `claude.exe` y ejecutado por su ruta completa) y leen las filas con el comando de prueba 5.
 
 ## 5. Núcleo del terminal (Fase 2)
 
@@ -657,6 +699,9 @@ antes de enviar sus 50 sondas. El escenario de la segunda pestaña funcionó en 
 ## 7. Integración de agentes (Fase 4) — diseño preliminar
 
 - Los agentes son **procesos reales** dentro de una sesión. DolfTerm no los simula ni los envuelve.
+- **Adelantado al hito 3.x** (§4.13, D68): la detección por árbol de procesos de `claude.exe` y
+  `codex.exe` para el logo y el estado de la sidebar. La identificación por línea de comandos y
+  los demás agentes siguen siendo de la fase 4.
 - **Detección**: árbol de procesos de la sesión (snapshot Toolhelp32 bajo demanda, disparado
   por actividad de la sesión con un intervalo mínimo; nunca sondeo continuo en reposo). Se
   identifica por imagen y línea de comandos (`claude`, `codex`, `gemini`, `copilot`, `opencode`;
@@ -834,6 +879,16 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     con `--dev-usage-fixture`. En *release* el código del *fixture* no se compila (D65) y el flag
     es un argumento desconocido; la app real nunca muestra datos inventados. Test:
     `fixture_flag_is_debug_only`.
+  - **S25 — Estado de los agentes**: de otros procesos sólo se leen nombre de imagen, PID, PID
+    padre y hora de creación; nunca su línea de comandos, entorno ni memoria, y `OpenProcess`
+    sólo con `PROCESS_QUERY_LIMITED_INFORMATION` (para la hora de creación). `OSC 9;4` se acota
+    como el resto de OSC (`OscGuard`, 32 bytes de carga), un progreso fuera de 0-100 se descarta
+    y sólo cambia el estado visual. Cualquier proceso de la sesión puede llamarse `claude.exe` o
+    enviar `OSC 9;4`: el efecto es sólo un logo o un «Working» falsos (aceptado). Los logs llevan
+    sólo ids de pestaña, recuentos, el código de estado 0-4 y tiempos, nunca nombres de proceso
+    o agente ni títulos. El comando de prueba 5 sólo existe en debug con `--test-host-dir` y
+    escribe sólo índices y estados. Tests: `real_snapshot_finds_no_agent_under_the_test_process`,
+    `invalid_osc_9_4_is_dropped`, los e2e `fake_claude_*`.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -933,3 +988,9 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D65 | 2026-11-26 | *Fixture* de Agent usage tras `#[cfg(any(test, all(feature = "usage-fixture", debug_assertions)))]`; `dolf-app` activa siempre la *feature* y el flag `--dev-usage-fixture` es `#[cfg(debug_assertions)]` | Cargo no puede condicionar una *feature* a `debug_assertions`. Así *release* ni compila el *fixture* (comprobado: «model-c» no aparece en el `.exe` de release) y S24 se cumple al pie de la letra |
 | D66 | 2026-11-26 | Una ejecución con `--metrics-dir` no lee ni escribe `state.toml`; `dolf-uibench` abre la segunda pestaña de terminal con un clic en `+` (New session) y un Intro enviado a la ventana propia tras `WM_SETFOCUS`, y mide aparte la vista Agent usage (`gui_usage_view_private_mib`, sin límite). Completa D53 | Desde E9 el clic en `+` ya no abría una terminal y el bench agotaba el tiempo. El bench usa el binario de release, que no tiene host de pruebas ni comando de prueba; Open terminal guardaría en el `state.toml` real. No se añade ningún gancho que salte S20: el flag sólo quita E/S, y así las mediciones no dependen de lo que recordó una sesión anterior |
 | D67 | 2026-11-26 | U+2500–U+259F se rasterizan a mano en el atlas (`dolf-render::boxdraw`): la cobertura de la baldosa entera (`ancho × celdas` por `alto`, los mismos píxeles enteros que muestrea el *shader*) se calcula en CPU y se sube con `UpdateSubresource` tras el `EndDraw` de Direct2D; nunca pasan por el clasificador de color, y la clave del atlas ignora negrita y cursiva (dibujan la misma forma): una sola baldosa por carácter y ancho. Rectas a 0 o 255 en píxeles enteros; curvas (`╭╮╯╰`) y diagonales con supermuestreo 4×4; sombreados a 64/128/191. Línea fina `t = max(1, (ancho + 4) / 8)`, gruesa `max(t + 1, 2t)`, doble dos finas con `t` de hueco, centradas en `(n − grosor) / 2`. Con dimensiones impares las mitades se parten en `n / 2`: `▀` ocupa las filas `0..alto/2` y `▄` el resto (`▌` las columnas `0..ancho/2` y `▐` el resto), así que la mitad inferior o derecha lleva el píxel de más y las dos encajan sin solaparse. Los guiones (`┄┈╌` y sus verticales) dejan huecos iguales, también el que cruza el borde de la celda (la celda empieza con medio hueco y acaba con el resto), y reparten los píxeles sobrantes entre los guiones; con un hueco de 1 px el primer guion toca el borde: se prefiere el ritmo continuo entre celdas a guiones que nunca toquen el borde | Con el contorno de la fuente, los bloques no llenan la celda en píxeles enteros: según el tamaño quedan rayas entre filas, y en la mascota de Claude Code los cuadrantes salían desplazados un píxel y con bordes grises (captura e2e antes y después, plan de glifos de bloque, Task 3). Es lo que hacen Windows Terminal, kitty y WezTerm. Las fórmulas sólo dependen del tamaño de celda, así que los brazos de celdas vecinas coinciden; no toca el *shader* ni el registro de celda, y cuesta como mucho 160 baldosas del atlas existente (una por carácter; un carácter en celda ancha usa otra de dos celdas) |
+| D68 | 2026-11-27 | Estado de agentes por árbol de procesos, adelantado de la fase 4: instantánea Toolhelp32 en el hilo `dolf-procs`, pedida por actividad de la sesión (salida o título) y por la comprobación tras la calma, agrupada para todas las pestañas (como mucho una cada 2 s, más una final); agente = descendiente más cercano de la shell llamado `claude.exe` o `codex.exe` | Es lo único que dice qué agente corre sin leer nada suyo. Agrupar para todas es más estricto que «2 s por sesión» de la spec: una sola instantánea sirve a todas las pestañas. `codex.exe` es el ejecutable nativo que lanza el paquete npm (verificado en la instalación de pnpm sin ejecutarlo). Un agente dentro de WSL no se ve |
+| D69 | 2026-11-27 | `OSC 9;4` manda por ejecución del agente: desde el primero se ignora la heurística de salida; 1, 3 y 4 → Working; 0 y 2 sólo terminan un Working (desde Idle o Done no producen Done); sin agente se ignora y no fija el mando; un nuevo agente, uno distinto o su salida lo reinician. Un `OSC 9;4` terminado por un `ESC` suelto se descarta | Es la señal explícita del agente y no depende del ritmo de la salida. Un reset `9;4;0` al arrancar no debe mostrar un Done falso. Si el mismo agente sale y vuelve a arrancar entre dos instantáneas, la ejecución no se reinicia (se compara sólo el índice); queda como límite conocido |
+| D70 | 2026-11-27 | Heurística de salida sin `OSC 9;4`: salida o cambio de título → Working; 3 s sin salida → Done. Se ignora la salida de los 500 ms tras tecla, pegado, cambio de tamaño, foco o activación; mientras la salida manda, esa entrada también lleva la calma a 3 s después de ella. «Done» se quita al activar la pestaña o con la primera tecla o pegado en ella | Sin eco, escribir en el prompt encendería Working; sin aplazar la calma, teclear sin parar acabaría en un Done falso. Si la pestaña ya está activa cuando el agente termina, Done se muestra igual (el usuario puede mirar otra ventana) |
+| D71 | 2026-11-27 | Un solo plazo para toda la app en el hilo `dolf-deadline` (`recv()` sin espera cuando no hay ninguno): el mínimo de calmas, comprobaciones y del fotograma del círculo, recalculado tras cada evento y enviado sólo si cambia o tras un despertar. El círculo gira a 10 fps sólo con la sidebar abierta, alguna fila Working y la ventana sin minimizar; cada fotograma avanza la fase y la hora del último | Plazos concretos en vez de temporizadores periódicos (E6): sin agentes no hay plazo, ni despertares ni frames. Reenviar tras un despertar cubre el plazo que el hilo ya consumió; avanzar la hora en cada fotograma evita un bucle de reprogramación inmediata |
+| D72 | 2026-11-27 | Los resultados de `dolf-procs` van a una cola en `Shared` y despiertan la UI; se aplican sólo si la pestaña existe, es de terminal y tiene sesión. El `ProcWorker` y el `Deadlines` se crean en `app::run` (necesitan el `Waker` de la ventana) y se cierran al soltar la app | Los `TabId` no se reutilizan y la sesión de una pestaña no cambia, así que basta la pestaña para saber que el resultado es de esa sesión; el de una pestaña cerrada se descarta sin más. Los dos hilos terminan al soltar sus *handles* (acotado: como mucho una instantánea en curso) |
+| D73 | 2026-11-27 | Pruebas e2e con un agente simulado: el ejemplo de Cargo `fake_agent` (sólo lee sus argumentos) se copia a la carpeta temporal del test como `claude.exe` y se lanza **por su ruta completa**; las filas se leen con el comando de prueba 5 (`rows.txt`, sólo en debug con `--test-host-dir`) | Nunca se ejecuta el Claude Code real. Un `claude.exe` suelto lo encontró en el `PATH` durante el desarrollo: cmd se salta la carpeta actual cuando `NoDefaultCurrentDirectoryInExePath` está definida. El comando de prueba sigue las reglas del gancho de D53 |
