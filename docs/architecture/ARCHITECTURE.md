@@ -73,10 +73,10 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. Desde el estado de agentes, `SessionEvent::Progress` (`OSC 9;4`, coalescido en un `ProgressReport`: el último valor y si alguno era de trabajo) y `Session::take_progress` (§4.13). | No | 2, estado de agentes |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. Desde el 3.4, `state` (`State`: último agente y carpetas recientes de `state.toml`, S21) y `validate_starting_directory` público; depende de `dolf-platform` para la E/S acotada y atómica. | No | 1, 3.4 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
-| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). | Sí | 3.1, 3.3a, 3.4 |
-| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). | Sí | 3.1, 3.2a, 3.3a, 3.4 |
-| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. | No | 3.1, 3.2a, 3.3a, 3.4 |
-| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes |
+| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). Desde el 3.3b-1, `GridRenderer::draw_panes` (varios paneles en un *frame*, cada uno recortado a su rectángulo, D76) y su propio `RectPx`. | Sí | 3.1, 3.3a, 3.4, 3.3b-1 |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). Desde el 3.3b-1, cursores de redimensionado sobre los separadores de paneles (`ChromeRegions.resize` y `drag_cursor`, §4.14). | Sí | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1 |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. Desde el 3.3b-1, `panes` (`PaneTree`, `PaneId`, `Separator`, `PaneLayout`: el árbol de paneles en píxeles, D75) y los atajos de paneles (`pane_chord`). | No | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1 |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1 |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
@@ -408,6 +408,71 @@ ni salida) y no hay adaptadores.
   sintéticos; los e2e lanzan un agente simulado (el ejemplo `fake_agent`, copiado como
   `claude.exe` y ejecutado por su ruta completa) y leen las filas con el comando de prueba 5.
 
+### 4.14 Paneles divididos (hito 3.3b-1)
+
+Spec: §6.3 y la enmienda E12. Una pestaña de terminal contiene de 1 a 8 paneles, cada uno con
+su shell; una pestaña de un solo panel se comporta exactamente como antes.
+
+- **Árbol de paneles** (`dolf-ui::panes`, D75): `PaneTree` es un árbol binario en un *arena*
+  (hojas `PaneId`, divisiones `Right`/`Down` con una proporción) y sólo hace aritmética en
+  píxeles físicos, sin sesiones ni ventanas. `layout(area, 1)` da el rectángulo de cada panel en
+  orden de lectura y los separadores de 1 px; `split` divide al 50 %, `remove` deja el sitio al
+  hermano, `drag` mueve un separador, `neighbour` da el vecino de `Alt+flechas` y `hit` dice qué
+  hay bajo un punto (el separador gana dentro de su zona de agarre: 6 DIP, 3 a cada lado). Un
+  `Separator` se identifica por los dos paneles que separa (`between`: el último panel de la
+  mitad izquierda o superior y el primero de la otra), no por el índice del nodo, así que un
+  separador guardado sigue nombrando la misma división (o ninguna) aunque el árbol cambie.
+- **Pestaña de terminal** (`dolf-app::tabs`, D77): `TerminalTab { tree, panes, focused }` y un
+  `Pane` por hoja con todo lo que antes tenía la pestaña (sesión, `TerminalPane`, teclado,
+  puntero, composición, agente, título, campana, carpeta). Las claves son `PaneId`, que nunca se
+  reutiliza: los hilos de arranque, `dolf-procs`, los eventos de sesión (por id de sesión →
+  `(TabId, PaneId)`) y las filas de la sidebar. `TerminalTab::split` y `TerminalTab::remove` son
+  los únicos que cambian el árbol y la lista de paneles, siempre a la vez; un `split` rechazado
+  no cambia nada. Todo cambio de foco dentro de la pestaña activa pasa por `switch_pane` →
+  `leave_pane` (reinicia el teclado, suelta los botones que la aplicación vio pulsados, borra la
+  composición y envía el *focus-out* 1004 si la ventana tiene el foco) → `enter_pane` (borra la
+  campana y el Done del agente, *focus-in* 1004, título).
+- **Dibujo** (D76): `GridRenderer::draw_panes` borra el destino una vez y dibuja cada panel con
+  su origen (rectángulo + relleno) y un *scissor* a su rectángulo; el panel con foco dibuja el
+  cursor de bloque si la ventana tiene el foco y los demás el cursor hueco. Los separadores se
+  rellenan después en la capa de Direct2D (`PANE_SEPARATOR` = `#262626`), bajo el chrome. Toda
+  salida de un panel visible (de la pestaña activa) se pinta al llegar; sólo el panel con foco
+  da el título de la ventana, OSC 52 y las métricas.
+- **Tamaño mínimo** (D78): 20 × 5 celdas **dentro del relleno** (`grid_for`). El árbol comprueba
+  celdas enteras sin relleno; `TerminalTab::split` y `dragged_tree` comprueban además la rejilla
+  real. El arrastre busca por bisección la posición más cercana a la pedida que respeta el
+  mínimo, así que el separador se queda pegado al límite aunque el ratón vaya más lejos.
+- **Puntero** (D79): un clic en un panel sin foco lo enfoca (con la ventana enfocada, S20) y
+  después llega a ese panel (selección, ratón de la aplicación), que es dueño del botón hasta
+  soltarlo aunque salga de él. La rueda va al panel bajo el ratón sin mover el foco, y los
+  movimientos sin botón también (sobre un separador, a ninguno). Copiar y pegar sólo actúan en el
+  panel con foco. Las celdas se calculan con el origen y la rejilla del panel destino.
+- **Separadores** (D79): `relayout` publica en `ChromeRegions.resize` la zona de agarre de cada
+  separador de la pestaña activa (cursor ↔ o ↕). Pulsar en una con el botón izquierdo empieza
+  un arrastre que es de la app: cada movimiento llama a `dragged_tree` y a `relayout` (que
+  redimensiona sólo las sesiones cuya rejilla cambió) y `drag_cursor` muestra el cursor en todo
+  el área de cliente. El arrastre termina al soltar, con `MouseCancel` (captura o foco
+  perdidos), al perder el foco o si su separador desaparece (se cerró o dividió un panel, o
+  cambió la pestaña activa); siempre se vuelven a publicar las regiones, porque la ventana nunca
+  quita el cursor de arrastre por su cuenta.
+- **Cierre** (E12): `Ctrl+Shift+W` cierra el panel enfocado y, si es el último, la pestaña.
+  Cuando la shell de un panel termina, el panel se cierra y su hermano ocupa el sitio; recibe el
+  foco sólo si el panel cerrado lo tenía (una shell de fondo que termina no desvía lo que se
+  escribe). Un panel nuevo abre la shell por defecto en la carpeta donde arrancó la del panel
+  enfocado (DolfTerm no sigue los `cd`).
+- **Sidebar** (D80): una fila por panel, en el orden del árbol. `ChromeHit::SessionRow { tab,
+  pane }`: el *hover* es por fila y un clic activa la pestaña y enfoca ese panel
+  (`Action::Activate { tab, pane: Some(p) }` → `show_pane`). Sólo se resalta la fila del panel
+  con foco de la pestaña activa. Cada fila lleva el logo y el estado del agente de su panel.
+- **Pruebas**: comandos de prueba 6 a 11 (sólo en debug con `--test-host-dir`, como D53):
+  `SplitRight`, `SplitDown` y `FocusPane` a izquierda, derecha, arriba y abajo. El volcado de
+  filas (comando 5) añade por fila `pane`, `focused`, `cols`, `rows` y el rectángulo del panel
+  en píxeles, sin títulos ni carpetas.
+- **Memoria**: un panel cuesta como mucho lo que una pestaña (sesión + terminal, ≈ 5,5 MiB en
+  release). Medido a mano en debug con el comando de prueba 6 (2026-11-27): 56,1 MiB con un
+  panel, 58,2 con dos y 60,4 con tres (+2,0 y +2,2 MiB, menos que una pestaña; es una medida de
+  debug y no se ha desglosado). Sin presupuesto nuevo.
+
 ## 5. Núcleo del terminal (Fase 2)
 
 ### 5.1 ConPTY
@@ -666,6 +731,27 @@ ejecuciones completas. Sigue el ruido del bench en esta máquina: de seis ejecuc
 en escenarios que el 3.4 no tocó: una no midió ninguna tecla y en otra la inundación terminó
 antes de enviar sus 50 sondas. El escenario de la segunda pestaña funcionó en las seis.
 
+**Medición al cierre del 3.3b-1** (`cargo xtask bench`, 2026-11-27, con los paneles divididos;
+sin presupuestos nuevos). El bench no divide paneles: comprueba que una pestaña de un panel
+sigue costando lo mismo. Dos ejecuciones completas, las dos con todo en OK.
+
+| Métrica | Medido en 3.3b-1 |
+|---|---|
+| `gui_first_frame_ms` | 139,67 / 145,70 ms |
+| `gui_idle_private_mib` | 55,36 / 55,67 MiB |
+| `gui_per_tab_private_mib` | 6,26 / 5,68 MiB |
+| `gui_idle_cpu_ms_10s` / `gui_idle_presents` | 0,00 ms / 0 en las dos |
+| `gui_key_latency_p95_ms` | 2,03 / 1,53 ms |
+| `gui_flood_ui_latency_p95_ms` | 0,15 / 0,32 ms |
+| `gui_flood_private_growth_mib` | 0,00 / 0,59 MiB |
+| `gui_key_samples_missing` | 0 / 0 |
+| `parse_ascii_mb_s` / `parse_sgr_mb_s` | 89,09 / 170,70 y 98,82 / 197,01 MB/s |
+| `per_session_private_mib` | 5,33 / 5,33 MiB |
+| `scrollback_10k_120_mib` | 31,47 / 30,12 MiB |
+| `leak_private_delta_mib` / `leak_handle_delta` | −0,07 / 0,13 MiB; 0 |
+
+Un segundo panel, medido a mano en debug con el comando de prueba 6, añade ~2,0 MiB (§4.14).
+
 **Definiciones de medida de la GUI** (D30; las mide `tools/dolf-uibench` sobre
 `target/release/dolfterm.exe` en release):
 
@@ -841,7 +927,10 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     `WM_SETFOCUS` de la activación, así que sólo se rechazan (con un `debug!` sin contenido) los
     clics enviados a una ventana en segundo plano. Como en S11, no es una barrera completa (el
     remitente puede falsificar también `WM_SETFOCUS`). Los botones minimizar, maximizar y cerrar
-    van por `WM_NCLBUTTON*` (S16). Test: `unfocused_click_on_plus_opens_nothing`. Desde el 3.4
+    van por `WM_NCLBUTTON*` (S16). Test: `unfocused_click_on_plus_opens_nothing`. Desde el
+    3.3b-1 pasan también por esta puerta el clic que enfoca otro panel y la pulsación que empieza
+    a arrastrar un separador (test `an_unfocused_window_click_does_not_move_the_pane_focus`); la
+    rueda sobre un panel sin foco no la necesita (como D62). Desde el 3.4
     también pasan por esta puerta el icono de Agent usage y toda acción de una vista que venga
     de un clic (carpeta, Open terminal, selector y menú de agentes, rango, filtro por agente,
     «esc»), además de Intro y Esc en una vista. **Excepción** (D62): la rueda en Agent usage no
@@ -1000,3 +1089,9 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D72 | 2026-11-27 | Los resultados de `dolf-procs` van a una cola en `Shared` y despiertan la UI; se aplican sólo si la pestaña existe, es de terminal y tiene sesión. El `ProcWorker` y el `Deadlines` se crean en `app::run` (necesitan el `Waker` de la ventana) y se cierran al soltar la app | Los `TabId` no se reutilizan y la sesión de una pestaña no cambia, así que basta la pestaña para saber que el resultado es de esa sesión; el de una pestaña cerrada se descarta sin más. Los dos hilos terminan al soltar sus *handles* (acotado: como mucho una instantánea en curso) |
 | D73 | 2026-11-27 | Pruebas e2e con un agente simulado: el ejemplo de Cargo `fake_agent` (sólo lee sus argumentos) se copia a la carpeta temporal del test como `claude.exe` y se lanza **por su ruta completa**; las filas se leen con el comando de prueba 5 (`rows.txt`, sólo en debug con `--test-host-dir`) | Nunca se ejecuta el Claude Code real. Un `claude.exe` suelto lo encontró en el `PATH` durante el desarrollo: cmd se salta la carpeta actual cuando `NoDefaultCurrentDirectoryInExePath` está definida. El comando de prueba sigue las reglas del gancho de D53 |
 | D74 | 2026-11-27 | Ajustes de la revisión final del estado de agentes: (1) un reporte de ratón o la rueda enviada como flechas en la pantalla alternativa abren la ventana de eco de 500 ms (`InputKind::Pointer`) sin quitar «Done»; (2) en títulos de la UI se usan fuentes de color para U+1F000 en adelante, U+FE0F o un carácter del BMP con `Emoji_Presentation=Yes` (tabla de 33 rangos en `dolf-render::ui::canvas`, de `emoji-data.txt`), y el resto (`✳` U+2733, los puntos braille) se dibuja en el color del texto; (3) `OSC 9;4` se coalesce en un `ProgressReport` (último valor + si alguno era 1, 3 o 4) en el `OscGuard`, la cola del terminal y la ranura de la sesión; (4) `snapshot_processes` devuelve error si el recorrido acaba con otro código que `ERROR_NO_MORE_FILES` | (1) En una TUI a pantalla completa, desplazar o hacer clic la hace redibujar: sin eco salía un Working y luego un Done falsos. No quita Done porque mover la rueda no es responder al agente. (2) Sin la tabla, ✅ ⭐ ⚡ salían monocromos en contra de la spec; la tabla es pequeña y fija, y los símbolos de estado de los agentes son `Emoji_Presentation=No`. (3) Con sólo el último valor, una ejecución corta (inicio y fin en una lectura) llegaba como un `0` desde Idle y se perdía su Done. (4) Una lista truncada haría que todas las pestañas perdieran su agente (logo que parpadea y mando de `OSC 9;4` reiniciado) |
+| D75 | 2026-11-27 | El árbol de paneles es puro y vive en `dolf-ui` (`PaneTree` en un *arena*, aritmética en píxeles físicos); un `Separator` se nombra por los dos paneles que separa (`between`), no por el índice de su nodo | Se prueba sin ventana ni GPU. El índice de un nodo cambia al dividir o cerrar (el *arena* se compacta): un arrastre guardado movería otra división; el par de paneles consecutivos sólo puede nombrar esa división o ninguna |
+| D76 | 2026-11-27 | `GridRenderer::draw_panes`: un solo borrado y, por panel, su origen, un *scissor* a su rectángulo y un `DrawInstanced`; `dolf-render` define su propio `RectPx` (no depende de `dolf-ui` ni de `dolf-window`) y `dolf-app` lo convierte. El cursor hueco marca el panel sin foco; los separadores (1 px `#262626`) se dibujan en la capa de Direct2D | Un panel nunca pinta sobre otro; no hace falta un *render target* por panel. El cursor hueco ya existía para la ventana sin foco: E12 no pide más indicadores |
+| D77 | 2026-11-27 | `TerminalTab { tree, panes, focused }` con un `Pane` por hoja; `PaneId` (nunca reutilizado) es la clave de arranques, `dolf-procs`, eventos y filas; `split` y `remove` son los únicos que cambian árbol y paneles; todo cambio de foco pasa por `switch_pane` → `leave_pane`/`enter_pane` | Árbol y paneles no pueden desincronizarse; un resultado tardío de un panel cerrado se descarta solo. Un único par de funciones garantiza 1004, IME, botones soltados, campana y agente en splits, `Alt+flechas`, clics, filas de la sidebar y cierres |
+| D78 | 2026-11-27 | El mínimo de 20 × 5 celdas se comprueba con el relleno (`grid_for`) al dividir y al arrastrar; el arrastre busca por bisección la posición válida más cercana a la pedida | El árbol sólo ve celdas enteras sin relleno y aceptaría paneles de 18 columnas reales. La bisección deja el separador pegado al límite aunque el ratón vaya más lejos o rápido |
+| D79 | 2026-11-27 | Ratón por panel: la pulsación enfoca el panel bajo el ratón (puerta S20) y es dueña del botón hasta soltar; rueda y movimientos sin botón van al panel bajo el ratón sin mover el foco; copiar y pegar sólo en el panel con foco. El arrastre del separador es de la app y publica `drag_cursor`, que la app quita al soltar, con `MouseCancel`, al perder el foco o si el separador desaparece | Como Windows Terminal: el clic que enfoca también selecciona, y la rueda desplaza lo que está bajo el ratón. Un clic falsificado a una ventana de fondo no cambia a dónde van las teclas. La ventana no sabe cuándo acaba un arrastre, así que nunca quita el cursor por su cuenta |
+| D80 | 2026-11-27 | Una fila de la sidebar por panel: `ChromeHit::SessionRow { tab, pane }` con *hover* por fila; el clic activa la pestaña y enfoca el panel; sólo se resalta la fila del panel con foco de la pestaña activa (`SessionRow::focused`) | Con dos filas resaltadas no se sabría qué panel recibe las teclas; el índice de pestaña solo no distingue las filas de una misma pestaña |

@@ -175,10 +175,14 @@ otra.
 
 ### 6.3 Pestañas, paneles y sidebar
 - Una pestaña contiene uno o varios **paneles** de terminal, organizados como un árbol de
-  divisiones verticales u horizontales.
-  - Atajos como en Windows Terminal: `Alt+Shift+D` y `Alt+Shift+-` para dividir, `Alt+flechas`
-    para mover el foco.
-  - El separador se arrastra para redimensionar.
+  divisiones verticales u horizontales (hecho en el 3.3b-1; detalles y valores en la enmienda
+  E12).
+  - Atajos como en Windows Terminal: `Alt+Shift+D` divide por el lado más largo,
+    `Alt+Shift+-` hacia abajo y `Alt+Shift++` (`Alt+Shift+=` en teclado US) hacia la derecha;
+    `Alt+flechas` mueven el foco (sólo con más de un panel).
+  - Un clic en un panel lo enfoca; la rueda desplaza el panel que está bajo el ratón.
+  - El separador se arrastra para redimensionar, hasta el mínimo de 20 × 5 celdas.
+  - `Ctrl+Shift+W` cierra el panel enfocado; el último cierra la pestaña (E12).
 - La pestaña muestra el icono y el título del panel enfocado: el título saneado que fija la
   aplicación (Claude Code pone ahí el nombre de la tarea). El logo del agente en la pestaña llega
   con la detección de la Fase 4; en la Fase 3 se muestra un icono de terminal.
@@ -190,13 +194,15 @@ otra.
     abrían una pestaña de terminal, E5).
   - El icono de barras abre o activa **la** pestaña Agent usage y queda resaltado mientras está
     activa (comportamiento validado en el prototipo).
-  - `Ctrl+Shift+W` cierra la pestaña (E3); el cierre de la sesión ya está acotado.
+  - `Ctrl+Shift+W` cierra la pestaña (E3); el cierre de la sesión ya está acotado. Con varios
+    paneles cierra sólo el enfocado (E12).
 - Sidebar colapsable con:
   - el botón New session con su atajo y el botón de carpeta;
   - el buscador "Search agents" (`/`);
   - el segmentado All/Waiting/Working con contadores;
   - la **lista de sesiones agrupadas por carpeta de proyecto**: cada una con logo, título, línea
-    de estado y tiempo desde el último cambio; un clic lleva a esa pestaña o panel;
+    de estado y tiempo desde el último cambio; un clic lleva a esa pestaña o panel (una fila por
+    panel, E12);
   - el estado vacío "No agents running";
   - la fila de agentes instalados con sus logos;
   - el pie "Archived" con contador.
@@ -401,7 +407,8 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
      sidebar con las sesiones por carpeta y los agentes instalados, atajos de pestañas, pipeline
      de logos e icono de la aplicación;
    - **3.3b:** **paneles divididos**, **búsqueda** en el scrollback (`Ctrl+Shift+F`, E2), campo
-     de texto del buscador de la sidebar y *tooltips*.
+     de texto del buscador de la sidebar y *tooltips*. Los paneles divididos son el plan
+     **3.3b-1 (completado, E12)**; el resto sigue en planes posteriores.
 4. **3.4 Vistas (completado, antes que el 3.3b por E7):** New session (carpeta con el selector
    de Windows, rama, Open terminal, prompt de sólo lectura y selector de agente; el último
    agente y las carpetas recientes en `state.toml`) y Agent usage (estado vacío en la app real
@@ -450,6 +457,34 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
 - **E11 — La rama de New session se lee de `.git/HEAD` sin `gix`.** `gix` llega con la cabecera
   de proyecto del 3.5 (§6.7). Sólo se lee en carpetas con letra de unidad (nunca UNC), como
   mucho 4 KiB y siguiendo una sola vez un `gitdir:`.
+
+**Enmiendas del hito 3.3b**
+
+- **E12 — Paneles divididos (plan 3.3b-1, aprobado por el usuario con el plan el 2026-11-27).**
+  - **Atajos:** `Alt+Shift+D` divide el panel enfocado por su lado más largo; `Alt+Shift+-` lo
+    divide hacia abajo y `Alt+Shift++` (`Alt+Shift+=` en teclado US) hacia la derecha. El panel
+    nuevo abre la shell por defecto en la carpeta del panel enfocado. `Ctrl+Shift+W` cierra el
+    **panel** enfocado; si es el último, cierra la pestaña (como Windows Terminal).
+  - **Foco:** `Alt+flechas` mueve el foco al panel vecino en esa dirección, sólo si la pestaña
+    tiene más de un panel; con un solo panel la tecla llega a la shell como antes. Un clic en un
+    panel lo enfoca y además llega a ese panel (selección, ratón de la aplicación).
+  - **Límites:** como mucho **8 paneles por pestaña**. Una división se rechaza, sin hacer nada,
+    si alguno de los dos paneles quedaría por debajo de **20 columnas × 5 filas**. El arrastre
+    del separador se detiene en ese mismo mínimo.
+  - **Aspecto:** separador de 1 px en `#262626`, con una zona de arrastre de 6 DIP. El panel sin
+    foco dibuja el cursor hueco, como la ventana sin foco. No hay más indicadores.
+  - **Comportamiento:** cuando la shell de un panel termina, el panel se cierra, su hermano ocupa
+    el sitio y recibe el foco. La pestaña muestra el título, el logo y la campana del panel
+    enfocado. La barra lateral tiene **una fila por panel**; un clic activa la pestaña y enfoca
+    el panel.
+  - **Precisiones de la implementación:** el hermano recibe el foco sólo si el panel cerrado lo
+    tenía (una shell de fondo que termina no desvía lo que se escribe); la carpeta del panel
+    nuevo es la carpeta donde arrancó la shell del panel enfocado, no su directorio actual; la
+    rueda va al panel bajo el ratón sin mover el foco; el clic que enfoca un panel pasa por la
+    puerta de foco S20 como los clics del chrome; en la barra lateral sólo se resalta la fila
+    del panel con foco de la pestaña activa. Arquitectura: §4.14 y D75-D80.
+  - **Presupuestos:** sin presupuestos nuevos; un panel cuesta como mucho lo que una pestaña
+    (≈ 5,5 MiB) y las pestañas de un panel se comportan y miden como antes.
 
 ## 11. Decisiones del arquitecto (para revisar)
 
