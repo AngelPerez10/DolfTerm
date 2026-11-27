@@ -41,6 +41,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   vacío honesto en la app real y *fixture* sólo en debug. Enmiendas E7-E11, S21-S24 y D57-D66
   en la arquitectura; auditoría en [`audits/2026-fase-3-4.md`](audits/2026-fase-3-4.md).
   Memoria en reposo con una pestaña de terminal: ~55,5 MiB, igual o algo menos que en el 3.3a (límite 60).
+- **Glifos de bloque y recuadro dibujados a mano — completado.** U+2500–U+259F se rasterizan a
+  mano en el atlas y encajan sin rayas entre celdas (la mascota de Claude Code y su caja `╭─╮`
+  se ven como en Windows Terminal); D67 en la arquitectura.
 - **3.3b Paneles y búsqueda — siguiente.** Paneles divididos, **búsqueda** en el scrollback
   (`Ctrl+Shift+F`, enmienda E2: necesita caja de texto), campo de texto del buscador de la sidebar
   (y el del prompt de New session, E8) y *tooltips*.
