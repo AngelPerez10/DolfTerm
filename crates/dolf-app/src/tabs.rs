@@ -1856,6 +1856,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn mouse_reports_count_the_cells_of_their_own_pane() {
+        use super::super::input::pane_hit;
+        use dolf_term::{MouseModes, MouseTracking};
+        use dolf_ui::{PointerAction, PointerContext};
+        use dolf_window::{KeyMods, MouseButton};
+        let space = area(800, 600);
+        let (mut tabs, a, left, right) = side_by_side(space);
+        let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+        for id in [left, right] {
+            let pane = term.pane_mut(id).unwrap();
+            let _ = pane.screen.on_layout(rect_size(pane.rect), cell(), 96);
+        }
+        let r = term.pane(right).unwrap().rect;
+        assert!(r.x > 300, "{r:?}");
+        // Column 3, row 2 of the right pane: from its own corner plus the 10 px padding.
+        let p = (r.x + 10 + 3 * 8 + 1, r.y + 10 + 2 * 16 + 1);
+        let at = pane_hit(term, right, p, cell(), 10.0).unwrap();
+        assert_eq!((at.row, at.col), (2, 3));
+        // The same point, held by the left pane (a press that went on over the right one), is
+        // clamped to the left pane's last column.
+        let cols = term.pane(left).unwrap().screen.grid().cols;
+        let held = pane_hit(term, left, p, cell(), 10.0).unwrap();
+        assert_eq!((held.row, held.col), (2, cols - 1));
+        let reporting = PointerContext {
+            modes: MouseModes {
+                tracking: MouseTracking::Click,
+                ..MouseModes::default()
+            },
+            has_selection: false,
+            rows: 24,
+        };
+        let pointer = &mut term.pane_mut(right).unwrap().pointer;
+        let pressed = pointer.on_down(MouseButton::Left, at, KeyMods::default(), 1, &reporting);
+        let [PointerAction::Report(report)] = pressed.as_slice() else {
+            panic!("{pressed:?}");
+        };
+        assert_eq!((report.row, report.col), (2, 3));
+    }
+
+    #[test]
     fn a_pane_switch_resets_the_old_pane_and_activates_the_new_one() {
         use super::super::input::switch_report;
         use dolf_term::{MouseModes, MouseTracking, Side};

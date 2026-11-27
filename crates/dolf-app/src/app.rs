@@ -1164,8 +1164,9 @@ impl Terminal {
 
     /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
     /// `rows.txt` in the test host's folder, one `tab=<i> logo=<agent index|terminal>
-    /// status=<idle|working|done> pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>`
-    /// line each (the pane's grid and its rectangle in client pixels; no titles or folders).
+    /// status=<idle|working|done> pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>
+    /// drag=<0|1>` line each (the pane's grid and its rectangle in client pixels, and whether a
+    /// separator drag is active in the window; no titles or folders).
     #[cfg(debug_assertions)]
     fn dump_rows(&self) {
         use std::fmt::Write as _;
@@ -1196,7 +1197,7 @@ impl Terminal {
             });
             let _ = writeln!(
                 text,
-                "tab={} logo={logo} status={status} pane={} focused={} cols={} rows={} rect={},{},{},{}",
+                "tab={} logo={logo} status={status} pane={} focused={} cols={} rows={} rect={},{},{},{} drag={}",
                 row.tab,
                 row.pane.0,
                 u8::from(row.focused),
@@ -1205,7 +1206,8 @@ impl Terminal {
                 r.x,
                 r.y,
                 r.w,
-                r.h
+                r.h,
+                u8::from(self.separator_drag.is_some())
             );
         }
         // Written whole, then renamed, so a reader never sees half of it.

@@ -1873,6 +1873,8 @@ mod panes {
         cols: u16,
         /// The pane's rectangle in client pixels: x, y, w, h.
         rect: (i32, i32, i32, i32),
+        /// A separator drag is active in the window.
+        drag: bool,
     }
 
     impl PaneRow {
@@ -1892,6 +1894,7 @@ mod panes {
                 focused: field("focused") == "1",
                 cols: field("cols").parse().unwrap(),
                 rect: (r[0], r[1], r[2], r[3]),
+                drag: field("drag") == "1",
             }
         }
 
@@ -2140,6 +2143,90 @@ mod panes {
         app.left_up(hwnd, (x + 3000, y));
         let edge = wait_pane_rows(&app, hwnd, Duration::from_secs(5), |p| p[1].cols == 20);
         assert!(edge.is_ok(), "{edge:?}");
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn a_separator_drag_ends_on_cancel_focus_loss_or_its_pane_closing() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        let left = pane_rows(&app, hwnd)[0];
+        assert!(!left.drag, "{left:?}");
+        let at = (left.rect.0 + left.rect.2, left.center().1);
+        let dragging = |app: &Dolfterm| {
+            let rows = pane_rows(app, hwnd);
+            assert!(rows.iter().all(|r| r.drag == rows[0].drag), "{rows:?}");
+            rows[0].drag
+        };
+        // The capture is lost mid-drag (MouseCancel): the drag and its cursor end.
+        ui_probe::post_focus(hwnd, app.pid).unwrap();
+        app.left_down(hwnd, at);
+        assert!(dragging(&app), "the press on the separator started no drag");
+        ui_probe::post_capture_lost(hwnd, app.pid).unwrap();
+        assert!(!dragging(&app), "a lost capture kept the drag");
+        app.left_up(hwnd, at);
+        // The window loses the focus mid-drag.
+        ui_probe::post_focus(hwnd, app.pid).unwrap();
+        app.left_down(hwnd, at);
+        assert!(dragging(&app));
+        ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+        assert!(!dragging(&app), "a focus loss kept the drag");
+        app.left_up(hwnd, at);
+        // A pane of the dragged separator closes mid-drag: the separator is gone.
+        ui_probe::post_focus(hwnd, app.pid).unwrap();
+        app.left_down(hwnd, at);
+        assert!(dragging(&app));
+        app.tab_command(hwnd, CLOSE_TAB);
+        let one = wait_pane_rows(&app, hwnd, Duration::from_secs(8), |p| p.len() == 1);
+        let one = one.expect("the pane did not close");
+        assert!(
+            !one[0].drag,
+            "the drag went on without its separator: {one:?}"
+        );
+        app.left_up(hwnd, at);
+        ui_probe::post_close(hwnd, app.pid).unwrap();
+        assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    }
+
+    #[test]
+    fn a_press_keeps_selecting_in_its_own_pane_over_another() {
+        let mut app = Dolfterm::launch_with_test_host(None);
+        let hwnd = app.window();
+        two_panes(&app, hwnd);
+        app.type_text(hwnd, "cls&echo DOLFRIGHT\r");
+        app.tab_command(hwnd, FOCUS_LEFT);
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        app.type_text(hwnd, "cls&echo DOLFLEFT\r");
+        app.tab_command(hwnd, FOCUS_RIGHT);
+        let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "der");
+        assert!(title.is_ok(), "title stayed {title:?}");
+        let right = pane_rows(&app, hwnd)[1];
+        // From the left pane's first cell to row 0 near the right pane's far edge: the press
+        // focuses the left pane, which keeps the button and clamps the selection to its own
+        // row 0 (copied on release).
+        let start = Dolfterm::first_cell(hwnd);
+        let end = (right.rect.0 + right.rect.2 - 4, start.1);
+        let clip = app.host_dir().join("clipboard.txt");
+        // Until both shells have cleared their screens, row 0 holds something else: try again.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let copied = loop {
+            ui_probe::post_focus(hwnd, app.pid).unwrap();
+            app.left_down(hwnd, start);
+            app.mouse_move(hwnd, (start.0 + 40, start.1), MK_LBUTTON);
+            app.mouse_move(hwnd, end, MK_LBUTTON);
+            app.left_up(hwnd, end);
+            thread::sleep(Duration::from_millis(250));
+            let text = std::fs::read_to_string(&clip).ok();
+            if text.as_deref() == Some("DOLFLEFT") || std::time::Instant::now() >= deadline {
+                break text;
+            }
+        };
+        assert_eq!(copied.as_deref(), Some("DOLFLEFT"));
+        let panes = pane_rows(&app, hwnd);
+        assert!(panes[0].focused && !panes[1].focused, "{panes:?}");
         ui_probe::post_close(hwnd, app.pid).unwrap();
         assert!(app.wait_exit(Duration::from_secs(8)).is_some());
     }

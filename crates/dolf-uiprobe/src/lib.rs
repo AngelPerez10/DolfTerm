@@ -38,9 +38,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_VSC, MapVirtua
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GCLP_HICON, GW_OWNER, GetClassLongPtrW, GetDesktopWindow, GetWindow,
     GetWindowTextW, GetWindowThreadProcessId, ICON_BIG, IsWindowVisible, PostMessageW,
-    RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CHAR, WM_CLOSE, WM_GETICON,
-    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCOMMAND,
+    RegisterWindowMessageW, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_CAPTURECHANGED, WM_CHAR,
+    WM_CLOSE, WM_GETICON, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETFOCUS, WM_SYSCOMMAND,
 };
 use windows_sys::core::BOOL;
 
@@ -285,6 +286,17 @@ pub fn post_focus(hwnd: isize, owner_pid: u32) -> Result<(), PlatformError> {
 pub fn post_kill_focus(hwnd: isize, owner_pid: u32) -> Result<(), PlatformError> {
     let hwnd = ensure_owned(hwnd, owner_pid)?;
     post(hwnd, WM_KILLFOCUS, 0, 0)
+}
+
+/// Posts `WM_CAPTURECHANGED` (with no new capture window), which the window procedure handles
+/// as a lost mouse capture: with buttons held it cancels the press. Like [`post_focus`], it
+/// changes nothing else (the system's capture is not touched).
+///
+/// # Errors
+/// As [`post_char`].
+pub fn post_capture_lost(hwnd: isize, owner_pid: u32) -> Result<(), PlatformError> {
+    let hwnd = ensure_owned(hwnd, owner_pid)?;
+    post(hwnd, WM_CAPTURECHANGED, 0, 0)
 }
 
 /// The DPI of `hwnd` (96 = 100 %), or 96 if it is not a window. Read-only, so no owner check.

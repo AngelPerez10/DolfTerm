@@ -171,6 +171,22 @@ pub(super) enum Under {
     Separator(Separator),
 }
 
+/// The cell of `term`'s pane `pane` under the client point `p`, counted from that pane's first
+/// cell (its rectangle's corner plus the padding `pad_px`) in its own grid; clamped to the grid
+/// outside it. `None` for a pane `term` does not have.
+pub(super) fn pane_hit(
+    term: &TerminalTab,
+    pane: PaneId,
+    p: (i32, i32),
+    cell: dolf_render::CellMetrics,
+    pad_px: f32,
+) -> Option<CellHit> {
+    let pane = term.pane(pane)?;
+    #[allow(clippy::cast_precision_loss)]
+    let origin = (pane.rect.x as f32 + pad_px, pane.rect.y as f32 + pad_px);
+    Some(cell_at(p, cell, origin, pane.screen.grid()))
+}
+
 /// What lies under the client point `p` of the terminal tab `term` laid out in `area`; a
 /// separator wins within `grab_px` around its line (E12).
 pub(super) fn under_pointer(
@@ -686,25 +702,15 @@ impl Terminal {
     /// The cell of the pane `pane` under the client point (`x`, `y`), from that pane's first
     /// cell (its rectangle's corner plus the padding) and grid; clamped to the grid outside it.
     fn hit(&self, pane: PaneId, x: i32, y: i32) -> CellHit {
-        let rect = self
-            .tabs
-            .active()
-            .and_then(Tab::terminal)
-            .and_then(|t| t.pane(pane))
-            .map(|p| p.rect);
-        match (self.metrics(), rect) {
-            (Some(cell), Some(r)) => {
-                let pad = padding_px(self.dpi);
-                #[allow(clippy::cast_precision_loss)]
-                let origin = (r.x as f32 + pad, r.y as f32 + pad);
-                cell_at((x, y), cell, origin, self.pane_grid(pane))
-            }
-            _ => CellHit {
+        let term = self.tabs.active().and_then(Tab::terminal);
+        let pad = padding_px(self.dpi);
+        term.zip(self.metrics())
+            .and_then(|(term, cell)| pane_hit(term, pane, (x, y), cell, pad))
+            .unwrap_or(CellHit {
                 row: 0,
                 col: 0,
                 side: Side::Left,
-            },
-        }
+            })
     }
 
     /// The separator grab zone at the window's DPI, in pixels (E12: 6 DIP).

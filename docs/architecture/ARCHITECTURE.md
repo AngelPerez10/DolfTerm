@@ -466,8 +466,10 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
   con foco de la pestaña activa. Cada fila lleva el logo y el estado del agente de su panel.
 - **Pruebas**: comandos de prueba 6 a 11 (sólo en debug con `--test-host-dir`, como D53):
   `SplitRight`, `SplitDown` y `FocusPane` a izquierda, derecha, arriba y abajo. El volcado de
-  filas (comando 5) añade por fila `pane`, `focused`, `cols`, `rows` y el rectángulo del panel
-  en píxeles, sin títulos ni carpetas.
+  filas (comando 5) añade por fila `pane`, `focused`, `cols`, `rows`, el rectángulo del panel
+  en píxeles y `drag` (si hay un arrastre de separador activo en la ventana), sin títulos ni
+  carpetas. `dolf_uiprobe::post_capture_lost` (un `WM_CAPTURECHANGED` a la ventana propia)
+  prueba el `MouseCancel` de un arrastre.
 - **Memoria**: un panel cuesta como mucho lo que una pestaña (sesión + terminal, ≈ 5,5 MiB en
   release). Medido a mano en debug con el comando de prueba 6 (2026-11-27): 56,1 MiB con un
   panel, 58,2 con dos y 60,4 con tres (+2,0 y +2,2 MiB, menos que una pestaña; es una medida de
