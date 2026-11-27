@@ -83,6 +83,8 @@ pub(crate) fn cursor_kind(hit: u32, p: (i32, i32), r: &ChromeRegions) -> CursorK
     if let Some(c) = r.drag_cursor {
         return CursorKind::Resize(c);
     }
+    // The resize zones win over everything below, `interactive` rects included: a separator's
+    // grab zone may overlap a pane's text or a control, and its press goes to the drag.
     if let Some((_, c)) = r.resize.iter().find(|(rect, _)| rect.contains(p)) {
         return CursorKind::Resize(*c);
     }

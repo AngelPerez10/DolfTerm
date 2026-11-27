@@ -418,7 +418,9 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
   píxeles físicos, sin sesiones ni ventanas. `layout(area, 1)` da el rectángulo de cada panel en
   orden de lectura y los separadores de 1 px; `split` divide al 50 %, `remove` deja el sitio al
   hermano, `drag` mueve un separador, `neighbour` da el vecino de `Alt+flechas` y `hit` dice qué
-  hay bajo un punto (el separador gana dentro de su zona de agarre: 6 DIP, 3 a cada lado). Un
+  hay bajo un punto (el separador gana dentro de su zona de agarre: ±3 DIP alrededor de su línea
+  de 1 px, redondeando hacia arriba a píxeles enteros, `ceil(6 · dpi / 96) / 2` a cada lado; es
+  decir, 7 px en total al 100 % y 9 px al 125 %). Un
   `Separator` se identifica por los dos paneles que separa (`between`: el último panel de la
   mitad izquierda o superior y el primero de la otra), no por el índice del nodo, así que un
   separador guardado sigue nombrando la misma división (o ninguna) aunque el árbol cambie.
@@ -440,8 +442,10 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
   da el título de la ventana, OSC 52 y las métricas.
 - **Tamaño mínimo** (D78): 20 × 5 celdas **dentro del relleno** (`grid_for`). El árbol comprueba
   celdas enteras sin relleno; `TerminalTab::split` y `dragged_tree` comprueban además la rejilla
-  real. El arrastre busca por bisección la posición más cercana a la pedida que respeta el
-  mínimo, así que el separador se queda pegado al límite aunque el ratón vaya más lejos.
+  real. El arrastre (`PaneTree::drag_within`, con la comprobación del relleno que le pasa
+  `dragged_tree`) busca por bisección la posición más cercana a la pedida que respeta el
+  mínimo, así que el separador se queda pegado al límite aunque el ratón vaya más lejos, con
+  unos 20 intentos por movimiento como mucho en vez de uno por píxel de exceso.
 - **Puntero** (D79): un clic en un panel sin foco lo enfoca (con la ventana enfocada, S20) y
   después llega a ese panel (selección, ratón de la aplicación), que es dueño del botón hasta
   soltarlo aunque salga de él. La rueda va al panel bajo el ratón sin mover el foco, y los

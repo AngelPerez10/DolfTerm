@@ -1027,7 +1027,9 @@ impl Terminal {
     }
 
     /// Sends `key` (the wheel on an alternate screen) to the session of the unfocused pane
-    /// `pane`; `false` if it was dropped.
+    /// `pane`; `false` if it was dropped. Unlike `send_key` it neither snaps the view to the
+    /// input nor queues the key while the session starts (it drops it): only the wheel of an
+    /// alternate screen, which has no scrollback to snap, comes here.
     fn send_pane_key(&self, pane: PaneId, key: KeyEvent) -> bool {
         match with_session(&self.shared, self.pane_session(pane), |s| s.send_key(&key)) {
             Some(Ok(())) => true,
