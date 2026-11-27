@@ -51,8 +51,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   shell: `Alt+Shift+D`/`-`/`+` dividen, `Alt+flechas` mueven el foco, un clic enfoca el panel y
   la rueda desplaza el que está bajo el ratón, el separador se arrastra (mínimo 20 × 5 celdas,
   cursores de redimensionado), `Ctrl+Shift+W` y `exit` cierran el panel y la sidebar tiene una
-  fila por panel. Enmienda E12 de la spec, §4.14 y D75-D80 en la arquitectura. Sin presupuestos
-  nuevos: el bench sigue en verde y un segundo panel añade ~2 MiB (medido a mano en debug).
+  fila por panel. Enmienda E12 de la spec, §4.14 y D75-D80 en la arquitectura; auditoría en
+  [`audits/2026-fase-3-3b-1.md`](audits/2026-fase-3-3b-1.md). Sin presupuestos nuevos: el bench
+  sigue en verde y un segundo panel añade ~2 MiB (medido a mano en debug).
 - **3.3b Búsqueda, campos de texto y *tooltips* — siguiente.** **Búsqueda** en el scrollback
   (`Ctrl+Shift+F`, enmienda E2: necesita caja de texto), campo de texto del buscador de la sidebar
   (y el del prompt de New session, E8) y *tooltips*.
