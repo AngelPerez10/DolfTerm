@@ -890,6 +890,95 @@ fn pane_content_is_clipped_to_its_rect() {
 }
 
 #[test]
+fn pane_content_is_clipped_at_its_top_and_left_edges() {
+    // The frame starts above and to the left of the clip (as a scrolled or oversized pane
+    // would): nothing is drawn above or left of the clip, and its top-left corner is covered.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let line = format!("\x1b[44m{}", "X".repeat(40 * 6));
+    let frame = frame_of(40, 6, line.as_bytes());
+    let (width, height) = target_size(&r, &frame);
+    let (cw, ch) = cell_px(&r);
+    let clip = RectPx {
+        x: i32::try_from(8 * cw).unwrap(),
+        y: i32::try_from(2 * ch).unwrap(),
+        w: i32::try_from(10 * cw).unwrap(),
+        h: i32::try_from(2 * ch).unwrap(),
+    };
+    let target = Offscreen::new(&gpu, width, height).unwrap();
+    target.clear(&gpu, Rgb { r: 200, g: 0, b: 0 }).unwrap();
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test rectangles are far below 2^24"
+    )]
+    let origin_px = (
+        clip.x as f32 - 3.5 * cw as f32,
+        clip.y as f32 - 1.5 * ch as f32,
+    );
+    let draws = [PaneDraw {
+        frame: &frame,
+        origin_px,
+        clip_px: clip,
+        focused: true,
+    }];
+    r.draw_panes(&gpu, &target, &draws).unwrap();
+    let img = Image {
+        width,
+        height,
+        rgba: target.read_rgba(&gpu).unwrap(),
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let point = (i32::try_from(x).unwrap(), i32::try_from(y).unwrap());
+            if !clip.contains(point) {
+                assert_eq!(
+                    pixel(&img, x, y),
+                    [0, 0, 0, 255],
+                    "pixel ({x}, {y}) outside"
+                );
+            }
+        }
+    }
+    let corner = pixel(
+        &img,
+        u32::try_from(clip.x).unwrap(),
+        u32::try_from(clip.y).unwrap(),
+    );
+    assert_ne!(corner, [0, 0, 0, 255], "the clip's corner shows the frame");
+}
+
+#[test]
+fn panes_survive_evicting_each_others_glyphs() {
+    // Four atlas cells: pane B's four glyphs evict all of pane A's within one draw_panes. Both
+    // panes still draw exactly as with the default atlas, on the first draw and the next.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut small = GridRenderer::with_atlas_capacity(
+        &gpu,
+        &TextSystem::new().unwrap(),
+        FontSpec::terminal(96),
+        4,
+    )
+    .unwrap();
+    let mut default = renderer(&gpu);
+    let a = frame_without_cursor(10, 1, b"abcd");
+    let b = frame_without_cursor(10, 1, b"wxyz");
+    let (pw, height) = target_size(&default, &a);
+    let width = 2 * pw + 1;
+    let a_clip = whole(pw, height);
+    let b_clip = RectPx {
+        x: i32::try_from(pw + 1).unwrap(),
+        ..a_clip
+    };
+    let panes = [(&a, a_clip, false), (&b, b_clip, false)];
+    let expected = draw_panes_img(&gpu, &mut default, (width, height), &panes);
+    assert!(!all_black(&expected));
+    for round in 0..2 {
+        let img = draw_panes_img(&gpu, &mut small, (width, height), &panes);
+        assert_eq!(img.rgba, expected.rgba, "draw {round} differs");
+    }
+}
+
+#[test]
 fn unfocused_pane_draws_a_hollow_cursor() {
     let bytes = b"PS C:\\> echo hola\x1b[4D";
     let gpu = Gpu::new(GpuPreference::Warp).unwrap();
