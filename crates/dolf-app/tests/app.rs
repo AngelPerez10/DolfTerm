@@ -518,8 +518,13 @@ fn win32_mode_typing_reaches_the_shell() {
     app.type_text(hwnd, "title DOLFREADY\r");
     let ready = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "DOLFREADY");
     assert!(ready.is_ok(), "the shell did not answer: {ready:?}");
+    // A posted key's character comes from the real keyboard state, so Caps Lock (which the test
+    // must never toggle) may upper-case it. cmd takes `title` and `exit` in either case, and a
+    // doubled or lost key still changes the title whatever its case.
     type_keys(&app, hwnd, "title dolfw32\r");
-    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "dolfw32");
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| {
+        t.eq_ignore_ascii_case("dolfw32")
+    });
     assert!(title.is_ok(), "title stayed {title:?}");
     type_keys(&app, hwnd, "exit\r");
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
@@ -532,7 +537,10 @@ fn win32_mode_typing_reaches_the_shell() {
         log.contains("keyboard mode changed") && log.contains("win32=true"),
         "win32-input-mode was never used"
     );
-    assert!(!log.contains("dolfw32"), "typed text reached the log");
+    assert!(
+        !log.to_ascii_lowercase().contains("dolfw32"),
+        "typed text reached the log"
+    );
 }
 
 #[test]
