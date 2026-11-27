@@ -44,11 +44,18 @@ use crate::host::{Host, RealHost, osc52_accepted};
 use crate::metrics::Recorder;
 use crate::shell::ShellError;
 
-// Children of this module, so that they reach the private state of [`Terminal`].
+// Children of this module, so that they reach the private state of [`Terminal`] (and, for
+// `procs`, the private `tabs::TabId`).
+#[path = "agents.rs"]
+mod agents;
 #[path = "chrome.rs"]
 mod chrome;
+#[path = "deadline.rs"]
+mod deadline;
 #[path = "input.rs"]
 mod input;
+#[path = "procs.rs"]
+mod procs;
 #[path = "tabs.rs"]
 mod tabs;
 #[path = "views.rs"]
