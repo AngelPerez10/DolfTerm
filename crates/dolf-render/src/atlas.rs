@@ -266,7 +266,8 @@ impl GlyphAtlas {
     /// # Errors
     /// `RenderError::Hresult(E_INVALIDARG)` if `gpu` is not the device that created the atlas
     /// (nothing is drawn); `RenderError::DeviceLost` if the device is gone; `RenderError::Hresult`
-    /// if Direct2D fails. On failure the queued glyphs stay queued.
+    /// if Direct2D fails. On failure the queued glyphs stay queued (the box tiles already computed
+    /// are dropped and computed again by the next flush).
     pub fn flush(&mut self, gpu: &Gpu) -> Result<(), RenderError> {
         ensure_same_device(&self.device, gpu)?;
         if self.pending.is_empty() {

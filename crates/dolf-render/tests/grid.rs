@@ -701,6 +701,30 @@ fn box_glyph_fills_the_slot_the_shader_samples() {
 }
 
 #[test]
+fn box_glyph_styles_share_one_atlas_slot() {
+    // A one-cell atlas: '█' normal, bold, italic and bold italic in one frame. The four share
+    // one tile, so all of them are drawn; a tile per style would not fit and leave cells empty.
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = GridRenderer::with_atlas_capacity(
+        &gpu,
+        &TextSystem::new().unwrap(),
+        FontSpec::terminal(96),
+        1,
+    )
+    .unwrap();
+    let frame = frame_without_cursor(5, 1, "\x1b[97m█\x1b[1m█\x1b[3m█\x1b[22m█".as_bytes());
+    let img = draw(&gpu, &mut r, &frame, true);
+    for col in 0..4 {
+        let off = pixels_off(&r, &img, col..col + 1, 0..1, [0xff, 0xff, 0xff]);
+        assert!(
+            off.is_empty(),
+            "column {col}: {} pixels not white",
+            off.len()
+        );
+    }
+}
+
+#[test]
 fn styles_and_wide_keys_draw_the_same_shape() {
     // '█' normal (column 0), bold (1) and italic (2); a wide '▀' in columns 4-5.
     let mut frame =

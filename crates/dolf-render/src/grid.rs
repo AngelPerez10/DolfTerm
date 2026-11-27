@@ -464,6 +464,12 @@ impl GridRenderer {
     /// drawn by hand into the grayscale atlas (`boxdraw`), so they are never classified.
     fn glyph_slot(&mut self, gpu: &Gpu, key: GlyphKey) -> Result<(AtlasSlot, bool), RenderError> {
         if boxdraw::is_box_glyph(key.ch) {
+            // Hand-drawn shapes ignore bold and italic: one tile per character and width.
+            let key = GlyphKey {
+                bold: false,
+                italic: false,
+                ..key
+            };
             return self.atlas.get_or_insert(key).map(|slot| (slot, false));
         }
         if let Some(slot) = self.color.as_mut().and_then(|c| c.lookup(key)) {
