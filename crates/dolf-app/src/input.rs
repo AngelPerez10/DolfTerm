@@ -766,6 +766,14 @@ impl Terminal {
     }
 }
 
+/// Whether `command` acts on the panes of a tab (not wired yet: every tab has one pane).
+fn is_pane_command(command: Command) -> bool {
+    matches!(
+        command,
+        Command::SplitAuto | Command::SplitDown | Command::SplitRight | Command::FocusPane(_)
+    )
+}
+
 #[cfg(test)]
 mod paste_dialog_tests {
     use super::{confirm_body, prepare_paste};
@@ -1012,12 +1020,4 @@ mod keyboard_tests {
             record(0, 0xE9, false)
         ]));
     }
-}
-
-/// Whether `command` acts on the panes of a tab (not wired yet: every tab has one pane).
-fn is_pane_command(command: Command) -> bool {
-    matches!(
-        command,
-        Command::SplitAuto | Command::SplitDown | Command::SplitRight | Command::FocusPane(_)
-    )
 }

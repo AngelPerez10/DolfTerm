@@ -1,8 +1,9 @@
 //! The split panes of a tab: a binary tree of panes, its pixel layout, separator drags, focus
 //! moves between neighbours and hit testing (E12).
 //!
-//! Pure arithmetic in physical client pixels; no sessions, windows or GPU. A [`PaneLayout`] (and
-//! the [`Separator`] node indices in it) is valid only until the tree next changes.
+//! Pure arithmetic in physical client pixels; no sessions, windows or GPU. The rects of a
+//! [`PaneLayout`] are valid only until the tree next changes; a [`Separator`] names its split by
+//! the panes on either side, so a stale one drags that same split or nothing.
 
 use dolf_window::RectPx;
 
@@ -43,8 +44,11 @@ pub struct Separator {
     pub rect: RectPx,
     /// The split whose halves it divides.
     pub dir: SplitDir,
-    /// The split node in the tree, for [`PaneTree::drag`].
-    pub node: usize,
+    /// The split it belongs to, for [`PaneTree::drag`]: the last pane (in reading order) of its
+    /// left or top half and the first pane of its right or bottom half. A split is the only
+    /// boundary between those two consecutive panes, so this key names the same split (or none)
+    /// whatever else is later split or closed.
+    pub between: (PaneId, PaneId),
 }
 
 /// Where every pane and separator of a tree lies in an area.
@@ -212,13 +216,15 @@ impl PaneTree {
         let mut layout = PaneLayout::default();
         self.walk_nodes(0, &mut |i, kind| match kind {
             Kind::Leaf(id) => layout.panes.push((id, rects[i])),
-            Kind::Split { dir, a, .. } => {
+            Kind::Split { dir, a, b, .. } => {
                 let sep = separator_rect(rects[i], rects[a], dir, sep_px);
-                layout.separators.push(Separator {
-                    rect: sep,
-                    dir,
-                    node: i,
-                });
+                if let (Some(first), Some(second)) = (self.last_leaf(a), self.first_leaf(b)) {
+                    layout.separators.push(Separator {
+                        rect: sep,
+                        dir,
+                        between: (first, second),
+                    });
+                }
             }
         });
         layout
@@ -227,12 +233,16 @@ impl PaneTree {
     /// Moves the separator `sep` (from a layout of this tree in `area`) so its line starts at
     /// `to_px` (x for a `Right` split, y for `Down`). The move stops where any pane of either
     /// half would drop below [`MIN_COLS`] x [`MIN_ROWS`] cells of size `cell` (a pane already
-    /// smaller is not made smaller); when the split cannot hold two minimum panes nothing moves.
+    /// smaller is not made smaller); when the split cannot hold two minimum panes, or the split
+    /// `sep` names no longer exists, nothing moves.
     pub fn drag(&mut self, sep: &Separator, to_px: i32, area: RectPx, cell: (u32, u32)) {
+        let Some(node_index) = self.split_between(sep.between) else {
+            return;
+        };
         let Some(Node {
             kind: Kind::Split { dir, a, .. },
             ..
-        }) = self.nodes.get(sep.node).copied()
+        }) = self.nodes.get(node_index).copied()
         else {
             return;
         };
@@ -245,7 +255,7 @@ impl PaneTree {
         })
         .unwrap_or(0);
         let rects = self.rects(area, sep_px);
-        let node = rects[sep.node];
+        let node = rects[node_index];
         let (origin, span) = along(node, dir);
         let avail = (span - clamp_sep(sep_px, span)).max(0);
         let (cw, ch) = (cell.0.max(1), cell.1.max(1));
@@ -260,7 +270,7 @@ impl PaneTree {
         let wanted = (i64::from(to_px) - i64::from(origin)).clamp(0, i64::from(avail));
         let wanted = i32::try_from(wanted).unwrap_or(current);
         let before: Vec<(usize, (u16, u16))> = self
-            .subtree_leaves(sep.node)
+            .subtree_leaves(node_index)
             .into_iter()
             .map(|i| (i, cells(rects[i], cell)))
             .collect();
@@ -270,7 +280,7 @@ impl PaneTree {
         let mut size = wanted;
         loop {
             let mut next = self.clone();
-            next.set_ratio(sep.node, size, avail);
+            next.set_ratio(node_index, size, avail);
             let after = next.rects(area, sep_px);
             let ok = before.iter().all(|&(i, (c0, r0))| {
                 let (c, r) = cells(after[i], cell);
@@ -332,8 +342,8 @@ impl PaneTree {
         best.map(|(_, _, _, id)| id)
     }
 
-    /// What lies under `p`. A separator wins within its grab zone: `grab_px` pixels across,
-    /// centred on its line, along its whole length.
+    /// What lies under `p`. A separator wins within its grab zone: up to `grab_px / 2` pixels
+    /// either side of its line (±3 px for 6 px), along its whole length.
     #[must_use]
     pub fn hit(layout: &PaneLayout, p: (i32, i32), grab_px: u32) -> Option<PaneHit> {
         let (x, y) = (i64::from(p.0), i64::from(p.1));
@@ -357,7 +367,7 @@ impl PaneTree {
             }
             let end = start + thick - 1;
             let dist = (start - across).max(across - end).max(0);
-            let inside = dist == 0 || 2 * dist + thick <= i64::from(grab_px);
+            let inside = 2 * dist <= i64::from(grab_px);
             if inside && best.is_none_or(|(d, _)| dist < d) {
                 best = Some((dist, i));
             }
@@ -374,6 +384,25 @@ impl PaneTree {
 
     fn leaf(&self, pane: PaneId) -> Option<usize> {
         self.nodes.iter().position(|n| n.kind == Kind::Leaf(pane))
+    }
+
+    /// The split node whose halves meet between `between.0` and `between.1`.
+    fn split_between(&self, between: (PaneId, PaneId)) -> Option<usize> {
+        self.nodes.iter().position(|n| match n.kind {
+            Kind::Split { a, b, .. } => {
+                self.last_leaf(a) == Some(between.0) && self.first_leaf(b) == Some(between.1)
+            }
+            Kind::Leaf(_) => false,
+        })
+    }
+
+    fn last_leaf(&self, mut i: usize) -> Option<PaneId> {
+        loop {
+            match self.nodes.get(i)?.kind {
+                Kind::Leaf(id) => return Some(id),
+                Kind::Split { b, .. } => i = b,
+            }
+        }
     }
 
     fn first_leaf(&self, mut i: usize) -> Option<PaneId> {

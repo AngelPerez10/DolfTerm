@@ -91,9 +91,11 @@ fn split_is_refused_below_the_minimum_or_at_eight() {
     }
     assert_eq!(t.len(), MAX_PANES);
     let before = t.leaves();
+    let before_layout = t.layout(big, 1);
     assert!(!t.split(PaneId(0), SplitDir::Down, PaneId(100), big, CELL));
     assert_eq!(t.leaves(), before);
-    assert_eq!(t.layout(big, 1), t.layout(big, 1));
+    assert_eq!(t.layout(big, 1), before_layout);
+    assert!(!t.contains(PaneId(100)));
 }
 
 #[test]
@@ -111,6 +113,21 @@ fn remove_collapses_and_returns_the_sibling() {
     assert_eq!(t.remove(A), Some(B));
     assert_eq!(t.leaves(), vec![B, C]);
     assert_eq!(rect_of(&t.layout(area, 1), B).w, 1000);
+    // A surviving subtree keeps its own ratio.
+    let mut t = a_right_of_b_over_c(area);
+    let inner = t
+        .layout(area, 1)
+        .separators
+        .into_iter()
+        .find(|s| s.dir == SplitDir::Down)
+        .expect("inner");
+    t.drag(&inner, 400, area, CELL);
+    let l = t.layout(area, 1);
+    let (b_h, c_h) = (rect_of(&l, B).h, rect_of(&l, C).h);
+    assert_eq!((b_h, c_h), (400, 199));
+    assert_eq!(t.remove(A), Some(B));
+    let l = t.layout(area, 1);
+    assert_eq!((rect_of(&l, B).h, rect_of(&l, C).h), (b_h, c_h));
     // The root (the only pane) is never removed.
     let mut t = PaneTree::new(A);
     assert_eq!(t.remove(A), None);
@@ -167,7 +184,24 @@ fn drag_stops_at_the_minimum() {
     let sep = l.separators[0];
     t.drag(&sep, 600, area, CELL);
     assert_eq!(rect_of(&t.layout(area, 1), A).w, 600);
-    // A nested split keeps its own minimum when an outer separator moves.
+    // Dragging an outer separator stops at the minimum of the panes inside the half it shrinks,
+    // not at the minimum of the half itself: `[A | [B | C]]`, outer separator pushed right.
+    let mut t = PaneTree::new(A);
+    assert!(t.split(A, SplitDir::Right, B, area, CELL));
+    assert!(t.split(B, SplitDir::Right, C, area, CELL));
+    let outer = t
+        .layout(area, 1)
+        .separators
+        .into_iter()
+        .find(|s| s.between == (A, B))
+        .expect("outer");
+    t.drag(&outer, 10_000, area, CELL);
+    let l = t.layout(area, 1);
+    let (b_w, c_w) = (rect_of(&l, B).w, rect_of(&l, C).w);
+    assert_eq!(b_w.min(c_w), 200, "20 columns exactly: {b_w} {c_w}");
+    assert!(b_w >= 200 && c_w >= 200);
+    assert_eq!(rect_of(&l, A).w, 1000 - 1 - b_w - 1 - c_w);
+    // Dragging an inner separator stops at the minimum of its own halves.
     let mut t = a_right_of_b_over_c(area);
     let mut l = t.layout(area, 1);
     let inner = l
@@ -187,14 +221,53 @@ fn drag_stops_at_the_minimum() {
     let before = t.layout(tiny, 1);
     t.drag(&sep, 0, tiny, CELL);
     assert_eq!(t.layout(tiny, 1), before);
-    // A separator from another tree (unknown node) is ignored.
+    // A separator naming no split of this tree is ignored.
     let bogus = Separator {
         rect: rect(0, 0, 1, 1),
         dir: SplitDir::Right,
-        node: 77,
+        between: (PaneId(77), PaneId(78)),
     };
     t.drag(&bogus, 0, area, CELL);
     assert_eq!(t.layout(tiny, 1), before);
+}
+
+#[test]
+fn a_stale_separator_never_drags_another_split() {
+    let area = rect(0, 0, 1000, 600);
+    // `[A | [B | C]]`: both splits run the same way.
+    let build = || {
+        let mut t = PaneTree::new(A);
+        assert!(t.split(A, SplitDir::Right, B, area, CELL));
+        assert!(t.split(B, SplitDir::Right, C, area, CELL));
+        t
+    };
+    let seps = |t: &PaneTree| t.layout(area, 1).separators;
+    let outer = |t: &PaneTree| seps(t).into_iter().find(|s| s.between == (A, B));
+    let inner = |t: &PaneTree| seps(t).into_iter().find(|s| s.between == (B, C));
+
+    // The outer split goes away with A: its stale separator moves nothing (the `B | C` split
+    // now sitting where the outer one was must not move).
+    let mut t = build();
+    let stale = outer(&t).expect("outer");
+    assert_eq!(t.remove(A), Some(B));
+    let before = t.layout(area, 1);
+    t.drag(&stale, 0, area, CELL);
+    assert_eq!(t.layout(area, 1), before);
+    t.drag(&stale, 900, area, CELL);
+    assert_eq!(t.layout(area, 1), before);
+
+    // The inner split survives the removal of an unrelated pane: its stale separator still
+    // moves it, and only it.
+    let mut t = build();
+    let stale = inner(&t).expect("inner");
+    assert!(t.split(A, SplitDir::Down, PaneId(4), area, CELL));
+    assert_eq!(t.remove(PaneId(4)), Some(A));
+    let a_before = rect_of(&t.layout(area, 1), A);
+    t.drag(&stale, 0, area, CELL);
+    let l = t.layout(area, 1);
+    assert_eq!(rect_of(&l, A), a_before, "the outer split did not move");
+    assert_eq!(rect_of(&l, B).w, 200, "the inner split did");
+    assert!(inner(&t).is_some() && outer(&t).is_some());
 }
 
 #[test]
@@ -213,6 +286,14 @@ fn hit_prefers_the_separator_grab_zone() {
         PaneTree::hit(&l, (x + 2, 300), 6),
         Some(PaneHit::Separator(0))
     );
+    // The zone is ±3 px of the line: 3 px away still grabs, 4 px reaches the pane.
+    for dx in [-3, 3] {
+        assert_eq!(
+            PaneTree::hit(&l, (x + dx, 300), 6),
+            Some(PaneHit::Separator(0)),
+            "{dx}"
+        );
+    }
     assert_eq!(PaneTree::hit(&l, (x - 4, 300), 6), Some(PaneHit::Pane(A)));
     assert_eq!(PaneTree::hit(&l, (x + 4, 300), 6), Some(PaneHit::Pane(B)));
     assert_eq!(PaneTree::hit(&l, (x, 700), 6), None);

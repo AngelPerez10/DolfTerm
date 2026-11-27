@@ -100,7 +100,9 @@ pub fn tab_chord(k: &KeyInput) -> Option<Command> {
 
 /// The pane command of a key-down, auto-repeat or not: `Alt` alone as modifier (never `Ctrl` or
 /// `AltGr`), with `Shift` for the splits and without it for the focus moves. A split chord is
-/// always consumed by the UI; a focus chord only when the tab has more than one pane.
+/// always consumed by the UI. This returns `FocusPane` whatever the pane count, so the caller
+/// must consume a focus chord only when the tab has more than one pane (with one, `Alt+arrows`
+/// reach the shell).
 #[must_use]
 pub fn pane_chord(k: &KeyInput) -> Option<Command> {
     let m = k.mods;
