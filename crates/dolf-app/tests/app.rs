@@ -1611,12 +1611,19 @@ fn fake_claude(app: &Dolfterm) -> PathBuf {
 
 /// The command line that runs the fake agent with `steps`. Always by its full path: a bare
 /// `claude.exe` may find the real Claude Code on `PATH` (cmd skips the current folder when
-/// `NoDefaultCurrentDirectoryInExePath` is set), and the real one must never run.
+/// `NoDefaultCurrentDirectoryInExePath` is set), and the real one must never run. The path
+/// must be absolute and free of `"` (it would end the quoting) and `%` (cmd expands it).
 #[cfg(debug_assertions)]
 fn run_fake(app: &Dolfterm, steps: &str) -> String {
     let path = fake_claude(app);
     assert!(path.is_file());
-    format!("\"{}\" {steps}\r", path.display())
+    assert!(path.is_absolute(), "the fake agent path is not absolute");
+    let shown = path.display().to_string();
+    assert!(
+        !shown.contains(['"', '%']),
+        "the fake agent path has a quote or a percent sign"
+    );
+    format!("\"{shown}\" {steps}\r")
 }
 
 /// The sidebar rows now, one `tab=<i> logo=<idx|terminal> status=<idle|working|done>` each.
@@ -1686,13 +1693,14 @@ fn fake_claude_with_osc_shows_working_then_done() {
     wait_shell_ready(&app, hwnd);
     install_fake_claude(&app);
     assert!(has_row(&rows(&app, hwnd).unwrap(), 0, "terminal", "idle"));
-    // Seen by a snapshot during the first wait; then the OSC decides: Working through 4 s of
-    // silence (longer than the calm), and Done while it keeps printing.
+    // Seen by a snapshot during the first wait; then the OSC decides: Working through 6 s of
+    // silence (twice the calm, with room for a late first sight under load), and Done while it
+    // keeps printing.
     app.type_text(
         hwnd,
         &run_fake(
             &app,
-            "banner wait:4000 osc:3 wait:4000 osc:0 text:3000 wait:10000",
+            "banner wait:4000 osc:3 wait:6000 osc:0 text:3000 wait:10000",
         ),
     );
     let working = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "working"));
@@ -1703,7 +1711,7 @@ fn fake_claude_with_osc_shows_working_then_done() {
     thread::sleep(Duration::from_millis(3000));
     let still = rows(&app, hwnd).unwrap();
     assert!(has_row(&still, 0, CLAUDE, "working"), "{still:?}");
-    let done = wait_rows(&app, hwnd, Duration::from_secs(4), |r| {
+    let done = wait_rows(&app, hwnd, Duration::from_secs(6), |r| {
         has_row(r, 0, CLAUDE, "done")
     });
     assert!(done.is_ok(), "never done: {done:?}");
@@ -1725,7 +1733,7 @@ fn fake_claude_without_osc_uses_output_activity() {
     install_fake_claude(&app);
     app.type_text(
         hwnd,
-        &run_fake(&app, "banner wait:5000 text:1500 wait:20000"),
+        &run_fake(&app, "banner wait:5000 text:3000 wait:20000"),
     );
     // Seen while silent: the agent's logo, nothing to say yet.
     let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
@@ -1735,8 +1743,9 @@ fn fake_claude_without_osc_uses_output_activity() {
     });
     assert!(working.is_ok(), "never working: {working:?}");
     let started = std::time::Instant::now();
-    // The text lasts 1.5 s, then 3 s of calm: Done.
-    let done = wait_rows(&app, hwnd, Duration::from_secs(8), |r| {
+    // The text lasts 3 s, then 3 s of calm: Done, at least 3 s after Working was first seen
+    // even if that sight came 1.5 s late.
+    let done = wait_rows(&app, hwnd, Duration::from_secs(10), |r| {
         has_row(r, 0, CLAUDE, "done")
     });
     assert!(done.is_ok(), "never done: {done:?}");

@@ -1,5 +1,5 @@
 //! Differential property tests: the guard against a raw `vte` parser fed the unguarded stream.
-use super::{MAX_OSC_BYTES, OscGuard};
+use super::{MAX_OSC_BYTES, OscGuard, ignored_in_osc};
 use alacritty_terminal::vte::{Params, Parser, Perform};
 use proptest::prelude::*;
 
@@ -67,13 +67,26 @@ fn byte() -> impl Strategy<Value = u8> {
     ]
 }
 
+/// Whether `input` may hold an OSC 9;4, which the guard consumes on purpose: `]9;4` once the C0
+/// bytes ignored inside an OSC are left out (a superset of the real ones).
+fn may_hold_progress(input: &[u8]) -> bool {
+    let kept: Vec<u8> = input
+        .iter()
+        .copied()
+        .filter(|&b| !ignored_in_osc(b))
+        .collect();
+    kept.windows(4).any(|w| w == b"]9;4")
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
 
-    /// With only small OSCs the guard is invisible to the parser, whatever the chunking.
+    /// With only small OSCs, none of them an OSC 9;4, the guard is invisible to the parser,
+    /// whatever the chunking.
     #[test]
     fn guard_is_transparent_for_small_oscs(
-        input in proptest::collection::vec(byte(), 0..120),
+        input in proptest::collection::vec(byte(), 0..120)
+            .prop_filter("an OSC 9;4 is consumed by design", |i| !may_hold_progress(i)),
         chunk in 1usize..8,
     ) {
         let input = [input.as_slice(), FLUSH].concat();
@@ -116,8 +129,8 @@ proptest! {
         prop_assert_eq!(guarded(&hostile, chunk), raw(&expected_input));
     }
 
-    /// An OSC 9;4, valid or not, never reaches the parser: it behaves as if replaced by `ESC \`,
-    /// and only a valid one ended by BEL or `ESC \` is reported.
+    /// An OSC 9;4, valid or not, never reaches the parser: it behaves as if replaced by `ESC \`.
+    /// (Which ones are reported is checked by the unit tests and `tests/progress.rs`.)
     #[test]
     fn progress_osc_is_equivalent_to_an_st(
         prefix in proptest::collection::vec(byte(), 0..40),

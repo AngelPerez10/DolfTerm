@@ -107,6 +107,16 @@ fn osc_9_4_split_across_reads_is_parsed() {
 }
 
 #[test]
+fn osc_9_4_after_an_escape_already_delivered_is_parsed() {
+    // ESC then a C0 byte: the guard delivers the ESC (the parser stays in Escape), so the OSC
+    // is buffered from its `]` alone.
+    let mut t = term();
+    t.advance(b"ab\x1b\x05]9;4;1;50\x07cd");
+    assert_eq!(progress_events(&mut t), [Progress::Normal(50)]);
+    assert_eq!(t.screen_text(), "abcd");
+}
+
+#[test]
 fn osc_9_4_does_not_disturb_an_interrupted_sequence() {
     // `ESC ]` aborts a half CSI in the parser; dropping the OSC must not let the CSI resume.
     let mut t = term();
