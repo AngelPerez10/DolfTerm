@@ -14,6 +14,7 @@ mod harden;
 pub mod metrics;
 pub mod os;
 pub mod paths;
+pub mod process;
 pub mod shells;
 pub mod system;
 
