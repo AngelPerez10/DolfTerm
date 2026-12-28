@@ -11,6 +11,7 @@ mod palette;
 mod paste;
 mod render;
 mod sanitize;
+mod search;
 mod terminal;
 mod win32_input;
 
@@ -27,6 +28,9 @@ pub use osc_guard::{MAX_OSC_BYTES, Progress, ProgressReport, ShellReport};
 pub use paste::encode_paste;
 pub use render::{CellFlags, CursorShape, RenderCell, RenderCursor, RenderFrame, Rgb};
 pub use sanitize::MAX_TITLE_CHARS;
+pub use search::{
+    LiteralPattern, MAX_LITERAL_CHARS, MAX_SEARCH_MATCHES, MatchPoint, SearchScan, TextMatch,
+};
 pub use terminal::{
     ClipboardPolicy, CursorPos, GridSize, MAX_COLS, MAX_RESPONSE_BYTES_PER_ADVANCE, MAX_ROWS,
     MAX_SCROLLBACK_LINES, Terminal, TerminalConfig, TerminalEvent,
