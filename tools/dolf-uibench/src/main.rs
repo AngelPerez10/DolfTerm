@@ -55,13 +55,9 @@ use scenarios::{TYPED_KEYS, first_frame, idle, second_tab, typing};
 use stats::{key_summary, median, p95, probe_latencies};
 
 const EXIT_FAILURE: u8 = 1;
-
 const EXIT_USAGE: u8 = 2;
-
 const EXIT_UNSUPPORTED_OS: u8 = 3;
-
 const USAGE: &str = "usage: dolf-uibench [--exe <dolfterm.exe>]";
-
 const MIB: f64 = 1_048_576.0;
 
 /// Launches whose `first_frame_ms` is measured (the median is reported), after one discarded

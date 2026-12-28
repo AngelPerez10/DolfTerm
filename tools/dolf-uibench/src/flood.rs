@@ -15,9 +15,7 @@ pub(super) const VK_RETURN: u16 = 0x0D;
 
 /// UI-latency probes posted during the second flood, with marker values from [`FIRST_PROBE`].
 const FLOOD_PROBES: usize = 50;
-
 const FIRST_PROBE: usize = 2;
-
 pub(super) const FLOOD_BYTES: usize = 8 << 20;
 
 /// `dolf_config`'s default `scrollback_lines`, kept by the bench's configuration.
@@ -28,13 +26,9 @@ const FLOOD_BUSY_CPU: Duration = Duration::from_millis(10);
 
 /// The flood counts as over after [`FLOOD_QUIET`] with less CPU than this per [`SAMPLE`].
 const FLOOD_IDLE_CPU: Duration = Duration::from_millis(3);
-
 const FLOOD_QUIET: Duration = Duration::from_secs(1);
-
 const FLOOD_START_TIMEOUT: Duration = Duration::from_secs(10);
-
 const FLOOD_TIMEOUT: Duration = Duration::from_secs(180);
-
 const SAMPLE: Duration = Duration::from_millis(100);
 
 /// The flood's measurements.

@@ -19,7 +19,7 @@ use super::procedure::loword;
 use super::state::State;
 use super::{EX_STYLE, STYLE};
 use crate::WindowEvent;
-use crate::chrome::{self};
+use crate::chrome;
 
 /// Largest accepted client size per axis, in DIP.
 pub(super) const MAX_CLIENT_DIP: u32 = 16_384;

@@ -13,13 +13,9 @@ use progress::parse_progress;
 pub use progress::{Progress, ProgressReport};
 
 const ESC: u8 = 0x1b;
-
 const BEL: u8 = 0x07;
-
 const CAN: u8 = 0x18;
-
 const SUB: u8 = 0x1a;
-
 const BACKSLASH: u8 = 0x5c;
 
 /// Maximum size of one buffered OSC sequence, `ESC ]` included.

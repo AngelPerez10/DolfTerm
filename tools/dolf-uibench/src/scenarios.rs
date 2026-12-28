@@ -12,19 +12,12 @@ use super::{SETTLE, mib, ms};
 use dolf_uiprobe as ui_probe;
 
 pub(super) const MARK_IDLE_START: usize = 0;
-
 const MARK_IDLE_END: usize = 1;
-
 pub(super) const VK_ESCAPE: u16 = 0x1B;
-
 const IDLE_SETTLE: Duration = Duration::from_secs(5);
-
 const IDLE_WINDOW: Duration = Duration::from_secs(10);
-
 pub(super) const KEY_GAP: Duration = Duration::from_millis(40);
-
 pub(super) const TYPED_KEYS: usize = 200;
-
 const SECOND_TAB_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long a view tab may take to show its title.
@@ -32,13 +25,9 @@ const VIEW_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Window titles of the view tabs (the label before the `" — DolfTerm"` suffix).
 const NEW_SESSION_TITLE: &str = "New session";
-
 const USAGE_TITLE: &str = "Agent usage";
-
 pub(super) const WM_LBUTTONDOWN: u32 = 0x0201;
-
 pub(super) const WM_LBUTTONUP: u32 = 0x0202;
-
 pub(super) const MK_LBUTTON: usize = 0x0001;
 
 /// `first_frame_ms` of one launch that does nothing but start and close.

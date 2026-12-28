@@ -3,7 +3,7 @@
 //!
 //! `DOLF_UPDATE_GOLDENS=1` rewrites `tests/golden/ui_*.png`; otherwise every image is compared
 //! with its golden with a per-channel tolerance of 8 and at most 0.5 % bad pixels (as
-//! `tests/grid.rs`).
+//! `tests/grid`).
 #![allow(clippy::unwrap_used)]
 
 #[path = "../common/golden.rs"]

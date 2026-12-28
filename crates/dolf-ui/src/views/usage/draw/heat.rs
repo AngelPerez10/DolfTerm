@@ -12,11 +12,8 @@ use crate::views::usage::model::UsageSummary;
 
 /// Width of the weekday letters left of the heat map.
 const HEAT_LABEL_W: f32 = 17.0;
-
 const LEGEND_SQUARE: f32 = 10.0;
-
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
 const DAY_LETTERS: [&str; 7] = ["M", "T", "W", "T", "F", "S", "S"];
 
 /// Shade of each heat cell: 0 for no activity, then 1..=5 by quintile of the active cells.

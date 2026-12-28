@@ -16,9 +16,7 @@ use super::support::{SHIFT, assert_owned, hidden_window, point_lparam, post, rec
 
 /// `MK_*` flags of a mouse message's wParam (winuser.h).
 const MK_LBUTTON: usize = 0x0001;
-
 const MK_RBUTTON: usize = 0x0002;
-
 const MK_SHIFT: usize = 0x0004;
 
 /// `HTCLIENT` hit-test code.

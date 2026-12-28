@@ -13,35 +13,20 @@ use super::support::{assert_owned, point_lparam, send};
 // --- Custom title bar (milestone 3.3a, S16) -------------------------------------------------
 
 pub(super) const WM_NCCALCSIZE: u32 = 0x0083;
-
 const WM_NCHITTEST: u32 = 0x0084;
-
 pub(super) const WM_NCMOUSEMOVE: u32 = 0x00A0;
-
 pub(super) const WM_NCLBUTTONDOWN: u32 = 0x00A1;
-
 pub(super) const WM_NCLBUTTONUP: u32 = 0x00A2;
-
 pub(super) const WM_NCMOUSELEAVE: u32 = 0x02A2;
-
 pub(super) const WM_GETMINMAXINFO: u32 = 0x0024;
-
 pub(super) const WM_GETICON: u32 = 0x007F;
-
 pub(super) const HTCAPTION: usize = 2;
-
 pub(super) const HTLEFT: isize = 10;
-
 pub(super) const HTTOP: isize = 12;
-
 pub(super) const HTMINBUTTON: usize = 8;
-
 pub(super) const HTMAXBUTTON: usize = 9;
-
 pub(super) const HTCLOSE: usize = 20;
-
 pub(super) const ICON_SMALL: usize = 0;
-
 pub(super) const ICON_BIG: usize = 1;
 
 /// Client size of the custom-frame test windows, in DIP (above the 640 x 400 minimum).

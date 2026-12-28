@@ -5,13 +5,9 @@ use dolf_window::WindowEvent;
 use super::support::{hidden_window, record, send};
 
 const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
-
 const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
-
 const WM_IME_COMPOSITION: u32 = 0x010F;
-
 const GCS_COMPSTR: isize = 0x0008;
-
 const GCS_RESULTSTR: isize = 0x0800;
 
 #[test]

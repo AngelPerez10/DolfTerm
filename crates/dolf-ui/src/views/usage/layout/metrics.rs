@@ -72,5 +72,4 @@ pub(super) const ESC_H: f32 = 20.0;
 pub(super) const TITLE_MIN_W: f32 = 160.0;
 /// Height of the empty-state message and its note.
 pub(super) const EMPTY_NOTE_H: f32 = 44.0;
-
 pub(super) const RANGES: [Range; 4] = [Range::Days7, Range::Days30, Range::Days90, Range::All];

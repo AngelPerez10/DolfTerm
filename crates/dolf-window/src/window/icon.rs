@@ -1,6 +1,6 @@
 //! The window icons, sized for its DPI.
 
-use std::ptr::{self};
+use std::ptr;
 
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;

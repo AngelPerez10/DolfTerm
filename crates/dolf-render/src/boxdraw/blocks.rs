@@ -4,11 +4,8 @@ use super::Rect;
 
 /// Quadrant bits.
 const TL: u8 = 1;
-
 const TR: u8 = 2;
-
 const BL: u8 = 4;
-
 const BR: u8 = 8;
 
 /// `k` eighths of `n` pixels, rounded, with a minimum of one pixel when `k > 0` and `n > 0`.

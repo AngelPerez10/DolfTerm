@@ -14,9 +14,7 @@ use super::{mib, wait_file};
 use dolf_uiprobe as ui_probe;
 
 const MARK: &str = "DolfTerm.MetricsMark";
-
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
-
 const EXIT_TIMEOUT: Duration = Duration::from_secs(6);
 
 /// The window of the launched app. Every post goes through `dolf-uiprobe`, which refuses (and

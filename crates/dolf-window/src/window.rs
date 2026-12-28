@@ -150,7 +150,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 const STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE = WS_OVERLAPPEDWINDOW;
-
 const EX_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(0);
 
 thread_local! {

@@ -99,7 +99,7 @@ por defecto es Cancelar. Un pegado de más de 4 MiB se rechaza con un aviso.
 ## Comandos
 
 ```powershell
-cargo xtask ci          # fmt, clippy (pedantic), tests, cargo-deny y shaders --check
+cargo xtask ci          # longitud de archivos, fmt, clippy (pedantic), tests, cargo-deny, shaders e iconos
 cargo xtask bench       # benchmarks contra los presupuestos de benches/budgets.toml
 cargo run -p dolf-probe -- --list-shells
 cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r\n"

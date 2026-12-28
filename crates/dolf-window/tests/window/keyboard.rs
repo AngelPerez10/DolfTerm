@@ -10,7 +10,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::support::{TIMEOUT, Watchdog, hidden_window, post, record};
 
 const VK_LEFT: u16 = 0x25;
-
 const VK_F4: u16 = 0x73;
 
 /// Bit 29 of a key message's lParam: the Alt key was down (context code).
@@ -221,11 +220,8 @@ const KEY_UP_BITS: isize = (1 << 30) | (1 << 31);
 /// `dwControlKeyState` bits that come from the keyboard toggles (`NumLock`, `ScrollLock`,
 /// `CapsLock`), whose state depends on the machine running the tests.
 const TOGGLE_BITS: u32 = 0x20 | 0x40 | 0x80;
-
 const ENHANCED_KEY: u32 = 0x100;
-
 const WM_KEYUP: u32 = 0x0101;
-
 const WM_SYSKEYUP: u32 = 0x0105;
 
 fn key_ups(events: &[WindowEvent]) -> Vec<KeyInput> {

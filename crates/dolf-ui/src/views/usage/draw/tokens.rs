@@ -11,7 +11,6 @@ use crate::views::usage::model::UsageSummary;
 
 /// Width of the scale column left of TOKENS BY DAY.
 const TOKENS_AXIS_W: f32 = 60.0;
-
 const TOKENS_AXIS_GAP: f32 = 16.0;
 
 pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empty: bool) {

@@ -3,6 +3,7 @@
 
 mod budgets;
 mod icons;
+mod lines;
 mod shaders;
 
 use std::process::{Command, ExitCode};
@@ -62,7 +63,8 @@ fn main() -> anyhow::Result<ExitCode> {
             "usage: cargo xtask <command>
 
 commands:
-  ci                 run fmt, clippy, test, deny, shaders --check and icons --check
+  ci                 run the file-length check, fmt, clippy, test, deny, shaders --check and
+                     icons --check
   shaders [--check]  compile the dolf-render HLSL into the versioned .cso files
                      (--check: fail if they are out of date)
   icons [--check]    rasterise assets/icon/dolfterm.svg into the versioned .ico and .res
@@ -74,6 +76,8 @@ commands:
 }
 
 fn ci() -> anyhow::Result<()> {
+    println!("==> source file lengths");
+    lines::check(Path::new("."))?;
     for step in CI_STEPS {
         let line = step.join(" ");
         println!("==> {line}");

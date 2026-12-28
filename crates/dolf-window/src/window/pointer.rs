@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::geometry::{client_extent, frame_px, is_zoomed};
 use super::keyboard::key_down;
 use super::state::{MoveEvent, Pointer, State};
-use crate::chrome::{self};
+use crate::chrome;
 use crate::events::low_word;
 use crate::mouse::{ClickRules, DRAG_TIMER_MS, DragTimer, TimerChange, WheelLines};
 use crate::{KeyMods, MouseButton, MouseButtons, WindowEvent};
@@ -27,7 +27,6 @@ pub(super) const DRAG_TIMER_ID: usize = 2;
 
 /// `MK_*` flags in the low word of a mouse message's wParam (winuser.h).
 const MK_SHIFT: u16 = 0x0004;
-
 const MK_CONTROL: u16 = 0x0008;
 
 /// Asks for the `WM_MOUSELEAVE` that reports the pointer leaving the client area, unless one

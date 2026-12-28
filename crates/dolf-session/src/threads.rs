@@ -16,7 +16,7 @@ mod reader;
 mod shared;
 
 use std::any::Any;
-use std::io::{self};
+use std::io;
 use std::sync::mpsc::Sender;
 use std::thread::{self, JoinHandle};
 

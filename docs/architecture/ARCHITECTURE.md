@@ -996,11 +996,20 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 
 ## 10. Calidad y flujo de trabajo
 
-- `cargo xtask ci` = `fmt --check` + `clippy --workspace --all-targets -D warnings` +
-  `test --workspace` + `cargo deny check` + `cargo xtask shaders --check` (shaders
-  precompilados al día) + `cargo xtask icons --check` (`.ico` y `.res` al día, desde el 3.3a).
-  Obligatorio en verde antes de cada commit.
-- Commits convencionales (`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `perf:`), en inglés.
+- `cargo xtask ci` = longitud de los archivos + `fmt --check` + `clippy --workspace
+  --all-targets -D warnings` + `test --workspace` + `cargo deny check` + `cargo xtask shaders
+  --check` (shaders precompilados al día) + `cargo xtask icons --check` (`.ico` y `.res` al día,
+  desde el 3.3a). Obligatorio en verde antes de cada commit.
+- **Archivos pequeños, una responsabilidad por archivo.** Ningún `.rs` pasa de 500 líneas (lo
+  comprueba el CI); lo normal es quedarse por debajo de 400. Las pruebas unitarias largas van en
+  un `tests.rs` hermano, y las de integración, repartidas por área en `tests/<binario>/`. Un
+  módulo que crece se divide en submódulos con nombre propio, nunca en «parte 1» y «parte 2».
+- `dolf-app` separa por módulos lo que hace `Terminal`: `app/startup` arranca, `app/events`
+  reparte los eventos de la ventana, `app/wake` los de los hilos, `app/frame` dibuja, y `app/tabs`,
+  `app/input`, `app/views`, `app/chrome` y `app/usage` llevan cada uno su parte. Son hijos de
+  `app`, así que ven el estado privado de `Terminal` sin hacerlo público.
+- Commits convencionales (`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `perf:`, `refactor:`), en
+  español desde el 2026-12-28.
 - Ejecución: cada tarea del plan la implementa un subagente Claude y otro la revisa. Nunca
   dos agentes editan los mismos archivos a la vez. Auditoría técnica al cerrar cada fase.
 - Pruebas que necesitan Git Bash, PowerShell 7 o WSL se **saltan con un mensaje** si la

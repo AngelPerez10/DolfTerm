@@ -13,7 +13,6 @@ use super::{Control, Worker, panic_message, spawn_named};
 use crate::session::READ_CHUNK;
 
 const READER_STACK: usize = 256 * 1024;
-
 const WAITER_STACK: usize = 64 * 1024;
 
 /// Spawns `dolf-reader-<id>`. On failure the reader is dropped with the closure.

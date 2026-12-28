@@ -14,21 +14,13 @@ pub(super) const RECORD_BYTES: u32 = 16;
 
 // `pos_flags` bits (`shaders/grid.hlsl`).
 const F_UNDERLINE: u32 = 1 << 24;
-
 const F_STRIKE: u32 = 1 << 25;
-
 const F_WIDE: u32 = 1 << 26;
-
 const F_NO_GLYPH: u32 = 1 << 27;
-
 const CURSOR_SHIFT: u32 = 28;
-
 const F_COLOR: u32 = 1 << 30;
-
 const CURSOR_OUTLINE: u32 = 1;
-
 const CURSOR_UNDERLINE: u32 = 2;
-
 const CURSOR_BEAM: u32 = 3;
 
 /// One cell record: `glyph_xy`, `fg_rgba`, `bg_rgba`, `pos_flags`.

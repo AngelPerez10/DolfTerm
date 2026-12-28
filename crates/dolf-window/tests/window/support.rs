@@ -19,7 +19,6 @@ pub(super) const SENTINEL: u32 = 1;
 
 /// Marker value posted by the watchdog when a test overruns its deadline.
 pub(super) const TIMEOUT: u32 = 0xDEAD;
-
 pub(super) const DEADLINE: Duration = Duration::from_secs(5);
 
 pub(super) fn hidden_options() -> WindowOptions {

@@ -1,0 +1,183 @@
+//! Drawing the session list.
+
+use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
+
+use super::parts::SidebarParts;
+use super::rows::{ListItem, display_title, list_items, live_groups, relative_age};
+use super::status::{STATUS, STATUS_OFFSET, draw_done_dot, draw_spinner};
+use super::{RowStatus, SessionRow};
+use crate::chrome::theme::{BG, DONE_GREEN, ICON, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY};
+use crate::chrome::{ChromeHit, ChromeState};
+
+/// Corner radius of the row fills.
+pub const ROW_RADIUS: f32 = 8.0;
+
+/// Side of the logos (rows and footer).
+pub const LOGO: f32 = 16.0;
+
+/// Offset of the row logo from the left edge of the row.
+pub const ROW_LOGO_X: f32 = 12.0;
+
+/// Offset of the row title (and of the button and search labels) from the left edge.
+pub const ROW_TITLE_X: f32 = 36.0;
+
+/// Space between the age and the right edge of a row.
+pub const ROW_AGE_PAD: f32 = 12.0;
+
+/// Space after a title before the text that follows it.
+pub const ROW_TITLE_GAP: f32 = 8.0;
+
+/// Offset and height of the title of a row with a status.
+const STATUS_TITLE_Y: f32 = 6.0;
+const STATUS_TITLE_H: f32 = 18.0;
+
+/// Offset and height of the status subtitle.
+const SUBTITLE_Y: f32 = 22.0;
+const SUBTITLE_H: f32 = 16.0;
+
+pub(super) fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeState) {
+    let items = list_items(parts.list, s);
+    if items.is_empty() {
+        draw_empty(c, parts.list);
+        return;
+    }
+    let groups = live_groups(s);
+    for item in items {
+        match item {
+            ListItem::Header { group, rect } => {
+                let name = groups.get(group).map_or("", |(name, _)| name.as_str());
+                c.text(
+                    RectF {
+                        x: rect.x + 6.0,
+                        w: (rect.w - 12.0).max(0.0),
+                        ..rect
+                    },
+                    name,
+                    TextStyle::Label,
+                    TEXT_SECONDARY,
+                    Align::Start,
+                );
+            }
+            ListItem::Row { row, rect } => draw_row(c, s, row, rect),
+        }
+    }
+}
+
+/// Whether `row` is the row of the active tab's focused pane.
+pub(super) fn is_active(s: &ChromeState, row: &SessionRow) -> bool {
+    row.tab == s.active && row.focused
+}
+
+fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
+    let view = &s.sidebar.rows[row];
+    let hovered = s.hover
+        == Some(ChromeHit::SessionRow {
+            tab: view.tab,
+            pane: view.pane,
+        });
+    let active = is_active(s, view);
+    let fill = if active {
+        TAB_ACTIVE
+    } else if hovered {
+        TAB_HOVER
+    } else {
+        BG
+    };
+    if fill != BG {
+        c.fill_round_rect(r, ROW_RADIUS, fill);
+    }
+    let logo = RectF {
+        x: r.x + ROW_LOGO_X,
+        y: r.y + (r.h - LOGO) / 2.0,
+        w: LOGO,
+        h: LOGO,
+    };
+    c.logo(view.logo, logo);
+    let status = RectF {
+        x: logo.x + logo.w - STATUS + STATUS_OFFSET,
+        y: logo.y - STATUS_OFFSET,
+        w: STATUS,
+        h: STATUS,
+    };
+    match view.status {
+        RowStatus::None => {}
+        RowStatus::Working { phase } => draw_spinner(c, status, phase, fill),
+        RowStatus::Done => draw_done_dot(c, status, fill),
+    }
+    let age = relative_age(view.age);
+    let age_w = c.measure(&age, TextStyle::Small).ceil();
+    let age_x = r.x + r.w - ROW_AGE_PAD - age_w;
+    c.text(
+        RectF {
+            x: age_x,
+            w: age_w,
+            ..r
+        },
+        &age,
+        TextStyle::Small,
+        TEXT_SECONDARY,
+        Align::End,
+    );
+    let fg: Color = if active { TEXT } else { ICON };
+    let column = RectF {
+        x: r.x + ROW_TITLE_X,
+        w: (age_x - ROW_TITLE_GAP - r.x - ROW_TITLE_X).max(0.0),
+        ..r
+    };
+    let subtitle = match view.status {
+        RowStatus::None => None,
+        RowStatus::Working { .. } => Some(("Working", TEXT_SECONDARY)),
+        RowStatus::Done => Some(("Done", DONE_GREEN)),
+    };
+    let title = display_title(&view.title, view.logo != LogoId::Terminal);
+    let Some((label, label_color)) = subtitle else {
+        c.text(column, title, TextStyle::Body, fg, Align::Start);
+        return;
+    };
+    c.text(
+        RectF {
+            y: r.y + STATUS_TITLE_Y,
+            h: STATUS_TITLE_H,
+            ..column
+        },
+        title,
+        TextStyle::Body,
+        fg,
+        Align::Start,
+    );
+    c.text(
+        RectF {
+            y: r.y + SUBTITLE_Y,
+            h: SUBTITLE_H,
+            ..column
+        },
+        label,
+        TextStyle::Small,
+        label_color,
+        Align::Start,
+    );
+}
+
+fn draw_empty(c: &mut dyn Canvas, list: RectF) {
+    let mid = list.y + list.h / 2.0;
+    let line = |y: f32| RectF {
+        x: list.x,
+        y: y - 10.0,
+        w: list.w,
+        h: 20.0,
+    };
+    c.text(
+        line(mid - 10.0),
+        "No agents running",
+        TextStyle::BodyMed,
+        TEXT,
+        Align::Center,
+    );
+    c.text(
+        line(mid + 10.0),
+        "Start Claude Code, Codex, Gemini\u{2026} in any tab",
+        TextStyle::Small,
+        TEXT_SECONDARY,
+        Align::Center,
+    );
+}

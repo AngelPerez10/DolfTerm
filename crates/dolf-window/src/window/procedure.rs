@@ -1,6 +1,6 @@
 //! The window procedure.
 
-use std::ptr::{self};
+use std::ptr;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Gdi::ValidateRect;
@@ -29,7 +29,6 @@ use crate::waker::WM_WAKE;
 
 /// Timer that paces the app while a modal size/move or menu loop runs (and only then).
 const MODAL_TIMER_ID: usize = 1;
-
 const MODAL_TIMER_MS: u32 = 16;
 
 pub(super) fn loword(v: usize) -> u32 {

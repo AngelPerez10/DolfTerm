@@ -9,13 +9,9 @@ use dolf_term::Rgb;
 use super::golden::Image;
 
 const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
-
 pub(super) const TEXT: Color = Color(0x00ed_eded);
-
 const ACCENT: Color = Color(0x004c_9ffe);
-
 const SURFACE: Color = Color(0x001f_1f1f);
-
 pub(super) const CLOSE_HOVER: Color = Color(0x00c4_2b1c);
 
 /// Number of pixels inside `r` (DIPs, at `scale` pixels per DIP) brighter than the black

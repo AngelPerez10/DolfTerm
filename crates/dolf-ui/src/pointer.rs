@@ -42,7 +42,6 @@ pub enum PointerAction {
 }
 
 const WHEEL_DELTA: i32 = 120;
-
 const MAX_DRAG_SCROLL: i32 = 5;
 
 #[derive(Debug, Clone, Copy)]
