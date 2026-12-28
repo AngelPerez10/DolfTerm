@@ -7,7 +7,7 @@ use super::rows::{ListItem, display_title, list_items, live_groups, relative_age
 use super::status::{STATUS, STATUS_OFFSET, draw_done_dot, draw_spinner};
 use super::{RowStatus, SessionRow};
 use crate::chrome::theme::{BG, DONE_GREEN, ICON, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY};
-use crate::chrome::{ChromeHit, ChromeState};
+use crate::chrome::{ChromeHit, ChromeState, filter};
 
 /// Corner radius of the row fills.
 pub const ROW_RADIUS: f32 = 8.0;
@@ -38,7 +38,11 @@ const SUBTITLE_H: f32 = 16.0;
 pub(super) fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeState) {
     let items = list_items(parts.list, s);
     if items.is_empty() {
-        draw_empty(c, parts.list);
+        if s.sidebar.filter.hidden > 0 {
+            filter::draw_no_matches(c, parts.list);
+        } else {
+            draw_empty(c, parts.list);
+        }
         return;
     }
     let groups = live_groups(s);

@@ -158,9 +158,13 @@ impl Terminal {
         };
         tab.dirty = false;
         let frame = tab.screen.frame_mut();
+        let search = self.search.as_ref().filter(|bar| bar.pane == pane);
         let live_cursor = with_session(&self.shared, tab.session, |s| {
             s.with_terminal(|t| {
                 t.render_into(frame);
+                if let Some(bar) = search {
+                    bar.highlight(t, frame);
+                }
                 let at = t.cursor();
                 (at.row, at.col)
             })
@@ -251,12 +255,14 @@ impl Terminal {
         }
     }
 
-    /// Gives the `dolf-deadline` thread the next agent deadline, if it changed. After a wake
-    /// the thread may have fired the one it had, so a pending one is given again.
+    /// Gives the `dolf-deadline` thread the next deadline (an agent's or the search bar's), if
+    /// it changed. After a wake the thread may have fired the one it had, so a pending one is
+    /// given again.
     pub(super) fn sync_deadline(&mut self, woke: bool) {
         let now = Instant::now();
-        let next =
+        let agents =
             agents::next_deadline(self.tabs.panes().map(|t| &t.agent), self.spinner_due(now));
+        let next = [agents, self.search_due(now)].into_iter().flatten().min();
         if next != self.deadline_set || (woke && next.is_some()) {
             self.deadlines.set(next);
             self.deadline_set = next;

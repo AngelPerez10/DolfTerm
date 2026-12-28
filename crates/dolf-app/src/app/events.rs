@@ -10,11 +10,12 @@ use dolf_session::Session;
 use dolf_ui::chrome::theme::BG;
 use dolf_ui::chrome::theme::PANE_SEPARATOR;
 use dolf_ui::views::usage::{UsageLayout, draw_usage};
-use dolf_ui::{NewSessionLayout, draw_new_session, draw_sidebar, draw_title_bar, padding_px};
+use dolf_ui::{NewSessionLayout, draw_new_session, padding_px};
 use dolf_window::{App, Control, Window, WindowEvent};
 use tracing::{info, warn};
 
 use super::Terminal;
+use super::fields::{FieldId, Laid};
 use super::frame::{draw_and_present, merge, pane_draws, separator_rects, ui_layer_result};
 use super::shared::{lock, with_session};
 use super::tabs::Tab;
@@ -23,6 +24,8 @@ impl App for Terminal {
     fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
         let woke = matches!(event, WindowEvent::Wake);
         let control = self.dispatch(window, event);
+        // The search bar closes if its pane lost the focus.
+        let control = merge(control, self.check_search(window));
         // Any event may have changed an agent deadline or the spinner (a key, a minimize, the
         // sidebar toggled, a wake with output).
         self.sync_deadline(woke);
@@ -45,6 +48,7 @@ impl App for Terminal {
         let pad = padding_px(self.dpi);
         let (dpi, focused) = (self.dpi, self.focused);
         let state = self.chrome_state();
+        let overlay = self.overlay();
         // New session's model; its layout is computed while drawing (it measures text).
         let view = self
             .tabs
@@ -68,12 +72,16 @@ impl App for Terminal {
         let usage = tab.usage().zip(usage_layout.as_ref());
         // A terminal's panes, or nothing for a view (its pane is drawn by the UI layer).
         let term = tab.terminal();
-        let panes = term.map_or_else(Vec::new, |t| pane_draws(t, focused, pad));
+        let panes = term.map_or_else(Vec::new, |t| pane_draws(t, overlay.pane_focused, pad));
         // The lines between the panes, drawn by the UI layer.
         let separators = term.map_or_else(Vec::new, |t| separator_rects(t, &self.chrome));
         let grid_drawn = !panes.is_empty();
         let layout = self.chrome.layout();
         let mut laid: Option<NewSessionLayout> = None;
+        let prompt = tab
+            .new_session()
+            .map(|v| overlay.view(FieldId::Prompt, &v.prompt, v.prompt_laid.as_ref()));
+        let mut fields = Laid::default();
         let result = draw_and_present(
             &mut self.frame_token,
             gfx,
@@ -89,19 +97,17 @@ impl App for Terminal {
                     if !grid_drawn {
                         // A view: no grid was drawn, so the UI layer covers the whole target.
                         c.fill_rect(layout.client, BG);
-                        if let Some(model) = &view {
+                        if let Some((model, prompt)) = view.as_ref().zip(prompt.as_ref()) {
                             let l = NewSessionLayout::compute(layout.pane, model, c);
-                            draw_new_session(c, &l, model);
+                            fields.prompt = Some(draw_new_session(c, &l, model, prompt));
                             laid = Some(l);
                         }
                         if let Some((u, l)) = usage {
                             draw_usage(c, l, &u.summary, &u.data, &u.view);
                         }
                     }
-                    draw_title_bar(c, layout, &state);
-                    if state.sidebar_open {
-                        draw_sidebar(c, layout, &state);
-                    }
+                    let search = self.search.as_ref();
+                    overlay.draw(c, layout, &state, &self.fields, search, &mut fields);
                 });
                 ui_layer_result(ui, grid_drawn, |err| gfx.is_lost(err))
             },
@@ -112,6 +118,7 @@ impl App for Terminal {
         {
             v.drawn = Some((l, model));
         }
+        self.keep_laid(window, fields);
         match result {
             Ok(()) => {
                 self.needs_frame = false;
@@ -258,6 +265,7 @@ impl Terminal {
             WindowEvent::MouseCancel => {
                 // A separator drag ends where it is, and its cursor goes.
                 self.end_separator_drag(window);
+                self.cancel_field_press();
                 self.chrome.on_cancel();
                 // A view's pressed button is drawn: it goes back to normal on the next frame.
                 let view_pressed = self.tabs.active_mut().is_some_and(|tab| {
@@ -285,6 +293,7 @@ impl Terminal {
             WindowEvent::ImeCommit(text) => self.on_ime_commit(&text),
             WindowEvent::ImeEnd => self.end_composition(),
             WindowEvent::MouseLeave => {
+                self.leave_bar();
                 let changed = self.chrome.on_leave().redraw;
                 let view = self.view_pointer_left();
                 self.chrome_changed(changed || view)

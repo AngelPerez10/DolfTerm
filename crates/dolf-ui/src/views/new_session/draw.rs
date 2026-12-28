@@ -10,11 +10,14 @@ use crate::chrome::theme::{
     DISABLED, ICON_RADIUS, OPEN_HOVER, ROW_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3,
     TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE,
 };
+use crate::text_field::{FieldLayout, FieldView};
 
 pub(super) const LOGO: f32 = 16.0;
 const BTN_RADIUS: f32 = 8.0;
 const CHIP_RADIUS: f32 = 6.0;
 const PROMPT_RADIUS: f32 = 10.0;
+/// Height of the prompt's text: three lines, over the logo and the note.
+const PROMPT_TEXT_H: f32 = 54.0;
 const GLYPH_FOLDER: char = '\u{E8B7}';
 const GLYPH_CHEVRON: char = '\u{E70D}';
 
@@ -33,12 +36,18 @@ fn lit(m: &NewSessionModel, h: NewSessionHit) -> bool {
     m.hover == Some(h) || m.pressed == Some(h)
 }
 
-/// Draws the view.
-pub fn draw_new_session(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
+/// Draws the view, with the text of `prompt`; returns the layout of that text.
+pub fn draw_new_session(
+    c: &mut dyn Canvas,
+    l: &NewSessionLayout,
+    m: &NewSessionModel,
+    prompt: &FieldView<'_>,
+) -> FieldLayout {
     draw_top_row(c, l, m);
-    draw_prompt(c, l, m);
+    let laid = draw_prompt(c, l, m, prompt);
     draw_bottom_row(c, l, m);
     draw_menu(c, l, m);
+    laid
 }
 
 /// Folder button, branch chip and Open terminal.
@@ -87,18 +96,22 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     );
 }
 
-/// The prompt box (not editable until 3.3b).
-fn draw_prompt(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
+/// The prompt box: its text, the agent's logo and the note that nothing gets it yet.
+fn draw_prompt(
+    c: &mut dyn Canvas,
+    l: &NewSessionLayout,
+    m: &NewSessionModel,
+    prompt: &FieldView<'_>,
+) -> FieldLayout {
     let chosen = m.selected.and_then(|i| m.agents.get(i));
     c.fill_round_rect(l.prompt, PROMPT_RADIUS, SURFACE_1);
     c.stroke_round_rect(l.prompt, PROMPT_RADIUS, 1.0, SEARCH_BORDER);
     let inner = l.prompt.inset(PROMPT_PAD);
-    c.text(
-        rect(inner.x, inner.y, inner.w, 20.0),
-        &format!("What should we build in {}?", m.project),
+    let laid = prompt.draw(
+        c,
+        rect(inner.x, inner.y, inner.w, PROMPT_TEXT_H),
         TextStyle::Body,
-        TEXT_SECONDARY,
-        Align::Start,
+        &format!("What should we build in {}?", m.project),
     );
     if let Some((_, logo)) = chosen
         && inner.w >= LOGO
@@ -117,6 +130,7 @@ fn draw_prompt(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
         DISABLED,
         Align::End,
     );
+    laid
 }
 
 /// Agent selector and the disabled model and permission selectors.

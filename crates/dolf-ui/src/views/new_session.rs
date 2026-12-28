@@ -1,6 +1,6 @@
-//! The New session view: folder, branch, prompt (not editable yet, E8), agent picker and the
+//! The New session view: folder, branch, prompt (sent to nobody yet), agent picker and the
 //! disabled model and permission selectors. Everything is in DIPs and tested with a recording
-//! canvas. Folder names and branches are drawn, never logged (D24).
+//! canvas. Folder names, branches and the prompt are drawn, never logged (D24, S27).
 
 mod draw;
 
@@ -103,14 +103,21 @@ fn agent_name(m: &NewSessionModel) -> &str {
 }
 
 impl NewSessionLayout {
+    /// The prompt box of the view in `pane`: it does not depend on any text.
+    #[must_use]
+    pub fn prompt_in(pane: RectF) -> RectF {
+        let w = MAX_COLUMN_W.min((pane.w - 2.0 * SIDE_MARGIN).max(0.0));
+        let top = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
+        rect(pane.x + (pane.w - w) / 2.0, top + ROW_H + GAP, w, PROMPT_H)
+    }
+
     /// Places the view in `pane`; `c` measures the text.
     #[must_use]
     pub fn compute(pane: RectF, m: &NewSessionModel, c: &mut dyn Canvas) -> NewSessionLayout {
-        let col_w = MAX_COLUMN_W.min((pane.w - 2.0 * SIDE_MARGIN).max(0.0));
-        let left = pane.x + (pane.w - col_w) / 2.0;
-        let top = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
-        let prompt_y = top + ROW_H + GAP;
-        let bottom_y = prompt_y + PROMPT_H + GAP;
+        let prompt = NewSessionLayout::prompt_in(pane);
+        let (left, col_w) = (prompt.x, prompt.w);
+        let top = prompt.y - GAP - ROW_H;
+        let bottom_y = prompt.y + PROMPT_H + GAP;
         let column = rect(left, top, col_w, ROW_H + GAP + PROMPT_H + GAP + ROW_H);
 
         // Top line: Open terminal on the right, folder and branch share the rest.
@@ -166,7 +173,7 @@ impl NewSessionLayout {
             folder,
             branch,
             open_terminal,
-            prompt: rect(left, prompt_y, col_w, PROMPT_H),
+            prompt,
             agent,
             model,
             permissions,

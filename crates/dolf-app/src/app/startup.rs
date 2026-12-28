@@ -20,6 +20,7 @@ use tracing::{info, warn};
 
 use super::chrome::Chrome;
 use super::deadline::Deadlines;
+use super::fields::Fields;
 use super::gfx::Gfx;
 use super::procs::ProcWorker;
 use super::shared::{Shared, lock};
@@ -151,6 +152,9 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state_tx: None,
         view_keys: views::ViewHeld::default(),
         separator_drag: None,
+        fields: Fields::default(),
+        search: None,
+        search_worker: None,
         procs,
         deadlines,
         deadline_set: None,

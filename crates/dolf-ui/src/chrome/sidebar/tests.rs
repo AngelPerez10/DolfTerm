@@ -6,10 +6,11 @@ use dolf_render::{LogoId, RectF, TextStyle};
 
 use super::super::recorder::{Op, RecordingCanvas};
 use super::super::theme::{DISABLED, HAIRLINE, SURFACE_2, TAB_ACTIVE, TAB_HOVER};
-use super::super::{ChromeHit, ChromeLayout, ChromeState, TabKind, TabView};
+use super::super::{ChromeHit, ChromeLayout, ChromeState, StatusFilter, TabKind, TabView};
 use super::rows::{ListItem, list_items};
 use super::*;
 use crate::chrome::theme::TEXT_SECONDARY;
+use crate::text_field::TextField;
 
 const CLIENT: (f32, f32) = (1280.0, 800.0);
 
@@ -45,6 +46,7 @@ fn state(groups: &[&str], active: usize) -> ChromeState {
         sidebar: SidebarView {
             rows: groups.iter().enumerate().map(|(i, g)| row(i, g)).collect(),
             agents: vec![LogoId::Claude, LogoId::OpenAi],
+            ..SidebarView::default()
         },
         ..ChromeState::default()
     }
@@ -57,7 +59,17 @@ fn draw(s: &ChromeState) -> (ChromeLayout, RecordingCanvas) {
 fn draw_in(client: (f32, f32), s: &ChromeState) -> (ChromeLayout, RecordingCanvas) {
     let l = ChromeLayout::compute(client, s.tabs.len(), s.sidebar_open);
     let mut c = RecordingCanvas::new(1.0);
-    draw_sidebar(&mut c, &l, s);
+    let search = TextField::single_line(100);
+    let _ = draw_sidebar(
+        &mut c,
+        &l,
+        s,
+        &FieldView {
+            field: &search,
+            last: None,
+            focused: false,
+        },
+    );
     (l, c)
 }
 
@@ -231,9 +243,13 @@ fn session_row_hit_returns_its_tab() {
         Some(ChromeHit::NewSession)
     );
     assert_eq!(l.hit(&s, center(parts.folder)), Some(ChromeHit::Folder));
-    // The disabled controls and the footer are not hit.
-    assert_eq!(l.hit(&s, center(parts.search)), None);
-    assert_eq!(l.hit(&s, center(parts.segments)), None);
+    assert_eq!(l.hit(&s, center(parts.search)), Some(ChromeHit::Search));
+    // The middle segment is Waiting: disabled, but it answers.
+    assert_eq!(
+        l.hit(&s, center(parts.segments)),
+        Some(ChromeHit::Status(StatusFilter::Waiting))
+    );
+    // The footer is not hit.
     assert_eq!(l.hit(&s, (20.0, 790.0)), None);
     // A closed sidebar hits nothing there.
     let l = ChromeLayout::compute(CLIENT, 3, false);
@@ -244,16 +260,18 @@ fn session_row_hit_returns_its_tab() {
 fn disabled_controls_do_not_hover() {
     let mut s = state(&["dev"], 0);
     let (l, plain) = draw(&s);
-    s.hover = Some(ChromeHit::Folder);
-    let (_, hot) = draw(&s);
-    assert_eq!(plain.ops, hot.ops);
+    for hit in [ChromeHit::Folder, ChromeHit::Status(StatusFilter::Waiting)] {
+        s.hover = Some(hit);
+        let (_, hot) = draw(&s);
+        assert_eq!(plain.ops, hot.ops);
+    }
     let parts = l.sidebar_parts.expect("parts");
     // The enabled button does react to the pointer.
     s.hover = Some(ChromeHit::NewSession);
     let (_, hot) = draw(&s);
     assert_ne!(plain.ops, hot.ops);
     // Disabled text and icons use the disabled colour.
-    for t in ["Search agents", "/", "Waiting", "Working", "Archived"] {
+    for t in ["Waiting", "Archived"] {
         assert!(
             plain
                 .texts_of(t)

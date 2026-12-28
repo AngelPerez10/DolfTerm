@@ -4,12 +4,13 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 use dolf_config::validate_starting_directory;
 use dolf_render::LogoId;
-use dolf_ui::{AGENTS, NewSessionHit, NewSessionLayout, NewSessionModel};
+use dolf_ui::{AGENTS, FieldLayout, NewSessionHit, NewSessionLayout, NewSessionModel, TextField};
 use dolf_window::{Control, Window};
 use tracing::{debug, info};
 
 use super::keys::Escape;
 use crate::app::Terminal;
+use crate::app::fields::MAX_PROMPT_CHARS;
 use crate::app::tabs::{Tab, TabId, Tabs};
 
 /// The label of a New session tab, in the title bar and the window title.
@@ -33,6 +34,12 @@ pub(crate) struct NewSessionState {
     /// before the first frame. The layout needs a canvas to measure text, so it is computed
     /// while drawing.
     pub(crate) drawn: Option<(NewSessionLayout, NewSessionModel)>,
+    /// The prompt: never logged, saved nor sent anywhere (S27).
+    pub(crate) prompt: TextField,
+    /// The prompt as last drawn.
+    pub(crate) prompt_laid: Option<FieldLayout>,
+    /// The prompt gets the keys, while the view does.
+    pub(crate) prompt_focused: bool,
 }
 
 /// A click on New session.
@@ -45,8 +52,8 @@ pub(crate) enum ViewAction {
     PickAgent(usize),
 }
 
-/// Whether `hit` acts on a click (and so shows a hover): the prompt and the model and
-/// permission selectors are disabled.
+/// Whether `hit` acts on a click (and so shows a hover): the prompt takes its presses itself
+/// (`fields`), and the model and permission selectors are disabled.
 fn actionable(hit: NewSessionHit) -> bool {
     !matches!(
         hit,
@@ -75,6 +82,9 @@ impl NewSessionState {
             hover: None,
             pressed: None,
             drawn: None,
+            prompt: TextField::multi_line(MAX_PROMPT_CHARS),
+            prompt_laid: None,
+            prompt_focused: true,
         }
     }
 
@@ -173,7 +183,7 @@ impl NewSessionState {
     }
 
     /// The element of the last frame under `p` (DIPs).
-    pub(super) fn hit(&self, p: (f32, f32)) -> Option<NewSessionHit> {
+    pub(in crate::app) fn hit(&self, p: (f32, f32)) -> Option<NewSessionHit> {
         self.drawn.as_ref().and_then(|(l, m)| l.hit(m, p))
     }
 }

@@ -132,6 +132,9 @@ impl Terminal {
         if self.separator_drag.is_some() {
             return self.separator_pointer(window, event, (x, y));
         }
+        if let Some(control) = self.on_field_pointer(window, event, (x, y)) {
+            return control;
+        }
         let in_pane = self.chrome.in_pane(x, y);
         // What is under the pointer in the pane area, while no button is held there.
         let under = if in_pane && self.chrome.is_free() {

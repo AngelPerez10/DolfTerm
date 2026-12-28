@@ -90,6 +90,8 @@ impl Terminal {
         if !focused {
             // The window reports a cancel with buttons held; a drag never outlives the focus.
             self.end_separator_drag(window);
+            self.cancel_field_press();
+            self.end_field_composition();
             if let Some(tab) = self.tabs.focused_pane_mut() {
                 tab.keyboard.reset();
             }

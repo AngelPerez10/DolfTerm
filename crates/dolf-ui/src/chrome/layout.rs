@@ -18,7 +18,7 @@ use super::theme::{
     AFTER_TOGGLE_X, CAPTION_BTN_W, PLUS_W, RIGHT_GAP, RIGHT_ICON, RIGHT_ICON_STRIDE, SEPARATOR_W,
     SIDEBAR_TOGGLE_X, SIDEBAR_W, TAB_CLOSE, TAB_CLOSE_PAD, TAB_MAX_W, TAB_MIN_W, TITLE_BAR_H,
 };
-use super::{ChromeHit, ChromeState};
+use super::{ChromeHit, ChromeState, filter};
 
 /// The caption buttons, left to right, as in [`ChromeLayout::caption`].
 const CAPTION_BUTTONS: [CaptionButton; 3] = [
@@ -207,6 +207,33 @@ impl ChromeLayout {
         sidebar::hit(self, state, p)
     }
 
+    /// The rectangle of the button `hit`, while `active` is the active
+    /// tab. Only the buttons that do something or say why not answer.
+    #[must_use]
+    pub fn button_rect(&self, hit: ChromeHit, active: usize) -> Option<RectF> {
+        match hit {
+            ChromeHit::SidebarToggle => Some(self.sidebar_toggle),
+            ChromeHit::NewTab => Some(self.new_tab),
+            ChromeHit::TabClose(tab) => self
+                .slot_of(tab, active)
+                .and_then(|slot| self.tab_close.get(slot).copied()),
+            ChromeHit::Usage => Some(self.right_icons[0]),
+            ChromeHit::Activity => Some(self.right_icons[1]),
+            ChromeHit::Globe => Some(self.right_icons[2]),
+            ChromeHit::Caption(CaptionButton::Minimize) => Some(self.caption[0]),
+            ChromeHit::Caption(CaptionButton::Maximize) => Some(self.caption[1]),
+            ChromeHit::Caption(CaptionButton::Close) => Some(self.caption[2]),
+            ChromeHit::Folder => self.sidebar_parts.map(|p| p.folder),
+            ChromeHit::Status(status) => self
+                .sidebar_parts
+                .and_then(|p| filter::status_rect(p.segments, status)),
+            ChromeHit::Tab(_)
+            | ChromeHit::NewSession
+            | ChromeHit::Search
+            | ChromeHit::SessionRow { .. } => None,
+        }
+    }
+
     /// The title-bar regions in physical client pixels at `scale` pixels per DIP.
     ///
     /// Each rectangle is converted by rounding its *edges* (`round(x * scale)` and
@@ -228,6 +255,7 @@ impl ChromeLayout {
             close: px(self.caption[2]),
             interactive,
             text_area: Some(px(self.pane)),
+            text_fields: self.sidebar_parts.iter().map(|p| px(p.search)).collect(),
             ..ChromeRegions::default()
         }
     }

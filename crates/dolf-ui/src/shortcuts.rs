@@ -11,6 +11,8 @@ pub enum Command {
     Copy,
     Paste,
     Scroll(Scroll),
+    /// Opens the search bar of the focused pane, or goes back to it (`Ctrl+Shift+F`).
+    Find,
     /// Opens a terminal tab (`Ctrl+Shift+T`).
     NewTab,
     /// Closes the active tab (`Ctrl+Shift+W`; plain `Ctrl+W` belongs to the shell, E3).
@@ -42,6 +44,7 @@ const VK_DOWN: u16 = 0x28;
 const VK_INSERT: u16 = 0x2D;
 const VK_C: u16 = 0x43;
 const VK_D: u16 = 0x44;
+const VK_F: u16 = 0x46;
 const VK_T: u16 = 0x54;
 const VK_V: u16 = 0x56;
 const VK_W: u16 = 0x57;
@@ -71,6 +74,7 @@ pub fn shortcut(k: &KeyInput, has_selection: bool, pane_count: usize) -> Option<
         (true, false, VK_C) if has_selection => Some(Command::Copy),
         (true, true, VK_C) | (true, false, VK_INSERT) => Some(Command::Copy),
         (true, _, VK_V) | (false, true, VK_INSERT) => Some(Command::Paste),
+        (true, true, VK_F) => Some(Command::Find),
         (false, true, VK_PRIOR) => Some(Command::Scroll(Scroll::PageUp)),
         (false, true, VK_NEXT) => Some(Command::Scroll(Scroll::PageDown)),
         (true, true, VK_UP) => Some(Command::Scroll(Scroll::Lines(1))),
@@ -184,6 +188,19 @@ mod tests {
         for (k, s) in cases {
             assert_eq!(shortcut(&k, false, 1), Some(Command::Scroll(s)));
         }
+    }
+
+    #[test]
+    fn ctrl_shift_f_finds() {
+        assert_eq!(
+            shortcut(&key(VK_F, true, true), false, 1),
+            Some(Command::Find)
+        );
+        // Plain Ctrl+F belongs to the shell.
+        assert_eq!(shortcut(&key(VK_F, true, false), true, 1), None);
+        let mut alt = key(VK_F, true, true);
+        alt.mods.alt = true;
+        assert_eq!(shortcut(&alt, false, 1), None);
     }
 
     #[test]

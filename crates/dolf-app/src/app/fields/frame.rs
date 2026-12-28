@@ -1,0 +1,120 @@
+//! What a frame draws of the fields and over the panes (the search bar), and where it
+//! drew them, kept for the pointer and the IME.
+
+use dolf_render::Canvas;
+use dolf_ui::{
+    ChromeLayout, ChromeState, FieldLayout, FieldView, SearchBarLayout, SearchBarView, TextField,
+    draw_search_bar, draw_sidebar, draw_title_bar,
+};
+use dolf_window::Window;
+
+use super::{FieldId, Fields};
+use crate::app::Terminal;
+use crate::app::search::SearchBar;
+use crate::app::tabs::Tab;
+
+/// What is drawn over the panes and which field shows its caret, taken before the frame.
+#[derive(Debug)]
+pub(crate) struct Overlay {
+    /// The focused pane shows the cursor of a focused one: the window has the focus, and no field
+    /// over the pane does.
+    pub(crate) pane_focused: bool,
+    /// The field with the focus, while the window has it too.
+    focused: Option<FieldId>,
+    /// The bar's place and its count.
+    bar: Option<(SearchBarLayout, String)>,
+}
+
+/// The fields as a frame drew them.
+#[derive(Debug, Default)]
+pub(crate) struct Laid {
+    pub(crate) search: Option<FieldLayout>,
+    pub(crate) sidebar: Option<FieldLayout>,
+    pub(crate) prompt: Option<FieldLayout>,
+}
+
+impl Overlay {
+    /// The field `id` as the frame draws it.
+    pub(crate) fn view<'a>(
+        &self,
+        id: FieldId,
+        field: &'a TextField,
+        last: Option<&'a FieldLayout>,
+    ) -> FieldView<'a> {
+        FieldView {
+            field,
+            last,
+            focused: self.focused == Some(id),
+        }
+    }
+
+    /// Draws what goes over the panes or the view: the search bar and the chrome.
+    /// The fields drawn are kept in `laid`.
+    pub(crate) fn draw(
+        &self,
+        c: &mut dyn Canvas,
+        layout: &ChromeLayout,
+        state: &ChromeState,
+        fields: &Fields,
+        search: Option<&SearchBar>,
+        laid: &mut Laid,
+    ) {
+        laid.search = self.draw_bar(c, search);
+        draw_title_bar(c, layout, state);
+        if state.sidebar_open {
+            let last = fields.sidebar_laid.as_ref();
+            let filter = self.view(FieldId::Sidebar, &fields.sidebar, last);
+            laid.sidebar = draw_sidebar(c, layout, state, &filter);
+        }
+    }
+
+    fn draw_bar(&self, c: &mut dyn Canvas, search: Option<&SearchBar>) -> Option<FieldLayout> {
+        let ((layout, count), bar) = self.bar.as_ref().zip(search)?;
+        let view = SearchBarView {
+            field: self.view(FieldId::Search, &bar.field, bar.laid.as_ref()),
+            count,
+            found: bar.matches.position().1 > 0,
+            hover: bar.hover,
+            pressed: bar.pressed,
+        };
+        Some(draw_search_bar(c, layout, &view))
+    }
+}
+
+impl Terminal {
+    pub(in crate::app) fn overlay(&self) -> Overlay {
+        let count = |bar: &SearchBar| bar.matches.label();
+        Overlay {
+            pane_focused: self.focused && self.content_focused(),
+            focused: self.focused_field().filter(|_| self.focused),
+            bar: self.search_layout().zip(self.search.as_ref().map(count)),
+        }
+    }
+
+    /// Keeps where the frame drew the fields, and moves the IME's windows to the caret of the one
+    /// that composes.
+    pub(in crate::app) fn keep_laid(&mut self, window: &Window, laid: Laid) {
+        if let Some(bar) = self.search.as_mut() {
+            bar.laid = laid.search;
+        }
+        self.fields.sidebar_laid = laid.sidebar;
+        if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
+            view.prompt_laid = laid.prompt;
+        }
+        let composing = self
+            .focused_field()
+            .and_then(|id| self.field_mut(id))
+            .and_then(|(field, laid)| field.composition().and(laid))
+            .map(FieldLayout::caret_rect);
+        let at = composing.map(|caret| {
+            let r = self.to_px(caret);
+            (r.x, r.y, r.h)
+        });
+        if let Some((x, y, h)) = at
+            && self.fields.ime_at != at
+        {
+            window.set_ime_area(x, y, h);
+        }
+        self.fields.ime_at = at;
+    }
+}

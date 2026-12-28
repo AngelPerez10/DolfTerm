@@ -12,6 +12,9 @@ use crate::app::agents::InputKind;
 impl Terminal {
     /// The IME's provisional text changed: it is drawn at the cursor, never sent (S13).
     pub(in crate::app) fn on_ime_composition(&mut self, text: String, cursor: usize) -> Control {
+        if let Some(control) = self.on_field_composition(&text, cursor) {
+            return control;
+        }
         if !self.terminal_active() {
             // A view shows no composition and sends none.
             return self.pending_frame();
@@ -38,6 +41,9 @@ impl Terminal {
     /// The IME confirmed `text`: it goes to the session by the text path of the current mode,
     /// and the provisional text is gone.
     pub(in crate::app) fn on_ime_commit(&mut self, text: &str) -> Control {
+        if let Some(control) = self.on_field_commit(text) {
+            return control;
+        }
         if !self.terminal_active() {
             return self.pending_frame();
         }
@@ -56,6 +62,7 @@ impl Terminal {
 
     /// The composition ended or was cancelled: the provisional text is removed.
     pub(in crate::app) fn end_composition(&mut self) -> Control {
+        self.end_field_composition();
         if self.clear_composition() {
             self.refresh()
         } else {

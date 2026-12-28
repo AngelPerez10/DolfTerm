@@ -6,6 +6,7 @@ use dolf_ui::{AGENTS, Command, FocusDir, SplitDir};
 use dolf_window::{Control, Window};
 use tracing::debug;
 
+use super::fields::Focus;
 use super::tabs::Tab;
 use super::{Terminal, chrome};
 
@@ -69,6 +70,8 @@ impl Terminal {
 
     /// A tab command from a shortcut or the test hook.
     pub(super) fn run_tab_command(&mut self, window: &Window, command: Command) -> Control {
+        // The keys go to what the command shows, not to a field over it.
+        self.set_focus(Focus::Content);
         match command {
             Command::NewTab => self.open_new_session(window),
             // The focused pane; a tab's last pane closes the tab (E12).
@@ -79,7 +82,7 @@ impl Terminal {
             Command::SplitDown => self.split_pane(window, Some(SplitDir::Down)),
             Command::SplitRight => self.split_pane(window, Some(SplitDir::Right)),
             Command::FocusPane(dir) => self.move_focus(window, dir),
-            Command::Copy | Command::Paste | Command::Scroll(_) => Control::Idle,
+            Command::Copy | Command::Paste | Command::Scroll(_) | Command::Find => Control::Idle,
         }
     }
 
@@ -87,7 +90,8 @@ impl Terminal {
     /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`,
     /// 4 = `PrevTab`, 5 = write the sidebar rows to the test host's folder (debug builds only,
     /// `Terminal::dump_rows`), 6 = `SplitRight`, 7 = `SplitDown`, 8 to 11 = `FocusPane` left,
-    /// right, up and down; anything else is ignored.
+    /// right, up and down, 12 = `Find`, 13 = the text fields' (debug builds only,
+    /// `Terminal::on_field_test_command`); anything else is ignored.
     pub(super) fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -108,6 +112,9 @@ impl Terminal {
             9 => Command::FocusPane(FocusDir::Right),
             10 => Command::FocusPane(FocusDir::Up),
             11 => Command::FocusPane(FocusDir::Down),
+            12 => return self.open_search(window),
+            #[cfg(debug_assertions)]
+            13 => return self.on_field_test_command(),
             _ => {
                 debug!(code, "unknown test command ignored");
                 return Control::Idle;

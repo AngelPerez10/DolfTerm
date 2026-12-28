@@ -1,5 +1,6 @@
 //! The sidebar: the sessions grouped by folder, the installed agents and the disabled controls
-//! that arrive later (folder picker 3.4, search 3.3b, status filters Phase 4, archive).
+//! that arrive later (folder picker, archive). The search box and the status control are in
+//! `filter`.
 //!
 //! Measures are the prototype's, in DIPs: 10 DIP of padding, a 260 DIP interior, and the first
 //! control 12 DIP below the title bar.
@@ -22,11 +23,12 @@ use dolf_render::{Canvas, LogoId};
 
 use super::draw::vline;
 use super::theme::{BG, HAIRLINE};
-use super::{ChromeHit, ChromeLayout, ChromeState};
+use super::{ChromeHit, ChromeLayout, ChromeState, FilterView, filter};
 use crate::PaneId;
+use crate::text_field::{FieldLayout, FieldView};
 
 pub use controls::{CONTROL_RADIUS, SEGMENT_PAD, SEGMENT_RADIUS};
-use controls::{draw_folder_button, draw_footer, draw_new_session, draw_search, draw_segments};
+use controls::{draw_folder_button, draw_footer, draw_new_session};
 use list::draw_list;
 pub use list::{LOGO, ROW_AGE_PAD, ROW_LOGO_X, ROW_RADIUS, ROW_TITLE_GAP, ROW_TITLE_X};
 pub(super) use parts::hit;
@@ -61,11 +63,12 @@ pub const ROW_H: f32 = 44.0;
 /// Space above every group header but the first.
 pub const GROUP_GAP: f32 = 8.0;
 
-/// What the sidebar shows: one row per session and the agents found on `PATH`.
+/// What the sidebar shows: one row per session the filter leaves and the agents found on `PATH`.
 #[derive(Debug, Clone, Default)]
 pub struct SidebarView {
     pub rows: Vec<SessionRow>,
     pub agents: Vec<LogoId>,
+    pub filter: FilterView,
 }
 
 /// One session in the sidebar list.
@@ -99,25 +102,30 @@ pub enum RowStatus {
     Done,
 }
 
-/// Draws the sidebar of `l` in the state `s`; nothing when it is closed.
+/// Draws the sidebar of `l` in the state `s`, with the text of `search` in its box; returns the
+/// layout of that text. Nothing when it is closed.
 ///
-/// The folder button, the search box, the Waiting and Working segments and `Archived` are drawn
-/// disabled and never show a hover: they have no behaviour yet. No counts are shown for them.
+/// The folder button, the Waiting segment and `Archived` are drawn disabled and never show a
+/// hover: they have no behaviour yet. No counts are shown for them.
 /// The prototype's shadow under the buttons is a translucent black over the black background,
 /// so it is not drawn.
-pub fn draw_sidebar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
-    let (Some(sb), Some(parts)) = (l.sidebar, l.sidebar_parts) else {
-        return;
-    };
+pub fn draw_sidebar(
+    c: &mut dyn Canvas,
+    l: &ChromeLayout,
+    s: &ChromeState,
+    search: &FieldView<'_>,
+) -> Option<FieldLayout> {
+    let (sb, parts) = l.sidebar.zip(l.sidebar_parts)?;
     c.fill_rect(sb, BG);
     vline(c, sb.x + sb.w, sb.y, sb.y + sb.h, HAIRLINE);
 
     draw_new_session(c, parts.new_session, s.hover == Some(ChromeHit::NewSession));
     draw_folder_button(c, parts.folder);
-    draw_search(c, parts.search);
-    draw_segments(c, parts.segments);
+    let laid = filter::draw_search(c, parts.search, search);
+    filter::draw_segments(c, parts.segments, &s.sidebar.filter, s.hover);
     draw_list(c, &parts, s);
     draw_footer(c, sb, &parts, s);
+    Some(laid)
 }
 
 #[cfg(test)]

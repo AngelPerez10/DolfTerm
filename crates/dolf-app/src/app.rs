@@ -11,8 +11,10 @@
 //!   bounded `SessionManager::close_all` on a closer thread;
 //! - the `dolf-procs` worker ([`procs`]) looks for the agent under each session's shell when the
 //!   session shows activity, and the `dolf-deadline` thread ([`deadline`]) wakes the UI once at
-//!   the next agent deadline (the calm, the check after it, the spinner's next frame). Without an
-//!   agent neither has anything to do and both block.
+//!   the next deadline: an agent's (the calm, the check after it, the spinner's next frame) or
+//!   the search bar's next search. With nothing to wait for both block;
+//! - the `dolf-search` worker ([`search`]) looks for the search bar's text in a session's history.
+//!   It starts with the first search and blocks when there is none.
 //!
 //! The session manager lives in [`Shared`], outside the UI thread's stack, so that `main` can
 //! close every session even after a panic in the UI thread (security rule S7).
@@ -45,9 +47,11 @@ use crate::metrics::Recorder;
 use agents::InputKind;
 use chrome::Chrome;
 use deadline::Deadlines;
+use fields::Fields;
 use frame::{merge, rect_origin};
 use gfx::Gfx;
 use procs::ProcWorker;
+use search::{SearchBar, SearchWorker};
 use tabs::{Tab, TabId, Tabs};
 
 pub(crate) use shared::Shared;
@@ -62,9 +66,13 @@ mod chrome;
 
 mod deadline;
 
+mod fields;
+
 mod input;
 
 mod procs;
+
+mod search;
 
 mod tabs;
 
@@ -133,6 +141,12 @@ struct Terminal {
     view_keys: views::ViewHeld,
     /// The separator being dragged, if any (E12).
     separator_drag: Option<input::SeparatorDrag>,
+    /// The text fields: which one has the focus, and the sidebar's search.
+    fields: Fields,
+    /// The search bar of the focused pane, while it is open.
+    search: Option<SearchBar>,
+    /// The `dolf-search` worker, started on the first search.
+    search_worker: Option<SearchWorker>,
     /// The `dolf-procs` worker: which agent runs under each session's shell.
     procs: ProcWorker,
     /// The `dolf-deadline` thread: wakes the UI at `deadline_set`.
@@ -185,6 +199,7 @@ impl Terminal {
             // A view's pane holds buttons, not text: the arrow cursor there.
             regions.text_area = None;
         }
+        self.field_regions(&mut regions);
         // The separators of the active tab show a resize cursor, and the whole client area
         // while one is dragged; the window never clears that cursor itself.
         self.check_separator_drag();
@@ -217,6 +232,9 @@ impl Terminal {
                 };
                 // The application redraws for its new size: not the agent working.
                 term.agent.on_user_input(now, InputKind::Resize);
+                if let Some(bar) = self.search.as_mut().filter(|bar| bar.pane == term.id) {
+                    bar.on_change();
+                }
                 debug!(
                     tab = id.0,
                     pane = term.id.0,

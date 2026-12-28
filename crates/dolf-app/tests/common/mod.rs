@@ -8,9 +8,11 @@
 //! test host's, never to the user's. Input reaches the app only through `ui_probe`, which posts
 //! to the app's own window after checking that it owns it. Every wait is bounded, and a launched
 //! app that is still running when the test ends is killed.
-#![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
+// Every test binary uses its own part of this module.
+#![allow(dead_code, unused_imports, clippy::unwrap_used, clippy::expect_used)]
 
 mod commands;
+pub(crate) mod fields;
 mod pointer;
 
 use std::path::PathBuf;

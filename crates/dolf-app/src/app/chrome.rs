@@ -14,9 +14,9 @@
 //! in `input` (E12). The sidebar has one row per pane: hovering a row and clicking it act on
 //! that pane (`ChromeHit::SessionRow` carries the tab and the pane).
 //!
-//! The hover redraws only when it changes, and the disabled targets (activity, globe, folder)
-//! never count as a hover, so passing over them draws nothing. The Agent usage icon opens or
-//! activates the one Agent usage tab.
+//! The hover redraws only when it changes, and the disabled targets (activity, globe, folder,
+//! Waiting) and the search box never count as a hover, so passing over them draws nothing.
+//! The Agent usage icon opens or activates the one Agent usage tab.
 //!
 //! Titles and folder names are drawn, never logged (S17).
 
@@ -27,7 +27,7 @@ use dolf_render::LogoId;
 use dolf_ui::{ChromeHit, ChromeLayout, ChromeState};
 use dolf_window::{CaptionButton, ChromeRegions, MouseButton, RectPx};
 
-pub(crate) use actions::session_rows;
+pub(crate) use actions::{agent_logo, session_rows};
 pub(crate) use press::Routed;
 use press::{Held, action, as_hover, press_target};
 

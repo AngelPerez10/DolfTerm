@@ -8,6 +8,7 @@
 //! Tab titles are drawn, never logged (S17).
 
 pub(crate) mod draw;
+mod filter;
 mod layout;
 #[cfg(any(test, feature = "test-support"))]
 pub mod recorder;
@@ -15,6 +16,7 @@ pub mod sidebar;
 pub mod theme;
 mod titlebar;
 
+pub use filter::{FilterView, RowFilter, StatusCounts, StatusFilter};
 pub use layout::ChromeLayout;
 pub use sidebar::{
     AGENTS, RowStatus, SessionRow, SidebarParts, SidebarView, display_title, draw_sidebar,
@@ -85,7 +87,12 @@ pub enum ChromeHit {
     Caption(CaptionButton),
     /// Sidebar controls.
     NewSession,
+    /// Disabled for now.
     Folder,
+    /// The search box: a press puts the caret in it.
+    Search,
+    /// A segment of the status control.
+    Status(StatusFilter),
     /// A session row of the sidebar: the index of its tab and its pane.
     SessionRow {
         tab: usize,

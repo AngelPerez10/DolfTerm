@@ -51,6 +51,9 @@ impl Terminal {
     /// A key-down: a shortcut runs first, in both keyboard modes; any other key goes to the
     /// session.
     pub(in crate::app) fn on_key(&mut self, window: &Window, key: &KeyInput) -> Control {
+        if let Some(control) = self.on_field_key(window, key) {
+            return control;
+        }
         if !self.terminal_active() {
             return self.on_view_key(window, key);
         }
@@ -99,8 +102,11 @@ impl Terminal {
 
     /// A character from the window.
     pub(in crate::app) fn on_text(&mut self, ch: char) -> Control {
+        if let Some(control) = self.on_field_text(ch) {
+            return control;
+        }
         if !self.terminal_active() {
-            // Text typed in a view goes nowhere (the prompt is not editable yet, E8).
+            // Text typed in a view goes nowhere but to its fields.
             return self.pending_frame();
         }
         let typed = self.metrics.is_some().then(Instant::now);
@@ -203,8 +209,9 @@ impl Terminal {
     }
 
     /// Runs a keyboard shortcut.
-    fn run_command(&mut self, window: &Window, command: Command) -> Control {
+    pub(in crate::app) fn run_command(&mut self, window: &Window, command: Command) -> Control {
         match command {
+            Command::Find => self.open_search(window),
             Command::Copy => self.copy(window, true),
             Command::Paste => self.paste(window),
             Command::Scroll(scroll) => {

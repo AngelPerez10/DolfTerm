@@ -15,7 +15,7 @@ use super::procs::ProcWorker;
 use super::startup::StartError;
 use super::tabs::{Launched, Pane};
 use super::views::BranchRead;
-use super::{procs, usage};
+use super::{procs, search, usage};
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -38,6 +38,8 @@ pub(crate) struct Shared {
     /// What the `dolf-procs` worker found: the agent under each pane's shell, in arrival
     /// order.
     pub(super) procs: Mutex<procs::Found>,
+    /// What the `dolf-search` worker found last, for the search bar.
+    pub(super) found: Mutex<Option<search::Found>>,
     /// What the last `dolf-usage` thread read for Agent usage.
     pub(super) usage: Mutex<Option<usage::Reading>>,
     /// The window closed: a `dolf-usage` thread still reading gives up.

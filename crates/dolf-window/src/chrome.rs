@@ -49,6 +49,10 @@ pub struct ChromeRegions {
     pub interactive: Vec<RectPx>,
     /// Where the pointer shows the I-beam (the terminal); `None` shows the arrow everywhere.
     pub text_area: Option<RectPx>,
+    /// Text fields outside `text_area`: they show the I-beam too.
+    pub text_fields: Vec<RectPx>,
+    /// Controls drawn over `text_area`: they show the arrow, except over `text_fields`.
+    pub over_text: Vec<RectPx>,
     /// Zones (pane separators) where the pointer shows a resize cursor; they win over
     /// `text_area`.
     pub resize: Vec<(RectPx, ResizeCursor)>,
@@ -207,10 +211,14 @@ pub(crate) fn hit_test(
 }
 
 /// Whether `WM_SETCURSOR` shows the I-beam: only over the client area (`hit` is `HTCLIENT`)
-/// with the client point `p` inside the text area.
+/// with the client point `p` inside a text field, or inside the text area and not over a control
+/// drawn on it.
 #[must_use]
 pub(crate) fn wants_ibeam(hit: u32, p: (i32, i32), r: &ChromeRegions) -> bool {
-    hit == HTCLIENT && r.text_area.is_some_and(|area| area.contains(p))
+    let within = |rects: &[RectPx]| rects.iter().any(|rect| rect.contains(p));
+    hit == HTCLIENT
+        && (within(&r.text_fields)
+            || (r.text_area.is_some_and(|area| area.contains(p)) && !within(&r.over_text)))
 }
 
 /// `dip` at `dpi`, rounded to the nearest pixel.
@@ -344,6 +352,23 @@ mod tests {
             (500, 300),
             &ChromeRegions::default()
         ));
+    }
+
+    #[test]
+    fn fields_show_the_ibeam_and_controls_over_the_text_the_arrow() {
+        let mut r = regions();
+        r.over_text = vec![rect(600, 50, 380, 36)];
+        r.text_fields = vec![rect(610, 54, 200, 28), rect(10, 100, 50, 30)];
+        assert!(wants_ibeam(HTCLIENT, (700, 60), &r), "the bar's field");
+        assert!(!wants_ibeam(HTCLIENT, (900, 60), &r), "the bar's buttons");
+        assert!(wants_ibeam(HTCLIENT, (500, 60), &r), "the terminal");
+        r.text_area = None;
+        assert!(
+            wants_ibeam(HTCLIENT, (20, 110), &r),
+            "a field without a terminal"
+        );
+        assert!(!wants_ibeam(HTCLIENT, (500, 60), &r));
+        assert!(!wants_ibeam(HTCAPTION, (20, 110), &r));
     }
 
     #[test]

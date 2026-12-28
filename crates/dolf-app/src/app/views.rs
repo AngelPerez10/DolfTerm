@@ -2,7 +2,7 @@
 //! nothing: its keys and its pointer never reach a session.
 //!
 //! New session shows a folder (where Open terminal starts the shell), its git branch, a prompt
-//! that is not editable yet (E8) and the agent picker:
+//! (sent to nobody yet, and dropped with the view) and the agent picker:
 //! - the folder comes from the last active terminal tab, else the configuration, else the
 //!   profile; the picker (only from a focused click, S20/S22) gives one that is validated as a
 //!   `starting_directory` and must be on a drive letter before it is used;

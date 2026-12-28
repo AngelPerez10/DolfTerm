@@ -3,6 +3,7 @@ use dolf_render::{LogoId, RectF};
 use super::draw::draw_new_session;
 use super::*;
 use crate::chrome::recorder::{Op, RecordingCanvas};
+use crate::text_field::{FieldView, TextField};
 
 fn model() -> NewSessionModel {
     NewSessionModel {
@@ -31,9 +32,20 @@ fn pane(w: f32) -> RectF {
 }
 
 fn drawn(m: &NewSessionModel, w: f32) -> (NewSessionLayout, RecordingCanvas) {
+    with_prompt(m, w, "")
+}
+
+fn with_prompt(m: &NewSessionModel, w: f32, text: &str) -> (NewSessionLayout, RecordingCanvas) {
+    let mut field = TextField::multi_line(4000);
+    field.insert(text);
     let mut c = RecordingCanvas::new(1.0);
     let l = NewSessionLayout::compute(pane(w), m, &mut c);
-    draw_new_session(&mut c, &l, m);
+    let prompt = FieldView {
+        field: &field,
+        last: None,
+        focused: true,
+    };
+    let _ = draw_new_session(&mut c, &l, m, &prompt);
     (l, c)
 }
 
@@ -97,6 +109,26 @@ fn placeholder_names_the_project() {
     let (_, c) = drawn(&model(), 1000.0);
     assert!(c.has_text("What should we build in DolfTerm?"));
     assert!(c.has_text("Agents arrive in Phase 4"));
+}
+
+#[test]
+fn the_prompt_shows_its_text_over_the_note() {
+    let (l, c) = with_prompt(&model(), 1000.0, "add a search bar\nand tests\n3\n4\nlast");
+    assert!(!c.has_text("What should we build in DolfTerm?"));
+    // The caret is at the end: the last three lines are in sight.
+    for (line, shown) in [("add a search bar", false), ("3", true), ("last", true)] {
+        assert_eq!(c.has_text(line), shown, "{line}");
+    }
+    let note = c.texts_of("Agents arrive in Phase 4").next();
+    let Some(Op::Text { r: note, .. }) = note else {
+        panic!("the note is always there")
+    };
+    for line in ["3", "4", "last"] {
+        let Some(Op::Text { r, .. }) = c.texts_of(line).next() else {
+            panic!("{line}")
+        };
+        assert!(r.y >= l.prompt.y && r.y + r.h <= note.y, "{line}: {r:?}");
+    }
 }
 
 #[test]

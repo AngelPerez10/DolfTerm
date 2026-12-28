@@ -11,6 +11,7 @@ use tracing::debug;
 
 use super::press::Action;
 use crate::app::agents::Activity;
+use crate::app::fields::{FieldId, Focus};
 use crate::app::tabs::{TabContent, Tabs};
 use crate::app::views;
 use crate::app::{Terminal, merge};
@@ -47,7 +48,7 @@ pub(crate) fn session_rows(tabs: &Tabs, now: Instant, phase: u8) -> Vec<SessionR
 }
 
 /// The logo of the agent at `agent` in [`AGENTS`], or the terminal's without one.
-fn agent_logo(agent: Option<usize>) -> LogoId {
+pub(crate) fn agent_logo(agent: Option<usize>) -> LogoId {
     agent
         .and_then(|i| AGENTS.get(i))
         .map_or(LogoId::Terminal, |&(_, logo)| logo)
@@ -75,6 +76,8 @@ impl Terminal {
                 }
             })
             .collect();
+        let mut rows = session_rows(&self.tabs, Instant::now(), self.spinner_phase());
+        let filter = self.row_filter().apply(&mut rows);
         ChromeState {
             tabs,
             active: self.tabs.active_index(),
@@ -84,8 +87,9 @@ impl Terminal {
             hover: self.chrome.hover,
             pressed: self.chrome.pressed_hit(),
             sidebar: SidebarView {
-                rows: session_rows(&self.tabs, Instant::now(), self.spinner_phase()),
+                rows,
                 agents: self.chrome.agents.clone(),
+                filter,
             },
             usage_active: self
                 .tabs
@@ -97,11 +101,21 @@ impl Terminal {
     /// Carries out a click on the chrome.
     pub(in crate::app) fn run_chrome_action(&mut self, window: &Window, action: Action) -> Control {
         debug!(?action, "chrome click");
+        let keeps_focus = match action {
+            Action::ToggleSidebar => self.focused_field() != Some(FieldId::Sidebar),
+            Action::Filter(_) => true,
+            _ => false,
+        };
+        if !keeps_focus {
+            // The keys go to the tab the click shows, or leave the sidebar with it.
+            self.set_focus(Focus::Content);
+        }
         match action {
             Action::Activate { tab, pane } => self.show_pane(window, tab, pane),
             Action::Close(index) => self.close_tab_at(window, index),
             Action::NewTab => self.open_new_session(window),
             Action::Usage => self.open_usage(window),
+            Action::Filter(status) => self.set_status_filter(status),
             Action::ToggleSidebar => {
                 self.chrome.sidebar_open = !self.chrome.sidebar_open;
                 self.relayout(window, self.client);

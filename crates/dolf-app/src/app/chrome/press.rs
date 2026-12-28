@@ -1,6 +1,6 @@
 //! From a press to an action: where it started, where it ended and what that does.
 
-use dolf_ui::{ChromeHit, PaneId};
+use dolf_ui::{ChromeHit, PaneId, StatusFilter};
 use dolf_window::MouseButton;
 
 /// What the chrome makes of a pointer event.
@@ -46,6 +46,8 @@ pub(crate) enum Action {
     /// The title bar's chart icon: the Agent usage tab (spec §6.3).
     Usage,
     ToggleSidebar,
+    /// A segment of the sidebar's status control.
+    Filter(StatusFilter),
 }
 
 /// The buttons the terminal owns: pressed inside the pane and not yet released.
@@ -75,7 +77,12 @@ impl Held {
 pub(super) fn as_hover(hit: Option<ChromeHit>) -> Option<ChromeHit> {
     match hit {
         Some(
-            ChromeHit::Activity | ChromeHit::Globe | ChromeHit::Folder | ChromeHit::Caption(_),
+            ChromeHit::Activity
+            | ChromeHit::Globe
+            | ChromeHit::Folder
+            | ChromeHit::Search
+            | ChromeHit::Status(StatusFilter::Waiting)
+            | ChromeHit::Caption(_),
         )
         | None => None,
         Some(hit) => Some(hit),
@@ -96,6 +103,9 @@ pub(super) fn action(hit: ChromeHit, button: MouseButton) -> Option<Action> {
         (MouseButton::Left, ChromeHit::NewTab | ChromeHit::NewSession) => Some(Action::NewTab),
         (MouseButton::Left, ChromeHit::SidebarToggle) => Some(Action::ToggleSidebar),
         (MouseButton::Left, ChromeHit::Usage) => Some(Action::Usage),
+        (MouseButton::Left, ChromeHit::Status(status)) if status != StatusFilter::Waiting => {
+            Some(Action::Filter(status))
+        }
         _ => None,
     }
 }

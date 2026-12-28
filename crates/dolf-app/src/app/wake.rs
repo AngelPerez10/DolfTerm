@@ -7,7 +7,6 @@ use dolf_session::{ExitStatus, Session, SessionEvent};
 use dolf_window::{Control, Window};
 use tracing::{debug, info, warn};
 
-use super::agents::Activity;
 use super::frame::merge;
 use super::shared::{lock, seen, track_event, with_session};
 use super::tabs::Tab;
@@ -68,7 +67,9 @@ impl Terminal {
         if self.shared.closed.load(Ordering::SeqCst) {
             return Control::Exit;
         }
-        agents_changed |= self.on_agent_clock(Instant::now());
+        let now = Instant::now();
+        control = merge(control, self.on_search_wake(now));
+        agents_changed |= self.on_agent_clock(now);
         if agents_changed {
             control = merge(control, self.redraw());
         }
@@ -137,12 +138,7 @@ impl Terminal {
     /// When the spinner's next frame is due: only while a row of the open sidebar is Working
     /// and the window is not minimized.
     pub(super) fn spinner_due(&self, now: Instant) -> Option<Instant> {
-        let working = self.chrome.sidebar_open
-            && self
-                .tabs
-                .panes()
-                .any(|t| t.agent.activity() == Activity::Working);
-        agents::spinner_due(working, self.minimized, self.spinner_at, now)
+        agents::spinner_due(self.working_shown(), self.minimized, self.spinner_at, now)
     }
 
     /// The phase of the spinner the Working rows draw.
@@ -177,6 +173,9 @@ impl Terminal {
         let agent_changed = track_event(shared, &self.procs, pane, &event);
         let control = match event {
             SessionEvent::Output(_) if visible => {
+                if let Some(bar) = self.search.as_mut().filter(|bar| bar.session == id) {
+                    bar.on_change();
+                }
                 self.render_pane(pane_id);
                 if active && let Some(metrics) = self.metrics.as_mut() {
                     metrics.on_output(Instant::now());

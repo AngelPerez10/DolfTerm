@@ -4,7 +4,7 @@ use dolf_render::RectF;
 
 use super::PAD;
 use super::rows::{ListItem, list_items};
-use crate::chrome::{ChromeHit, ChromeLayout, ChromeState};
+use crate::chrome::{ChromeHit, ChromeLayout, ChromeState, filter};
 
 /// Gap between the title bar and the first control.
 pub const TOP_GAP: f32 = 12.0;
@@ -42,7 +42,6 @@ pub struct SidebarParts {
     pub new_session: RectF,
     /// Disabled until 3.4.
     pub folder: RectF,
-    /// Disabled until 3.3b.
     pub search: RectF,
     /// All / Waiting / Working.
     pub segments: RectF,
@@ -105,7 +104,7 @@ impl SidebarParts {
 }
 
 /// The sidebar element under `p`: a button or a session row; `None` elsewhere, including the
-/// disabled controls (they do nothing yet) and the group headers.
+/// footer and the group headers. The folder button and Waiting answer, but do nothing yet.
 pub(in crate::chrome) fn hit(
     l: &ChromeLayout,
     s: &ChromeState,
@@ -117,6 +116,9 @@ pub(in crate::chrome) fn hit(
     }
     if parts.folder.contains(p) {
         return Some(ChromeHit::Folder);
+    }
+    if let Some(hit) = filter::hit(&parts, p) {
+        return Some(hit);
     }
     list_items(parts.list, s)
         .into_iter()

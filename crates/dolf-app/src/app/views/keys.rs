@@ -78,6 +78,11 @@ impl ViewHeld {
         }
     }
 
+    /// Whether the key went down in a view or a field and is not released yet.
+    pub(crate) fn holds(&self, vk: u16) -> bool {
+        self.0.contains(&vk)
+    }
+
     /// A key-down arriving at a terminal: `true` if it is the auto-repeat of a key held since
     /// a view (Enter held after Open terminal, Esc held after the view closed, Ctrl of a
     /// `Ctrl+Tab`), which is dropped. A new press is the terminal's own, and so is its release.
@@ -111,8 +116,9 @@ impl Terminal {
                 | dolf_ui::Command::CloseTab
                 | dolf_ui::Command::NextTab
                 | dolf_ui::Command::PrevTab => self.run_tab_command(window, command),
-                // Nothing to copy, paste, scroll or split in a view.
+                // Nothing to copy, paste, scroll, search or split in a view.
                 dolf_ui::Command::Copy
+                | dolf_ui::Command::Find
                 | dolf_ui::Command::Paste
                 | dolf_ui::Command::Scroll(_)
                 | dolf_ui::Command::SplitAuto
