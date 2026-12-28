@@ -117,7 +117,10 @@ pub(super) fn track_event(
                 term.agent.on_progress(p, now);
             }
         }
-        SessionEvent::Bell(_) | SessionEvent::ClipboardStore(_) | SessionEvent::Exited(..) => {}
+        SessionEvent::Bell(_)
+        | SessionEvent::ClipboardStore(_)
+        | SessionEvent::Shell(_)
+        | SessionEvent::Exited(..) => {}
     }
     seen(&term.agent) != before
 }

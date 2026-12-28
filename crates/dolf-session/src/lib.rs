@@ -3,11 +3,11 @@
 
 mod event;
 mod manager;
+mod program;
 mod session;
 mod threads;
 
 pub use event::{ExitStatus, SessionEvent, SessionId, SessionState};
 pub use manager::SessionManager;
-pub use session::{
-    CLOSE_GRACE, CLOSE_LIMIT, INPUT_QUEUE, Program, READ_CHUNK, Session, SessionError, SessionSpec,
-};
+pub use program::{Program, SessionSpec};
+pub use session::{CLOSE_GRACE, CLOSE_LIMIT, INPUT_QUEUE, READ_CHUNK, Session, SessionError};

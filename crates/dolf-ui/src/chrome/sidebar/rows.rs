@@ -11,18 +11,28 @@ use crate::chrome::ChromeState;
 /// The groups of `rows`, as `(folder name, indices into rows)`.
 ///
 /// Groups come in the order of their first tab and, inside a group, rows follow the tab order.
+/// Upper and lower case are the same folder, as in Windows: `cd c:\\WORK` changes nothing.
 #[must_use]
 pub fn group_rows(rows: &[SessionRow]) -> Vec<(String, Vec<usize>)> {
     let mut order: Vec<usize> = (0..rows.len()).collect();
     order.sort_by_key(|&i| rows[i].tab);
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
     for i in order {
-        match groups.iter_mut().find(|(name, _)| *name == rows[i].group) {
+        match groups
+            .iter_mut()
+            .find(|(name, _)| same_folder(name, &rows[i].group))
+        {
             Some((_, members)) => members.push(i),
             None => groups.push((rows[i].group.clone(), vec![i])),
         }
     }
     groups
+}
+
+fn same_folder(a: &str, b: &str) -> bool {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
 }
 
 /// How long ago something happened: `now` under a minute, then whole minutes, hours and days.

@@ -4,12 +4,12 @@
 //! `dolf-probe` keeps its own three-line copy: `dolf-app` is a binary, and turning it into a
 //! library only to share this would pull the window and GPU crates into the probe.
 
-use std::ffi::OsString;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use dolf_config::Config;
 use dolf_platform::{RealSystem, default_shell, discover_shells, paths};
+use dolf_session::Program;
 
 /// Why no shell could be chosen.
 #[derive(Debug, thiserror::Error)]
@@ -19,13 +19,20 @@ pub(crate) enum ShellError {
     NoShell,
 }
 
-/// Program and arguments of the shell to launch: `config.default_shell` by name if it is
-/// installed, else PowerShell 7, Windows PowerShell or the first shell found.
-pub(crate) fn resolve(config: &Config) -> Result<(PathBuf, Vec<OsString>), ShellError> {
+/// The shell to launch: `config.default_shell` by name if it is installed, else PowerShell 7,
+/// Windows PowerShell or the first shell found; with its integration unless the user turned it
+/// off.
+pub(crate) fn resolve(config: &Config) -> Result<Program, ShellError> {
     let shells = discover_shells(&RealSystem);
-    let profile =
-        default_shell(&shells, config.default_shell.as_deref()).ok_or(ShellError::NoShell)?;
-    Ok((profile.program.clone(), profile.args.clone()))
+    let profile = default_shell(&shells, config.default_shell.as_deref())
+        .cloned()
+        .ok_or(ShellError::NoShell)?
+        .integrated(config.shell_integration, &RealSystem);
+    Ok(Program {
+        path: profile.program,
+        args: profile.args,
+        env: profile.env,
+    })
 }
 
 /// `MAX_PATH`: `CreateProcessW` refuses a current directory of `MAX_PATH - 1` UTF-16 units or
@@ -114,19 +121,26 @@ mod tests {
 
     #[test]
     fn shell_resolution_follows_config() {
-        let config = Config {
+        let config = |shell_integration| Config {
             default_shell: Some("Command Prompt".into()),
+            shell_integration,
             ..Config::default()
         };
-        let (program, args) = resolve(&config).unwrap();
-        assert!(program.is_absolute());
+        let shell = resolve(&config(false)).unwrap();
+        assert!(shell.path.is_absolute());
         assert!(
-            program
+            shell
+                .path
                 .file_name()
                 .is_some_and(|n| n.eq_ignore_ascii_case("cmd.exe")),
-            "{program:?}"
+            "{}",
+            shell.path.display()
         );
-        assert_eq!(args, Vec::<OsString>::new());
+        assert!(shell.args.is_empty() && shell.env.is_empty());
+        let integrated = resolve(&config(true)).unwrap();
+        assert_eq!(integrated.path, shell.path);
+        assert!(integrated.env.iter().any(|(name, _)| name == "PROMPT"));
+        assert!(Config::default().shell_integration);
     }
 }
 

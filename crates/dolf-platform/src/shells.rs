@@ -1,5 +1,7 @@
 //! Discovery of the shells `DolfTerm` can launch (cmd, PowerShell, Git Bash, WSL).
 
+mod integration;
+
 use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
@@ -32,6 +34,8 @@ pub struct ShellProfile {
     pub program: PathBuf,
     /// Arguments (unquoted; quoting happens when the command line is built).
     pub args: Vec<OsString>,
+    /// Variables it starts with, over the inherited ones.
+    pub env: Vec<(OsString, OsString)>,
 }
 
 const LXSS: &str = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
@@ -53,6 +57,7 @@ fn profile(name: &str, kind: ShellKind, program: PathBuf, args: &[&str]) -> Shel
         kind,
         program,
         args: args.iter().map(OsString::from).collect(),
+        env: Vec::new(),
     }
 }
 
@@ -145,6 +150,7 @@ fn wsl(view: &dyn SystemView) -> Vec<ShellProfile> {
             kind: ShellKind::Wsl,
             program: wsl_exe.clone(),
             args: vec![OsString::from("-d"), OsString::from(name)],
+            env: Vec::new(),
         })
         .collect()
 }

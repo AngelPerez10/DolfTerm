@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use dolf_render::CellMetrics;
-use dolf_session::SessionId;
+use dolf_session::{Session, SessionId};
 use dolf_term::{GridSize, KeyEvent};
 use dolf_ui::{
     Composition, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerAction, PointerController, Separator,
@@ -13,6 +13,7 @@ use dolf_ui::{
 use dolf_window::{RectPx, wheel_scroll_lines};
 
 use super::SEPARATOR_PX;
+use super::starter::folder_name;
 use super::tab::TerminalTab;
 use crate::app::agents::{AgentTrack, InputKind};
 use crate::app::input::Keyboard;
@@ -124,11 +125,11 @@ pub(crate) struct Pane {
     pub(crate) pending_keys: Vec<KeyEvent>,
     /// The shell's program name without extension (`cmd`, `pwsh`); empty until started.
     pub(crate) shell_name: String,
-    /// The last component of the folder the shell started in; empty until started. Never
-    /// logged (S17).
+    /// The last component of the folder the shell is in; empty until started. Never logged
+    /// (S17).
     pub(crate) folder: String,
-    /// The folder the shell really started in (`None` until started, or when it inherited the
-    /// app's). Never logged.
+    /// The folder the shell is in: where it started, until it says another (`None` until
+    /// started, or when it inherited the app's). Never logged.
     pub(crate) cwd: Option<PathBuf>,
     /// Output arrived while the pane was in the background: its frame is rendered again when
     /// it is shown.
@@ -160,5 +161,33 @@ impl Pane {
             spawn_grid: grid,
             agent: AgentTrack::default(),
         }
+    }
+
+    /// Takes what `session` reported before the pane had it, whose events went nowhere: while it
+    /// is not taken, no other event of its kind comes. An application copy from before the pane
+    /// existed is dropped.
+    pub(crate) fn catch_up(&mut self, session: &Session, now: Instant) {
+        let _ = session.take_clipboard();
+        if let Some(progress) = session.take_progress() {
+            self.agent.on_progress(progress, now);
+        }
+        if let Some(folder) = session.take_shell().and_then(|report| report.folder) {
+            self.enter_folder(folder);
+        }
+        // Reading the terminal acknowledges its output, its title and its bell.
+        let title = session.with_terminal(|t| t.title().map(str::to_owned));
+        self.title = title.unwrap_or_default();
+        self.dirty = true;
+        self.changed_at = now;
+    }
+
+    /// The shell said it is in `folder`; `true` if it was in another.
+    pub(crate) fn enter_folder(&mut self, folder: PathBuf) -> bool {
+        if self.cwd.as_ref() == Some(&folder) {
+            return false;
+        }
+        self.folder = folder_name(Some(&folder));
+        self.cwd = Some(folder);
+        true
     }
 }

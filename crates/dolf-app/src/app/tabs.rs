@@ -14,6 +14,7 @@ mod launch;
 mod list;
 mod pane;
 mod split;
+mod starter;
 mod tab;
 
 use std::thread;
@@ -26,9 +27,9 @@ use tracing::{debug, info, warn};
 
 use super::{Terminal, lock, merge};
 
-pub(crate) use launch::{Launched, spawn_starter};
 pub(crate) use list::{MAX_TABS, Tabs};
 pub(crate) use pane::{Pane, dragged_tree, ime_moved, rect_size};
+pub(crate) use starter::{Launched, spawn_starter};
 pub(crate) use tab::{Tab, TabContent, TabId, TerminalTab};
 
 /// Width of the line between two panes, in physical pixels (E12: 1 px).

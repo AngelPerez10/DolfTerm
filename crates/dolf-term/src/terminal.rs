@@ -5,7 +5,7 @@ use crate::history::{
 use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
 use crate::mouse::{MouseEncoding, MouseModes, MouseTracking};
-use crate::osc_guard::{OscGuard, ProgressReport};
+use crate::osc_guard::{OscGuard, ProgressReport, ShellReport};
 use crate::palette;
 use crate::win32_input::ModeScanner;
 use alacritty_terminal::event::WindowSize;
@@ -92,6 +92,8 @@ pub enum TerminalEvent {
     ClipboardStore(String),
     /// The valid OSC 9;4 progress of the batch: the latest, and whether any reported work.
     Progress(ProgressReport),
+    /// What the shell reported in the batch: its latest folder, and whether it is back.
+    Shell(ShellReport),
 }
 
 /// Cursor position, zero-based, relative to the visible screen.
@@ -203,6 +205,9 @@ impl Terminal {
         guard.filter(bytes, &mut |chunk| processor.advance(term, chunk));
         if let Some(progress) = guard.take_progress() {
             ProgressReport::merge_into(&mut lock(&self.outbox).progress, progress);
+        }
+        if let Some(shell) = guard.take_shell() {
+            ShellReport::merge_into(&mut lock(&self.outbox).shell, shell);
         }
         self.absorb();
     }

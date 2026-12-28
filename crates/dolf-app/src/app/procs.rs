@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use dolf_platform::PlatformError;
 use dolf_platform::process::{
-    ProcessEntry, find_descendant, process_creation_time, snapshot_processes,
+    ProcessEntry, find_in_tree, process_creation_time, snapshot_processes,
 };
 use dolf_ui::PaneId;
 use tracing::{debug, warn};
@@ -30,8 +30,8 @@ pub(crate) const SNAPSHOT_EVERY: Duration = Duration::from_secs(2);
 /// The thread's name, also the only thing its own logs carry.
 const THREAD: &str = "dolf-procs";
 
-/// What the worker found: for each pane asked about, the agent (index in `AGENTS`) under its
-/// shell, if any.
+/// What the worker found: for each pane asked about, the agent (index in `AGENTS`) that its
+/// session runs, itself or under its shell, if any.
 pub(crate) type Found = Vec<(PaneId, Option<usize>)>;
 
 /// When the next snapshot is due: None without `pending` requests, else now, or
@@ -129,7 +129,8 @@ impl ProcWorker {
         })
     }
 
-    /// Asks which agent runs under `shell_pid`, the shell of `pane`. Answered by a later
+    /// Asks which agent runs in `shell_pid`, the program of `pane` (its shell or an agent), or
+    /// under it. Answered by a later
     /// delivery, batched with the other requests. A request for a pane already pending only
     /// updates its shell PID, so the work queued is bounded by the number of panes.
     pub(crate) fn request(&self, pane: PaneId, shell_pid: u32) {
@@ -177,7 +178,7 @@ fn scan_from(snapshot: Result<Vec<ProcessEntry>, PlatformError>, panes: &[(PaneI
         .map(|&(pane, pid)| {
             (
                 pane,
-                find_descendant(&entries, pid, process_creation_time, agent_of_exe),
+                find_in_tree(&entries, pid, process_creation_time, agent_of_exe),
             )
         })
         .collect();

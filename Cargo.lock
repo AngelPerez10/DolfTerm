@@ -494,6 +494,7 @@ dependencies = [
  "dolf-conpty",
  "dolf-platform",
  "dolf-term",
+ "tempfile",
  "thiserror",
  "tracing",
 ]

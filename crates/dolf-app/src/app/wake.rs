@@ -160,6 +160,7 @@ impl Terminal {
             | SessionEvent::Bell(id)
             | SessionEvent::ClipboardStore(id)
             | SessionEvent::Progress(id, _)
+            | SessionEvent::Shell(id)
             | SessionEvent::Exited(id, _) => *id,
         };
         // The focused pane of the active tab: it gets the input, the clipboard and the window
@@ -233,6 +234,15 @@ impl Terminal {
             }
             // Taken by `track_event`.
             SessionEvent::Progress(..) => Control::Idle,
+            SessionEvent::Shell(_) => {
+                let report = with_session(shared, Some(id), Session::take_shell).flatten();
+                let folder = report.and_then(|report| report.folder);
+                if !folder.is_some_and(|folder| pane.enter_folder(folder)) {
+                    return Control::Idle;
+                }
+                // Its row in the sidebar goes to the group of the folder.
+                self.redraw()
+            }
             SessionEvent::Exited(_, status) => {
                 let code = match status {
                     ExitStatus::Exited(code) => Some(code),

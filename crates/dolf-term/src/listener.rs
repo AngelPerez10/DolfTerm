@@ -1,5 +1,5 @@
 //! `EventListener` bridging alacritty events into an outbox the facade drains.
-use crate::osc_guard::ProgressReport;
+use crate::osc_guard::{ProgressReport, ShellReport};
 use crate::sanitize::sanitize_title;
 use crate::terminal::{ClipboardPolicy, MAX_RESPONSE_BYTES_PER_ADVANCE, TerminalEvent};
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -24,7 +24,7 @@ pub(crate) const COLOR_REPLY_RESERVE: usize = 32;
 ///
 /// Notifications are collapsed as they arrive, so a flood of BELs, titles or OSC 52 copies
 /// between two `take_events` calls holds constant memory: at most one bell, the final title
-/// state, the latest clipboard text and the progress reports coalesced into one.
+/// state, the latest clipboard text and the progress and shell reports coalesced into one each.
 pub(crate) struct Outbox {
     /// A BEL arrived since the last `take_events`.
     pub(crate) bell: bool,
@@ -34,6 +34,8 @@ pub(crate) struct Outbox {
     pub(crate) clipboard: Option<String>,
     /// OSC 9;4 progress since the last `take_events`, coalesced.
     pub(crate) progress: Option<ProgressReport>,
+    /// What the shell reported since the last `take_events`, coalesced.
+    pub(crate) shell: Option<ShellReport>,
     pub(crate) responses: Vec<u8>,
     pub(crate) pending_colors: Vec<PendingColor>,
     /// Current text-area geometry, used to answer `CSI 14 t` / `CSI 18 t`.
@@ -48,7 +50,8 @@ impl Outbox {
         self.budget = MAX_RESPONSE_BYTES_PER_ADVANCE;
     }
 
-    /// Drain the collapsed notifications: title state first, then bell, clipboard and progress.
+    /// Drain the collapsed notifications: title state first, then bell, clipboard, progress and
+    /// shell.
     pub(crate) fn take_events(&mut self) -> Vec<TerminalEvent> {
         let mut events: Vec<TerminalEvent> = self.title.take().into_iter().collect();
         if std::mem::take(&mut self.bell) {
@@ -60,6 +63,7 @@ impl Outbox {
         if let Some(progress) = self.progress.take() {
             events.push(TerminalEvent::Progress(progress));
         }
+        events.extend(self.shell.take().map(TerminalEvent::Shell));
         events
     }
 
@@ -89,6 +93,7 @@ impl EventProxy {
             title: None,
             clipboard: None,
             progress: None,
+            shell: None,
             responses: Vec::new(),
             pending_colors: Vec::new(),
             window,

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use dolf_term::{ProgressReport, Terminal, TerminalEvent};
+use dolf_term::{ProgressReport, ShellReport, Terminal, TerminalEvent};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 
@@ -27,6 +27,9 @@ pub(crate) struct Shared {
     /// OSC 9;4 progress not yet taken by the application, coalesced (the latest, and whether any
     /// reported work); `Progress` is sent when it goes from empty to full.
     progress: Mutex<Option<ProgressReport>>,
+    /// What the shell reported and the application has not taken yet, coalesced; `Shell` is sent
+    /// when it goes from empty to full.
+    shell: Mutex<Option<ShellReport>>,
     /// OSC 9;4 state last logged (`NO_STATE` before the first), so a flood of one state logs once.
     logged_state: AtomicU8,
     state: Mutex<SessionState>,
@@ -48,6 +51,7 @@ impl Shared {
             title_pending: AtomicBool::new(false),
             clipboard: Mutex::new(None),
             progress: Mutex::new(None),
+            shell: Mutex::new(None),
             logged_state: AtomicU8::new(NO_STATE),
             state: Mutex::new(SessionState::Running),
             events,
@@ -105,8 +109,7 @@ impl Shared {
     }
 
     /// Forwards terminal notifications, coalesced like `Output` (§5.3): a bell or a title event
-    /// only while none of its kind is pending, a clipboard or progress event only when its slot
-    /// fills.
+    /// only while none of its kind is pending, the others only when their slot fills.
     pub(crate) fn publish(&self, events: Vec<TerminalEvent>) {
         let id = self.id;
         for event in events {
@@ -138,6 +141,17 @@ impl Shared {
                     };
                     if was_empty {
                         self.emit(SessionEvent::Progress(id, report.last));
+                    }
+                }
+                TerminalEvent::Shell(report) => {
+                    let was_empty = {
+                        let mut slot = self.shell_slot();
+                        let was_empty = slot.is_none();
+                        ShellReport::merge_into(&mut slot, report);
+                        was_empty
+                    };
+                    if was_empty {
+                        self.emit(SessionEvent::Shell(id));
                     }
                 }
             }
@@ -182,6 +196,15 @@ impl Shared {
     /// Takes the coalesced OSC 9;4 progress; the next one sends a new `Progress`.
     pub(crate) fn take_progress(&self) -> Option<ProgressReport> {
         self.progress_slot().take()
+    }
+
+    fn shell_slot(&self) -> MutexGuard<'_, Option<ShellReport>> {
+        self.shell.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes what the shell reported; the next report sends a new `Shell`.
+    pub(crate) fn take_shell(&self) -> Option<ShellReport> {
+        self.shell_slot().take()
     }
 }
 

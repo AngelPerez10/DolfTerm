@@ -4,13 +4,16 @@
 //! buffered until it terminates and is forwarded whole, or dropped entirely if it outgrows
 //! [`MAX_OSC_BYTES`], so the parser never sees an unterminated, unbounded string.
 //!
-//! OSC 9;4 (`ConEmu` / Windows Terminal progress) is consumed here: the engine has no use for
-//! it, so the guard parses it into a [`Progress`] and hands the parser a no-op `ESC \` instead.
+//! The progress of a program and what a shell says of itself (see [`report`]) are consumed here:
+//! the engine has no use for them, so the parser gets a no-op `ESC \` instead.
 
 mod progress;
+mod report;
+mod shell;
 
-use progress::parse_progress;
 pub use progress::{Progress, ProgressReport};
+use report::Report;
+pub use shell::ShellReport;
 
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
@@ -20,9 +23,6 @@ const BACKSLASH: u8 = 0x5c;
 
 /// Maximum size of one buffered OSC sequence, `ESC ]` included.
 pub const MAX_OSC_BYTES: usize = 65_536;
-
-/// Largest OSC 9;4 payload after the `9;4;` head; longer ones are dropped without an event.
-const MAX_PROGRESS_OSC_PAYLOAD: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -49,8 +49,10 @@ pub(crate) struct OscGuard {
     pend: Vec<u8>,
     /// Valid OSC 9;4 reports since the last [`OscGuard::take_progress`], coalesced.
     progress: Option<ProgressReport>,
-    /// An OSC 9;4 ended by `ESC`: it counts only if the next byte completes the ST.
-    held: Option<Progress>,
+    /// The reports of the shell since the last [`OscGuard::take_shell`], coalesced.
+    shell: Option<ShellReport>,
+    /// A report ended by `ESC`: it counts only if the next byte completes the ST.
+    held: Option<Report>,
 }
 
 /// Length of the UTF-8 sequence a lead byte starts (0 if it is not a lead byte).
@@ -104,6 +106,7 @@ impl OscGuard {
             buf: Vec::new(),
             pend: Vec::new(),
             progress: None,
+            shell: None,
             held: None,
         }
     }
@@ -111,6 +114,11 @@ impl OscGuard {
     /// Takes the valid OSC 9;4 reports seen since the previous call, coalesced.
     pub(crate) fn take_progress(&mut self) -> Option<ProgressReport> {
         self.progress.take()
+    }
+
+    /// Takes what the shell reported since the previous call, coalesced.
+    pub(crate) fn take_shell(&mut self) -> Option<ShellReport> {
+        self.shell.take()
     }
 
     /// Bytes currently held in the OSC buffer (tests only).
@@ -205,8 +213,8 @@ impl OscGuard {
                     i += n;
                     if let Some(&term) = input.get(i) {
                         i += 1;
-                        if self.is_progress() {
-                            self.end_progress(term, sink);
+                        if report::is_report(self.payload()) {
+                            self.end_report(term, sink);
                             continue;
                         }
                         sink(&self.buf);
@@ -246,21 +254,23 @@ impl OscGuard {
         if self.buf.first() == Some(&ESC) { 2 } else { 1 }
     }
 
-    /// The bytes after the `9;4` head if the buffered OSC is an OSC 9;4.
-    fn progress_rest(&self) -> Option<&[u8]> {
-        let rest = self.buf.get(self.base()..)?.strip_prefix(b"9;4")?;
-        (rest.is_empty() || rest[0] == b';').then_some(rest)
+    fn payload(&self) -> &[u8] {
+        self.buf.get(self.base()..).unwrap_or_default()
     }
 
-    fn is_progress(&self) -> bool {
-        self.progress_rest().is_some()
+    fn accept(&mut self, report: Option<Report>) {
+        match report {
+            Some(Report::Progress(p)) => ProgressReport::merge_into(&mut self.progress, p.into()),
+            Some(Report::Shell(s)) => ShellReport::merge_into(&mut self.shell, s),
+            None => {}
+        }
     }
 
-    /// Consumes a terminated OSC 9;4. The parser gets a no-op ST in its place, so whatever the
+    /// Consumes a terminated report. The parser gets a no-op ST in its place, so whatever the
     /// OSC interrupted is closed exactly as the OSC would have closed it. Only BEL or `ESC \`
     /// make it count; CAN and SUB abort it.
-    fn end_progress(&mut self, term: u8, sink: &mut impl FnMut(&[u8])) {
-        let parsed = self.progress_rest().and_then(parse_progress);
+    fn end_report(&mut self, term: u8, sink: &mut impl FnMut(&[u8])) {
+        let parsed = report::parse(self.payload());
         // With only `]` buffered the parser already holds the ESC: the backslash alone is the ST.
         if self.base() == 2 {
             sink(&[ESC, BACKSLASH]);
@@ -274,24 +284,20 @@ impl OscGuard {
                 self.state = State::DiscardEsc;
             }
             BEL => {
-                if let Some(p) = parsed {
-                    ProgressReport::merge_into(&mut self.progress, p.into());
-                }
+                self.accept(parsed);
                 self.state = State::Ground;
             }
             _ => self.state = State::Ground,
         }
     }
 
-    /// Advance through the dropped part of an oversized OSC (or the ST after an OSC 9;4);
+    /// Advance through the dropped part of an oversized OSC (or the ST after a report);
     /// returns the bytes consumed.
     fn discard_step(&mut self, rest: &[u8]) -> usize {
         if self.state == State::DiscardEsc {
             let held = self.held.take();
             if rest[0] == BACKSLASH {
-                if let Some(p) = held {
-                    ProgressReport::merge_into(&mut self.progress, p.into());
-                }
+                self.accept(held);
                 self.state = State::Ground;
                 return 1;
             }
@@ -316,11 +322,11 @@ impl OscGuard {
         }
     }
 
-    /// Size limit of the OSC being buffered: titles get a much smaller one.
+    /// Size limit of the OSC being buffered: titles and reports get a much smaller one.
     fn limit(&self) -> usize {
         let base = self.base();
-        if self.buf.get(base..base + 4) == Some(&b"9;4;"[..]) {
-            return base + 4 + MAX_PROGRESS_OSC_PAYLOAD;
+        if let Some(max) = report::limit(self.payload()) {
+            return base + max;
         }
         match self.buf.get(base..base + 2) {
             Some([b'0' | b'1' | b'2', b';']) => base + 2 + MAX_TITLE_OSC_PAYLOAD,

@@ -37,10 +37,7 @@ fn cmd_exe() -> Result<PathBuf> {
 
 fn session_spec(args: &[&str]) -> Result<SessionSpec> {
     Ok(SessionSpec {
-        program: Program {
-            path: cmd_exe()?,
-            args: args.iter().map(OsString::from).collect(),
-        },
+        program: Program::new(cmd_exe()?, args.iter().map(OsString::from).collect()),
         then: None,
         cwd: None,
         size: GridSize::new(120, 30),

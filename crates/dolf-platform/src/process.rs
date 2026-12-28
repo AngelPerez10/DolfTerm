@@ -22,7 +22,7 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::PlatformError;
 
-/// Most nodes [`find_descendant`] visits before giving up.
+/// Most nodes [`find_in_tree`] visits before giving up.
 const MAX_VISITED: usize = 4096;
 
 /// One process of a Toolhelp snapshot.
@@ -133,12 +133,12 @@ pub fn process_creation_time(pid: u32) -> Option<u64> {
         .then(|| (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
 }
 
-/// The `matches` result of the nearest descendant of `root_pid`, if any.
+/// The `matches` result of `root_pid` or else of its nearest descendant, if any.
 ///
 /// Breadth-first by `parent_pid`; within a level, in the order of `entries`. A child counts only
 /// if `created(child) >= created(parent)` with both known: otherwise its `parent_pid` is a
 /// reused id and the branch is cut. At most 4096 nodes are visited and cycles are harmless.
-pub fn find_descendant<F: Fn(u32) -> Option<u64>>(
+pub fn find_in_tree<F: Fn(u32) -> Option<u64>>(
     entries: &[ProcessEntry],
     root_pid: u32,
     created: F,
@@ -147,6 +147,10 @@ pub fn find_descendant<F: Fn(u32) -> Option<u64>>(
     let mut children: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, p) in entries.iter().enumerate() {
         children.entry(p.parent_pid).or_default().push(i);
+    }
+    let root = entries.iter().find(|p| p.pid == root_pid);
+    if let Some(found) = root.and_then(|p| matches(&p.exe)) {
+        return Some(found);
     }
     let mut seen: HashSet<u32> = HashSet::from([root_pid]);
     let mut level: Vec<(usize, u64)> = Vec::new();
@@ -221,21 +225,30 @@ mod tests {
             e(13, 12, "codex.exe"),
             e(12, 11, "claude.exe"),
         ];
-        let found = find_descendant(&entries, 10, |pid| Some(u64::from(pid)), agent);
+        let found = find_in_tree(&entries, 10, |pid| Some(u64::from(pid)), agent);
         assert_eq!(found, Some(0));
+    }
+
+    /// An agent that is the program of its session, over one that it runs itself.
+    #[test]
+    fn the_root_counts_too() {
+        let entries = [e(10, 1, "claude.exe"), e(11, 10, "codex.exe")];
+        let found = find_in_tree(&entries, 10, |pid| Some(u64::from(pid)), agent);
+        assert_eq!(found, Some(0));
+        assert_eq!(find_in_tree(&entries, 9, |_| Some(1), agent), None);
     }
 
     #[test]
     fn reused_pid_is_not_a_descendant() {
         let entries = [e(10, 1, "pwsh.exe"), e(12, 10, "claude.exe")];
         let created = |pid: u32| Some(if pid == 12 { 5 } else { 100 });
-        assert_eq!(find_descendant(&entries, 10, created, agent), None);
+        assert_eq!(find_in_tree(&entries, 10, created, agent), None);
     }
 
     #[test]
     fn cycles_and_huge_trees_terminate() {
         let cycle = [e(1, 2, "a.exe"), e(2, 1, "b.exe")];
-        assert_eq!(find_descendant(&cycle, 1, |_| Some(7), agent), None);
+        assert_eq!(find_in_tree(&cycle, 1, |_| Some(7), agent), None);
 
         let chain: Vec<ProcessEntry> = (1..=10_000).map(|p| e(p + 1, p, "x.exe")).collect();
         let visited = Cell::new(0usize);
@@ -244,7 +257,7 @@ mod tests {
             None
         };
         assert_eq!(
-            find_descendant(&chain, 1, |pid| Some(u64::from(pid)), counting),
+            find_in_tree(&chain, 1, |pid| Some(u64::from(pid)), counting),
             None
         );
         assert!(visited.get() <= 4096, "visited {}", visited.get());
@@ -264,7 +277,7 @@ mod tests {
                 Some(u64::from(pid))
             }
         };
-        assert_eq!(find_descendant(&entries, 10, created, agent), None);
+        assert_eq!(find_in_tree(&entries, 10, created, agent), None);
     }
 
     #[test]

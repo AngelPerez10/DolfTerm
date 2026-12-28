@@ -272,3 +272,20 @@ fn a_split_starts_in_the_focused_panes_folder() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
+
+/// The shell says where it is, so a split follows it and not the folder it started in.
+#[test]
+fn a_split_starts_where_the_shell_went() {
+    let app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    std::fs::create_dir(app.work_dir().join("deeper")).unwrap();
+    app.type_text(hwnd, "cd deeper\r");
+    // Its next prompt says the folder, before the title of the command after it.
+    wait_tab_ready(&app, hwnd, "MOVED");
+    app.tab_command(hwnd, SPLIT_RIGHT);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    app.type_text(hwnd, "for %i in (.) do title %~nxi\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "deeper");
+    assert!(title.is_ok(), "the new pane is elsewhere: {title:?}");
+}

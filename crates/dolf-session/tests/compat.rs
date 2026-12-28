@@ -2,6 +2,8 @@
 //! text and waits for the result as a whole screen line. Missing tools are reported as `SKIP:`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::mpsc;
@@ -69,15 +71,26 @@ fn cmd_profile_with_tool(tool: &str) -> Option<ShellProfile> {
     }
 }
 
+/// `profile` without the history of whoever runs the tests.
+fn without_history(profile: &ShellProfile) -> Program {
+    let mut program = Program::new(profile.program.clone(), profile.args.clone());
+    match profile.kind {
+        ShellKind::PowerShell7 | ShellKind::WindowsPowerShell => {
+            let quiet = ["-NoExit", "-Command", common::NO_HISTORY];
+            program.args.extend(quiet.map(Into::into));
+        }
+        ShellKind::GitBash => program.env.push(("HISTFILE".into(), "/dev/null".into())),
+        ShellKind::Cmd | ShellKind::Wsl => {}
+    }
+    program
+}
+
 /// Spawns `profile`, types `input`, waits up to `timeout_secs` for `expect` and asserts that
 /// closing the session returns within `CLOSE_LIMIT`.
 fn run_shell(profile: &ShellProfile, input: &str, expect: &Expect, timeout_secs: u64) {
     let (tx, _rx) = mpsc::channel();
     let spec = SessionSpec {
-        program: Program {
-            path: profile.program.clone(),
-            args: profile.args.clone(),
-        },
+        program: without_history(profile),
         then: None,
         cwd: None,
         size: GridSize::new(120, 30),

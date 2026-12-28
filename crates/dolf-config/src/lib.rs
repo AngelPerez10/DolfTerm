@@ -45,6 +45,8 @@ pub struct Config {
     pub starting_directory: Option<PathBuf>,
     /// Whether Agent usage reads the logs the agents leave on this computer.
     pub agent_usage: bool,
+    /// Whether each shell says its folder and when a command ends, with a hook in its prompt.
+    pub shell_integration: bool,
 }
 
 impl Default for Config {
@@ -55,6 +57,7 @@ impl Default for Config {
             default_shell: None,
             starting_directory: None,
             agent_usage: true,
+            shell_integration: true,
         }
     }
 }

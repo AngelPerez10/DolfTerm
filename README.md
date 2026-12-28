@@ -31,6 +31,10 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
   ```
 
   Si no se define, o la carpeta no existe, el shell arranca en la carpeta del perfil.
+- **Integración de shell**: `cmd`, PowerShell y Git Bash avisan a DolfTerm de su carpeta en cada
+  prompt, sin tocar tu perfil ni tu prompt. Un panel nuevo se abre donde está la shell. En `cmd`,
+  la salida de un `.bat` con el eco puesto lleva esos avisos aunque vaya a un archivo.
+  `shell_integration = false` en `config.toml` lo apaga.
 - **Flags**: `--config <ruta>` usa otro archivo de configuración y `--log-dir <carpeta>` escribe
   los logs en otra carpeta (ambas rutas absolutas).
 - **Smart App Control**: Windows 11 puede bloquear binarios sin firmar compilados localmente

@@ -515,3 +515,12 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
 - Estructura de módulos dentro de cada crate.
 - Formato de los PNG de referencia y su tolerancia.
 - Teclas secundarias no listadas: siguiendo las convenciones de Windows Terminal.
+
+**Enmiendas del hito 3.5**
+
+- **E14 — La integración de shell no escribe scripts en disco.** Sustituye a lo que §6.7 dice de
+  cómo se instala: el gancho va en una variable de entorno (`cmd`, Git Bash) o en el argumento
+  `-Command` (PowerShell). No hay archivos que verificar, actualizar ni borrar, y la política de
+  ejecución de PowerShell no lo impide. WSL queda sin gancho.
+- **E15 — Un panel nuevo se abre donde está la shell del enfocado,** no donde arrancó (E12): ahora
+  la shell lo dice.

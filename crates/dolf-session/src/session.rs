@@ -3,7 +3,6 @@
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -11,9 +10,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{Pty, PtyError, PtySize, SpawnRequest};
-use dolf_term::{GridSize, KeyEvent, ProgressReport, Terminal, TerminalConfig, encode_key};
+use dolf_term::{GridSize, KeyEvent, ProgressReport, ShellReport, Terminal, encode_key};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
+use crate::program::{Program, SessionSpec};
 
 #[cfg(test)]
 use crate::threads::Fault;
@@ -55,37 +55,6 @@ const _: () = assert!(
         <= CLOSE_LIMIT.as_millis(),
     "the close fallback could overshoot CLOSE_LIMIT"
 );
-
-/// A program and what it is given.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Program {
-    /// Absolute path of the executable.
-    pub path: PathBuf,
-    /// Each reaches the program as it is, whatever it holds.
-    pub args: Vec<OsString>,
-}
-
-impl fmt::Debug for Program {
-    // An argument can be what the user asks an agent (S28).
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Program")
-            .field("args", &self.args.len())
-            .finish_non_exhaustive()
-    }
-}
-
-/// What to run in a session.
-#[derive(Debug, Clone)]
-pub struct SessionSpec {
-    pub program: Program,
-    /// What takes the console over when `program` ends on its own, with the screen and the
-    /// history as they are. The session goes on, and ends with it.
-    pub then: Option<Program>,
-    /// Working directory of both; `None` inherits `DolfTerm`'s.
-    pub cwd: Option<PathBuf>,
-    pub size: GridSize,
-    pub terminal: TerminalConfig,
-}
 
 /// Errors of [`Session`] operations.
 #[derive(Debug, thiserror::Error)]
@@ -186,7 +155,7 @@ impl Session {
             program: program.path,
             args: program.args,
             cwd: spec.cwd.clone(),
-            env: session_env(id),
+            env: [session_env(id), program.env].concat(),
             size,
         };
         let next = spec.then.map(request);
@@ -362,6 +331,14 @@ impl Session {
     #[must_use]
     pub fn take_progress(&self) -> Option<ProgressReport> {
         self.shared.take_progress()
+    }
+
+    /// Takes what the shell reported since the previous take, if anything: its latest folder and
+    /// whether it is back at its prompt. After this, the next report sends a new
+    /// [`SessionEvent::Shell`].
+    #[must_use]
+    pub fn take_shell(&self) -> Option<ShellReport> {
+        self.shared.take_shell()
     }
 
     /// Test hook: makes the control thread fail (fault isolation, §9).

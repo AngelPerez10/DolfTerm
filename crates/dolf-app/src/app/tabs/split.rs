@@ -8,9 +8,9 @@ use dolf_window::{Control, Window};
 use tracing::{debug, info, warn};
 
 use super::SEPARATOR_PX;
-use super::launch::spawn_starter;
 use super::list::Tabs;
 use super::pane::{enter_state, leave_state};
+use super::starter::spawn_starter;
 use super::tab::{Tab, TabId};
 use crate::app::chrome::Chrome;
 use crate::app::{Terminal, merge};
@@ -53,7 +53,7 @@ pub(crate) fn take_pane(
 impl Terminal {
     /// `SplitAuto` (`dir` is `None`: along the focused pane's longer side), `SplitDown` or
     /// `SplitRight` (E12): splits the active tab's focused pane, and the new pane, which takes
-    /// the focus, starts the default shell in the folder the focused pane's shell started in.
+    /// the focus, starts the default shell in the folder the focused pane's shell is in.
     /// Refused, doing nothing, at `MAX_PANES` or when a half would be under the minimum size.
     pub(in crate::app) fn split_pane(&mut self, window: &Window, dir: Option<SplitDir>) -> Control {
         let Some(cell) = self.metrics() else {

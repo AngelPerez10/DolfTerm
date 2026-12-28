@@ -193,10 +193,7 @@ fn run(opts: &RunArgs) -> Result<u8> {
     let (program, cmd_args) = choose_program(opts, config.default_shell.as_deref())?;
     let (tx, rx) = mpsc::channel();
     let spec = SessionSpec {
-        program: Program {
-            path: program,
-            args: cmd_args,
-        },
+        program: Program::new(program, cmd_args),
         then: None,
         cwd: None,
         size: GridSize::new(opts.size.0, opts.size.1),

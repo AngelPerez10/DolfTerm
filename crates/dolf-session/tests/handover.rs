@@ -197,7 +197,9 @@ fn the_modes_of_the_first_program_end_with_it() {
 fn a_late_ctrl_c_does_not_end_the_second_program() {
     accept_ctrl_c().unwrap();
     let (tx, _rx) = mpsc::channel();
-    let shell = program_with(powershell(), &["-NoProfile", "-NoLogo"]);
+    // Not interactive, it reads the console without `PSReadLine` and so without a history.
+    let quiet = ["-NoProfile", "-NoLogo", "-NonInteractive"];
+    let shell = program_with(powershell(), &quiet);
     let s = Session::spawn(SessionId(7), handover(&["/c", "exit 0"], shell), tx).unwrap();
     let mut pids = vec![s.pid()];
     let limit = Instant::now() + Duration::from_millis(1500);

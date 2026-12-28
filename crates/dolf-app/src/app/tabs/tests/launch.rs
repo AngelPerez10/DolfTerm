@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use dolf_config::Config;
 use dolf_session::Program;
@@ -13,9 +14,8 @@ use dolf_session::SessionSpec;
 use dolf_term::TerminalConfig;
 
 use super::{add_pane, grid, pane, three};
-use crate::app::tabs::launch::{
-    StartOutcome, folder_name, shell_name, spawn_unlocked, start_outcome,
-};
+use crate::app::tabs::launch::{StartOutcome, start_outcome};
+use crate::app::tabs::starter::{folder_name, shell_name, spawn_unlocked};
 use crate::app::tabs::*;
 use crate::shell;
 
@@ -90,12 +90,9 @@ fn cmd_spec(args: &[&str]) -> SessionSpec {
         default_shell: Some("Command Prompt".into()),
         ..Config::default()
     };
-    let (program, _) = shell::resolve(&config).unwrap();
+    let program = shell::resolve(&config).unwrap().path;
     SessionSpec {
-        program: Program {
-            path: program,
-            args: args.iter().map(std::ffi::OsString::from).collect(),
-        },
+        program: Program::new(program, args.iter().map(std::ffi::OsString::from).collect()),
         then: None,
         cwd: None,
         size: grid(),
@@ -164,4 +161,45 @@ fn launch_names_are_the_last_components() {
     assert_eq!(folder_name(Some(Path::new(r"C:\Users\someone\dev"))), "dev");
     assert_eq!(folder_name(Some(Path::new(r"C:\"))), r"C:\");
     assert_ne!(folder_name(None), "");
+}
+
+/// The shell reaches its prompt before the pane has its session: that report is not lost, and
+/// does not hold back the next ones.
+#[test]
+fn a_pane_catches_up_with_what_was_said_before_it_had_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let inner = dir.path().join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let config = Config {
+        default_shell: Some("Command Prompt".into()),
+        ..Config::default()
+    };
+    let (tx, events) = std::sync::mpsc::channel();
+    let spec = SessionSpec {
+        program: shell::resolve(&config).unwrap(),
+        then: None,
+        cwd: Some(inner.clone()),
+        size: grid(),
+        terminal: TerminalConfig::default(),
+    };
+    let session = Session::spawn(dolf_session::SessionId(1), spec, tx).unwrap();
+    // Taken from the queue and given to nobody.
+    let lose_one = || {
+        let limit = Duration::from_secs(10);
+        while !matches!(events.recv_timeout(limit).unwrap(), SessionEvent::Shell(_)) {}
+    };
+    lose_one();
+    let mut pane = Pane::new(PaneId(1), grid());
+    pane.catch_up(&session, Instant::now());
+    assert_eq!(pane.cwd.as_deref(), Some(&*inner));
+    assert_eq!(pane.folder, "inner");
+    session.write(b"cd ..\r".to_vec()).unwrap();
+    lose_one();
+    pane.catch_up(&session, Instant::now());
+    assert_eq!(pane.cwd.as_deref(), Some(dir.path()));
+    assert!(
+        !pane.enter_folder(dir.path().into()),
+        "it was there already"
+    );
+    let _ = session.close();
 }

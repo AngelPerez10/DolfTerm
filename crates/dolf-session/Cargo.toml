@@ -16,3 +16,4 @@ tracing.workspace = true
 
 [dev-dependencies]
 dolf-platform = { path = "../dolf-platform" }
+tempfile.workspace = true

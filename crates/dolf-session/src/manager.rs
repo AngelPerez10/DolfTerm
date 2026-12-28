@@ -8,7 +8,8 @@ use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
-use crate::session::{JOIN_BUDGET, Session, SessionError, SessionSpec};
+use crate::program::SessionSpec;
+use crate::session::{JOIN_BUDGET, Session, SessionError};
 
 /// Owns the open sessions and assigns their ids: from 1, monotonic, never reused.
 #[derive(Debug)]

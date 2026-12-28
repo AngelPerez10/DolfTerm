@@ -79,7 +79,7 @@ pub struct SessionRow {
     pub focused: bool,
     pub title: String,
     pub logo: LogoId,
-    /// Last component of the folder the tab was started in.
+    /// Last component of the folder the shell is in.
     pub group: String,
     /// Time since the session last changed.
     pub age: Duration,

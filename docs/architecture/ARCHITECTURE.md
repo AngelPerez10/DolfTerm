@@ -151,6 +151,8 @@ definida, o la carpeta no existe, se usa la carpeta del perfil del usuario; nunc
 fija en el código. La ruta no se escribe en los logs (§4.5). En TOML conviene una cadena
 literal: `starting_directory = 'C:\ruta'`.
 
+`shell_integration` (por defecto `true`): si las shells avisan de su carpeta (§4.18).
+
 ### 4.5 Diagnóstico: `tracing` + `tracing-subscriber` + `tracing-appender`
 
 Logs en `%LOCALAPPDATA%\DolfTerm\logs\`, rotación diaria, máx. 7 archivos.
@@ -461,8 +463,8 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
 - **Cierre** (E12): `Ctrl+Shift+W` cierra el panel enfocado y, si es el último, la pestaña.
   Cuando la shell de un panel termina, el panel se cierra y su hermano ocupa el sitio; recibe el
   foco sólo si el panel cerrado lo tenía (una shell de fondo que termina no desvía lo que se
-  escribe). Un panel nuevo abre la shell por defecto en la carpeta donde arrancó la del panel
-  enfocado (DolfTerm no sigue los `cd`).
+  escribe). Un panel nuevo abre la shell por defecto en la carpeta en la que está la del panel
+  enfocado (§4.18) o, si no la dice, en la que arrancó.
 - **Sidebar** (D80): una fila por panel, en el orden del árbol. `ChromeHit::SessionRow { tab,
   pane }`: el *hover* es por fila y un clic activa la pestaña y enfoca ese panel
   (`Action::Activate { tab, pane: Some(p) }` → `show_pane`). Sólo se resalta la fila del panel
@@ -519,6 +521,34 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   tests nunca leen los registros del usuario.
 - **Límites conocidos**: Claude Code no escribe los límites del plan en sus registros, así que no
   se muestran; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
+
+### 4.18 Integración de shell
+
+Cada shell dice en qué carpeta está y cuándo terminó la última orden. Así un panel nuevo se abre
+donde está la shell, no donde arrancó, y la sidebar agrupa por la carpeta real.
+
+- **Gancho** (D89, `dolf-platform/src/shells/integration.rs`): al mostrar su prompt, la shell
+  escribe `OSC 133;D` y `OSC 9;9;<carpeta>`. No se crea ni se modifica ningún archivo:
+
+  | Shell | Cómo recibe el gancho | Qué conserva |
+  |---|---|---|
+  | `cmd` | variable `PROMPT` | el `PROMPT` del usuario, detrás |
+  | Git Bash | variable `PROMPT_COMMAND` | la orden del usuario, delante; `$?` |
+  | PowerShell | `-NoExit -Command`, después del perfil | la función `prompt`, `$?`, `$LASTEXITCODE` y `$Error` |
+  | WSL | sin gancho | — |
+
+- En PowerShell lo escribe el host (`$Host.UI.Write`): `Write-Host` ensucia las transcripciones y
+  `[Console]` pierde los caracteres que no están en su página de códigos. En Bash va dentro de una
+  función, para que lo que imprima un `trap DEBUG` o `set -x` no caiga dentro del aviso.
+- **Límites**: si algo quita el gancho (un perfil que sobrescribe `PROMPT_COMMAND`, `prompt` a mano
+  en `cmd`, recargar un perfil de PowerShell que define `prompt`), el panel se queda con la última
+  carpeta. En `cmd` los procesos hijos heredan `PROMPT`, así que la salida de un `.bat` con el eco
+  puesto lleva los avisos también cuando va a un archivo.
+- **Lectura** (`dolf-term/src/osc_guard/{report,shell}.rs`): también se entiende `OSC 7`
+  (`file://`), que otros prompts ya emiten. Varios avisos entre dos lecturas se juntan en uno y
+  `SessionEvent::Shell` se envía una vez hasta que la app lo recoge.
+- **Apagarlo**: `shell_integration = false` en `config.toml`. Quita también el gancho heredado, si
+  DolfTerm se abrió desde una de sus shells.
 
 ## 5. Núcleo del terminal (Fase 2)
 
@@ -1055,6 +1085,16 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     ajeno: el nombre del modelo se acota a 64 caracteres ASCII visibles y las sumas saturan. El
     texto de los mensajes no se guarda ni se muestra, y la clave de la caché es un hash porque la
     ruta contiene el nombre del proyecto. Los logs llevan recuentos, bytes y milisegundos (D24).
+  - **S30 — La carpeta que dice la shell**: cualquier programa puede escribir esos avisos, también
+    uno remoto. Sólo se acepta una ruta con letra de unidad (nunca UNC ni de dispositivo, que
+    enviaría las credenciales a un servidor), sin flujos (`:`), sin controles ni caracteres que
+    oculten o reordenen texto, sin nombres que acaben en punto o espacio (Windows los recorta: `..`
+    y `... ` dirían una carpeta y abrirían otra) y de 4 KiB como mucho; en `OSC 7`, sólo de este
+    equipo. Sirve para mostrarla y para arrancar ahí la shell de un panel que abre el usuario (con
+    las comprobaciones de S22), y no se registra. Límites que quedan: quien escriba el aviso elige
+    en qué carpeta existente arranca esa shell, y `cmd` busca los programas primero en su carpeta; y
+    un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:
+    `what_is_not_a_folder_of_this_computer_is_ignored`, `a_report_must_end_well_and_be_short`.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -1184,3 +1224,4 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D86 | 2026-12-28 | La variación usa el mismo sitio en todas las tarjetas y las etiquetas tienen forma corta | Elegido tarjeta a tarjeta saltaba de un lugar a otro y aplastaba las barras |
 | D87 | 2026-12-28 | Ningún `.rs` de más de 500 líneas, comprobado por el CI; los módulos de `dolf-app` son hijos reales de `app` | Había archivos de más de 2000 líneas; la regla sin comprobación no se mantiene |
 | D88 | 2026-12-28 | Relevo de programas en la misma pseudoconsola (`Pty::relaunch`) en vez de escribir la orden en una shell | El encargo de un agente es texto libre: como argumento de un `.exe` nadie lo interpreta, y al terminar queda la shell con todo lo escrito |
+| D89 | 2026-12-28 | El gancho de la shell viaja en una variable o en un argumento, no en un script en disco | Sin archivos que verificar ni que limpiar, y la política de ejecución de PowerShell no lo bloquea |

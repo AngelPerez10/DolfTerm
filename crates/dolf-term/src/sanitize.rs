@@ -16,11 +16,16 @@ fn is_invisible_format(c: char) -> bool {
     )
 }
 
+/// Whether `c` is seen as it is: not a control, nor a character that reorders or hides text.
+pub(crate) fn is_plain(c: char) -> bool {
+    !c.is_control() && !is_invisible_format(c)
+}
+
 /// Strip C0 (U+0000-U+001F), DEL and C1 (U+007F-U+009F) controls plus bidi and zero-width format
 /// characters, and truncate to [`MAX_TITLE_CHARS`] characters.
 pub(crate) fn sanitize_title(raw: &str) -> String {
     raw.chars()
-        .filter(|c| !c.is_control() && !is_invisible_format(*c))
+        .filter(|&c| is_plain(c))
         .take(MAX_TITLE_CHARS)
         .collect()
 }

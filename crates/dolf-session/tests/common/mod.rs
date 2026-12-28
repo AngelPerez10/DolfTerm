@@ -24,6 +24,10 @@ pub(crate) fn powershell() -> PathBuf {
     system32().join(r"WindowsPowerShell\v1.0\powershell.exe")
 }
 
+/// For a PowerShell the test types into: what it types must not go to the history of whoever runs
+/// the tests.
+pub(crate) const NO_HISTORY: &str = "Set-PSReadLineOption -HistorySaveStyle SaveNothing";
+
 /// PowerShell script whose console control handler never returns, so the child outlives
 /// `CTRL_CLOSE_EVENT` and has to be terminated after `CLOSE_GRACE`. Prints `hold-ready` once
 /// the handler is installed.
@@ -36,10 +40,7 @@ pub(crate) const HOLD_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; us
     [Hold]::Install(); Write-Host hold-ready; Start-Sleep -Seconds 60";
 
 pub(crate) fn program_with(path: PathBuf, args: &[&str]) -> Program {
-    Program {
-        path,
-        args: args.iter().map(OsString::from).collect(),
-    }
+    Program::new(path, args.iter().map(OsString::from).collect())
 }
 
 pub(crate) fn spec(program: PathBuf, args: &[&str], cols: u16, rows: u16) -> SessionSpec {

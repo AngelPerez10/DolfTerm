@@ -23,10 +23,10 @@ fn silence_injected_panics() {
 fn test_spec_interactive() -> SessionSpec {
     let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
     SessionSpec {
-        program: Program {
-            path: PathBuf::from(root).join(r"System32\cmd.exe"),
-            args: vec!["/q".into(), "/k".into()],
-        },
+        program: Program::new(
+            PathBuf::from(root).join(r"System32\cmd.exe"),
+            vec!["/q".into(), "/k".into()],
+        ),
         then: None,
         cwd: None,
         size: GridSize::new(80, 24),
@@ -48,10 +48,10 @@ const HOLD_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; using System.
 fn test_spec_hold() -> SessionSpec {
     let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
     SessionSpec {
-        program: Program {
-            path: PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-            args: vec!["-NoProfile".into(), "-Command".into(), HOLD_SCRIPT.into()],
-        },
+        program: Program::new(
+            PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            vec!["-NoProfile".into(), "-Command".into(), HOLD_SCRIPT.into()],
+        ),
         then: None,
         cwd: None,
         size: GridSize::new(80, 24),
