@@ -1,15 +1,16 @@
 //! Agent logo tests on WARP: every logo is drawn inside its square only, a row of all of them
 //! matches a golden, and the atlas survives a DPI change.
 //!
-//! `DOLF_UPDATE_GOLDENS=1` rewrites `tests/golden/logos_row.png`; otherwise the image is compared
-//! with the golden with a per-channel tolerance of 8 and at most 0.5 % bad pixels.
+//! `DOLF_UPDATE_GOLDENS=1` rewrites the golden (see `common/golden.rs`).
 #![allow(clippy::unwrap_used)]
 
-use std::path::PathBuf;
+#[path = "common/golden.rs"]
+mod golden;
 
-use dolf_render::testing::{images_match, read_png, write_png};
 use dolf_render::{Canvas, Gpu, GpuPreference, LogoId, Offscreen, RectF, TextSystem, UiRenderer};
 use dolf_term::Rgb;
+
+use golden::{Image, check_golden};
 
 const BLACK: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
@@ -24,12 +25,6 @@ const ALL: [LogoId; 9] = [
     LogoId::Junie,
     LogoId::Terminal,
 ];
-
-struct Image {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
 
 fn render(width: u32, height: u32, dpi: u32, f: impl FnOnce(&mut dyn Canvas)) -> Image {
     let gpu = Gpu::new(GpuPreference::Warp).unwrap();
@@ -115,22 +110,7 @@ fn logos_match_golden() {
         let (inside, _) = lit_in_out(&img, 8 + i * 28, 8, 16);
         assert!(inside >= 20, "slot {i}: {inside} lit pixels");
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests")
-        .join("golden")
-        .join("logos_row.png");
-    if std::env::var_os("DOLF_UPDATE_GOLDENS").is_some_and(|v| v == "1") {
-        write_png(&path, img.width, img.height, &img.rgba).unwrap();
-        return;
-    }
-    let (w, h, golden) = read_png(&path).unwrap();
-    assert_eq!((w, h), (img.width, img.height));
-    let max_bad = (img.width as usize * img.height as usize) / 200;
-    if !images_match(&img.rgba, &golden, 8, max_bad) {
-        let actual = std::env::temp_dir().join("dolf-logos_row.actual.png");
-        write_png(&actual, img.width, img.height, &img.rgba).unwrap();
-        panic!("golden logos_row differs; actual image written to the temp directory");
-    }
+    check_golden("logos_row", &img);
 }
 
 #[test]
