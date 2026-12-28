@@ -27,7 +27,9 @@ use dolf_render::LogoId;
 use dolf_ui::{ChromeHit, ChromeLayout, ChromeState};
 use dolf_window::{CaptionButton, ChromeRegions, MouseButton, RectPx};
 
-pub(crate) use actions::{agent_logo, session_rows};
+pub(crate) use actions::agent_logo;
+#[cfg(debug_assertions)]
+pub(crate) use actions::session_rows;
 pub(crate) use press::Routed;
 use press::{Held, action, as_hover, press_target};
 

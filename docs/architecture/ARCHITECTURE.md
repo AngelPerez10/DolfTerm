@@ -1208,9 +1208,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 ## 10. Calidad y flujo de trabajo
 
 - `cargo xtask ci` = longitud de los archivos + `fmt --check` + `clippy --workspace
-  --all-targets -D warnings` + `test --workspace` + `cargo deny check` + `cargo xtask shaders
-  --check` (shaders precompilados al día) + `cargo xtask icons --check` (`.ico` y `.res` al día,
-  desde el 3.3a). Obligatorio en verde antes de cada commit.
+  --all-targets -D warnings` + el mismo `clippy` de la app en *release* + `test --workspace` +
+  `cargo deny check` + `cargo xtask shaders --check` (shaders precompilados al día) + `cargo xtask
+  icons --check` (`.ico` y `.res` al día, desde el 3.3a). Obligatorio en verde antes de cada commit.
 - **Archivos pequeños, una responsabilidad por archivo.** Ningún `.rs` pasa de 500 líneas (lo
   comprueba el CI); lo normal es quedarse por debajo de 400. Las pruebas unitarias largas van en
   un `tests.rs` hermano, y las de integración, repartidas por área en `tests/<binario>/`. Un

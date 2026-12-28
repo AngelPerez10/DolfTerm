@@ -4,7 +4,6 @@ use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Instant;
@@ -342,7 +341,9 @@ fn arm_test_panic(
         .name("dolf-test-panic".into())
         .spawn(move || {
             thread::sleep(after);
-            shared.panic_now.store(true, Ordering::SeqCst);
+            shared
+                .panic_now
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             waker.wake();
         })
         .map_err(|e| thread_error(&e))?;

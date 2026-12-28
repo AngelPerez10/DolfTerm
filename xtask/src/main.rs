@@ -27,6 +27,18 @@ const CI_STEPS: &[&[&str]] = &[
         "-D",
         "warnings",
     ],
+    // What only debug builds use must not be left over in the one people run.
+    &[
+        "cargo",
+        "clippy",
+        "--release",
+        "--locked",
+        "-p",
+        "dolf-app",
+        "--",
+        "-D",
+        "warnings",
+    ],
     &["cargo", "test", "--workspace", "--locked"],
     &["cargo", "deny", "check"],
 ];

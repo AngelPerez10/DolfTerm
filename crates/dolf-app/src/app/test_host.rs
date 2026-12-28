@@ -1,14 +1,11 @@
 //! Commands of the test host (debug builds only).
 
-use std::time::Instant;
-
-use dolf_ui::{AGENTS, Command, FocusDir, SplitDir};
+use dolf_ui::{Command, FocusDir, SplitDir};
 use dolf_window::{Control, Window};
 use tracing::debug;
 
+use super::Terminal;
 use super::fields::Focus;
-use super::tabs::Tab;
-use super::{Terminal, chrome};
 
 impl Terminal {
     /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
@@ -19,8 +16,12 @@ impl Terminal {
     #[cfg(debug_assertions)]
     fn dump_rows(&self) {
         use std::fmt::Write as _;
+        use std::time::Instant;
 
-        use dolf_ui::RowStatus;
+        use dolf_ui::{AGENTS, RowStatus};
+
+        use super::chrome;
+        use super::tabs::Tab;
         let Some(dir) = &self.rows_dir else {
             return;
         };
