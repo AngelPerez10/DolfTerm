@@ -5,12 +5,14 @@
 
 pub mod chrome;
 mod composition;
+mod highlight;
 mod keys;
 mod layout;
 mod pane;
 mod panes;
 mod paste;
 mod pointer;
+mod search_bar;
 mod shortcuts;
 mod text_field;
 pub mod views;
@@ -22,6 +24,7 @@ pub use chrome::{
     tab_label,
 };
 pub use composition::{Composition, overlay_composition};
+pub use highlight::overlay_matches;
 pub use keys::KeyTranslator;
 pub use layout::{CellHit, cell_at, grid_for, padding_px};
 pub use pane::TerminalPane;
@@ -31,7 +34,8 @@ pub use panes::{
 };
 pub use paste::{MAX_PASTE_BYTES, PREVIEW_CHARS, PREVIEW_LINES, PastePlan, plan_paste};
 pub use pointer::{PointerAction, PointerContext, PointerController};
+pub use search_bar::{SearchBarLayout, SearchBarView, SearchHit, draw_search_bar};
 pub use shortcuts::{Command, pane_chord, shortcut, tab_chord};
-pub use text_field::{FieldKey, FieldLayout, FieldPaint, TextField};
+pub use text_field::{FieldKey, FieldLayout, FieldPaint, FieldView, TextField};
 pub use views::{NewSessionHit, NewSessionLayout, NewSessionModel, draw_new_session};
 pub use win32_keys::Win32KeyTranslator;

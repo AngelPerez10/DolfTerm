@@ -40,6 +40,8 @@ pub const CAPTION_UNFOCUSED: Color = Color(0x005a_5a5a);
 pub const SEARCH_BORDER: Color = Color(0x001c_1c1c);
 /// Border of the key chip in the search box.
 pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
+/// Border of the search bar over a terminal.
+pub const BAR_BORDER: Color = Color(0x0033_3333);
 /// Fill of the selected text of a text field.
 pub const FIELD_SELECTION: Color = Color(0x0026_4f78);
 /// Accent: the bell dot of a tab.
@@ -136,6 +138,9 @@ pub const GLYPH_MAXIMIZE: char = '\u{E922}';
 pub const GLYPH_RESTORE: char = '\u{E923}';
 pub const GLYPH_CLOSE: char = '\u{E8BB}';
 pub const GLYPH_ADD: char = '\u{E710}';
+/// Chevrons: the next match (older, up) and the previous one (newer, down).
+pub const GLYPH_UP: char = '\u{E70E}';
+pub const GLYPH_DOWN: char = '\u{E70D}';
 pub const GLYPH_SIDEBAR: char = '\u{E700}';
 pub const GLYPH_CHART: char = '\u{E9D2}';
 pub const GLYPH_PULSE: char = '\u{E95E}';

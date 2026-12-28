@@ -1,10 +1,11 @@
 //! Drawing of a [`FieldLayout`]: the selection, the text or the placeholder, the IME's
 //! provisional text and the caret.
 
-use dolf_render::{Align, Canvas, Color, RectF};
+use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 
 use super::{FieldLayout, LINE_H};
-use crate::chrome::theme::{FIELD_SELECTION, TEXT_SECONDARY};
+use crate::chrome::theme::{FIELD_SELECTION, TEXT, TEXT_SECONDARY};
+use crate::text_field::TextField;
 
 /// Extra width a line's text rectangle gets, so the canvas never trims it: a piece of a line
 /// may measure slightly more than the difference between its stops.
@@ -20,6 +21,39 @@ pub struct FieldPaint<'a> {
     pub text: Color,
     /// The field gets the keys: it shows its caret and its selection.
     pub focused: bool,
+}
+
+/// A field to draw: what its owner keeps of it between frames.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldView<'a> {
+    pub field: &'a TextField,
+    /// Its layout in the last frame, if it was drawn.
+    pub last: Option<&'a FieldLayout>,
+    /// The field gets the keys and the window has the focus.
+    pub focused: bool,
+}
+
+impl FieldView<'_> {
+    /// Lays the field out in `rect` and draws it; the owner keeps the layout for the pointer,
+    /// the keys that move between lines and the next frame.
+    pub(crate) fn draw(
+        &self,
+        c: &mut dyn Canvas,
+        rect: RectF,
+        style: TextStyle,
+        placeholder: &str,
+    ) -> FieldLayout {
+        let layout = FieldLayout::compute(c, self.field, rect, style, self.last);
+        layout.draw(
+            c,
+            &FieldPaint {
+                placeholder,
+                text: TEXT,
+                focused: self.focused,
+            },
+        );
+        layout
+    }
 }
 
 impl FieldLayout {

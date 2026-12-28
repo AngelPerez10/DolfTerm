@@ -7,7 +7,7 @@
 //!
 //! Tab titles are drawn, never logged (S17).
 
-mod draw;
+pub(crate) mod draw;
 mod layout;
 #[cfg(any(test, feature = "test-support"))]
 pub mod recorder;

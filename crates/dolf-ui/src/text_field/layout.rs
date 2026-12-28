@@ -14,7 +14,7 @@ use dolf_render::{Canvas, RectF, TextStyle};
 use super::TextField;
 use lines::{Line, break_lines, scroll_to};
 
-pub use draw::FieldPaint;
+pub use draw::{FieldPaint, FieldView};
 
 /// Height of a line, in DIPs (the Body and Small styles).
 const LINE_H: f32 = 18.0;

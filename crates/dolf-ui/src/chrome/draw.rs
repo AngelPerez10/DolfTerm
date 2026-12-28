@@ -1,9 +1,9 @@
-//! Small drawing helpers shared by the title bar and the sidebar.
+//! Small drawing helpers shared by the chrome and the search bar.
 
 use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 
 /// Draws the icon-font glyph `g` centred in `r`.
-pub(super) fn glyph(c: &mut dyn Canvas, r: RectF, g: char, style: TextStyle, color: Color) {
+pub(crate) fn glyph(c: &mut dyn Canvas, r: RectF, g: char, style: TextStyle, color: Color) {
     let mut buf = [0u8; 4];
     c.text(r, g.encode_utf8(&mut buf), style, color, Align::Center);
 }

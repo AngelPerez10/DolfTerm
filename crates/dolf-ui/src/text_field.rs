@@ -22,7 +22,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::composition::Composition;
 
 pub use keys::FieldKey;
-pub use layout::{FieldLayout, FieldPaint};
+pub use layout::{FieldLayout, FieldPaint, FieldView};
 use words::word_at;
 
 /// A text field of one line or several, with a limit of characters.
