@@ -69,7 +69,7 @@ fn actionable(hit: NewSessionHit) -> bool {
     action_of(hit).is_some()
 }
 
-fn action_of(hit: NewSessionHit) -> Option<ViewAction> {
+pub(crate) fn action_of(hit: NewSessionHit) -> Option<ViewAction> {
     match hit {
         NewSessionHit::Folder => Some(ViewAction::Folder),
         NewSessionHit::OpenTerminal => Some(ViewAction::OpenTerminal),
@@ -282,7 +282,11 @@ pub(crate) fn initial_folder(
 
 impl Terminal {
     /// Carries out a click on New session (already through the focus gate).
-    pub(super) fn run_view_action(&mut self, window: &Window, action: ViewAction) -> Control {
+    pub(in crate::app) fn run_view_action(
+        &mut self,
+        window: &Window,
+        action: ViewAction,
+    ) -> Control {
         let Some(id) = self.tabs.active().map(|tab| tab.id) else {
             return Control::Idle;
         };

@@ -25,7 +25,7 @@ use super::input::KeyTarget;
 use super::tabs::Tab;
 use super::{Terminal, chrome, views};
 
-pub(crate) use frame::Laid;
+pub(crate) use frame::{Laid, Overlay};
 
 /// Most characters of the sidebar's search and of the prompt.
 const MAX_FILTER_CHARS: usize = 100;

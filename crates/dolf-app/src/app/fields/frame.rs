@@ -61,19 +61,23 @@ impl Overlay {
         search: Option<&SearchBar>,
         laid: &mut Laid,
     ) {
-        laid.search = self.draw_bar(c, search);
+        laid.search = self
+            .bar(search)
+            .map(|(layout, view)| draw_search_bar(c, layout, &view));
         draw_title_bar(c, layout, state);
         if state.sidebar_open {
-            let last = fields.sidebar_laid.as_ref();
-            let filter = self.view(FieldId::Sidebar, &fields.sidebar, last);
-            laid.sidebar = draw_sidebar(c, layout, state, &filter);
+            laid.sidebar = draw_sidebar(c, layout, state, &self.sidebar_search(fields));
         }
         if let Some(tip) = &self.tip {
             draw_tooltip(c, layout.client, tip.anchor, tip.name, tip.detail);
         }
     }
 
-    fn draw_bar(&self, c: &mut dyn Canvas, search: Option<&SearchBar>) -> Option<FieldLayout> {
+    /// The search bar as the frame draws it, if it is open.
+    pub(crate) fn bar<'a>(
+        &'a self,
+        search: Option<&'a SearchBar>,
+    ) -> Option<(&'a SearchBarLayout, SearchBarView<'a>)> {
         let ((layout, count), bar) = self.bar.as_ref().zip(search)?;
         let view = SearchBarView {
             field: self.view(FieldId::Search, &bar.field, bar.laid.as_ref()),
@@ -82,7 +86,13 @@ impl Overlay {
             hover: bar.hover,
             pressed: bar.pressed,
         };
-        Some(draw_search_bar(c, layout, &view))
+        Some((layout, view))
+    }
+
+    /// The search box of the sidebar as the frame draws it.
+    pub(crate) fn sidebar_search<'a>(&self, fields: &'a Fields) -> FieldView<'a> {
+        let last = fields.sidebar_laid.as_ref();
+        self.view(FieldId::Sidebar, &fields.sidebar, last)
     }
 }
 

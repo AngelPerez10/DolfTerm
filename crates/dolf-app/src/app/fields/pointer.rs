@@ -54,17 +54,23 @@ impl Terminal {
             }
             return None;
         };
-        match id {
-            FieldId::Sidebar => self.set_focus(Focus::Sidebar),
-            FieldId::Search | FieldId::Prompt => self.set_focus(Focus::Content),
-        }
-        if id == FieldId::Prompt
-            && let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut)
-        {
-            view.prompt_focused = true;
-        }
+        self.focus_field(id);
         self.press_field(id, p, clicks, mods.shift);
         Some(self.redraw())
+    }
+
+    /// Gives the keys to the field `id`.
+    pub(in crate::app) fn focus_field(&mut self, id: FieldId) {
+        match id {
+            FieldId::Sidebar => self.set_focus(Focus::Sidebar),
+            FieldId::Search => self.set_focus(Focus::Search),
+            FieldId::Prompt => {
+                self.set_focus(Focus::Content);
+                if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
+                    self.needs_frame |= !std::mem::replace(&mut view.prompt_focused, true);
+                }
+            }
+        }
     }
 
     /// A press in the pane area, on no field: the keys are the pane's or the view's again. The

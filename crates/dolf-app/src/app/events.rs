@@ -129,6 +129,7 @@ impl App for Terminal {
             Ok(()) => {
                 self.needs_frame = false;
                 self.recoveries = 0;
+                self.publish_access(window, &state, &overlay);
                 if let Some(metrics) = self.metrics.as_mut()
                     && let Err(err) = metrics
                         .on_present(Instant::now(), || dolf_platform::current_process_age().ok())
@@ -319,6 +320,8 @@ impl Terminal {
                 let changed = self.chrome.on_maximized(maximized);
                 self.chrome_changed(changed)
             }
+            WindowEvent::AccessStarted => self.on_access_started(window),
+            WindowEvent::Access(request) => self.on_access(window, &request),
         }
     }
 }

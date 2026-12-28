@@ -90,7 +90,7 @@ pub(super) fn as_hover(hit: Option<ChromeHit>) -> Option<ChromeHit> {
 }
 
 /// What releasing `button` over `hit`, pressed there, does.
-pub(super) fn action(hit: ChromeHit, button: MouseButton) -> Option<Action> {
+pub(in crate::app) fn action(hit: ChromeHit, button: MouseButton) -> Option<Action> {
     match (button, hit) {
         (MouseButton::Left, ChromeHit::Tab(i)) => Some(Action::Activate { tab: i, pane: None }),
         (MouseButton::Left, ChromeHit::SessionRow { tab, pane }) => Some(Action::Activate {

@@ -130,6 +130,29 @@ impl Terminal {
         self.insert_in_field(id, &text)
     }
 
+    /// Puts `text` in the field in place of the one it holds, as a UI Automation client asks:
+    /// cleaned and cut like a paste.
+    pub(in crate::app) fn write_field(
+        &mut self,
+        window: &Window,
+        id: FieldId,
+        text: &str,
+    ) -> Control {
+        if self.end_field_composition() {
+            window.cancel_composition();
+        }
+        let changed = self.field_mut(id).is_some_and(|(field, _)| {
+            // Cleaned, there may be nothing left of it: then the field is empty.
+            let cleared = field.clear();
+            field.insert(text) || cleared
+        });
+        if changed {
+            self.field_edited(id)
+        } else {
+            self.pending_frame()
+        }
+    }
+
     /// Puts typed, pasted or confirmed text in the field.
     fn insert_in_field(&mut self, id: FieldId, text: &str) -> Control {
         let changed = self
@@ -198,7 +221,7 @@ impl Terminal {
 
     /// A press outside the prompt in New session gives the keys back to the view, where `/`
     /// goes to the sidebar's search.
-    pub(super) fn leave_prompt(&mut self) {
+    pub(in crate::app) fn leave_prompt(&mut self) {
         if let Some(view) = self.tabs.active_mut().and_then(Tab::new_session_mut) {
             view.prompt.set_composition(None);
             self.needs_frame |= std::mem::take(&mut view.prompt_focused);

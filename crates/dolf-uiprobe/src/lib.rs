@@ -14,11 +14,13 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+mod access;
 mod capture;
 mod post;
 mod process;
 mod window;
 
+pub use access::{AccessChange, AccessClient, AccessElement, AccessListener};
 pub use capture::{Capture, capture_client};
 pub use dolf_platform::PlatformError;
 pub use post::{

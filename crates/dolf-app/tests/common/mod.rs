@@ -11,6 +11,7 @@
 // Every test binary uses its own part of this module.
 #![allow(dead_code, unused_imports, clippy::unwrap_used, clippy::expect_used)]
 
+pub(crate) mod access;
 mod agents;
 mod commands;
 pub(crate) mod fields;
@@ -97,8 +98,8 @@ impl Dolfterm {
             .arg(&state)
             .args(extra)
             .env("PATH", agents::path_var(dir.path()))
-            // More than what users get, to see that it says nothing private either.
-            .env("DOLFTERM_LOG", "info,dolfterm=debug")
+            // What must not be in the log is looked for in all of it.
+            .env("DOLFTERM_LOG", "debug")
             .current_dir(dir.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())

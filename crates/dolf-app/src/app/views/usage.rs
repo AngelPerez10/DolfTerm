@@ -45,7 +45,7 @@ pub(crate) enum UsageAction {
     Close,
 }
 
-fn usage_action(hit: UsageHit) -> Option<UsageAction> {
+pub(crate) fn usage_action(hit: UsageHit) -> Option<UsageAction> {
     match hit {
         UsageHit::Range(range) => Some(UsageAction::Range(range)),
         UsageHit::Agent(i) => Some(UsageAction::Agent(i)),
@@ -232,7 +232,7 @@ impl Terminal {
             }
             _ => (false, None),
         };
-        let mut control = if redraw { self.redraw() } else { Control::Idle };
+        let control = if redraw { self.redraw() } else { Control::Idle };
         let Some(action) = action else {
             return control;
         };
@@ -240,20 +240,25 @@ impl Terminal {
             debug!("view click ignored: window not focused");
             return control;
         }
+        merge(control, self.run_usage_action(window, action))
+    }
+
+    /// Carries out a click on Agent usage (already through the focus gate).
+    pub(in crate::app) fn run_usage_action(
+        &mut self,
+        window: &Window,
+        action: UsageAction,
+    ) -> Control {
         debug!(?action, "usage click");
         if action == UsageAction::Close {
             let escape = view_escape_of(None, self.tabs.len());
-            return merge(control, self.apply_escape(window, escape));
+            return self.apply_escape(window, escape);
         }
-        if self
-            .tabs
-            .active_mut()
-            .and_then(Tab::usage_mut)
-            .is_some_and(|usage| usage.apply(action))
-        {
-            control = merge(control, self.redraw());
+        let usage = self.tabs.active_mut().and_then(Tab::usage_mut);
+        if usage.is_some_and(|usage| usage.apply(action)) {
+            return self.redraw();
         }
-        control
+        Control::Idle
     }
 
     /// The title bar's Agent usage icon: activates the Agent usage tab, opening it first if

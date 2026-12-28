@@ -43,7 +43,7 @@ impl Terminal {
         let prompt = self.tabs.active().and_then(Tab::new_session);
         let text = format!(
             "focus={focus} search={} pattern={} searching={} current={current} matches={matches} offset={} \
-             sidebar={} rows={} prompt={} tip={}\n",
+             sidebar={} rows={} prompt={} tip={} access={}\n",
             u8::from(bar.is_some()),
             bar.map_or(0, |b| b.field.text().chars().count()),
             u8::from(bar.is_some_and(SearchBar::is_searching)),
@@ -52,6 +52,7 @@ impl Terminal {
             self.chrome_state().sidebar.rows.len(),
             prompt.map_or(0, |v| v.prompt.text().chars().count()),
             u8::from(self.tip().is_some()),
+            self.access_builds.get(),
         );
         answer(dir, "fields.txt", &text);
     }

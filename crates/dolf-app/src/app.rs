@@ -27,6 +27,7 @@ mod startup;
 mod test_host;
 mod wake;
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -60,6 +61,8 @@ use shared::{lock, seen, with_session};
 pub(crate) use startup::{Fatal, StartError, run};
 use startup::{thread_error, window_title};
 use wake::exit_kind;
+
+mod access;
 
 mod agents;
 
@@ -123,6 +126,8 @@ struct Terminal {
     focused: bool,
     minimized: bool,
     closing: bool,
+    /// How many times the tree of assistive technology was built: none until a client asks.
+    access_builds: Cell<u64>,
     /// Something changed since the last presented frame.
     needs_frame: bool,
     /// Graphics recoveries since the last successful present.

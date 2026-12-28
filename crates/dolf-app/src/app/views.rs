@@ -39,10 +39,10 @@ use crate::host::chrome_click_accepted;
 pub(super) use keys::VK_RETURN;
 pub(crate) use keys::ViewHeld;
 pub(crate) use new_session::{
-    NEW_SESSION_TITLE, NewSessionState, acceptable_folder, agent_index, initial_folder,
+    NEW_SESSION_TITLE, NewSessionState, acceptable_folder, action_of, agent_index, initial_folder,
 };
 pub(crate) use state_file::BranchRead;
-pub(crate) use usage::{USAGE_TITLE, UsageState};
+pub(crate) use usage::{USAGE_TITLE, UsageState, usage_action};
 
 /// The label of `pane` in its sidebar row (what `tab_label` shows of its title or shell).
 pub(crate) fn pane_label(pane: &Pane) -> &str {

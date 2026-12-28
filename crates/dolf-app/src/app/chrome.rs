@@ -32,7 +32,8 @@ pub(crate) use actions::agent_logo;
 #[cfg(debug_assertions)]
 pub(crate) use actions::session_rows;
 pub(crate) use press::Routed;
-use press::{Held, action, as_hover, press_target};
+pub(super) use press::action;
+use press::{Held, as_hover, press_target};
 
 /// The chrome's own state: its layout for the last client size, what is open, hovered and
 /// pressed, and the agents found on `PATH`.

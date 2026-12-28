@@ -5,7 +5,9 @@
 use std::time::{Duration, Instant};
 
 use dolf_render::RectF;
-use dolf_ui::{ChromeHit, OnEnter, SearchHit, StatusFilter};
+use dolf_ui::{
+    ChromeHit, ChromeNow, OnEnter, START, SearchHit, StatusFilter, chrome_name, search_name,
+};
 use dolf_window::CaptionButton;
 
 use super::Terminal;
@@ -107,50 +109,15 @@ pub(crate) struct Tip {
     pub(crate) detail: Option<&'static str>,
 }
 
-/// What the tooltip of a button of the chrome depends on.
-#[derive(Debug, Clone, Copy)]
-struct ChromeNow {
-    sidebar_open: bool,
-    /// The active tab, and whether `Ctrl+Shift+W` closes the whole of it.
-    active: usize,
-    single_pane: bool,
-}
-
-/// The name and the detail of a button of the chrome; `None` for what has no tooltip: what says
-/// its name already, and the maximize button, where Windows shows the snap layouts.
-fn chrome_text(hit: ChromeHit, now: ChromeNow) -> Option<(&'static str, Option<&'static str>)> {
-    const LATER: Option<&str> = Some("Not available yet");
-    Some(match hit {
-        ChromeHit::SidebarToggle if now.sidebar_open => ("Hide sidebar", None),
-        ChromeHit::SidebarToggle => ("Show sidebar", None),
-        ChromeHit::NewTab => ("New session", Some("Ctrl+Shift+T")),
-        ChromeHit::TabClose(tab) => {
-            let shortcut = tab == now.active && now.single_pane;
-            ("Close tab", shortcut.then_some("Ctrl+Shift+W"))
-        }
-        ChromeHit::Usage => ("Agent usage", None),
-        ChromeHit::Activity => ("Activity", LATER),
-        ChromeHit::Globe => ("To be defined", LATER),
-        ChromeHit::Folder => ("Choose folder", LATER),
-        ChromeHit::Status(StatusFilter::Waiting) => ("Waiting", Some("Available in Phase 4")),
-        ChromeHit::Caption(CaptionButton::Minimize) => ("Minimize", None),
-        ChromeHit::Caption(CaptionButton::Close) => ("Close", Some("Alt+F4")),
+/// Whether `hit` has a tooltip: what says its name already has none, nor the maximize button,
+/// where Windows shows the snap layouts.
+fn has_tooltip(hit: ChromeHit) -> bool {
+    !matches!(
+        hit,
         ChromeHit::Caption(CaptionButton::Maximize)
-        | ChromeHit::Status(StatusFilter::All | StatusFilter::Working)
-        | ChromeHit::Tab(_)
-        | ChromeHit::NewSession
-        | ChromeHit::Search
-        | ChromeHit::SessionRow { .. } => return None,
-    })
-}
-
-fn search_text(hit: SearchHit) -> Option<(&'static str, Option<&'static str>)> {
-    match hit {
-        SearchHit::Next => Some(("Next match", Some("Enter"))),
-        SearchHit::Previous => Some(("Previous match", Some("Shift+Enter"))),
-        SearchHit::Close => Some(("Close", Some("Esc"))),
-        SearchHit::Field | SearchHit::Bar => None,
-    }
+            | ChromeHit::Status(StatusFilter::All | StatusFilter::Working)
+            | ChromeHit::NewSession
+    )
 }
 
 impl Terminal {
@@ -181,24 +148,33 @@ impl Terminal {
         self.tooltip.shown().and_then(|target| self.tip_of(target))
     }
 
+    /// Whether `Ctrl+Shift+W` closes the whole active tab.
+    pub(super) fn single_pane(&self) -> bool {
+        self.tabs.active().is_none_or(|t| t.panes().len() <= 1)
+    }
+
     /// The tooltip of `target`, if it has one and is on the screen.
     fn tip_of(&self, target: TipTarget) -> Option<Tip> {
         let (anchor, (name, detail)) = match target {
             TipTarget::Chrome(hit) => {
                 let now = ChromeNow {
                     sidebar_open: self.chrome.sidebar_open,
+                    maximized: self.chrome.maximized,
                     active: self.tabs.active_index(),
-                    single_pane: self.tabs.active().is_none_or(|t| t.panes().len() <= 1),
+                    single_pane: self.single_pane(),
                 };
                 let anchor = self.chrome.layout().button_rect(hit, now.active);
-                (anchor?, chrome_text(hit, now)?)
+                (anchor?, chrome_name(hit, now).filter(|_| has_tooltip(hit))?)
             }
-            TipTarget::Search(hit) => (self.search_layout()?.rect_of(hit), search_text(hit)?),
+            TipTarget::Search(hit) => {
+                let (name, shortcut) = search_name(hit)?;
+                (self.search_layout()?.rect_of(hit), (name, Some(shortcut)))
+            }
             TipTarget::Send => {
                 let view = self.tabs.active().and_then(Tab::new_session)?;
                 let (layout, model) = view.drawn.as_ref()?;
                 let enter = model.on_enter() == OnEnter::StartAgent;
-                (layout.send, ("Start agent", enter.then_some("Enter")))
+                (layout.send, (START, enter.then_some("Enter")))
             }
         };
         Some(Tip {
@@ -272,38 +248,17 @@ mod tests {
         assert!(t.leave(false) && t.shown().is_none());
     }
 
+    /// Maximize shows the snap layouts of Windows, and the segments say their name already.
     #[test]
-    fn the_buttons_say_their_name_and_shortcut() {
-        let now = ChromeNow {
-            sidebar_open: true,
-            active: 1,
-            single_pane: true,
-        };
-        let text = |hit| chrome_text(hit, now);
-        assert_eq!(
-            text(ChromeHit::NewTab),
-            Some(("New session", Some("Ctrl+Shift+T")))
-        );
-        // The shortcut closes the active tab, and only its focused pane if it has several.
-        assert_eq!(
-            text(ChromeHit::TabClose(1)),
-            Some(("Close tab", Some("Ctrl+Shift+W")))
-        );
-        assert_eq!(text(ChromeHit::TabClose(0)), Some(("Close tab", None)));
-        let split = ChromeNow {
-            single_pane: false,
-            ..now
-        };
-        assert_eq!(
-            chrome_text(ChromeHit::TabClose(1), split),
-            Some(("Close tab", None))
-        );
-        assert_eq!(text(ChromeHit::SidebarToggle), Some(("Hide sidebar", None)));
-        assert_eq!(text(ChromeHit::Tab(0)), None);
-        assert_eq!(text(ChromeHit::Caption(CaptionButton::Maximize)), None);
-        assert_eq!(
-            search_text(SearchHit::Previous),
-            Some(("Previous match", Some("Shift+Enter")))
-        );
+    fn some_buttons_have_a_name_and_no_tooltip() {
+        for hit in [
+            ChromeHit::Caption(CaptionButton::Maximize),
+            ChromeHit::Status(StatusFilter::All),
+        ] {
+            assert!(chrome_name(hit, ChromeNow::default()).is_some());
+            assert!(!has_tooltip(hit));
+        }
+        assert!(has_tooltip(ChromeHit::Status(StatusFilter::Waiting)));
+        assert!(has_tooltip(ChromeHit::NewTab));
     }
 }

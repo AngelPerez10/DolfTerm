@@ -304,7 +304,8 @@ impl Terminal {
         Some(self.pending_frame())
     }
 
-    fn click_bar(&mut self, window: &Window, hit: SearchHit) -> Control {
+    /// Carries out a click on a button of the bar.
+    pub(in crate::app) fn click_bar(&mut self, window: &Window, hit: SearchHit) -> Control {
         match hit {
             SearchHit::Next => {
                 self.step_search(Step::Older);

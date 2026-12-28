@@ -1,5 +1,6 @@
 //! Starting the app: the window, the worker threads and what the options change.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -148,6 +149,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         focused: false,
         minimized: false,
         closing: false,
+        access_builds: Cell::new(0),
         needs_frame: true,
         recoveries: 0,
         frame_token: false,
