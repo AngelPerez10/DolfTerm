@@ -624,6 +624,8 @@ name = "dolf-uiprobe"
 version = "0.1.0"
 dependencies = [
  "dolf-platform",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 
@@ -644,9 +646,11 @@ dependencies = [
 name = "dolf-window"
 version = "0.1.0"
 dependencies = [
+ "dolf-uiprobe",
  "thiserror",
  "tracing",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

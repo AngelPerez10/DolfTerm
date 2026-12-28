@@ -229,3 +229,28 @@ fn consecutive_compositions_coalesce() {
     assert_eq!(q.pop(), Some(WindowEvent::ImeEnd));
     assert_eq!(q.pop(), None);
 }
+
+/// Security rule S31: with a dialog open nobody takes the events, and a client goes on asking.
+#[test]
+fn the_requests_of_a_client_that_wait_are_bounded() {
+    use crate::access::{AccessAction, AccessId, AccessRequest, MAX_REQUESTS};
+    let ask = |n| {
+        WindowEvent::Access(AccessRequest {
+            id: AccessId(n),
+            action: AccessAction::Press,
+        })
+    };
+    let mut q = super::EventQueue::default();
+    for n in 0..500 {
+        q.push(ask(n));
+    }
+    // What is not a request still gets in.
+    q.push(WindowEvent::Wake);
+    let taken: Vec<_> = std::iter::from_fn(|| q.pop()).collect();
+    assert_eq!(taken.len(), MAX_REQUESTS + 1);
+    assert_eq!(taken[0], ask(0));
+    assert_eq!(taken[MAX_REQUESTS], WindowEvent::Wake);
+    // Once they are taken there is room again.
+    q.push(ask(1));
+    assert_eq!(q.pop(), Some(ask(1)));
+}

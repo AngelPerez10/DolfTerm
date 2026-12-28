@@ -48,6 +48,13 @@
 //!   event only in debug builds whose window asked for it (`WindowOptions::test_commands`);
 //!   otherwise it is an unknown message and goes to `DefWindowProcW`.
 //! - `WM_APP` wake: queues a `Wake` event; a spoof costs one extra delivery.
+//! - `WM_GETOBJECT` with `UiaRootObjectId` (S31): any program can ask for the UI Automation
+//!   provider, as screen readers do, and sees what the window shows (never a terminal's text).
+//!   From the first one on the app describes its interface when it changes; a spoof costs that
+//!   work. Its answer is a key only UI Automation can use. Any other object goes to
+//!   `DefWindowProcW`.
+//! - `WM_APP + 1` (access): delivers the requests the providers queued. It carries nothing, so a
+//!   spoof delivers what was going to arrive, normally nothing.
 //! - Mouse messages (S11): `WM_LBUTTONDOWN`/`UP`, `WM_MBUTTONDOWN`/`UP`, `WM_RBUTTONDOWN`/`UP`,
 //!   `WM_MOUSEMOVE` and `WM_MOUSEWHEEL` become events whose coordinates and modifiers are
 //!   whatever the sender chose (any signed 16-bit point). A spoofed right-click would paste.
@@ -122,9 +129,9 @@ mod pointer;
 mod procedure;
 mod state;
 
-use crate::Waker;
-use crate::chrome::ChromeRegions;
+use crate::chrome::{CaptionButton, ChromeRegions};
 use crate::waker::WakeShared;
+use crate::{AccessNode, Waker};
 use class::{CLASS_NAME, globals, test_command_message};
 use geometry::{MAX_CLIENT_DIP, outer_size, set_dwm_attributes, window_dpi};
 use icon::set_icons;
@@ -339,6 +346,26 @@ impl Window {
         cancelling.set(false);
     }
 
+    /// Whether a UI Automation client asked for the interface
+    /// ([`WindowEvent::AccessStarted`](crate::WindowEvent::AccessStarted)): until then there is
+    /// nobody to describe it to.
+    #[must_use]
+    pub fn access_active(&self) -> bool {
+        self.state().access.active()
+    }
+
+    /// Shows the UI Automation clients the interface as `nodes` describe it, and tells the ones
+    /// that listen what changed. Does nothing without a client, or if nothing changed.
+    pub fn publish_access(&self, nodes: Vec<AccessNode>) {
+        self.state().access.publish(nodes, self.dpi());
+    }
+
+    /// Does what a click on the caption button does, for the requests of UI Automation clients
+    /// (the app checks S20 first).
+    pub fn click_caption(&self, button: CaptionButton) {
+        frame::click_caption(self.state(), self.hwnd, button);
+    }
+
     /// A handle that wakes this window's run loop from any thread.
     #[must_use]
     pub fn waker(&self) -> Waker {
@@ -352,6 +379,8 @@ impl Window {
     pub fn close(&self) {
         // SAFETY: plain query on our own handle.
         if unsafe { IsWindow(Some(self.hwnd)) }.as_bool() {
+            // Here and not in WM_DESTROY, which another process can fake.
+            self.state().access.close(self.hwnd);
             // SAFETY: the window belongs to this thread (`Window` is not `Send`). A failure
             // leaves nothing to clean up here; Drop re-checks.
             let _ = unsafe { DestroyWindow(self.hwnd) };

@@ -1,6 +1,7 @@
 //! The events waiting for delivery, and characters that come in two halves.
 
 use super::WindowEvent;
+use crate::access::MAX_REQUESTS;
 
 /// Events queued by the window procedure until the app takes them.
 #[derive(Debug, Default)]
@@ -11,8 +12,15 @@ pub(crate) struct EventQueue {
 impl EventQueue {
     /// Queues `event`. Several undelivered wakes reach the app as one, and a `Resized`,
     /// `MouseMove` or `ImeComposition` that follows another of its kind replaces it (only the
-    /// latest matters).
+    /// latest matters). While a dialog is open the app takes nothing, and a client that goes on
+    /// asking is refused here too (S31).
     pub(crate) fn push(&mut self, event: WindowEvent) {
+        let is_request = |event: &WindowEvent| matches!(event, WindowEvent::Access(_));
+        if is_request(&event)
+            && self.events.iter().filter(|e| is_request(e)).count() >= MAX_REQUESTS
+        {
+            return;
+        }
         if event == WindowEvent::Wake && self.events.contains(&WindowEvent::Wake) {
             return;
         }

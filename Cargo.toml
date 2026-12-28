@@ -11,6 +11,8 @@ publish = false
 [workspace.dependencies]
 alacritty_terminal = "0.26"
 windows = "0.62"
+# What `#[windows::core::implement]` expands to names this crate; `windows` depends on it anyway.
+windows-core = "0.62"
 windows-sys = "0.61"
 winreg = "0.56"
 thiserror = "2"

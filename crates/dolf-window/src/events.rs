@@ -53,8 +53,8 @@ impl MouseButtons {
 /// (negative or past its size).
 ///
 /// Its `Debug` output never shows typed or composed text (D24, S13): `Text`, `ImeComposition`
-/// and `ImeCommit` print only how many characters they carry, and `Key`/`KeyUp` use the
-/// redacting `Debug` of [`KeyInput`].
+/// and `ImeCommit` print only how many characters they carry, and `Key`/`KeyUp` and `Access` use
+/// the redacting `Debug` of [`KeyInput`] and [`crate::AccessRequest`].
 #[derive(Clone, PartialEq, Eq)]
 pub enum WindowEvent {
     Key(KeyInput),
@@ -142,6 +142,12 @@ pub enum WindowEvent {
     /// The window was maximized (`true`) or restored (`false`). Only windows with
     /// `custom_frame` send it, and only when it changes; it precedes the `Resized` it causes.
     Maximized(bool),
+    /// A UI Automation client asked for the window for the first time: from now on the app
+    /// describes its interface with [`crate::Window::publish_access`].
+    AccessStarted,
+    /// A UI Automation client asks for something to be done. It is a click of a user who does not
+    /// see the window, or a message of any other program: the app treats it as a click (S20, S31).
+    Access(crate::AccessRequest),
 }
 
 impl std::fmt::Debug for WindowEvent {
@@ -220,6 +226,8 @@ impl std::fmt::Debug for WindowEvent {
             Self::CaptionHover(button) => f.debug_tuple("CaptionHover").field(button).finish(),
             Self::CaptionPressed(button) => f.debug_tuple("CaptionPressed").field(button).finish(),
             Self::Maximized(maximized) => f.debug_tuple("Maximized").field(maximized).finish(),
+            Self::AccessStarted => f.write_str("AccessStarted"),
+            Self::Access(request) => f.debug_tuple("Access").field(request).finish(),
         }
     }
 }

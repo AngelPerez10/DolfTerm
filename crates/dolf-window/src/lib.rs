@@ -2,6 +2,7 @@
 // unsafe is permitted in this crate only; see ARCHITECTURE.md section 9.
 #![allow(unsafe_code)]
 
+mod access;
 mod chrome;
 mod com;
 mod dialog;
@@ -14,6 +15,10 @@ mod shortcut;
 mod waker;
 mod window;
 
+pub use access::{
+    AccessAction, AccessFocus, AccessId, AccessNode, AccessRect, AccessRequest, AccessRole,
+    AccessValue,
+};
 pub use chrome::{CaptionButton, ChromeRegions, RectPx, ResizeCursor};
 pub use dialog::{ask, show_error, show_info};
 pub use events::{Control, KeyInput, KeyMods, MouseButton, MouseButtons, WindowEvent};

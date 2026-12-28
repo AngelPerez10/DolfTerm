@@ -11,6 +11,7 @@ use super::class::Globals;
 use super::geometry::window_dpi;
 use super::icon::Icons;
 use super::options::WindowOptions;
+use crate::access::Access;
 use crate::chrome::{CaptionButton, ChromeRegions};
 use crate::events::{EventQueue, Utf16Decoder};
 use crate::mouse::{ClickCounter, DragTimer};
@@ -71,6 +72,8 @@ pub(crate) struct State {
     pub(super) icons: RefCell<Icons>,
     /// `Window::cancel_composition` is running: what the IME answers to it is not reported.
     pub(crate) ime_cancelling: Cell<bool>,
+    /// What UI Automation clients see of the window, once one asks.
+    pub(crate) access: Access,
 }
 
 /// The fields of a `MouseMove` event.
@@ -150,6 +153,7 @@ impl State {
             icon_resource: opts.icon_resource,
             icons: RefCell::new(Icons::default()),
             ime_cancelling: Cell::new(false),
+            access: Access::default(),
         }
     }
 
@@ -210,11 +214,18 @@ impl State {
         self.panic.borrow_mut().take()
     }
 
-    /// Ticks the app from inside a modal loop, unless no loop is running, `run` is not active,
-    /// the driver is already in use (then the events stay queued) or an earlier tick panicked
-    /// (the app is not called again before `run` resumes that panic).
+    /// Ticks the app from inside a modal loop, unless no loop is running (see [`State::drive`]).
     pub(super) fn drive_modal(&self) {
-        if self.modal_depth.get() == 0 || self.destroyed() || self.panic.borrow().is_some() {
+        if self.modal_depth.get() > 0 {
+            self.drive();
+        }
+    }
+
+    /// Ticks the app from inside the window procedure, unless `run` is not active, the driver is
+    /// already in use (then the events stay queued) or an earlier tick panicked (the app is not
+    /// called again before `run` resumes that panic).
+    pub(super) fn drive(&self) {
+        if self.destroyed() || self.panic.borrow().is_some() {
             return;
         }
         let Some(driver) = self.driver.get() else {

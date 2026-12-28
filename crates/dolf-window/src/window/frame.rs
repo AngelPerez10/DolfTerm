@@ -175,21 +175,26 @@ fn track_nc_leave(state: &State, hwnd: HWND) {
 fn nc_button_up(state: &State, hwnd: HWND, button: CaptionButton) {
     let pressed = state.pressed.get();
     if pressed == Some(button) {
-        match button {
-            CaptionButton::Minimize => show(hwnd, SW_MINIMIZE),
-            CaptionButton::Maximize => show(
-                hwnd,
-                if is_zoomed(hwnd) {
-                    SW_RESTORE
-                } else {
-                    SW_MAXIMIZE
-                },
-            ),
-            // The same path as WM_CLOSE: the app decides.
-            CaptionButton::Close => state.push(WindowEvent::CloseRequested),
-        }
+        click_caption(state, hwnd, button);
     }
     state.set_pressed(None);
+}
+
+/// What a click on a caption button does.
+pub(super) fn click_caption(state: &State, hwnd: HWND, button: CaptionButton) {
+    match button {
+        CaptionButton::Minimize => show(hwnd, SW_MINIMIZE),
+        CaptionButton::Maximize => show(
+            hwnd,
+            if is_zoomed(hwnd) {
+                SW_RESTORE
+            } else {
+                SW_MAXIMIZE
+            },
+        ),
+        // The same path as WM_CLOSE: the app decides.
+        CaptionButton::Close => state.push(WindowEvent::CloseRequested),
+    }
 }
 
 fn show(hwnd: HWND, cmd: windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD) {

@@ -1,0 +1,102 @@
+use super::super::tree::{AccessFocus, AccessRole, AccessValue};
+use super::*;
+
+fn node(id: u64, parent: Option<u64>) -> AccessNode {
+    AccessNode {
+        parent: parent.map(AccessId),
+        ..AccessNode::new(AccessId(id), AccessRole::Button, "node", "a")
+    }
+}
+
+fn step(old: &[AccessNode], new: &[AccessNode]) -> Vec<Change> {
+    changes(&Tree::new(old.to_vec()), &Tree::new(new.to_vec()))
+}
+
+#[test]
+fn the_same_list_changes_nothing() {
+    let list = [node(1, None), node(2, Some(1))];
+    assert_eq!(step(&list, &list), []);
+}
+
+#[test]
+fn only_the_parent_whose_children_changed_is_told() {
+    let old = [node(1, None), node(2, Some(1)), node(3, None)];
+    // A new node, with a child of its own: one change, of the parent that was there.
+    let new = [
+        node(1, None),
+        node(2, Some(1)),
+        node(4, Some(1)),
+        node(5, Some(4)),
+        node(3, None),
+    ];
+    assert_eq!(step(&old, &new), [Change::Children(Some(AccessId(1)))]);
+    // Gone again.
+    assert_eq!(step(&new, &old), [Change::Children(Some(AccessId(1)))]);
+    // Another order of the same children.
+    let swapped = [node(3, None), node(1, None), node(2, Some(1))];
+    assert_eq!(step(&old, &swapped), [Change::Children(None)]);
+}
+
+#[test]
+fn a_node_tells_each_thing_that_changed_and_the_focus_goes_last() {
+    let old = AccessNode {
+        value: Some(AccessValue {
+            text: "x".into(),
+            editable: true,
+        }),
+        selected: Some(false),
+        expanded: Some(true),
+        ..node(1, None)
+    };
+    let new = AccessNode {
+        name: "b".into(),
+        value: Some(AccessValue {
+            text: "y".into(),
+            editable: true,
+        }),
+        enabled: false,
+        selected: Some(true),
+        expanded: Some(false),
+        focus: AccessFocus::Has,
+        ..old.clone()
+    };
+    let id = AccessId(1);
+    let text = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    let ((a, b), (x, y)) = (text("a", "b"), text("x", "y"));
+    assert_eq!(
+        step(std::slice::from_ref(&old), std::slice::from_ref(&new)),
+        [
+            Change::Name { id, old: a, new: b },
+            Change::Value { id, old: x, new: y },
+            Change::Enabled { id, now: false },
+            Change::Expanded { id, now: false },
+            Change::Selected(id),
+            Change::Focus(id),
+        ]
+    );
+    // What is no longer selected or focused says nothing: its successor does.
+    let left = AccessNode {
+        selected: Some(false),
+        focus: AccessFocus::Can,
+        ..new.clone()
+    };
+    assert_eq!(step(&[new], &[left]), []);
+}
+
+#[test]
+fn a_moved_or_resized_node_is_no_news() {
+    let old = node(1, None);
+    let mut new = old.clone();
+    new.rect.w = 10.0;
+    assert_eq!(step(&[old], &[new]), []);
+}
+
+#[test]
+fn debug_never_shows_the_texts() {
+    let change = Change::Name {
+        id: AccessId(1),
+        old: "secret".into(),
+        new: "secret".into(),
+    };
+    assert!(!format!("{change:?}").contains("secret"));
+}

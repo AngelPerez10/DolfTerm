@@ -8,10 +8,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, HTCLIENT, InSendMessage, KillTimer,
     SIZE_MINIMIZED, SetTimer, SetWindowLongPtrW, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
     WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
-    WM_EXITSIZEMOVE, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
-    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
+    WM_EXITSIZEMOVE, WM_GETOBJECT, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
+    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER,
 };
 
 use super::CREATING;
@@ -24,6 +25,7 @@ use super::pointer::{
 };
 use super::state::State;
 use crate::WindowEvent;
+use crate::access::{WM_ACCESS, asks_provider};
 use crate::events::low_word;
 use crate::waker::WM_WAKE;
 
@@ -57,6 +59,27 @@ fn exit_modal(state: &State, hwnd: HWND) {
     }
 }
 
+/// A UI Automation client asks for the provider of the window. The first time, the app describes
+/// its interface before the answer, so the client never sees an empty window.
+fn get_object(state: &State, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    if !asks_provider(lparam) || state.destroyed() {
+        return None;
+    }
+    if state.access.start(hwnd) {
+        state.push(WindowEvent::AccessStarted);
+        state.drive();
+    }
+    state.access.answer(hwnd, wparam, lparam)
+}
+
+/// Queues what the UI Automation clients asked for, in order.
+fn access_requests(state: &State) {
+    for request in state.access.requests() {
+        state.push(WindowEvent::Access(request));
+    }
+    state.drive_modal();
+}
+
 /// Handles a message for `state`; `None` means "pass to `DefWindowProcW`".
 fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let wp = wparam.0;
@@ -66,6 +89,8 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             state.push(WindowEvent::Wake);
             state.drive_modal();
         }
+        WM_GETOBJECT => return get_object(state, hwnd, wparam, lparam),
+        WM_ACCESS => access_requests(state),
         m if m == state.marker => {
             // The marker's payload is the low 32 bits of wParam.
             #[allow(clippy::cast_possible_truncation)]
