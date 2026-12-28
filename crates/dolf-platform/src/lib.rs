@@ -9,6 +9,7 @@
 pub mod clipboard;
 pub mod command;
 pub mod console;
+pub mod drives;
 pub mod fsutil;
 pub mod git;
 mod harden;

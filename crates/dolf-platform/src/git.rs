@@ -22,6 +22,18 @@ const fn is_invisible_format(c: char) -> bool {
     )
 }
 
+/// Whether `path` is absolute and starts at a drive letter. A UNC path (`\\server\share`, which
+/// sends the user's NTLM hash) and a device path (`\\.\pipe\x`, `\\?\GLOBALROOT\..`) do not.
+#[must_use]
+pub fn is_on_drive(path: &Path) -> bool {
+    path.is_absolute()
+        && matches!(
+            path.components().next(),
+            Some(Component::Prefix(p))
+                if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        )
+}
+
 /// What `path` itself is, without following it; `None` if it is a link (a symbolic link, a
 /// junction or a mount point: a name-surrogate reparse point, whose target could be
 /// `\\server\share`, which the drive-letter rule exists to avoid) or cannot be read.
@@ -37,7 +49,8 @@ fn not_link(path: &Path) -> Option<std::fs::Metadata> {
 /// Resolves the git directory of `folder`: `.git` itself when it is a folder, or the target of its
 /// `gitdir:` line when it is a file (exactly one indirection, absolute result required). The
 /// folder, `.git` and the `gitdir:` target must not be links.
-fn git_dir(folder: &Path) -> Option<PathBuf> {
+#[must_use]
+pub fn git_dir(folder: &Path) -> Option<PathBuf> {
     if !not_link(folder)?.is_dir() {
         return None;
     }
@@ -62,13 +75,8 @@ fn git_dir(folder: &Path) -> Option<PathBuf> {
     } else {
         folder.join(target)
     };
-    // Only local drive-letter targets: UNC shares (NTLM leak) and device paths such as
-    // `\\.\pipe\x` or `\\?\GLOBALROOT\..` are never opened.
-    let is_drive = matches!(
-        resolved.components().next(),
-        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-    );
-    if !(resolved.is_absolute() && is_drive) {
+    // Only local drive-letter targets are ever opened.
+    if !is_on_drive(&resolved) {
         return None;
     }
     not_link(&resolved)?.is_dir().then_some(resolved)
@@ -96,7 +104,8 @@ pub fn branch_of(folder: &Path) -> Option<String> {
     let head = read_bounded(&head_path, GIT_HEAD_MAX_BYTES).ok()??;
     let line = head.lines().next()?.trim();
     if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
-        return sanitise(branch);
+        // What a repository with `reftable` references leaves here: the branch is elsewhere.
+        return sanitise(branch).filter(|b| b != ".invalid");
     }
     let is_hash = matches!(line.len(), 40 | 64) && line.bytes().all(|b| b.is_ascii_hexdigit());
     is_hash.then(|| line[..7].to_owned())
@@ -248,6 +257,12 @@ mod tests {
         {
             assert_eq!(branch_of(&head_link), None, "HEAD symlink followed");
         }
+    }
+
+    #[test]
+    fn a_reftable_repository_has_no_branch_to_show() {
+        let d = repo_with_head("ref: refs/heads/.invalid\n");
+        assert_eq!(branch_of(d.path()), None);
     }
 
     #[test]
