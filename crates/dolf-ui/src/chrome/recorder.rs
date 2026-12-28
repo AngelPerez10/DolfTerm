@@ -136,6 +136,16 @@ impl Canvas for RecordingCanvas {
         (n * Self::char_width(style)).ceil()
     }
 
+    fn text_stops(&mut self, s: &str, style: TextStyle) -> Vec<f32> {
+        let mut x = 0.0;
+        let mut stops = vec![x];
+        for _ in s.chars() {
+            x += Self::char_width(style);
+            stops.push(x);
+        }
+        stops
+    }
+
     fn logo(&mut self, id: LogoId, r: RectF) {
         self.ops.push(Op::Logo { id, r });
     }

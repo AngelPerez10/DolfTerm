@@ -209,6 +209,23 @@ pub trait Canvas {
     /// The width `s` takes in `style`, untrimmed, rounded up to whole DIPs: `text` in a
     /// rectangle at least that wide draws `s` whole.
     fn measure(&mut self, s: &str, style: TextStyle) -> f32;
+    /// Where each character of `s` (one line) starts in `style`, in DIPs from the start of the
+    /// text and not rounded, and last where the text ends: always one more than `s` has
+    /// characters, never decreasing. The characters of a cluster (an accent, a ligature) share
+    /// its width evenly. For a caret and a selection; the text runs left to right in the order
+    /// it is stored, whatever its script.
+    ///
+    /// By default from [`Canvas::measure`], so to whole DIPs; the renderer's canvas asks
+    /// DirectWrite.
+    fn text_stops(&mut self, s: &str, style: TextStyle) -> Vec<f32> {
+        let starts: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
+        let mut stops: Vec<f32> = starts
+            .into_iter()
+            .map(|i| self.measure(&s[..i], style))
+            .collect();
+        stops.push(self.measure(s, style));
+        stops
+    }
     /// Draws the logo `id` fitted to the square of `r` (its smaller side), centred and aligned to
     /// device pixels. Monochrome logos and the terminal glyph use the text colour `#ededed`.
     fn logo(&mut self, id: LogoId, r: RectF);

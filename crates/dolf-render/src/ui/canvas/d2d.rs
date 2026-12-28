@@ -324,6 +324,20 @@ impl Canvas for D2dCanvas<'_> {
             .map_or(0.0, |l| l.width.ceil())
     }
 
+    fn text_stops(&mut self, s: &str, style: TextStyle) -> Vec<f32> {
+        // Not cached: a field asks only when its text changes, and every edit is another text.
+        self.fonts
+            .stops(s, style, MAX_LAYOUT_WIDTH)
+            .unwrap_or_else(|err| {
+                tracing::warn!(
+                    hresult = hresult_bits(err.code()),
+                    len = s.len(),
+                    "UI text stops failed"
+                );
+                vec![0.0; s.chars().count() + 1]
+            })
+    }
+
     fn logo(&mut self, id: LogoId, r: RectF) {
         if !finite(r) {
             return;

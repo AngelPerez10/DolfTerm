@@ -19,4 +19,7 @@ usage-fixture = []
 dolf-term = { path = "../dolf-term" }
 dolf-window = { path = "../dolf-window" }
 dolf-render = { path = "../dolf-render" }
+# Carets and deletions by grapheme, so a text field never splits what the user sees as one
+# character.
+unicode-segmentation = "1.14.0"
 unicode-width = "0.2.3"

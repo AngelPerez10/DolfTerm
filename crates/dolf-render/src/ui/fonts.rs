@@ -4,11 +4,12 @@
 use std::fmt;
 
 use windows::Win32::Graphics::DirectWrite::{
-    DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    IDWriteFactory, IDWriteFactory5, IDWriteFontCollection, IDWriteInMemoryFontFileLoader,
-    IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1, IDWriteTypography,
+    DWRITE_CLUSTER_METRICS, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_TEXT_METRICS,
+    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection,
+    IDWriteInMemoryFontFileLoader, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
+    IDWriteTypography,
 };
 use windows::core::{HSTRING, IUnknown, Interface, w};
 
@@ -184,6 +185,50 @@ impl UiFonts {
         })
     }
 
+    /// Where each character of `s` starts in `style`, and last where the text ends (see
+    /// `Canvas::text_stops`).
+    ///
+    /// # Errors
+    /// The failure of the DirectWrite call.
+    pub(crate) fn stops(
+        &self,
+        s: &str,
+        style: TextStyle,
+        max_width: f32,
+    ) -> windows::core::Result<Vec<f32>> {
+        let mut stops = vec![0.0];
+        if s.is_empty() {
+            return Ok(stops);
+        }
+        let layout = self.layout(s, style, max_width)?.layout;
+        // A cluster holds at least one UTF-16 unit.
+        let mut clusters =
+            vec![DWRITE_CLUSTER_METRICS::default(); s.chars().map(char::len_utf16).sum()];
+        let mut count = 0;
+        // SAFETY: the slice is writable for its length, which the call is told, and the
+        // out-pointer refers to a live local.
+        unsafe { layout.GetClusterMetrics(Some(&mut clusters), &raw mut count)? };
+        clusters.truncate(count as usize);
+        let mut chars = s.chars();
+        let mut x = 0.0_f32;
+        for cluster in &clusters {
+            let mut units = usize::from(cluster.length);
+            let mut held = 0_u16;
+            while units > 0 {
+                let Some(ch) = chars.next() else { break };
+                units = units.saturating_sub(ch.len_utf16());
+                held += 1;
+            }
+            for i in 1..=held {
+                stops.push(x + cluster.width.max(0.0) * f32::from(i) / f32::from(held));
+            }
+            x += cluster.width.max(0.0);
+        }
+        // Never fewer than promised, whatever DirectWrite counted.
+        stops.resize(s.chars().count() + 1, x);
+        Ok(stops)
+    }
+
     /// Whether the UI family is the embedded Inter.
     #[cfg(test)]
     pub(crate) fn is_inter(&self) -> bool {
@@ -338,6 +383,26 @@ mod tests {
     #[test]
     fn kpi_tracking_tightens_each_character() {
         assert_tracking(TextStyle::Kpi, "61.3M", -0.32);
+    }
+
+    #[test]
+    fn stops_follow_every_character() {
+        let f = fonts();
+        assert_eq!(f.stops("", TextStyle::Body, 1000.0).unwrap(), [0.0]);
+        // An accent on its own (the same cluster as its letter), a surrogate pair, a space.
+        let text = "ae\u{301} \u{1F600}b";
+        let stops = f.stops(text, TextStyle::Body, 1000.0).unwrap();
+        assert_eq!(stops.len(), text.chars().count() + 1);
+        assert!(stops.windows(2).all(|w| w[0] <= w[1]), "{stops:?}");
+        let width = f.layout(text, TextStyle::Body, 1000.0).unwrap().width;
+        let end = stops.last().unwrap();
+        assert!((end - width).abs() < 0.01, "{end} vs {width}");
+        // The start of a character is where the text before it ends.
+        let before = f
+            .layout("ae\u{301}", TextStyle::Body, 1000.0)
+            .unwrap()
+            .width;
+        assert!((stops[3] - before).abs() < 0.5, "{} vs {before}", stops[3]);
     }
 
     #[test]

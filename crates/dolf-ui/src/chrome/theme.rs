@@ -40,6 +40,8 @@ pub const CAPTION_UNFOCUSED: Color = Color(0x005a_5a5a);
 pub const SEARCH_BORDER: Color = Color(0x001c_1c1c);
 /// Border of the key chip in the search box.
 pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
+/// Fill of the selected text of a text field.
+pub const FIELD_SELECTION: Color = Color(0x0026_4f78);
 /// Accent: the bell dot of a tab.
 pub const ACCENT: Color = Color(0x004c_9ffe);
 /// A session whose agent finished: the dot on its logo and its `Done` subtitle (#4ADE80).
