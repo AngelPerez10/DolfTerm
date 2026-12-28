@@ -1,5 +1,6 @@
 //! Differential property tests: the guard against a raw `vte` parser fed the unguarded stream.
-use super::{MAX_OSC_BYTES, OscGuard, ignored_in_osc};
+use super::report::is_report;
+use super::{MAX_OSC_BYTES, OscGuard, ignored_in_osc, is_terminator};
 use alacritty_terminal::vte::{Params, Parser, Perform};
 use proptest::prelude::*;
 
@@ -67,26 +68,39 @@ fn byte() -> impl Strategy<Value = u8> {
     ]
 }
 
-/// Whether `input` may hold an OSC 9;4, which the guard consumes on purpose: `]9;4` once the C0
-/// bytes ignored inside an OSC are left out (a superset of the real ones).
-fn may_hold_progress(input: &[u8]) -> bool {
+/// Whether `input` may hold one of the OSCs that the guard consumes on purpose: what follows any
+/// `]` up to a terminator or the end, without the C0 bytes ignored inside an OSC (a superset of
+/// the real ones).
+fn may_hold_report(input: &[u8]) -> bool {
     let kept: Vec<u8> = input
         .iter()
         .copied()
         .filter(|&b| !ignored_in_osc(b))
         .collect();
-    kept.windows(4).any(|w| w == b"]9;4")
+    let after = |at: usize| {
+        let rest = &kept[at + 1..];
+        let end = rest.iter().position(|&b| is_terminator(b));
+        &rest[..end.unwrap_or(rest.len())]
+    };
+    (0..kept.len()).any(|at| kept[at] == b']' && is_report(after(at)))
+}
+
+/// Fewer than `max` bytes without any of those OSCs.
+fn bytes(max: usize) -> impl Strategy<Value = Vec<u8>> {
+    proptest::collection::vec(byte(), 0..max)
+        .prop_filter("the OSCs for the app are consumed by design", |bytes| {
+            !may_hold_report(bytes)
+        })
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2_000))]
 
-    /// With only small OSCs, none of them an OSC 9;4, the guard is invisible to the parser,
+    /// With only small OSCs, none of them for the app, the guard is invisible to the parser,
     /// whatever the chunking.
     #[test]
     fn guard_is_transparent_for_small_oscs(
-        input in proptest::collection::vec(byte(), 0..120)
-            .prop_filter("an OSC 9;4 is consumed by design", |i| !may_hold_progress(i)),
+        input in bytes(120),
         chunk in 1usize..8,
     ) {
         let input = [input.as_slice(), FLUSH].concat();
@@ -96,8 +110,8 @@ proptest! {
     /// One oversized OSC behaves as if it were replaced by `ESC \`.
     #[test]
     fn oversized_osc_is_equivalent_to_an_st(
-        prefix in proptest::collection::vec(byte(), 0..40),
-        suffix in proptest::collection::vec(byte(), 0..40),
+        prefix in bytes(40),
+        suffix in bytes(40),
         which in 0usize..8,
         term in 0usize..4,
         chunk in prop_oneof![Just(1usize), Just(7), Just(4_096), Just(1_000_000)],
@@ -129,12 +143,14 @@ proptest! {
         prop_assert_eq!(guarded(&hostile, chunk), raw(&expected_input));
     }
 
-    /// An OSC 9;4, valid or not, never reaches the parser: it behaves as if replaced by `ESC \`.
-    /// (Which ones are reported is checked by the unit tests and `tests/progress.rs`.)
+    /// An OSC for the app (the progress of a program, or what a shell says), valid or not, never
+    /// reaches the parser: it behaves as if replaced by `ESC \`. (Which ones are reported is
+    /// checked by the unit tests and `tests/progress.rs`.)
     #[test]
-    fn progress_osc_is_equivalent_to_an_st(
-        prefix in proptest::collection::vec(byte(), 0..40),
-        suffix in proptest::collection::vec(byte(), 0..40),
+    fn a_report_is_equivalent_to_an_st(
+        head in proptest::sample::select(vec!["9;4", "9;9", "7", "133"]),
+        prefix in bytes(40),
+        suffix in bytes(40),
         tail in proptest::collection::vec(
             proptest::sample::select(vec![b'0', b'1', b'3', b'5', b'9', b';', b'x']),
             0..8,
@@ -144,8 +160,9 @@ proptest! {
     ) {
         let terminator: &[u8] = [b"\x07".as_slice(), b"\x18", b"\x1a", b"\x1b\\"][term];
         let mut hostile = prefix.clone();
-        hostile.extend_from_slice(b"\x1b]9;4");
-        // `9;4` alone or followed by `;` and the fields (`9;40` would be another OSC).
+        hostile.extend_from_slice(b"\x1b]");
+        hostile.extend_from_slice(head.as_bytes());
+        // Alone or followed by `;` and the fields (`9;40` would be another OSC).
         if !tail.is_empty() {
             hostile.push(b';');
         }
