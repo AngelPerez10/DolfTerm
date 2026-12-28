@@ -149,7 +149,7 @@ impl Terminal {
         let waker = self.waker.clone();
         let spawned = SearchWorker::spawn(
             move |session, scan| {
-                let step = |s: &dolf_session::Session| s.with_terminal(|t| t.search_step(scan));
+                let step = |s: &dolf_session::Session| s.read_terminal(|t| t.search_step(scan));
                 with_session(&searched, Some(session), step).is_some()
             },
             move |found| {

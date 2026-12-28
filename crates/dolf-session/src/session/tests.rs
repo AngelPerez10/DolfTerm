@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use dolf_term::{GridSize, TerminalConfig};
+use dolf_term::{GridSize, TerminalConfig, TerminalEvent};
 
 use super::{CLOSE_LIMIT, Program, Session, SessionSpec};
 use crate::event::{ExitStatus, SessionEvent, SessionId};
@@ -207,4 +207,33 @@ fn close_emits_exited_when_the_threads_ended_without_finishing() {
         exits(&rx.try_iter().collect::<Vec<_>>(), SessionId(5)),
         [status]
     );
+}
+
+#[test]
+fn reading_the_terminal_leaves_its_events_pending() {
+    let (tx, rx) = mpsc::channel();
+    let s = Session::spawn(SessionId(1), test_spec_interactive(), tx).unwrap();
+    assert!(wait_screen(
+        &s,
+        |t| t.contains('>'),
+        Duration::from_secs(10)
+    ));
+    // From the prompt on, only this test makes events.
+    let tell = || {
+        s.shared.wake();
+        s.shared.publish(vec![TerminalEvent::Bell]);
+        s.shared
+            .publish(vec![TerminalEvent::TitleChanged("title".into())]);
+    };
+    tell();
+    let _ = rx.try_iter().count();
+    assert!(s.read_terminal(|t| t.screen_text().contains('>')));
+    tell();
+    let sent: Vec<SessionEvent> = rx.try_iter().collect();
+    assert!(sent.is_empty(), "the reader acknowledged them: {sent:?}");
+    // The consumer of the events does.
+    s.with_terminal(|_| ());
+    tell();
+    assert_eq!(rx.try_iter().count(), 3);
+    let _ = s.close();
 }

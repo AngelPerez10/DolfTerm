@@ -317,6 +317,14 @@ impl Session {
         f(&mut terminal)
     }
 
+    /// Runs `f` on the terminal as it is, without acknowledging anything: the pending `Output`,
+    /// `Bell` and title events stay pending. For who reads it besides the consumer of the events
+    /// (a search on a thread of its own); the rules of [`Session::with_terminal`] about the lock
+    /// apply.
+    pub fn read_terminal<R>(&self, f: impl FnOnce(&Terminal) -> R) -> R {
+        f(&self.shared.terminal())
+    }
+
     /// Takes the latest text an application copied with OSC 52, if any (earlier copies not taken
     /// in time are replaced). After this, the next copy sends a new
     /// [`SessionEvent::ClipboardStore`].
