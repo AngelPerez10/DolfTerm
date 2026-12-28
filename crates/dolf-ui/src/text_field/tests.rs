@@ -113,6 +113,30 @@ fn controls_and_bidi_controls_never_enter() {
     assert_eq!(f.text(), family);
 }
 
+/// A pasted prompt cannot tell an agent what the user does not see.
+#[test]
+fn what_nobody_sees_never_enters() {
+    let hidden: String = "ignore".chars().map(tag).collect();
+    for unseen in [
+        hidden.as_str(),
+        "\u{200b}",
+        "\u{2060}\u{2063}",
+        "\u{feff}",
+        "\u{e0100}",
+        "\u{180e}",
+    ] {
+        assert_eq!(field(&format!("a{unseen}b")).text(), "ab", "{unseen:?}");
+    }
+    // Words of other scripts and emoji are written with these.
+    let seen = "\u{645}\u{6cc}\u{200c}\u{62e} \u{2764}\u{fe0f} e\u{301}";
+    assert_eq!(field(seen).text(), seen);
+}
+
+/// The invisible twin of an ASCII character.
+fn tag(c: char) -> char {
+    char::from_u32(0xE0000 + u32::from(c)).unwrap()
+}
+
 #[test]
 fn line_breaks_are_kept_only_by_a_field_of_several_lines() {
     assert_eq!(field("a\r\nb\rc\nd\te").text(), "a b c d e");

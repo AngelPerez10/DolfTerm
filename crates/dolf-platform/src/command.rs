@@ -189,7 +189,8 @@ fn is_bare_name(wide: &[u16]) -> bool {
 
 /// The absolute directories of `PATH`, in order. Empty, `.` and relative entries are skipped,
 /// so the current directory is never searched.
-fn absolute_path_dirs(view: &dyn SystemView) -> Vec<PathBuf> {
+#[must_use]
+pub fn absolute_path_dirs(view: &dyn SystemView) -> Vec<PathBuf> {
     let Some(path_var) = view.env_var("PATH") else {
         return Vec::new();
     };

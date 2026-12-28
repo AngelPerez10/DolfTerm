@@ -293,8 +293,8 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   cierra (S19). `Ctrl+W` sigue yendo a la shell.
 - **Sidebar**: sesiones agrupadas por carpeta con su título y su tiempo (E6: sin timer) y, en el
   pie, los logos de los agentes instalados. Se detectan buscando sus CLI en los directorios
-  absolutos de `PATH` sin abrir ni ejecutar nada (S18); el escaneo corre en un hilo acotado y
-  desprendido.
+  absolutos de `PATH` sin ejecutar nada (S18); de los que se pueden lanzar se lee además el `.cmd`
+  de npm (§4.19). El escaneo corre en un hilo acotado y desprendido.
 - **Gancho de prueba sólo en debug** (D53): el binario de debug acepta un mensaje de comando de
   prueba (`post_test_command`) que no existe en release; el bench de release abre la segunda
   pestaña con un clic enviado a la ventana propia sobre el botón `+`. Desde el 3.4 ese clic
@@ -319,7 +319,7 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   con una vista no se presenta nada: la ventana conserva el frame anterior y el siguiente vuelve
   a dibujar.
 - **Teclas en una vista** (`on_view_key`): los atajos de pestañas funcionan; copiar, pegar e
-  historial no hacen nada; Intro (New session: Open terminal) y Esc (cierra el menú de agentes
+  historial no hacen nada; Intro (New session: lo que dice su nota, §4.19) y Esc (cierra el menú abierto
   y después la pestaña, salvo si es la única: Esc descarta una vista, nunca cierra la app; la ×
   y `Ctrl+Shift+W` sí la cierran, y con ella la ventana) actúan con foco; el resto se ignora,
   igual que el texto y la IME. El `WM_CHAR` y el key-up de la tecla nunca llegan a una sesión, aunque la tecla haya activado
@@ -328,7 +328,7 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   key-up en la terminal que queda activa: una terminal nunca recibe un key-up sin su key-down.
 - **Puntero**: el enrutador del chrome no cambia; lo que iría «al panel» va a la vista. Un clic
   actúa al soltar sobre el mismo elemento y pasa por la puerta de foco S20; el *hover* no la
-  necesita y la rueda de Agent usage tampoco (D62). Model y Permissions no son destinos; el
+  necesita y la rueda de Agent usage tampoco (D62). Model no es un destino; el
   prompt atiende sus propias pulsaciones (§4.15).
 - **New session**:
   - carpeta inicial: el directorio de la última pestaña de terminal activa; si no,
@@ -342,8 +342,8 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   - el selector de agente lista los CLI detectados (S18); el último agente usado se preselecciona
     si sigue detectado. Su menú se abre debajo si cabe en el panel, si no encima, y si no lo
     más abajo que permita el panel (sobre el selector), con filas de 32 DIP, así que en la
-    ventana mínima los ocho agentes conocidos siguen visibles. Model y Permissions se dibujan deshabilitados y no inventan opciones; el
-    prompt se edita desde el 3.3b-2 (§4.15);
+    ventana mínima los ocho agentes conocidos siguen visibles. Model se dibuja deshabilitado y no inventa opciones; el
+    prompt se edita desde el 3.3b-2 (§4.15) y se envía al agente (§4.19);
   - Open terminal guarda la carpeta (si es válida) y el agente (si está detectado) en
     `state.toml` y después lanza la shell en la carpeta elegida si sigue siendo usable y, si no,
     en `starting_directory` o el perfil.
@@ -559,8 +559,9 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
   vista sin un campo con foco (en el prompt, `/` es texto). Esc lo limpia y después lo suelta. El
   *spinner* sólo pide frames si el filtro deja ver alguna fila Working.
 - **Prompt de New session** (D94): editable, de varias líneas (`Mayús+Intro` inserta un salto) y
-  hasta 4000 caracteres. Tiene el foco al abrir la vista; Intro sigue siendo Open terminal y Esc
-  cierra la vista. No se envía a nadie ni se guarda: se pierde con la vista.
+  hasta 4000 caracteres. Tiene el foco al abrir la vista; Intro lanza el agente (§4.19) o, sin
+  texto, es Open terminal, y Esc cierra la vista. Sólo lo recibe ese agente y no se guarda: se
+  pierde con la vista.
 - ***Tooltips*** (`dolf-app::tooltip`, D95): nombre y atajo del botón tras 500 ms de reposo del
   ratón, con el hilo `dolf-deadline`. Una pulsación, una tecla o la rueda lo quitan hasta que el
   ratón cambie de botón. Los botones sin comportamiento lo dicen («Not available yet», «Available
@@ -643,6 +644,44 @@ donde está la shell, no donde arrancó, y la sidebar agrupa por la carpeta real
 - **Apagarlo**: `shell_integration = false` en `config.toml`. Quita también el gancho heredado, si
   DolfTerm se abrió desde una de sus shells.
 
+### 4.19 Lanzar un agente desde New session
+
+Con algo escrito en el prompt, Intro abre el agente elegido con esa petición, en la carpeta de la
+vista. Al terminar el agente, el mismo panel sigue con la shell por defecto (`SessionSpec::then`).
+
+- **Qué hace Intro** lo decide `NewSessionModel::on_enter` y lo dice la nota bajo el prompt: sin
+  texto abre una terminal; con texto, lanza el agente; y si el agente no se puede lanzar desde aquí,
+  nada, y el texto se queda. Con un menú abierto sólo lo cierra. El botón de enviar lanza el agente
+  también sin texto, pero no mientras el IME compone: lo provisional aún no está en el prompt. Sin
+  elección previa, el agente es el primero que se puede lanzar. La nota dice también los permisos y
+  si el prompt está lleno, porque a un pegado le puede faltar el final.
+- **Dónde**: en la carpeta que muestra la vista o en ninguna. Una terminal se abre en otra si esa ya
+  no está; un agente no, porque lo que se le pidió para un proyecto haría daño en otro.
+- **Orden** (`dolf-app/src/agent_cli.rs`, S28): el prompt es **un** argumento del ejecutable. Sólo
+  se lanzan los agentes con la línea de órdenes comprobada (D100):
+
+  | Permisos | Claude Code (2.1.358) | Codex (0.180.0) |
+  |---|---|---|
+  | *Ask before changes* (inicial) | `--permission-mode manual` | `--sandbox read-only --ask-for-approval on-request` |
+  | Los de la configuración del agente | — | — |
+  | Acceso completo | `--permission-mode bypassPermissions` | `--dangerously-bypass-approvals-and-sandbox` |
+
+  *Ask before changes* pregunta lo que no esté ya permitido: las reglas `permissions.allow` que el
+  usuario tenga en Claude Code siguen valiendo.
+- **Qué ejecutable**: el primero del `PATH`, carpeta a carpeta, que es el que se abre al escribir su
+  nombre en una terminal. Si ese no se entiende, no se busca otra versión más adelante.
+- **Instalado con npm o pnpm**: lo que hay en el `PATH` es un `.cmd` que ejecuta `node` con un
+  script. DolfTerm lee ese `.cmd`, saca la ruta del script y ejecuta `node` con ella; el `.cmd` no
+  se ejecuta nunca.
+- **Lo que no se recuerda**: ni el prompt ni los permisos. Cada New session empieza preguntando.
+- **Si el agente no arranca** (lo desinstalaron, o la carpeta ya no está), vuelve la vista con el
+  texto y con el motivo (`tabs/refused.rs`). No se abre la shell en su lugar: recibiría lo que se
+  teclea para el agente.
+- **Un segundo Intro** en el primer medio segundo no le llega: aceptaría sin leer lo primero que el
+  agente pregunte (si se confía en la carpeta, por ejemplo).
+- **Si la carpeta desaparece mientras trabaja** (un disco que se desconecta), la shell que le sigue
+  arranca en la del usuario, y la pantalla con lo que hizo no se pierde.
+
 ### 4.21 Instalador
 
 `cargo xtask dist` deja en `target/dist` un solo archivo, `DolfTerm-<versión>-setup.exe`
@@ -716,7 +755,8 @@ primero termina, con la pantalla y el historial como estaban: así un agente dej
 acabar. `control` apaga antes los modos que el primero pudo dejar puestos si murió sin limpiar
 (`Terminal::change_program`): con su pegado entre corchetes activo, pegar varias líneas en la shell
 las ejecutaría sin preguntar (S8). Un Ctrl+C que llega antes de que la shell lo atienda la mata, así
-que durante 10 s se vuelve a lanzar si termina con `STATUS_CONTROL_C_EXIT`. Límites: si el primero
+que durante 10 s se vuelve a lanzar si termina con `STATUS_CONTROL_C_EXIT`. Si la carpeta de la
+sesión ya no existe, arranca en la del usuario. Límites: si el primero
 muere dentro de la pantalla alternativa, la consola sigue en ella; y lo que se tecleó y él no llegó a
 leer lo recibe la shell, como en cualquier terminal.
 
@@ -1205,15 +1245,28 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
   - **S27 — Texto de los campos**: lo que se escribe en un campo (patrón, filtro o prompt) no se
     registra nunca, sólo su longitud y los recuentos; el `Debug` de `TextField`, `LiteralPattern`
     y los tipos que los contienen está redactado (D45). No se guarda en disco y no llega a ninguna
-    sesión: el campo con foco consume teclas, texto, composición y pegado, con sus repeticiones y
-    sus `WM_KEYUP`. Los caracteres de una tecla sólo van a quien recibió su key-down (`TextGate`),
+    sesión (el prompt, sólo al agente que se lanza con él, S28): el campo con foco consume teclas,
+    texto, composición y pegado, con sus repeticiones y sus `WM_KEYUP`. Los caracteres de una tecla sólo van a quien recibió su key-down (`TextGate`),
     aunque el foco cambie con la tecla mantenida, y una composición a medias se cancela al cambiar
-    de destino. Lo que entra pierde los controles y los caracteres bidi y se corta en el tope
-    (256, 100 y 4000 caracteres). Copiar y pegar sólo salen de una tecla y pasan por el `Host`.
+    de destino. Lo que entra pierde los controles, los caracteres bidi y los que no se ven (un texto
+    pegado podría pedir con ellos al agente algo que el usuario no lee), y se corta en el tope (256,
+    100 y 4000 caracteres). Copiar y pegar sólo salen de una tecla y pasan por el `Host`.
     Los clics en un campo, en la barra y en los segmentos pasan por la puerta de foco S20. Tests:
     `debug_never_shows_the_text`, los de `text_gate`, los e2e
     `the_bar_finds_shows_and_gives_the_keys_back`, `the_prompt_is_edited_and_sent_to_nobody` y
     `a_letter_held_in_a_field_never_reaches_the_shell`.
+  - **S28 — Lanzar un agente**: un agente sólo arranca con Intro o con el botón de enviar, y con el
+    foco en la ventana (S20). El prompt viaja como un único argumento, entrecomillado por
+    `build_command_line`: ninguna shell lo lee, así que `&`, `%VAR%` o `"` llegan tal cual. Por eso
+    nunca se ejecuta un `.cmd` o `.bat`, cuyos argumentos vuelve a leer `cmd`. Un prompt que empieza
+    por `-`, o que es una sola palabra, lleva un espacio delante para que no sea una opción ni una
+    orden del agente. El ejecutable se busca como en S18, sin la carpeta actual; del `.cmd` de npm
+    se leen 64 KiB como mucho y sólo vale una ruta relativa que acabe en el script esperado. El
+    acceso completo hay que elegirlo cada vez y la nota lo dice con todas las letras. Nunca arranca
+    en otra carpeta que la que muestra la vista. Los logs
+    llevan sólo si hubo agente. Mientras corre, el prompt es visible en la línea de órdenes del
+    proceso para los demás programas del usuario, como al escribirlo en una shell. Tests: los de
+    `agent_cli` y los e2e de `tests/app/ask.rs`.
   - **S30 — La carpeta que dice la shell**: cualquier programa puede escribir esos avisos, también
     uno remoto. Sólo se acepta una ruta con letra de unidad (nunca UNC ni de dispositivo, que
     enviaría las credenciales a un servidor), sin flujos (`:`), sin controles ni caracteres que
@@ -1221,7 +1274,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     y `... ` dirían una carpeta y abrirían otra) y de 4 KiB como mucho; en `OSC 7`, sólo de este
     equipo. Sirve para mostrarla y para arrancar ahí la shell de un panel que abre el usuario (con
     las comprobaciones de S22), y no se registra. Límites que quedan: quien escriba el aviso elige
-    en qué carpeta existente arranca esa shell, y `cmd` busca los programas primero en su carpeta; y
+    en qué carpeta existente arranca esa shell y cuál propone New session, también para un agente
+    (la vista la muestra antes de lanzarlo), y `cmd` busca los programas primero en su carpeta; y
     un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:
     `what_is_not_a_folder_of_this_computer_is_ignored`, `a_report_must_end_well_and_be_short`.
 - **Instalador (S32)**: sólo escribe donde el usuario ya puede; el manifiesto dice `asInvoker`, así
@@ -1369,5 +1423,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D95 | 2026-12-28 | *Tooltips* con el hilo `dolf-deadline` y un solo plazo pendiente (el menor entre agentes, búsqueda y *tooltip*) | Cero trabajo en reposo: sin `WM_TIMER` ni un hilo más |
 | D96 | 2026-12-28 | Los caracteres van sólo al destino que recibió el key-down (`TextGate`, en la app); se retira el `consumed()` de los dos traductores de teclado | Un traductor sólo sabía tragarse un carácter de control y sólo en la sesión activa: una letra mantenida al cambiar el foco, o `Alt+Mayús+D`, escribía en la shell. Un solo sitio vale para los dos modos y para los campos |
 | D97 | 2026-12-28 | Las coincidencias guardan números de línea que no cambian, contados por la dirección de las celdas de la fila más nueva del historial | Con el historial lleno, un índice desde la línea más antigua cambia con cada línea nueva. El motor no expone cuántas tira y no se mantiene un *fork*; guardar líneas de más para contarlas costaría memoria. Depende de un detalle del motor (versión fijada) y un test de propiedades lo vigila |
+| D99 | 2026-12-28 | El prompt de New session es un argumento del ejecutable del agente, no texto escrito en una shell ni una orden de `cmd`; con npm se ejecuta `node` y el script en vez del `.cmd` | Es la única forma en que ninguna shell interpreta lo escrito. Entrecomillar para `cmd` no lo garantiza, y escribirlo en la shell depende de cuál sea y de si ya está lista |
+| D100 | 2026-12-28 | Sólo se lanzan desde New session los agentes con la línea de órdenes comprobada (Claude Code y Codex); los demás se ven en el menú, con la nota de abrirlos desde una terminal. Permisos iniciales: preguntar | Una opción supuesta podría dar más permisos de los que dice la vista. Los permisos no se recuerdan, para que el acceso completo sea siempre una elección de ese momento |
 | D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
 | D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |

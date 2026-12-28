@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 use dolf_render::RectF;
 use dolf_term::GridSize;
+use dolf_ui::Menu;
 use dolf_ui::views::usage::Range;
 use dolf_ui::views::usage::UsageData;
 use dolf_ui::views::usage::UsageHit;
@@ -184,9 +185,9 @@ fn modifier_released_after_leaving_a_view_never_reaches_the_shell() {
 #[test]
 fn escape_closes_menu_first_then_tab() {
     let mut s = NewSessionState::new(PathBuf::from(r"C:\dev"));
-    s.menu_open = true;
+    s.menu = Some(Menu::Agent);
     assert_eq!(s.on_escape(), Escape::MenuClosed);
-    assert!(!s.menu_open);
+    assert_eq!(s.menu, None);
     assert_eq!(s.on_escape(), Escape::CloseTab);
 }
 
@@ -197,9 +198,9 @@ fn escape_on_the_only_tab_never_closes_it() {
     assert_eq!(view_escape_of(None, 2), Escape::CloseTab);
     // New session: the open menu still closes first, then nothing happens.
     let mut s = NewSessionState::new(PathBuf::from(r"C:\dev"));
-    s.menu_open = true;
+    s.menu = Some(Menu::Agent);
     assert_eq!(view_escape_of(Some(&mut s), 1), Escape::MenuClosed);
-    assert!(!s.menu_open);
+    assert_eq!(s.menu, None);
     assert_eq!(view_escape_of(Some(&mut s), 1), Escape::Stay);
     assert_eq!(view_escape_of(Some(&mut s), 3), Escape::CloseTab);
 }
@@ -222,8 +223,8 @@ fn a_click_acts_on_release_over_the_same_element() {
     assert_eq!(s.on_up(Some(H::Folder)), (true, Some(ViewAction::Folder)));
     s.on_down(Some(H::OpenTerminal));
     assert_eq!(s.on_up(Some(H::Folder)).1, None, "released elsewhere");
-    // The disabled selectors and the prompt do nothing, and are no hover.
-    for hit in [H::Model, H::Permissions, H::Prompt] {
+    // The disabled selector and the prompt do nothing, and are no hover.
+    for hit in [H::Model, H::Prompt] {
         s.on_down(Some(hit));
         assert_eq!(s.on_up(Some(hit)).1, None, "{hit:?}");
         assert!(!s.on_move(Some(hit)), "{hit:?}");
@@ -236,9 +237,9 @@ fn a_click_acts_on_release_over_the_same_element() {
     s.on_down(Some(H::AgentSelector));
     assert_eq!(
         s.on_up(Some(H::AgentSelector)).1,
-        Some(ViewAction::ToggleMenu)
+        Some(ViewAction::ToggleMenu(Menu::Agent))
     );
-    s.menu_open = true;
+    s.menu = Some(Menu::Agent);
     s.on_down(Some(H::AgentItem(1)));
     assert_eq!(
         s.on_up(Some(H::AgentItem(1))).1,
@@ -246,7 +247,7 @@ fn a_click_acts_on_release_over_the_same_element() {
     );
     // A press outside the open menu closes it.
     assert!(s.on_down(None));
-    assert!(!s.menu_open);
+    assert_eq!(s.menu, None);
 }
 
 #[test]

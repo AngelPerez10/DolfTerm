@@ -1,7 +1,6 @@
 //! Starting the app: the window, the worker threads and what the options change.
 
 use std::collections::VecDeque;
-use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -10,7 +9,7 @@ use std::time::Instant;
 
 use dolf_config::state::State;
 use dolf_config::{ClipboardSetting, Config};
-use dolf_render::{FontSpec, LogoId, RenderError, TextSystem};
+use dolf_render::{FontSpec, RenderError, TextSystem};
 use dolf_session::{SessionError, SessionEvent, SessionManager};
 use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
 use dolf_ui::{AGENTS, grid_for, padding_px};
@@ -28,6 +27,7 @@ use super::tabs::{Tab, Tabs};
 use super::tooltip::Tooltip;
 use super::{FALLBACK_GRID, Terminal, tabs, usage, views};
 use crate::Options;
+use crate::agent_cli::FoundAgents;
 use crate::host::{Host, RealHost};
 use crate::metrics::Recorder;
 use crate::shell::ShellError;
@@ -45,6 +45,10 @@ pub(crate) enum StartError {
     Shell(#[from] ShellError),
     #[error(transparent)]
     Session(#[from] SessionError),
+    #[error("the folder of the agent cannot be used")]
+    AgentFolder,
+    #[error("the agent is not on this computer any more")]
+    NoAgent,
 }
 
 /// A failure that ends the app with a message to the user. Every message is content-free (codes
@@ -65,6 +69,13 @@ pub(super) fn thread_error(err: &std::io::Error) -> Fatal {
     Fatal::Thread(err.raw_os_error().unwrap_or(0))
 }
 
+/// The grid of the first shell. It needs only the metrics of `DirectWrite`, which are cheap.
+fn first_grid(text: &TextSystem, dpi: u32, chrome: &Chrome) -> GridSize {
+    let cell = text.cell_metrics(&FontSpec::terminal(dpi)).ok();
+    cell.and_then(|cell| grid_for(chrome.pane_size(), cell, padding_px(dpi)))
+        .unwrap_or_else(|| GridSize::new(FALLBACK_GRID.0, FALLBACK_GRID.1))
+}
+
 /// Starts the window and runs it until it closes. Returns the failure to report, if any.
 pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> Result<(), Fatal> {
     let window = Window::create(&WindowOptions {
@@ -82,13 +93,8 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     let mut chrome = Chrome::new();
     chrome.maximized = window.is_maximized();
     window.set_chrome_regions(chrome.relayout(client, dpi, 1));
-    // DirectWrite metrics are cheap; the GPU device is the slow part and is created while the
-    // shell starts.
-    let grid = text
-        .cell_metrics(&FontSpec::terminal(dpi))
-        .ok()
-        .and_then(|cell| grid_for(chrome.pane_size(), cell, padding_px(dpi)))
-        .unwrap_or_else(|| GridSize::new(FALLBACK_GRID.0, FALLBACK_GRID.1));
+    // The GPU device is slow, and is created while the shell starts.
+    let grid = first_grid(&text, dpi, &chrome);
 
     let (tx, rx) = mpsc::channel();
     spawn_forwarder(shared, rx, &waker)?;
@@ -100,7 +106,8 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         .and_then(|id| tabs.get(id))
         .and_then(Tab::focused_pane_id)
     {
-        tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid, None)?;
+        let shell = tabs::Start::default();
+        tabs::spawn_starter(shared, &waker, config, terminal.clone(), first, grid, shell)?;
     }
     spawn_agent_scan(shared, &waker);
     let (procs, deadlines) = spawn_agent_status(shared, &waker)?;
@@ -291,19 +298,15 @@ fn spawn_agent_scan(shared: &Arc<Shared>, waker: &Waker) {
         .name("dolf-agents".into())
         .spawn(move || {
             let system = dolf_platform::RealSystem;
-            let found: Vec<LogoId> = AGENTS
-                .iter()
-                .filter(|(name, _)| dolf_platform::is_on_path(OsStr::new(name), &system))
-                .map(|&(_, logo)| logo)
-                .collect();
-            info!(found = found.len(), "agents detected");
+            let found = FoundAgents::look(&system);
+            info!(found = found.on_path.len(), "agents detected");
             *lock(&scanned.agents) = Some(found);
             waker.wake();
         });
     if let Err(err) = scan {
         warn!(code = err.raw_os_error(), "agent scan not started");
         // Delivered as none found, so neither the UI nor `--metrics-dir`'s `ready` waits.
-        *lock(&shared.agents) = Some(Vec::new());
+        *lock(&shared.agents) = Some(FoundAgents::default());
     }
 }
 

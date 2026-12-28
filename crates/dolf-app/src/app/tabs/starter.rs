@@ -6,11 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use dolf_config::Config;
+use dolf_platform::RealSystem;
 use dolf_session::{Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec};
 use dolf_term::{GridSize, TerminalConfig};
 use dolf_ui::PaneId;
 use dolf_window::Waker;
 
+use crate::agent_cli::{self, AgentStart};
 use crate::app::{Fatal, Shared, StartError, lock, thread_error};
 use crate::shell;
 
@@ -51,24 +53,46 @@ pub(super) fn folder_name(cwd: Option<&Path>) -> String {
     }
 }
 
+/// What a pane's session starts with.
+#[derive(Debug, Default)]
+pub(crate) struct Start {
+    /// The folder. If it is not usable any more, the shell goes to the configured one or to the
+    /// profile; an agent does not start.
+    pub(crate) cwd: Option<PathBuf>,
+    /// The agent that has the terminal until it ends; then the shell does.
+    pub(crate) agent: Option<AgentStart>,
+}
+
 /// Resolves the shell (S19: the same `shell::resolve` for every tab) and spawns its session
-/// in the shared manager, in `cwd` (the folder chosen in New session) when it is still a usable
-/// directory, else in the configured starting directory or the profile. `SessionError::Closed`
-/// once the window's closer took the manager.
+/// in the shared manager, after the agent of `start` if there is one. An agent is started where
+/// and as the user saw it, or not at all: what it was asked to do in one folder would do harm in
+/// another. `SessionError::Closed` once the window's closer took the manager.
 fn start_session(
     shared: &Shared,
     config: &Config,
     grid: GridSize,
     terminal: TerminalConfig,
-    cwd: Option<&Path>,
+    start: &Start,
 ) -> Result<Launched, StartError> {
-    let program = shell::resolve(config)?;
-    let cwd = shell::launch_directory(cwd, config);
-    let shell_name = shell_name(&program.path);
+    let shell = shell::resolve(config)?;
+    let shell_name = shell_name(&shell.path);
+    let (program, then, cwd) = match &start.agent {
+        None => (
+            shell,
+            None,
+            shell::launch_directory(start.cwd.as_deref(), config),
+        ),
+        Some(agent) => {
+            let folder = start.cwd.clone().filter(|dir| shell::usable(dir));
+            let folder = folder.ok_or(StartError::AgentFolder)?;
+            let program = agent_cli::command(agent, &RealSystem).ok_or(StartError::NoAgent)?;
+            (program, Some(shell), Some(folder))
+        }
+    };
     let folder = folder_name(cwd.as_deref());
     let spec = SessionSpec {
         program,
-        then: None,
+        then,
         cwd: cwd.clone(),
         size: grid,
         terminal,
@@ -110,8 +134,8 @@ pub(super) fn spawn_unlocked(
     Err(SessionError::Closed)
 }
 
-/// Starts the shell of the pane `pane` on a `dolf-start` thread, in `cwd` if given (see
-/// [`start_session`]), which queues the result in [`Shared::started`] and wakes the UI.
+/// Starts the session of the pane `pane` with `start` on a `dolf-start` thread, which queues the
+/// result in [`Shared::started`] and wakes the UI.
 pub(crate) fn spawn_starter(
     shared: &Arc<Shared>,
     waker: &Waker,
@@ -119,7 +143,7 @@ pub(crate) fn spawn_starter(
     terminal: TerminalConfig,
     pane: PaneId,
     grid: GridSize,
-    cwd: Option<PathBuf>,
+    start: Start,
 ) -> Result<(), Fatal> {
     let shared_ = Arc::clone(shared);
     let waker = waker.clone();
@@ -127,7 +151,7 @@ pub(crate) fn spawn_starter(
     let starter = thread::Builder::new()
         .name("dolf-start".into())
         .spawn(move || {
-            let result = start_session(&shared_, &config, grid, terminal, cwd.as_deref());
+            let result = start_session(&shared_, &config, grid, terminal, &start);
             lock(&shared_.started).push_back((pane, result));
             waker.wake();
         })

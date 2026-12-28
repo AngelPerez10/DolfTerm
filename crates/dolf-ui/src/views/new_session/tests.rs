@@ -1,8 +1,10 @@
-use dolf_render::{LogoId, RectF};
+mod asking;
 
-use super::draw::draw_new_session;
+use dolf_render::{Canvas, LogoId, RectF};
+
 use super::*;
 use crate::chrome::recorder::{Op, RecordingCanvas};
+use crate::chrome::theme::LIMIT_HIGH;
 use crate::text_field::{FieldView, TextField};
 
 fn model() -> NewSessionModel {
@@ -15,7 +17,11 @@ fn model() -> NewSessionModel {
             ("codex".to_owned(), LogoId::OpenAi),
         ],
         selected: Some(0),
-        menu_open: false,
+        can_start: true,
+        prompt: PromptState::Empty,
+        permissions: Permissions::Ask,
+        menu: None,
+        problem: None,
         hover: None,
         pressed: None,
         focused: true,
@@ -38,6 +44,10 @@ fn drawn(m: &NewSessionModel, w: f32) -> (NewSessionLayout, RecordingCanvas) {
 fn with_prompt(m: &NewSessionModel, w: f32, text: &str) -> (NewSessionLayout, RecordingCanvas) {
     let mut field = TextField::multi_line(4000);
     field.insert(text);
+    let m = &NewSessionModel {
+        prompt: PromptState::of(text, 4000),
+        ..m.clone()
+    };
     let mut c = RecordingCanvas::new(1.0);
     let l = NewSessionLayout::compute(pane(w), m, &mut c);
     let prompt = FieldView {
@@ -58,7 +68,7 @@ fn bottom_row_stays_in_the_column_at_min_width() {
     let mut m = model();
     m.agents = vec![("antigravity".to_owned(), LogoId::Antigravity)];
     m.selected = Some(0);
-    m.menu_open = true;
+    m.menu = Some(Menu::Agent);
     let (l, _) = drawn(&m, 360.0);
     for r in [l.agent, l.model, l.permissions]
         .into_iter()
@@ -66,9 +76,9 @@ fn bottom_row_stays_in_the_column_at_min_width() {
     {
         assert!(r.x >= l.column.x - 0.01 && r.x + r.w <= l.column.x + l.column.w + 0.01);
     }
-    assert!(l.permissions.w == 0.0, "permissions dropped first");
+    assert!(l.model.w == 0.0, "the model goes first");
     let closed = NewSessionModel {
-        menu_open: false,
+        menu: None,
         ..m.clone()
     };
     assert_eq!(l.hit(&closed, (l.permissions.x, l.permissions.y)), None);
@@ -78,7 +88,7 @@ fn bottom_row_stays_in_the_column_at_min_width() {
 fn tiny_pane_draws_nothing_outside() {
     let mut m = model();
     m.branch = Some("main".to_owned());
-    m.menu_open = true;
+    m.menu = Some(Menu::Agent);
     let (l, _) = drawn(&m, 40.0);
     let p = RectF {
         x: 0.0,
@@ -91,6 +101,7 @@ fn tiny_pane_draws_nothing_outside() {
         l.folder,
         l.open_terminal,
         l.prompt,
+        l.send,
         l.agent,
         l.model,
         l.permissions,
@@ -108,7 +119,6 @@ fn tiny_pane_draws_nothing_outside() {
 fn placeholder_names_the_project() {
     let (_, c) = drawn(&model(), 1000.0);
     assert!(c.has_text("What should we build in DolfTerm?"));
-    assert!(c.has_text("Agents arrive in Phase 4"));
 }
 
 #[test]
@@ -119,7 +129,7 @@ fn the_prompt_shows_its_text_over_the_note() {
     for (line, shown) in [("add a search bar", false), ("3", true), ("last", true)] {
         assert_eq!(c.has_text(line), shown, "{line}");
     }
-    let note = c.texts_of("Agents arrive in Phase 4").next();
+    let note = c.texts_of("Enter starts claude").next();
     let Some(Op::Text { r: note, .. }) = note else {
         panic!("the note is always there")
     };
@@ -164,7 +174,7 @@ fn column_is_centered_and_bounded() {
 #[test]
 fn menu_lists_detected_agents_and_hits_them() {
     let mut m = model();
-    m.menu_open = true;
+    m.menu = Some(Menu::Agent);
     let (l, _) = drawn(&m, 1000.0);
     assert_eq!(l.menu.len(), 2);
     assert_eq!(
@@ -176,7 +186,7 @@ fn menu_lists_detected_agents_and_hits_them() {
         l.hit(&m, center(l.agent)),
         Some(NewSessionHit::AgentSelector)
     );
-    m.menu_open = false;
+    m.menu = None;
     assert_eq!(l.hit(&m, center(l.prompt)), Some(NewSessionHit::Prompt));
 }
 
@@ -186,7 +196,7 @@ fn eight_agents() -> NewSessionModel {
         .map(|i| (format!("agent{i}"), LogoId::Claude))
         .collect();
     m.selected = Some(7);
-    m.menu_open = true;
+    m.menu = Some(Menu::Agent);
     m
 }
 
@@ -232,7 +242,7 @@ fn no_agents_shows_a_disabled_row() {
     let mut m = model();
     m.agents.clear();
     m.selected = None;
-    m.menu_open = true;
+    m.menu = Some(Menu::Agent);
     let (l, c) = drawn(&m, 1000.0);
     assert!(c.has_text("No agents found"));
     assert_eq!(l.menu.len(), 1);
@@ -255,7 +265,7 @@ fn model_and_permissions_never_invent_options() {
     assert_eq!(l.hit(&m, center(l.model)), Some(NewSessionHit::Model));
     assert_eq!(
         l.hit(&m, center(l.permissions)),
-        Some(NewSessionHit::Permissions)
+        Some(NewSessionHit::PermissionsSelector)
     );
 }
 

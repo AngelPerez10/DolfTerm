@@ -9,7 +9,7 @@ use crate::app::{Terminal, merge};
 use crate::host::chrome_click_accepted;
 
 /// `VK_RETURN`, `VK_ESCAPE` and `VK_F5`.
-pub(super) const VK_RETURN: u16 = 0x0D;
+pub(in crate::app) const VK_RETURN: u16 = 0x0D;
 pub(super) const VK_ESCAPE: u16 = 0x1B;
 const VK_F5: u16 = 0x74;
 
@@ -39,7 +39,7 @@ pub(crate) fn view_escape_of(view: Option<&mut NewSessionState>, tabs: usize) ->
 /// What a key-down does in a view (besides the tab shortcuts).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ViewKey {
-    /// Enter: Open terminal.
+    /// Enter: Open terminal, or start the agent.
     Enter,
     /// Esc: close the menu, else the tab.
     Escape,
@@ -104,8 +104,9 @@ impl ViewHeld {
 
 impl Terminal {
     /// A key-down while a view is active: the tab shortcuts work, Enter (New session: Open
-    /// terminal) and Esc (New session: close the menu, else the tab; Agent usage: close the tab;
-    /// never the only tab) act, F5 reads the logs of Agent usage again, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing.
+    /// terminal, or start the agent) and Esc (New session: close the menu, else the tab; Agent
+    /// usage: close the tab; never the only tab) act, F5 reads the logs of Agent usage again, and
+    /// every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing.
     /// The key's character and release never reach a session, even when the key made a
     /// terminal tab active (Enter, Esc, `Ctrl+Tab`).
     pub(in crate::app) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
@@ -147,7 +148,7 @@ impl Terminal {
         held || !self.tabs.active().is_some_and(Tab::is_terminal)
     }
 
-    /// Enter in New session: Open terminal (S20: only while focused).
+    /// Enter in New session (S20: only while focused).
     fn view_enter(&mut self, window: &Window) -> Control {
         if !chrome_click_accepted(self.focused) {
             debug!("view key ignored: window not focused");
@@ -156,7 +157,7 @@ impl Terminal {
         match self.tabs.active() {
             Some(tab) if tab.new_session().is_some() => {
                 let id = tab.id;
-                self.open_terminal_from(window, id)
+                self.enter_new_session(window, id)
             }
             _ => Control::Idle,
         }

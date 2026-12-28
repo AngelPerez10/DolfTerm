@@ -29,8 +29,12 @@ fn the_prompt_is_edited_and_sent_to_nobody() {
         f.focus() == "prompt" && f.num("prompt") == 20
     });
     app.keep_capture(hwnd, "new-session-prompt.bmp");
-    // Enter is still Open terminal; its shell gets nothing of the prompt.
-    app.enter_new_session(hwnd);
+    // Enter would give it to an agent, and there is none: the text stays to be edited.
+    app.press_enter(hwnd);
+    app.type_text(hwnd, "!");
+    app.wait_fields(hwnd, "Enter took the prompt", |f| f.num("prompt") == 21);
+    // Open terminal gives nothing of it to its shell.
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     app.run_title(hwnd, "CLEAN");
     app.close(hwnd);

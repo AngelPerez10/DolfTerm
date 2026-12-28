@@ -9,7 +9,7 @@ use dolf_config::state::State;
 use dolf_window::Control;
 use tracing::{debug, warn};
 
-use super::new_session::{NewSessionState, acceptable_folder, detected_agents, is_drive_path};
+use super::new_session::{NewSessionState, acceptable_folder, is_drive_path};
 use crate::app::tabs::{Tab, TabId};
 use crate::app::{Shared, Terminal, lock, merge};
 
@@ -108,17 +108,13 @@ impl Terminal {
         control
     }
 
-    /// Saves the folder (if valid) and the agent (if detected) of `view` in `state.toml`, off
-    /// the UI thread. Nothing of it is logged.
-    pub(in crate::app) fn remember(&mut self, view: &NewSessionState) {
+    /// Saves the folder (if valid) of `view` and the agent that is `started`, or else the one the
+    /// user chose, in `state.toml`, off the UI thread. Nothing of it is logged.
+    pub(in crate::app) fn remember(&mut self, view: &NewSessionState, started: Option<&str>) {
         if acceptable_folder(&view.folder) {
             self.state.remember_folder(view.folder.clone());
         }
-        let detected = &self.chrome.agents;
-        if let Some((_, name, _)) = view
-            .selected_agent
-            .and_then(|chosen| detected_agents(detected).find(|(i, _, _)| *i == chosen))
-        {
+        if let Some(name) = started.or_else(|| view.picked_agent()) {
             self.state.last_agent = Some(name.to_owned());
         }
         let Some(path) = &self.state_path else {

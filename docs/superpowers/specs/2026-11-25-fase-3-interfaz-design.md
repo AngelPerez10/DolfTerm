@@ -538,3 +538,7 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
   ejecución de PowerShell no lo impide. WSL queda sin gancho.
 - **E15 — Un panel nuevo se abre donde está la shell del enfocado,** no donde arrancó (E12): ahora
   la shell lo dice.
+- **E16 — New session lanza agentes.** Adelanta lo que §11 dejaba para la Fase 4 y sustituye a E8 en
+  lo del prompt: Intro con texto lanza el agente elegido con esa petición, y sin texto sigue siendo
+  Open terminal. *Permissions* deja de estar deshabilitado y ofrece tres opciones; *Model* sigue
+  deshabilitado, porque ningún CLI dice qué modelos tiene.

@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use dolf_render::LogoId;
 use dolf_ui::PaneId;
 use dolf_ui::RowStatus;
 

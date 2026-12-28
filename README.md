@@ -88,9 +88,15 @@ Aún no está firmado: Windows SmartScreen puede avisar la primera vez.
 **Vistas New session y Agent usage** (hito 3.4):
 
 - **New session** (`+`, `Ctrl+Shift+T` o New session en la sidebar): la carpeta (el botón abre
-  el selector de carpetas de Windows), la rama git leída de `.git/HEAD`, **Open terminal** (o
-  Intro) para abrir la shell en esa carpeta, el prompt (`Mayús+Intro` inserta un salto; aún no se
-  envía a nadie: los agentes llegan en la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
+  el selector de carpetas de Windows), la rama git leída de `.git/HEAD`, **Open terminal** para
+  abrir la shell en esa carpeta, el prompt (`Mayús+Intro` inserta un salto) y el selector con los
+  agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
+- **Lanzar un agente**: escribe qué quieres e Intro abre **Claude Code** o **Codex** con esa
+  petición en la carpeta elegida; al terminar, el panel sigue con tu shell. Sin texto, Intro abre
+  la terminal. Los permisos se eligen cada vez y empiezan en *Ask before changes*: pregunta lo que tu
+  configuración del agente no permita ya. El texto va directo al agente, sin pasar por ninguna
+  shell. Si la carpeta ya no está o el agente no arranca, vuelves a la vista con tu texto. Los demás
+  agentes se abren desde una terminal.
 - El último agente elegido y las carpetas recientes se guardan en
   `%LOCALAPPDATA%\DolfTerm\state.toml` (validado al leer; nunca contenido del terminal).
 - **Agent usage** (icono de barras): lo que consumen **Claude Code** y **Codex** en este equipo.

@@ -70,22 +70,26 @@ impl Terminal {
     /// A press in the pane area, on no field: the keys are the pane's or the view's again. The
     /// free space of New session also takes them from the prompt.
     fn press_content(&mut self, p: (f32, f32)) {
+        let view = self.tabs.active().and_then(Tab::new_session);
+        if view.is_some_and(|view| view.is_composing_on(view.hit(p))) {
+            return;
+        }
         self.set_focus(Focus::Content);
         let view = self.tabs.active().and_then(Tab::new_session);
-        if view.is_some_and(|v| !v.menu_open && v.hit(p).is_none()) {
+        if view.is_some_and(|v| v.menu.is_none() && v.hit(p).is_none()) {
             self.leave_prompt();
         }
     }
 
     /// The sidebar's search or the prompt under `p` (the bar's field is `search_pointer`'s).
-    /// With the agent menu open, a press on the prompt only closes the menu.
+    /// With a menu open, a press on the prompt only closes the menu.
     fn field_at(&self, p: (f32, f32)) -> Option<FieldId> {
         let parts = self.chrome.layout().sidebar_parts;
         if parts.is_some_and(|parts| parts.search.contains(p)) {
             return Some(FieldId::Sidebar);
         }
         let view = self.tabs.active().and_then(Tab::new_session)?;
-        let on_prompt = !view.menu_open && view.hit(p) == Some(NewSessionHit::Prompt);
+        let on_prompt = view.menu.is_none() && view.hit(p) == Some(NewSessionHit::Prompt);
         on_prompt.then_some(FieldId::Prompt)
     }
 

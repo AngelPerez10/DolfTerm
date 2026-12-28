@@ -3,4 +3,7 @@
 mod new_session;
 pub mod usage;
 
-pub use new_session::{NewSessionHit, NewSessionLayout, NewSessionModel, draw_new_session};
+pub use new_session::{
+    Menu, NewSessionHit, NewSessionLayout, NewSessionModel, OnEnter, Permissions, Problem,
+    PromptState, draw_new_session,
+};

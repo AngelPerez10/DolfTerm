@@ -2,35 +2,27 @@
 
 use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 
+use super::layout::{AGENT_CHROME_W, SELECTOR_CHROME_W};
+use super::menu::{Menu, draw_menu};
 use super::{
-    AGENT_CHROME_W, NewSessionHit, NewSessionLayout, NewSessionModel, PROMPT_PAD, ROW_H,
-    agent_name, rect,
+    LOGO, NewSessionHit, NewSessionLayout, NewSessionModel, OnEnter, PROMPT_PAD, Permissions,
+    PromptState, ROW_H, rect,
 };
+use crate::chrome::draw::glyph;
 use crate::chrome::theme::{
-    DISABLED, ICON_RADIUS, OPEN_HOVER, ROW_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3,
-    TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE,
+    DISABLED, GLYPH_DOWN, LIMIT_HIGH, OPEN_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3,
+    TEXT, TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
 
-pub(super) const LOGO: f32 = 16.0;
 const BTN_RADIUS: f32 = 8.0;
 const CHIP_RADIUS: f32 = 6.0;
 const PROMPT_RADIUS: f32 = 10.0;
 /// Height of the prompt's text: three lines, over the logo and the note.
 const PROMPT_TEXT_H: f32 = 54.0;
 const GLYPH_FOLDER: char = '\u{E8B7}';
-const GLYPH_CHEVRON: char = '\u{E70D}';
-
-fn glyph(c: &mut dyn Canvas, r: RectF, g: char, color: Color) {
-    let mut buf = [0u8; 4];
-    c.text(
-        r,
-        g.encode_utf8(&mut buf),
-        TextStyle::Glyph,
-        color,
-        Align::Center,
-    );
-}
+/// An arrow up.
+const GLYPH_SEND: char = '\u{E74A}';
 
 fn lit(m: &NewSessionModel, h: NewSessionHit) -> bool {
     m.hover == Some(h) || m.pressed == Some(h)
@@ -46,7 +38,7 @@ pub fn draw_new_session(
     draw_top_row(c, l, m);
     let laid = draw_prompt(c, l, m, prompt);
     draw_bottom_row(c, l, m);
-    draw_menu(c, l, m);
+    draw_menu(c, &l.menu, m);
     laid
 }
 
@@ -61,6 +53,7 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
             c,
             rect(l.folder.x + 8.0, l.folder.y, LOGO, l.folder.h),
             GLYPH_FOLDER,
+            TextStyle::Glyph,
             TEXT_SECONDARY,
         );
     }
@@ -96,14 +89,14 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     );
 }
 
-/// The prompt box: its text, the agent's logo and the note that nothing gets it yet.
+/// The prompt box: its text, the agent's logo, what Enter does and the button that starts the
+/// agent.
 fn draw_prompt(
     c: &mut dyn Canvas,
     l: &NewSessionLayout,
     m: &NewSessionModel,
     prompt: &FieldView<'_>,
 ) -> FieldLayout {
-    let chosen = m.selected.and_then(|i| m.agents.get(i));
     c.fill_round_rect(l.prompt, PROMPT_RADIUS, SURFACE_1);
     c.stroke_round_rect(l.prompt, PROMPT_RADIUS, 1.0, SEARCH_BORDER);
     let inner = l.prompt.inset(PROMPT_PAD);
@@ -113,112 +106,84 @@ fn draw_prompt(
         TextStyle::Body,
         &format!("What should we build in {}?", m.project),
     );
-    if let Some((_, logo)) = chosen
+    let row_y = l.send.y + (l.send.h - LOGO) / 2.0;
+    if let Some((_, logo)) = m.selected.and_then(|i| m.agents.get(i))
         && inner.w >= LOGO
     {
-        c.logo(*logo, rect(inner.x, inner.y + inner.h - LOGO, LOGO, LOGO));
+        c.logo(*logo, rect(inner.x, row_y, LOGO, LOGO));
     }
+    let note_x = inner.x + LOGO + 8.0;
+    let note_color = match m.on_enter() {
+        OnEnter::StartAgent if m.permissions == Permissions::Full => LIMIT_HIGH,
+        _ => TEXT_SECONDARY,
+    };
     c.text(
-        rect(
-            inner.x + LOGO + 8.0,
-            inner.y + inner.h - 16.0,
-            (inner.w - LOGO - 8.0).max(0.0),
-            16.0,
-        ),
-        "Agents arrive in Phase 4",
+        rect(note_x, row_y, (l.send.x - 8.0 - note_x).max(0.0), LOGO),
+        &m.note(),
         TextStyle::Tiny,
-        DISABLED,
+        note_color,
         Align::End,
     );
+    draw_send(c, l.send, m);
     laid
 }
 
-/// Agent selector and the disabled model and permission selectors.
+/// The button that starts the agent: bright when there is something to ask.
+fn draw_send(c: &mut dyn Canvas, r: RectF, m: &NewSessionModel) {
+    let (fill, arrow) = match (
+        m.can_start,
+        m.prompt != PromptState::Empty || lit(m, NewSessionHit::Send),
+    ) {
+        (true, true) => (TEXT, SURFACE_1),
+        (true, false) => (SURFACE_3, TEXT),
+        (false, _) => (SURFACE_2, DISABLED),
+    };
+    c.fill_round_rect(r, BTN_RADIUS, fill);
+    glyph(c, r, GLYPH_SEND, TextStyle::Glyph, arrow);
+}
+
+/// Agent and permissions selectors, and the disabled model selector.
 fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
-    let chosen = m.selected.and_then(|i| m.agents.get(i));
-    if lit(m, NewSessionHit::AgentSelector) || m.menu_open {
+    let open = |menu| m.menu == Some(menu);
+    if lit(m, NewSessionHit::AgentSelector) || open(Menu::Agent) {
         c.fill_round_rect(l.agent, BTN_RADIUS, SURFACE_2);
     }
-    let mut x = l.agent.x + 10.0;
-    if let Some((_, logo)) = chosen
+    let x = l.agent.x + 10.0;
+    if let Some((_, logo)) = m.selected.and_then(|i| m.agents.get(i))
         && l.agent.w >= 10.0 + LOGO
     {
         c.logo(*logo, rect(x, l.agent.y + (ROW_H - LOGO) / 2.0, LOGO, LOGO));
     }
-    x += LOGO + 6.0;
-    let name = agent_name(m);
-    let name_w = c
-        .measure(name, TextStyle::Body)
-        .min((l.agent.w - AGENT_CHROME_W).max(0.0));
-    if name_w > 0.0 {
-        c.text(
-            rect(x, l.agent.y, name_w, ROW_H),
-            name,
-            TextStyle::Body,
-            TEXT,
-            Align::Start,
-        );
-    }
-    if l.agent.w >= AGENT_CHROME_W {
-        glyph(
-            c,
-            rect(x + name_w + 6.0, l.agent.y, 12.0, ROW_H),
-            GLYPH_CHEVRON,
-            TEXT_SECONDARY,
-        );
-    }
+    let room = l.agent.w - AGENT_CHROME_W;
+    draw_selected(c, (x + LOGO + 6.0, l.agent.y), room, m.agent_name(), TEXT);
     if l.model.w > 0.0 {
         c.text(l.model, "Default", TextStyle::Body, DISABLED, Align::Center);
     }
     if l.permissions.w > 0.0 {
-        c.text(
-            l.permissions,
-            "Ask before changes",
-            TextStyle::Body,
-            DISABLED,
-            Align::Center,
-        );
+        if lit(m, NewSessionHit::PermissionsSelector) || open(Menu::Permissions) {
+            c.fill_round_rect(l.permissions, BTN_RADIUS, SURFACE_2);
+        }
+        let color = match m.permissions {
+            Permissions::Full => LIMIT_HIGH,
+            Permissions::Ask | Permissions::Settings => TEXT,
+        };
+        let at = (l.permissions.x + 10.0, l.permissions.y);
+        let room = l.permissions.w - SELECTOR_CHROME_W;
+        draw_selected(c, at, room, m.permissions.label(), color);
     }
 }
 
-/// The agent menu, drawn last so it sits on top.
-fn draw_menu(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
-    if m.menu_open {
-        let first = l.menu.first().copied().unwrap_or(l.agent);
-        let last = l.menu.last().copied().unwrap_or(first);
-        let panel = rect(first.x, first.y, first.w, last.y + last.h - first.y);
-        c.fill_round_rect(panel, BTN_RADIUS, TOOLTIP_BG);
-        c.stroke_round_rect(panel, BTN_RADIUS, 1.0, TOOLTIP_STROKE);
-        if m.agents.is_empty() {
-            c.text(
-                first,
-                "No agents found",
-                TextStyle::Body,
-                DISABLED,
-                Align::Center,
-            );
-        }
-        for (i, ((name, logo), r)) in m.agents.iter().zip(&l.menu).enumerate() {
-            if m.hover == Some(NewSessionHit::AgentItem(i)) {
-                c.fill_round_rect(r.inset(2.0), ICON_RADIUS, ROW_HOVER);
-            }
-            c.logo(
-                *logo,
-                rect(r.x + 10.0, r.y + (r.h - LOGO) / 2.0, LOGO, LOGO),
-            );
-            let color = if m.selected == Some(i) {
-                TEXT
-            } else {
-                TEXT_SECONDARY
-            };
-            let nx = r.x + 10.0 + LOGO + 8.0;
-            c.text(
-                rect(nx, r.y, (r.x + r.w - 10.0 - nx).max(0.0), r.h),
-                name,
-                TextStyle::Body,
-                color,
-                Align::Start,
-            );
-        }
+/// What a selector shows, at `at` and in `room` wide, and the chevron after it. Nothing if there
+/// is no room for the chevron.
+fn draw_selected(c: &mut dyn Canvas, at: (f32, f32), room: f32, label: &str, color: Color) {
+    if room < 0.0 {
+        return;
     }
+    let width = c.measure(label, TextStyle::Body).min(room);
+    if width > 0.0 {
+        let place = rect(at.0, at.1, width, ROW_H);
+        c.text(place, label, TextStyle::Body, color, Align::Start);
+    }
+    let chevron = rect(at.0 + width + 6.0, at.1, 12.0, ROW_H);
+    glyph(c, chevron, GLYPH_DOWN, TextStyle::Glyph, TEXT_SECONDARY);
 }

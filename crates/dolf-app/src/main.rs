@@ -7,6 +7,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 #![forbid(unsafe_code)]
 
+mod agent_cli;
 mod app;
 mod host;
 mod metrics;

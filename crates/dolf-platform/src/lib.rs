@@ -20,7 +20,9 @@ pub mod shells;
 pub mod system;
 pub mod time;
 
-pub use command::{CommandError, build_command_line, is_on_path, quote_arg, resolve_executable};
+pub use command::{
+    CommandError, absolute_path_dirs, build_command_line, is_on_path, quote_arg, resolve_executable,
+};
 pub use harden::{harden_gui_process, harden_process};
 pub use metrics::{
     ProcessMetrics, current_process_age, current_process_metrics, process_metrics, qpc_frequency,

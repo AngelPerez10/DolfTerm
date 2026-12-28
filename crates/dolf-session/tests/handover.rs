@@ -228,3 +228,27 @@ fn a_program_says_nothing_of_its_arguments_when_printed() {
     let whole = format!("{:?}", handover(&["/c", "ACME"], secret));
     assert!(!whole.contains("ACME"), "{whole}");
 }
+
+/// An agent can work for hours in a disk that is unplugged meanwhile: the screen with what it did
+/// must not go with the folder.
+#[test]
+fn a_folder_that_is_gone_does_not_end_the_session() {
+    let parent = tempfile::tempdir().unwrap();
+    let folder = parent.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let (tx, rx) = mpsc::channel();
+    // A program holds the folder it is in: it leaves before it removes it.
+    let remove = format!("cd ..& rd {}& echo first-words", folder.display());
+    let spec = SessionSpec {
+        cwd: Some(folder.clone()),
+        ..handover(&["/c", &remove], shell())
+    };
+    let s = Session::spawn(SessionId(1), spec, tx).unwrap();
+    assert!(wait_screen(&s, |t| t.contains("second-ready"), S10));
+    assert!(!folder.exists(), "the folder is still there");
+    assert!(s.with_terminal(|t| t.screen_text()).contains("first-words"));
+    assert!(!rx.try_iter().any(|e| matches!(e, SessionEvent::Exited(..))));
+    s.write(b"exit 5\r".to_vec()).unwrap();
+    let (status, _) = wait_exit(&rx, SessionId(1), S10).unwrap();
+    assert_eq!(status, ExitStatus::Exited(5));
+}

@@ -10,7 +10,7 @@ use tracing::{debug, info, warn};
 use super::SEPARATOR_PX;
 use super::list::Tabs;
 use super::pane::{enter_state, leave_state};
-use super::starter::spawn_starter;
+use super::starter::{Start, spawn_starter};
 use super::tab::{Tab, TabId};
 use crate::app::chrome::Chrome;
 use crate::app::{Terminal, merge};
@@ -96,7 +96,7 @@ impl Terminal {
             self.session_config.clone(),
             new,
             grid,
-            cwd,
+            Start { cwd, agent: None },
         );
         if let Err(err) = started {
             warn!(error = %err, "pane not opened");

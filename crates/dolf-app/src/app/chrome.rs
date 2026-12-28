@@ -23,9 +23,10 @@
 mod actions;
 mod press;
 
-use dolf_render::LogoId;
 use dolf_ui::{ChromeHit, ChromeLayout, ChromeState};
 use dolf_window::{CaptionButton, ChromeRegions, MouseButton, RectPx};
+
+use crate::agent_cli::FoundAgents;
 
 pub(crate) use actions::agent_logo;
 #[cfg(debug_assertions)]
@@ -52,8 +53,8 @@ pub(crate) struct Chrome {
     caption_pressed: Option<CaptionButton>,
     /// Buttons the terminal owns.
     terminal: Held,
-    /// The agents found on `PATH` (the sidebar footer).
-    pub(crate) agents: Vec<LogoId>,
+    /// The agents found on `PATH` (the sidebar footer and New session).
+    pub(crate) agents: FoundAgents,
 }
 
 impl Chrome {
@@ -68,7 +69,7 @@ impl Chrome {
             pressed: None,
             caption_pressed: None,
             terminal: Held::default(),
-            agents: Vec::new(),
+            agents: FoundAgents::default(),
         }
     }
 

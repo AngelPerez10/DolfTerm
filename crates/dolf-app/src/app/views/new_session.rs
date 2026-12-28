@@ -4,11 +4,15 @@ use std::path::{Component, Path, PathBuf, Prefix};
 
 use dolf_config::validate_starting_directory;
 use dolf_render::LogoId;
-use dolf_ui::{AGENTS, FieldLayout, NewSessionHit, NewSessionLayout, NewSessionModel, TextField};
+use dolf_ui::{
+    AGENTS, FieldLayout, Menu, NewSessionHit, NewSessionLayout, NewSessionModel, Permissions,
+    Problem, PromptState, TextField,
+};
 use dolf_window::{Control, Window};
 use tracing::{debug, info};
 
 use super::keys::Escape;
+use crate::agent_cli::FoundAgents;
 use crate::app::Terminal;
 use crate::app::fields::MAX_PROMPT_CHARS;
 use crate::app::tabs::{Tab, TabId, Tabs};
@@ -27,14 +31,18 @@ pub(crate) struct NewSessionState {
     pub(crate) branch_gen: u64,
     /// The chosen agent, by index into `AGENTS`; shown only while it is detected.
     pub(crate) selected_agent: Option<usize>,
-    pub(crate) menu_open: bool,
+    pub(crate) permissions: Permissions,
+    /// The open menu.
+    pub(crate) menu: Option<Menu>,
+    /// Why the agent did not start, until the user changes something.
+    pub(crate) problem: Option<Problem>,
     pub(crate) hover: Option<NewSessionHit>,
     pub(crate) pressed: Option<NewSessionHit>,
     /// The layout and model of the last frame (DIPs), to hit-test what is on screen; `None`
     /// before the first frame. The layout needs a canvas to measure text, so it is computed
     /// while drawing.
     pub(crate) drawn: Option<(NewSessionLayout, NewSessionModel)>,
-    /// The prompt: never logged, saved nor sent anywhere (S27).
+    /// The prompt: never logged nor saved (S27), and sent only to the agent (S28).
     pub(crate) prompt: TextField,
     /// The prompt as last drawn.
     pub(crate) prompt_laid: Option<FieldLayout>,
@@ -47,27 +55,30 @@ pub(crate) struct NewSessionState {
 pub(crate) enum ViewAction {
     Folder,
     OpenTerminal,
-    ToggleMenu,
+    ToggleMenu(Menu),
     /// An agent of the menu, by index into the detected agents.
     PickAgent(usize),
+    PickPermissions(Permissions),
+    /// Start the agent, with the prompt if it says something.
+    Send,
 }
 
 /// Whether `hit` acts on a click (and so shows a hover): the prompt takes its presses itself
-/// (`fields`), and the model and permission selectors are disabled.
+/// (`fields`), and the model selector is disabled.
 fn actionable(hit: NewSessionHit) -> bool {
-    !matches!(
-        hit,
-        NewSessionHit::Prompt | NewSessionHit::Model | NewSessionHit::Permissions
-    )
+    action_of(hit).is_some()
 }
 
 fn action_of(hit: NewSessionHit) -> Option<ViewAction> {
     match hit {
         NewSessionHit::Folder => Some(ViewAction::Folder),
         NewSessionHit::OpenTerminal => Some(ViewAction::OpenTerminal),
-        NewSessionHit::AgentSelector => Some(ViewAction::ToggleMenu),
+        NewSessionHit::AgentSelector => Some(ViewAction::ToggleMenu(Menu::Agent)),
         NewSessionHit::AgentItem(i) => Some(ViewAction::PickAgent(i)),
-        NewSessionHit::Prompt | NewSessionHit::Model | NewSessionHit::Permissions => None,
+        NewSessionHit::PermissionsSelector => Some(ViewAction::ToggleMenu(Menu::Permissions)),
+        NewSessionHit::PermissionsItem(mode) => Some(ViewAction::PickPermissions(mode)),
+        NewSessionHit::Send => Some(ViewAction::Send),
+        NewSessionHit::Prompt | NewSessionHit::Model => None,
     }
 }
 
@@ -78,7 +89,9 @@ impl NewSessionState {
             branch: None,
             branch_gen: 0,
             selected_agent: None,
-            menu_open: false,
+            permissions: Permissions::default(),
+            menu: None,
+            problem: None,
             hover: None,
             pressed: None,
             drawn: None,
@@ -102,12 +115,13 @@ impl NewSessionState {
         self.folder = folder;
         self.branch = None;
         self.branch_gen += 1;
+        self.problem = None;
         true
     }
 
-    /// Esc: closes the agent menu if it is open, else asks for the tab to be closed.
+    /// Esc: closes the open menu if there is one, else asks for the tab to be closed.
     pub(crate) fn on_escape(&mut self) -> Escape {
-        if std::mem::take(&mut self.menu_open) {
+        if self.menu.take().is_some() {
             Escape::MenuClosed
         } else {
             Escape::CloseTab
@@ -132,13 +146,8 @@ impl NewSessionState {
     /// The left button went down on `hit`; `true` if what is shown changed. A press outside
     /// the open menu closes it.
     pub(crate) fn on_down(&mut self, hit: Option<NewSessionHit>) -> bool {
-        if self.menu_open
-            && !matches!(
-                hit,
-                Some(NewSessionHit::AgentSelector | NewSessionHit::AgentItem(_))
-            )
-        {
-            self.menu_open = false;
+        if self.menu.is_some() && hit.is_none() {
+            self.menu = None;
             self.pressed = None;
             return true;
         }
@@ -156,14 +165,34 @@ impl NewSessionState {
         (true, action)
     }
 
-    /// What the view draws, with `detected` the agents found on `PATH` (in `AGENTS` order).
-    pub(crate) fn model(&self, detected: &[LogoId], focused: bool) -> NewSessionModel {
-        let agents: Vec<(String, LogoId)> = detected_agents(detected)
+    /// The name of the agent the user chose, here or the last time.
+    pub(super) fn picked_agent(&self) -> Option<&'static str> {
+        self.selected_agent
+            .and_then(|index| AGENTS.get(index))
+            .map(|&(name, _)| name)
+    }
+
+    /// Whether a press on `hit` is the send button's while the IME composes in the prompt. That
+    /// text is not in the prompt yet: the press must not drop it, nor send the rest.
+    pub(in crate::app) fn is_composing_on(&self, hit: Option<NewSessionHit>) -> bool {
+        hit == Some(NewSessionHit::Send) && self.prompt.composition().is_some()
+    }
+
+    /// The chosen agent, while it is one of `found`, else the first that can be started from
+    /// here: index into `AGENTS`, name and logo.
+    pub(super) fn chosen(&self, found: &FoundAgents) -> Option<(usize, &'static str, LogoId)> {
+        let chosen = detected_agents(&found.on_path)
+            .find(|(index, _, _)| Some(*index) == self.selected_agent);
+        chosen.or_else(|| detected_agents(&found.startable).next())
+    }
+
+    /// What the view draws, with the agents of this computer.
+    pub(crate) fn model(&self, found: &FoundAgents, focused: bool) -> NewSessionModel {
+        let agents: Vec<(String, LogoId)> = detected_agents(&found.on_path)
             .map(|(_, name, logo)| (name.to_owned(), logo))
             .collect();
-        let selected = self
-            .selected_agent
-            .and_then(|chosen| detected_agents(detected).position(|(index, _, _)| index == chosen));
+        let chosen = self.chosen(found).map(|(_, _, logo)| logo);
+        let selected = agents.iter().position(|(_, logo)| Some(*logo) == chosen);
         let project = self
             .folder
             .file_name()
@@ -175,7 +204,11 @@ impl NewSessionState {
             branch: self.branch.clone(),
             agents,
             selected,
-            menu_open: self.menu_open,
+            can_start: chosen.is_some_and(|logo| found.startable.contains(&logo)),
+            prompt: PromptState::of(self.prompt.text(), MAX_PROMPT_CHARS),
+            permissions: self.permissions,
+            menu: self.menu,
+            problem: self.problem.filter(|_| self.menu.is_none()),
             hover: self.hover,
             pressed: self.pressed,
             focused,
@@ -244,22 +277,31 @@ impl Terminal {
         debug!(?action, "view click");
         match action {
             ViewAction::Folder => self.pick_view_folder(window, id),
-            ViewAction::OpenTerminal => self.open_terminal_from(window, id),
-            ViewAction::ToggleMenu => {
+            ViewAction::OpenTerminal => self.open_terminal_from(window, id, None),
+            ViewAction::Send => self.start_agent_from(window, id),
+            ViewAction::ToggleMenu(menu) => {
                 if let Some(view) = self.tabs.by_id(id).and_then(Tab::new_session_mut) {
-                    view.menu_open = !view.menu_open;
+                    view.menu = (view.menu != Some(menu)).then_some(menu);
                 }
                 self.redraw()
             }
             ViewAction::PickAgent(i) => {
-                let chosen = detected_agents(&self.chrome.agents)
+                let chosen = detected_agents(&self.chrome.agents.on_path)
                     .nth(i)
                     .map(|(index, _, _)| index);
                 if let Some(view) = self.tabs.by_id(id).and_then(Tab::new_session_mut) {
                     if chosen.is_some() {
                         view.selected_agent = chosen;
+                        view.problem = None;
                     }
-                    view.menu_open = false;
+                    view.menu = None;
+                }
+                self.redraw()
+            }
+            ViewAction::PickPermissions(mode) => {
+                if let Some(view) = self.tabs.by_id(id).and_then(Tab::new_session_mut) {
+                    view.permissions = mode;
+                    view.menu = None;
                 }
                 self.redraw()
             }

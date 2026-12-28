@@ -33,6 +33,14 @@ impl Successor {
             .is_none_or(|since| code == CONTROL_C_EXIT && since.elapsed() < SETTLING)
     }
 
+    /// Gets it ready to start: if its folder is gone by now (a disk that was unplugged), it goes to
+    /// the user's own. The screen of the program that ended must not go with it.
+    pub(super) fn find_folder(&mut self) {
+        if self.request.cwd.as_ref().is_some_and(|dir| !dir.is_dir()) {
+            self.request.cwd = dolf_platform::paths::home_dir();
+        }
+    }
+
     pub(super) fn started(&mut self) {
         self.since.get_or_insert_with(Instant::now);
     }

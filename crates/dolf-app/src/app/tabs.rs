@@ -13,6 +13,7 @@
 mod launch;
 mod list;
 mod pane;
+mod refused;
 mod split;
 mod starter;
 mod tab;
@@ -29,7 +30,7 @@ use super::{Terminal, lock, merge};
 
 pub(crate) use list::{MAX_TABS, Tabs};
 pub(crate) use pane::{Pane, dragged_tree, ime_moved, rect_size};
-pub(crate) use starter::{Launched, spawn_starter};
+pub(crate) use starter::{Launched, Start, spawn_starter};
 pub(crate) use tab::{Tab, TabContent, TabId, TerminalTab};
 
 /// Width of the line between two panes, in physical pixels (E12: 1 px).

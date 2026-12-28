@@ -37,5 +37,8 @@ pub use pointer::{PointerAction, PointerContext, PointerController};
 pub use search_bar::{SearchBarLayout, SearchBarView, SearchHit, draw_search_bar};
 pub use shortcuts::{Command, pane_chord, shortcut, tab_chord};
 pub use text_field::{FieldKey, FieldLayout, FieldPaint, FieldView, TextField};
-pub use views::{NewSessionHit, NewSessionLayout, NewSessionModel, draw_new_session};
+pub use views::{
+    Menu, NewSessionHit, NewSessionLayout, NewSessionModel, OnEnter, Permissions, Problem,
+    PromptState, draw_new_session,
+};
 pub use win32_keys::Win32KeyTranslator;

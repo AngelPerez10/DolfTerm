@@ -11,6 +11,7 @@
 // Every test binary uses its own part of this module.
 #![allow(dead_code, unused_imports, clippy::unwrap_used, clippy::expect_used)]
 
+mod agents;
 mod commands;
 pub(crate) mod fields;
 mod pointer;
@@ -87,6 +88,7 @@ impl Dolfterm {
             .arg("--test-state-dir")
             .arg(&state)
             .args(extra)
+            .env("PATH", agents::path_var(dir.path()))
             .current_dir(dir.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -271,18 +273,18 @@ pub(crate) struct NewSessionPoints {
     pub(crate) folder: (i32, i32),
     /// Inside Open terminal, at the right of the column.
     pub(crate) open_terminal: (i32, i32),
+    /// The button that starts the agent, inside the prompt.
+    pub(crate) send: (i32, i32),
 }
 
 impl Dolfterm {
-    /// The New session view's buttons with `tabs` tabs and the sidebar open. The column is
-    /// centred in the pane (720 DIP at most, 32 DIP side margins) and its top row starts at
-    /// `max(48, (pane height - 260) / 3)` below the pane's top; the folder button starts at the
-    /// column's left and Open terminal ends at its right, whatever the text widths.
+    /// The New session view's buttons with `tabs` tabs and the sidebar open. In the row over the
+    /// prompt, 32 DIP high and 12 above it, the folder button starts at the left and Open
+    /// terminal ends at the right, whatever the text widths.
     pub(crate) fn new_session_points(&self, hwnd: isize, tabs: usize) -> NewSessionPoints {
-        let pane = self.chrome(hwnd, tabs, true).pane;
-        let col_w = 720.0_f32.min((pane.w - 64.0).max(0.0));
-        let left = pane.x + (pane.w - col_w) / 2.0;
-        let top = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
+        let prompt = dolf_ui::NewSessionLayout::prompt_in(self.chrome(hwnd, tabs, true).pane);
+        let (left, col_w) = (prompt.x, prompt.w);
+        let top = prompt.y - 12.0 - 32.0;
         let at = |x: f32| {
             Self::center_px(
                 hwnd,
@@ -294,9 +296,18 @@ impl Dolfterm {
                 },
             )
         };
+        // In the prompt's bottom right corner: 14 DIP from both sides, 28 wide.
+        let (x, y) = (left + col_w - 42.0, prompt.y + prompt.h - 42.0);
+        let send = RectF {
+            x,
+            y,
+            w: 28.0,
+            h: 28.0,
+        };
         NewSessionPoints {
             folder: at(left + 20.0),
             open_terminal: at(left + col_w - 14.0),
+            send: Self::center_px(hwnd, send),
         }
     }
 
@@ -310,6 +321,11 @@ impl Dolfterm {
             title.is_ok(),
             "the New session view did not open: {title:?}"
         );
+        self.press_enter(hwnd);
+    }
+
+    /// Enter in a view, which takes it only with the focus (S20).
+    pub(crate) fn press_enter(&self, hwnd: isize) {
         ui_probe::post_focus(hwnd, self.pid).unwrap();
         ui_probe::post_key(hwnd, self.pid, VK_RETURN).unwrap();
     }

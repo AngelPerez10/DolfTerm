@@ -61,6 +61,11 @@ impl Terminal {
             self.text_gate.spend();
             return self.pending_frame();
         }
+        let pane = self.tabs.focused_pane();
+        if pane.is_some_and(|pane| pane.is_launch_again(key, Instant::now())) {
+            self.text_gate.spend();
+            return self.pending_frame();
+        }
         let typed = self.metrics.is_some().then(Instant::now);
         let (win32, selected) = self.keyboard_state();
         if let Some(tab) = self.tabs.focused_pane_mut() {

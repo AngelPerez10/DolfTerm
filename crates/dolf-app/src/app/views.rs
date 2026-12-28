@@ -2,15 +2,18 @@
 //! nothing: its keys and its pointer never reach a session.
 //!
 //! New session shows a folder (where Open terminal starts the shell), its git branch, a prompt
-//! (sent to nobody yet, and dropped with the view) and the agent picker:
+//! (dropped with the view), and the agent and permissions pickers:
 //! - the folder comes from the last active terminal tab, else the configuration, else the
 //!   profile; the picker (only from a focused click, S20/S22) gives one that is validated as a
 //!   `starting_directory` and must be on a drive letter before it is used;
 //! - the branch is read from `.git/HEAD` (S23) on a detached `dolf-git` thread, only for a
 //!   drive-letter folder (never a UNC or device path); a result for a closed tab or an older
 //!   folder is dropped;
-//! - Open terminal (or Enter) saves the folder and the agent in `state.toml` on the single
-//!   `dolf-state` writer thread and turns the tab into a terminal tab in the folder.
+//! - Open terminal (or Enter with nothing written) saves the folder and the agent in
+//!   `state.toml` on the single `dolf-state` writer thread and turns the tab into a terminal tab
+//!   in the folder;
+//! - the send button (or Enter with a prompt) does the same with the agent at work in it, and
+//!   the shell once the agent ends (`ask`, S28).
 //!
 //! Agent usage (spec §6.5) is the one tab the title bar's chart icon opens or activates. It shows
 //! what [`super::usage`] reads; only a debug build launched with `--dev-usage-fixture` shows the
@@ -20,6 +23,7 @@
 //! Every view action goes through the focus gate of S20. Folder paths, branches and agent names
 //! (and every name and number of the usage data) are drawn, never logged (D24).
 
+mod ask;
 mod keys;
 mod new_session;
 mod state_file;
@@ -32,6 +36,7 @@ use super::tabs::{Pane, Tab, TabContent};
 use super::{Terminal, merge};
 use crate::host::chrome_click_accepted;
 
+pub(super) use keys::VK_RETURN;
 pub(crate) use keys::ViewHeld;
 pub(crate) use new_session::{
     NEW_SESSION_TITLE, NewSessionState, acceptable_folder, agent_index, initial_folder,

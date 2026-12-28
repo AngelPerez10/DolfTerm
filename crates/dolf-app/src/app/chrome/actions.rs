@@ -88,7 +88,7 @@ impl Terminal {
             pressed: self.chrome.pressed_hit(),
             sidebar: SidebarView {
                 rows,
-                agents: self.chrome.agents.clone(),
+                agents: self.chrome.agents.on_path.clone(),
                 filter,
             },
             usage_active: self

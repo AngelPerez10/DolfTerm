@@ -1,7 +1,7 @@
 //! A pane: its session, its place and what it was last told.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dolf_render::CellMetrics;
 use dolf_session::{Session, SessionId};
@@ -10,13 +10,17 @@ use dolf_ui::{
     Composition, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerAction, PointerController, Separator,
     TerminalPane, grid_for,
 };
-use dolf_window::{RectPx, wheel_scroll_lines};
+use dolf_window::{KeyInput, RectPx, wheel_scroll_lines};
 
 use super::SEPARATOR_PX;
 use super::starter::folder_name;
 use super::tab::TerminalTab;
 use crate::app::agents::{AgentTrack, InputKind};
 use crate::app::input::Keyboard;
+
+/// How soon the second of two presses is of the same gesture as the first.
+const DOUBLE_PRESS: Duration = Duration::from_millis(500);
+use crate::app::views::{NewSessionState, VK_RETURN};
 
 /// The cell size in whole pixels, rounded up: what [`PaneTree`] checks its minimum with.
 pub(super) fn whole_cell(cell: CellMetrics) -> (u32, u32) {
@@ -138,6 +142,11 @@ pub(crate) struct Pane {
     pub(crate) spawn_grid: GridSize,
     /// The agent running in the session and what it is doing, for the sidebar.
     pub(crate) agent: AgentTrack,
+    /// The New session that asked for an agent, until it starts: if it does not, what the user
+    /// wrote is there.
+    pub(crate) asked: Option<Box<NewSessionState>>,
+    /// When New session launched an agent here.
+    pub(crate) agent_since: Option<Instant>,
 }
 
 impl Pane {
@@ -160,7 +169,18 @@ impl Pane {
             dirty: false,
             spawn_grid: grid,
             agent: AgentTrack::default(),
+            asked: None,
+            agent_since: None,
         }
+    }
+
+    /// Whether `key`, pressed `now`, is an Enter that comes with the one that launched the agent.
+    /// It is not for the agent: it would accept the first thing that it asks, unread.
+    pub(crate) fn is_launch_again(&self, key: &KeyInput, now: Instant) -> bool {
+        key.vk == VK_RETURN
+            && self
+                .agent_since
+                .is_some_and(|since| now.duration_since(since) < DOUBLE_PRESS)
     }
 
     /// Takes what `session` reported before the pane had it, whose events went nowhere: while it

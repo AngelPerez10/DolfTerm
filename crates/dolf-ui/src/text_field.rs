@@ -3,8 +3,8 @@
 //!
 //! Security rule S27: what the user types here is only ever drawn. It is never logged (the
 //! `Debug` output prints lengths and positions, D45), never saved and never sent to a session.
-//! What comes in (typed, committed by the IME or pasted) loses its control characters and its
-//! bidirectional controls, and is cut at the field's limit.
+//! What comes in (typed, committed by the IME or pasted) loses its control characters and
+//! those that nobody sees or that reorder the rest, and is cut at the field's limit.
 //!
 //! Every position is a byte offset on a grapheme boundary: moving, selecting and deleting never
 //! split what the user sees as one character.
@@ -56,17 +56,23 @@ impl std::fmt::Debug for TextField {
     }
 }
 
-/// Characters that never enter a field, besides the controls: the bidirectional controls, which
-/// reorder what is shown.
-fn is_bidi_control(c: char) -> bool {
+/// Characters that never enter a field, besides the controls: those that reorder what is shown,
+/// and those that nobody sees. A pasted prompt could tell an agent with them what the user does
+/// not know. The joiners stay: words and emoji are written with them.
+fn is_deceptive(c: char) -> bool {
     matches!(
         c,
+        // Reorder.
         '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        // Are not seen.
+        | '\u{180e}' | '\u{200b}' | '\u{2060}'..='\u{2064}' | '\u{206a}'..='\u{206f}'
+        | '\u{feff}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}'
     )
 }
 
 /// `raw` as a field may hold it: line breaks (`\r\n`, `\r`, `\n`) become one `\n`, or a space in
-/// a field of one line; a tab becomes a space; other controls and bidirectional controls go.
+/// a field of one line; a tab becomes a space; the other controls go, and so does what
+/// [`is_deceptive`].
 fn sanitize(raw: &str, multiline: bool) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
@@ -79,7 +85,7 @@ fn sanitize(raw: &str, multiline: bool) -> String {
                 out.push(if multiline { '\n' } else { ' ' });
             }
             '\t' => out.push(' '),
-            c if c.is_control() || is_bidi_control(c) => {}
+            c if c.is_control() || is_deceptive(c) => {}
             c => out.push(c),
         }
     }

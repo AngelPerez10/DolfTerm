@@ -174,7 +174,9 @@ impl Terminal {
             self.chrome.hit_at(&state, x, y)
         };
         if moved {
-            self.tooltip_move(hit.map(TipTarget::Chrome), (x, y));
+            let in_view = || self.view_tip((x, y)).filter(|_| in_pane);
+            let target = hit.map(TipTarget::Chrome).or_else(in_view);
+            self.tooltip_move(target, (x, y));
         }
         let routed = match *event {
             WindowEvent::MouseDown { button, .. } => self.chrome.on_down(button, in_pane, hit),

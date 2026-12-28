@@ -1,0 +1,155 @@
+//! Starting an agent from New session (S28), with a stand-in: the real ones are not on the
+//! app's `PATH`.
+#![cfg(debug_assertions)]
+
+use std::thread;
+use std::time::Duration;
+
+use dolf_uiprobe::{self as ui_probe, KeyStep};
+
+use super::common::{Dolfterm, VK_RETURN};
+use super::support::{
+    SHELL_START, has_row, open_new_session_view, pick_folder_in_view, wait_rows, wait_shell_ready,
+    wait_tab_ready,
+};
+
+/// While this lasts, another Enter is of the same gesture as the one that started the agent.
+const DOUBLE_PRESS: Duration = Duration::from_millis(550);
+
+/// New session in front of an app that finds the agents `names`.
+fn new_session_with(names: &[&str]) -> (Dolfterm, isize) {
+    let app = Dolfterm::launch_with_agents(names);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    open_new_session_view(&app, hwnd);
+    (app, hwnd)
+}
+
+#[test]
+fn enter_with_a_prompt_starts_the_agent_and_then_a_shell() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    // What a shell would run or replace reaches the agent as it was written.
+    let prompt = r#"say "50%" of %PATH% & title hacked > x.txt ^ $HOME \"#;
+    app.type_text(hwnd, prompt);
+    app.press_enter(hwnd);
+    let asked = app.wait_asked(SHELL_START).expect("the agent did not run");
+    let folder = app.work_dir().display().to_string();
+    let args = ["--permission-mode", "manual", prompt].map(|arg| format!("{arg:?}"));
+    assert_eq!(asked[0], folder);
+    assert_eq!(asked[1..], args);
+    // The tab is the agent's, and there is no shell in it yet.
+    let rows = wait_rows(&app, hwnd, Duration::from_secs(8), |rows| {
+        has_row(rows, 1, "0", "idle")
+    });
+    assert!(rows.is_ok(), "the agent is not in the sidebar: {rows:?}");
+    assert_eq!(app.count_children("cmd.exe"), 1);
+    // It ends, and the shell takes its place.
+    thread::sleep(DOUBLE_PRESS);
+    app.press_enter(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "after");
+    assert!(!app.work_dir().join("x.txt").exists());
+    app.close(hwnd);
+}
+
+#[test]
+fn the_send_button_opens_the_agent_with_nothing_to_do() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).send);
+    let asked = app.wait_asked(SHELL_START).expect("the agent did not run");
+    assert_eq!(asked[1..], [r#""--permission-mode""#, r#""manual""#]);
+    app.close(hwnd);
+}
+
+#[test]
+fn a_prompt_nobody_can_take_stays_in_the_view() {
+    // Its command line is not a checked one, so it is not started from here.
+    let (app, hwnd) = new_session_with(&["gemini"]);
+    app.type_text(hwnd, "fix the login");
+    app.press_enter(hwnd);
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).send);
+    assert_eq!(app.wait_asked(Duration::from_millis(1500)), None);
+    assert_eq!(app.count_children("cmd.exe"), 1, "a terminal was opened");
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(1), |t| t == "New session");
+    assert!(title.is_ok(), "{title:?}");
+    app.close(hwnd);
+}
+
+#[test]
+fn enter_without_a_prompt_opens_a_terminal_and_no_agent() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    app.type_text(hwnd, "  ");
+    app.press_enter(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    wait_tab_ready(&app, hwnd, "plain");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(app.wait_asked(Duration::ZERO), None);
+    app.close(hwnd);
+}
+
+/// The user asked for a change in one folder: the agent never makes it in another.
+#[test]
+fn an_agent_never_starts_in_another_folder() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    let parent = tempfile::tempdir().unwrap();
+    let gone = parent.path().join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    pick_folder_in_view(&app, hwnd, &gone);
+    app.type_text(hwnd, "delete the tests");
+    std::fs::remove_dir(&gone).unwrap();
+    app.press_enter(hwnd);
+    assert_eq!(app.wait_asked(Duration::from_millis(1500)), None);
+    assert_eq!(app.count_children("cmd.exe"), 1, "a terminal was opened");
+    // The view is back with the prompt, and the folder too.
+    std::fs::create_dir(&gone).unwrap();
+    app.press_enter(hwnd);
+    let asked = app.wait_asked(SHELL_START).expect("the agent did not run");
+    assert_eq!(asked[0], gone.display().to_string());
+    assert_eq!(asked[3], r#""delete the tests""#);
+    // Nobody has the folder any more before it is removed.
+    thread::sleep(DOUBLE_PRESS);
+    app.press_enter(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    app.close(hwnd);
+}
+
+#[test]
+fn an_agent_that_is_gone_gives_the_prompt_back() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    let agent = app.agent("claude");
+    let away = agent.with_extension("away");
+    std::fs::rename(&agent, &away).unwrap();
+    app.type_text(hwnd, "fix the login");
+    app.press_enter(hwnd);
+    // What is typed for the agent is for nobody else.
+    app.type_text(hwnd, "\r");
+    assert_eq!(app.wait_asked(Duration::from_millis(1500)), None);
+    assert_eq!(app.count_children("cmd.exe"), 1, "a terminal was opened");
+    std::fs::rename(&away, &agent).unwrap();
+    app.press_enter(hwnd);
+    let asked = app.wait_asked(SHELL_START).expect("the agent did not run");
+    assert_eq!(asked[3], r#""fix the login""#);
+    app.close(hwnd);
+}
+
+/// The first thing that an agent asks is not answered by a double press.
+#[test]
+fn a_double_press_of_enter_is_not_for_the_agent() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    app.type_text(hwnd, "fix the login");
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    for _ in 0..2 {
+        // As a finger does: the character comes before the release.
+        ui_probe::post_key_event(hwnd, app.pid, VK_RETURN, KeyStep::Down).unwrap();
+        thread::sleep(Duration::from_millis(60));
+        ui_probe::post_key_event(hwnd, app.pid, VK_RETURN, KeyStep::Up).unwrap();
+        thread::sleep(Duration::from_millis(60));
+    }
+    assert!(app.wait_asked(SHELL_START).is_some());
+    thread::sleep(Duration::from_secs(1));
+    // The stand-in ends with an Enter: it goes on.
+    assert_eq!(app.count_children("cmd.exe"), 1);
+    app.press_enter(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    app.close(hwnd);
+}

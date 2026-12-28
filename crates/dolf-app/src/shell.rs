@@ -63,7 +63,8 @@ pub(crate) fn launch_directory(chosen: Option<&Path>, config: &Config) -> Option
     starting_directory(config)
 }
 
-fn usable(p: &Path) -> bool {
+/// Whether a program can be started in `p` now. It reads the disk.
+pub(crate) fn usable(p: &Path) -> bool {
     fits_create_process(p) && p.is_absolute() && p.is_dir()
 }
 

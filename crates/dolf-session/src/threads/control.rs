@@ -230,6 +230,7 @@ impl ControlLoop {
             return false;
         };
         next.started();
+        next.find_folder();
         let started = pty.relaunch(&next.request).and_then(|()| pty.process());
         let process = match started {
             Ok(process) => Arc::new(process),

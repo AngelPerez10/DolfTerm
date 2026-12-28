@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use tempfile::TempDir;
+
 use super::{Dolfterm, toml_literal};
 
 /// The tab commands of `"DolfTerm.TestCommand"` (wParam).
@@ -41,6 +43,15 @@ impl Dolfterm {
     /// `--dev-usage-fixture`).
     pub(crate) fn launch_with_test_host_and(clipboard: Option<&str>, extra: &[&str]) -> Dolfterm {
         let dir = tempfile::tempdir().unwrap();
+        Self::launch_with_test_host_in(dir, clipboard, extra)
+    }
+
+    /// [`Dolfterm::launch_with_test_host_and`] in `dir`, which may have files already.
+    pub(super) fn launch_with_test_host_in(
+        dir: TempDir,
+        clipboard: Option<&str>,
+        extra: &[&str],
+    ) -> Dolfterm {
         let host = dir.path().join(HOST_DIR);
         std::fs::create_dir(&host).unwrap();
         if let Some(text) = clipboard {

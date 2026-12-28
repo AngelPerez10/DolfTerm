@@ -10,10 +10,10 @@ workspace = true
 
 [dependencies]
 dolf-conpty = { path = "../dolf-conpty" }
+dolf-platform = { path = "../dolf-platform" }
 dolf-term = { path = "../dolf-term" }
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-dolf-platform = { path = "../dolf-platform" }
 tempfile.workspace = true

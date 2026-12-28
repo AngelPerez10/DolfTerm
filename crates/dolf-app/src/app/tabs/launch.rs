@@ -9,8 +9,9 @@ use dolf_window::{Control, Window};
 use tracing::{debug, info, warn};
 
 use super::list::{MAX_TABS, Tabs};
-use super::starter::{Launched, spawn_starter};
+use super::starter::{Launched, Start, spawn_starter};
 use super::tab::{Tab, TabContent, TabId};
+use crate::agent_cli::AgentStart;
 use crate::app::views::{self, NewSessionState};
 use crate::app::{Fatal, StartError, Terminal, with_session};
 
@@ -91,11 +92,16 @@ impl Terminal {
         }
     }
 
-    /// Open terminal (or Enter) in the New session tab `id`: the folder and agent are saved in
-    /// `state.toml` (off the UI thread), and the tab becomes a terminal tab in the same place,
-    /// whose shell starts in the folder (or the fallback, if it is gone by then). Nothing is
-    /// typed into the shell.
-    pub(in crate::app) fn open_terminal_from(&mut self, window: &Window, id: TabId) -> Control {
+    /// Turns the New session tab `id` into a terminal tab in the same place, with the shell in the
+    /// folder (or the fallback, if it is gone by then) or, if given, with `agent` at work in that
+    /// folder and no other: if it cannot be, the view comes back (see `refused`). The folder and
+    /// the agent are saved in `state.toml` (off the UI thread). Nothing is typed into the shell.
+    pub(in crate::app) fn open_terminal_from(
+        &mut self,
+        window: &Window,
+        id: TabId,
+        agent: Option<AgentStart>,
+    ) -> Control {
         if self.tabs.get(id).and_then(Tab::new_session).is_none() {
             return Control::Idle;
         }
@@ -106,8 +112,13 @@ impl Terminal {
         let Some(pane) = self.tabs.get(id).and_then(Tab::focused_pane_id) else {
             return Control::Idle;
         };
-        self.remember(&view);
-        let cwd = views::acceptable_folder(&view.folder).then_some(view.folder);
+        self.remember(&view, agent.as_ref().map(|start| start.agent));
+        let cwd = views::acceptable_folder(&view.folder).then(|| view.folder.clone());
+        let with_agent = agent.is_some();
+        if with_agent && let Some(pane) = self.tabs.pane_mut(id, pane) {
+            pane.asked = Some(Box::new(view));
+            pane.agent_since = Some(Instant::now());
+        }
         let started = spawn_starter(
             &self.shared,
             &self.waker,
@@ -115,7 +126,7 @@ impl Terminal {
             self.session_config.clone(),
             pane,
             grid,
-            cwd,
+            Start { cwd, agent },
         );
         if let Err(err) = started {
             warn!(error = %err, "terminal not opened");
@@ -124,6 +135,7 @@ impl Terminal {
         info!(
             tab = id.0,
             tabs = self.tabs.len(),
+            with_agent,
             "terminal opened from new session"
         );
         if self.tabs.active().is_some_and(|tab| tab.id == id) {
@@ -141,6 +153,11 @@ impl Terminal {
         pane: PaneId,
         result: Result<Launched, StartError>,
     ) -> Control {
+        if let Err(err) = &result
+            && let Some(control) = self.take_back(window, pane, err)
+        {
+            return control;
+        }
         // Whether the session already ended: its `Exited` came before this result, when no pane
         // had the session, and was dropped. A session the manager no longer holds counts too.
         let exited = result.as_ref().ok().map(|launched| {
@@ -209,6 +226,7 @@ impl Terminal {
         {
             debug!(error = %err, "session resize not applied");
         }
+        p.asked = None;
         for key in std::mem::take(&mut p.pending_keys) {
             if !matches!(
                 with_session(shared, Some(id), |s| s.send_key(&key)),
@@ -219,7 +237,14 @@ impl Terminal {
             }
         }
         // Its first events may have come before this result, when no pane had the session.
-        with_session(shared, Some(id), |s| p.catch_up(s, Instant::now()));
+        let pid = with_session(shared, Some(id), |s| {
+            p.catch_up(s, Instant::now());
+            s.pid()
+        });
+        // An agent that already said all it had to say sends no event that asks who runs there.
+        if let Some(pid) = pid {
+            self.procs.request(pane, pid);
+        }
         if self.tabs.active().is_some_and(|t| t.id == tab) {
             return self.enter_active(window);
         }

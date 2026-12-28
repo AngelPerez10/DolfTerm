@@ -5,10 +5,11 @@
 use std::time::{Duration, Instant};
 
 use dolf_render::RectF;
-use dolf_ui::{ChromeHit, SearchHit, StatusFilter};
+use dolf_ui::{ChromeHit, OnEnter, SearchHit, StatusFilter};
 use dolf_window::CaptionButton;
 
 use super::Terminal;
+use super::tabs::Tab;
 
 /// How long the pointer rests on a button before its tooltip shows.
 const DELAY: Duration = Duration::from_millis(500);
@@ -19,6 +20,8 @@ pub(crate) enum TipTarget {
     Chrome(ChromeHit),
     /// A button of the search bar.
     Search(SearchHit),
+    /// The button of New session that starts the agent.
+    Send,
 }
 
 /// The button under the pointer and its tooltip.
@@ -191,6 +194,12 @@ impl Terminal {
                 (anchor?, chrome_text(hit, now)?)
             }
             TipTarget::Search(hit) => (self.search_layout()?.rect_of(hit), search_text(hit)?),
+            TipTarget::Send => {
+                let view = self.tabs.active().and_then(Tab::new_session)?;
+                let (layout, model) = view.drawn.as_ref()?;
+                let enter = model.on_enter() == OnEnter::StartAgent;
+                (layout.send, ("Start agent", enter.then_some("Enter")))
+            }
         };
         Some(Tip {
             anchor,

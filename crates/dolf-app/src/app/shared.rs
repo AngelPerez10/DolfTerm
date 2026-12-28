@@ -6,7 +6,6 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use dolf_render::LogoId;
 use dolf_session::{Session, SessionEvent, SessionId, SessionManager};
 use dolf_ui::PaneId;
 
@@ -16,6 +15,7 @@ use super::startup::StartError;
 use super::tabs::{Launched, Pane};
 use super::views::BranchRead;
 use super::{procs, search, usage};
+use crate::agent_cli::FoundAgents;
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -32,7 +32,7 @@ pub(crate) struct Shared {
     /// Session events waiting for the UI thread.
     pub(super) events: Mutex<VecDeque<SessionEvent>>,
     /// The agents found on `PATH`, once the `dolf-agents` thread looked.
-    pub(super) agents: Mutex<Option<Vec<LogoId>>>,
+    pub(super) agents: Mutex<Option<FoundAgents>>,
     /// Branches read by the `dolf-git` threads for New session tabs, in arrival order.
     pub(super) branches: Mutex<VecDeque<BranchRead>>,
     /// What the `dolf-procs` worker found: the agent under each pane's shell, in arrival
