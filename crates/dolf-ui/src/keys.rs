@@ -11,12 +11,6 @@ use dolf_window::KeyInput;
 #[derive(Debug, Default)]
 pub struct KeyTranslator {
     pending: Swallow,
-    /// The current key-down ran a shortcut ([`KeyTranslator::consumed`]): its control
-    /// character must never reach the application. Kept apart from `pending` because a
-    /// shortcut can open a modal dialog, whose focus loss ([`KeyTranslator::reset`]) is
-    /// delivered before the `WM_CHAR` that `TranslateMessage` already queued for the key; only
-    /// the next key-down or text event ends it.
-    shortcut: bool,
 }
 
 /// Which character the next text event may be dropped for.
@@ -36,7 +30,6 @@ impl KeyTranslator {
     pub fn on_key(&mut self, k: &KeyInput) -> Option<KeyEvent> {
         // A new key-down supersedes any pending swallow (keys like arrows produce no char).
         self.pending = Swallow::Nothing;
-        self.shortcut = false;
         let (key, pending) = if let Some(special) = special_key(k.vk) {
             (special, Swallow::ControlOnly)
         } else if (k.mods.ctrl || k.mods.alt) && !k.mods.alt_gr {
@@ -57,25 +50,13 @@ impl KeyTranslator {
         })
     }
 
-    /// Clears any pending swallow (call on focus loss), except that of a key consumed by a
-    /// shortcut, which only the next key-down or text event ends.
+    /// Clears any pending swallow (call on focus loss).
     pub fn reset(&mut self) {
         self.pending = Swallow::Nothing;
     }
 
-    /// Marks the current key-down as consumed by a shortcut: the next text event is dropped
-    /// only if it is a control character, so a key that produces no character swallows nothing.
-    /// It survives [`KeyTranslator::reset`] (see the `shortcut` field).
-    pub fn consumed(&mut self) {
-        self.pending = Swallow::Nothing;
-        self.shortcut = true;
-    }
-
     /// Handles a character from `WM_CHAR`; `None` when it belongs to a key already handled.
     pub fn on_text(&mut self, ch: char) -> Option<KeyEvent> {
-        if std::mem::take(&mut self.shortcut) && ch.is_control() {
-            return None;
-        }
         match self.pending {
             Swallow::Any => {
                 self.pending = Swallow::Nothing;
@@ -134,36 +115,6 @@ mod tests {
             control: 0,
             unicode: None,
         }
-    }
-
-    #[test]
-    fn consumed_key_swallows_only_its_control_char() {
-        let mut t = KeyTranslator::default();
-        t.consumed();
-        assert_eq!(t.on_text('\u{16}'), None);
-        t.consumed();
-        assert!(t.on_text('a').is_some());
-    }
-
-    #[test]
-    fn consumed_swallow_survives_focus_reset() {
-        // Ctrl+V opens a dialog: the focus loss arrives before the queued WM_CHAR 0x16.
-        let mut t = KeyTranslator::default();
-        t.consumed();
-        t.reset();
-        assert_eq!(t.on_text('\u{16}'), None);
-        assert!(
-            t.on_text('a').is_some(),
-            "only the shortcut's own char is dropped"
-        );
-        // The next key-down ends the swallow even if the shortcut produced no character.
-        t.consumed();
-        t.reset();
-        assert_eq!(
-            t.on_key(&input(u16::from(b'A'), KeyMods::default(), Some('a'))),
-            None
-        );
-        assert!(t.on_text('\u{16}').is_some());
     }
 
     #[test]

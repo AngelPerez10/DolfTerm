@@ -22,9 +22,6 @@ pub struct Win32KeyTranslator {
     /// character stands and nothing is sent twice. Later text with no key of its own (posted
     /// `WM_CHAR`, accessibility tools) is sent. Reset by the next key-down.
     drop_until: Option<char>,
-    /// A shortcut ran for the current key-down: its control character is dropped. Survives
-    /// [`Win32KeyTranslator::reset`] (same rules as `KeyTranslator`).
-    shortcut: bool,
     /// Keys (vk, scan, extended) whose key-down was sent; only their key-up is sent. The scan
     /// and extended bit tell the left and right Shift/Ctrl/Alt apart.
     sent_down: HashSet<(u16, u16, bool)>,
@@ -34,7 +31,6 @@ impl Win32KeyTranslator {
     /// Handles a key-down.
     pub fn on_key_down(&mut self, k: &KeyInput) -> Vec<Win32Key> {
         self.drop_until = None;
-        self.shortcut = false;
         if k.vk == VK_PROCESSKEY || is_alt_numpad_digit(k) {
             return Vec::new();
         }
@@ -57,9 +53,6 @@ impl Win32KeyTranslator {
 
     /// Handles a character from `WM_CHAR` that has no key of its own.
     pub fn on_text(&mut self, ch: char) -> Vec<Win32Key> {
-        if std::mem::take(&mut self.shortcut) && ch.is_control() {
-            return Vec::new();
-        }
         if let Some(own) = self.drop_until {
             if ch == own {
                 self.drop_until = None;
@@ -83,14 +76,7 @@ impl Win32KeyTranslator {
         out
     }
 
-    /// Marks the current key-down as consumed by a shortcut: its control character is dropped,
-    /// also after a [`Win32KeyTranslator::reset`].
-    pub fn consumed(&mut self) {
-        self.drop_until = None;
-        self.shortcut = true;
-    }
-
-    /// Clears the pending drop (call on focus loss), except that of a consumed shortcut key.
+    /// Clears the pending drop (call on focus loss).
     pub fn reset(&mut self) {
         self.drop_until = None;
     }
@@ -262,18 +248,6 @@ mod tests {
         assert!(
             ev.iter()
                 .all(|e| e.vk == 0 && e.scan == 0 && e.control == 0)
-        );
-    }
-
-    #[test]
-    fn consumed_shortcut_char_is_dropped() {
-        let mut t = Win32KeyTranslator::default();
-        t.consumed();
-        t.reset();
-        assert_eq!(t.on_text('\u{16}'), Vec::new());
-        assert!(
-            !t.on_text('a').is_empty(),
-            "only the control char is dropped"
         );
     }
 

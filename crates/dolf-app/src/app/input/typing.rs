@@ -9,7 +9,7 @@ use dolf_window::Control;
 use dolf_window::{KeyInput, Window};
 use tracing::debug;
 
-use super::keyboard::{Encoded, KeyboardEvent, MAX_PENDING_KEYS, chord_consumed, consume_active};
+use super::keyboard::{Encoded, KeyboardEvent, MAX_PENDING_KEYS, chord_consumed};
 use crate::app::agents::InputKind;
 use crate::app::{Terminal, with_session};
 
@@ -43,15 +43,11 @@ impl Terminal {
         }
     }
 
-    /// Marks the current key-down as consumed in the active tab's keyboard.
-    fn consume_key(&mut self) {
-        consume_active(&mut self.tabs);
-    }
-
     /// A key-down: a shortcut runs first, in both keyboard modes; any other key goes to the
-    /// session.
+    /// session. The characters of the key are of whoever gets it here (see `text_gate`).
     pub(in crate::app) fn on_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         self.needs_frame |= self.tooltip.cancel();
+        self.text_gate.key_down(key, self.key_target());
         if let Some(control) = self.on_field_key(window, key) {
             return control;
         }
@@ -62,7 +58,7 @@ impl Terminal {
             // A key held since a view (Enter that opened this terminal, Esc that went back to
             // it, Ctrl of a Ctrl+Tab): its auto-repeat, and the repeat's character, never reach
             // the shell.
-            self.consume_key();
+            self.text_gate.spend();
             return self.pending_frame();
         }
         let typed = self.metrics.is_some().then(Instant::now);
@@ -72,16 +68,13 @@ impl Terminal {
         }
         let panes = self.tabs.active().map_or(1, |tab| tab.panes().len());
         if let Some(command) = shortcut(key, selected, panes) {
-            self.consume_key();
-            let control = self.run_command(window, command);
-            // A tab command may have activated another tab, which gets the key's `WM_CHAR`.
-            self.consume_key();
-            return control;
+            self.text_gate.spend();
+            return self.run_command(window, command);
         }
         if chord_consumed(key, panes) {
             // An auto-repeated tab or pane shortcut does nothing (S19) but never reaches the
             // PTY.
-            self.consume_key();
+            self.text_gate.spend();
             return self.pending_frame();
         }
         self.note_input(InputKind::Key);
@@ -92,6 +85,7 @@ impl Terminal {
 
     /// A key-up: sent only in win32-input-mode.
     pub(in crate::app) fn on_key_up(&mut self, key: &KeyInput) -> Control {
+        self.text_gate.key_up();
         if self.view_key_up(key) {
             return self.pending_frame();
         }
@@ -101,8 +95,11 @@ impl Terminal {
         self.pending_frame()
     }
 
-    /// A character from the window.
+    /// A character from the window: it goes where its key-down went, or nowhere.
     pub(in crate::app) fn on_text(&mut self, ch: char) -> Control {
+        if !self.text_gate.admits(ch, self.key_target()) {
+            return self.pending_frame();
+        }
         if let Some(control) = self.on_field_text(ch) {
             return control;
         }

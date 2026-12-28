@@ -137,7 +137,6 @@ impl Terminal {
                 None => Control::Idle,
             }
         };
-        crate::app::input::consume_active(&mut self.tabs);
         merge(control, self.pending_frame())
     }
 

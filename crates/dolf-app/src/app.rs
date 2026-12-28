@@ -142,6 +142,8 @@ struct Terminal {
     /// The keys that went down in a view and are not released yet: their repeats and releases
     /// never reach a terminal.
     view_keys: views::ViewHeld,
+    /// Whose the characters of the last key-down are.
+    text_gate: input::TextGate,
     /// The separator being dragged, if any (E12).
     separator_drag: Option<input::SeparatorDrag>,
     /// The text fields: which one has the focus, and the sidebar's search.

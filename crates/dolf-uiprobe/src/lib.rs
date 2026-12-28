@@ -22,8 +22,8 @@ mod window;
 pub use capture::{Capture, capture_client};
 pub use dolf_platform::PlatformError;
 pub use post::{
-    post_capture_lost, post_char, post_close, post_focus, post_key, post_kill_focus, post_mouse,
-    post_registered, post_syscommand, post_test_command,
+    KeyStep, post_capture_lost, post_char, post_close, post_focus, post_key, post_key_event,
+    post_kill_focus, post_mouse, post_registered, post_syscommand, post_test_command,
 };
 pub use process::{
     ChildProcess, GuiMitigations, WatchedProcess, child_processes, process_mitigations,

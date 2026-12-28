@@ -101,7 +101,7 @@ fn key(vk: u16, repeat: bool, ctrl: bool) -> KeyInput {
 
 #[test]
 fn escape_back_to_a_terminal_swallows_its_char() {
-    use super::super::input::{Encoded, KeyboardEvent, consume_active};
+    use super::super::input::{Encoded, KeyTarget, KeyboardEvent, TextGate};
     for win32 in [false, true] {
         let mut tabs = Tabs::default();
         let _ = tabs.new_tab(grid());
@@ -109,21 +109,22 @@ fn escape_back_to_a_terminal_swallows_its_char() {
             .new_view(TabContent::NewSession(NewSessionState::new(PathBuf::new())))
             .unwrap();
         assert!(tabs.activate(1));
-        // Esc closes the view (its neighbour, the terminal, becomes active), then
-        // `on_view_key` consumes the key in whatever terminal is active now.
+        // Esc went down in the view and closes it: its neighbour, the terminal, becomes active
+        // and gets the keys before the character comes.
+        let mut gate = TextGate::default();
+        gate.key_down(&key(VK_ESCAPE, false, false), Some(KeyTarget::View(view)));
         let _ = tabs.close(view);
-        consume_active(&mut tabs);
         let term = tabs.focused_pane_mut().unwrap();
-        let sent = term
-            .keyboard
-            .translate(win32, KeyboardEvent::Text('\u{1b}'));
+        let pane = Some(KeyTarget::Pane(term.id));
+        assert!(!gate.admits('\u{1b}', pane), "win32 = {win32}");
+        // The next key is the terminal's, and its character goes through.
         let nothing = if win32 {
             Encoded::Win32(Vec::new())
         } else {
             Encoded::Vt(Vec::new())
         };
-        assert_eq!(sent, nothing, "win32 = {win32}");
-        // The swallow ends there: the next typed character goes through.
+        gate.key_down(&key(0x41, false, false), pane);
+        assert!(gate.admits('a', pane));
         assert_ne!(
             term.keyboard.translate(win32, KeyboardEvent::Text('a')),
             nothing

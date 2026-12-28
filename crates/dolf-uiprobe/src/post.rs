@@ -7,6 +7,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostMessageW, RegisterWindowMessageW, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN,
     WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETFOCUS, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN,
 };
 
 use super::{as_hwnd, last_error, window_pid};
@@ -47,25 +48,47 @@ pub fn post_char(hwnd: isize, owner_pid: u32, ch: char) -> Result<(), PlatformEr
 /// # Errors
 /// As [`post_char`].
 pub fn post_key(hwnd: isize, owner_pid: u32, vk: u16) -> Result<(), PlatformError> {
+    post_key_event(hwnd, owner_pid, vk, KeyStep::Down)?;
+    post_key_event(hwnd, owner_pid, vk, KeyStep::Up)
+}
+
+/// One message of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyStep {
+    Down,
+    /// The auto-repeat of a key that is down.
+    Repeat,
+    /// The key goes down with `Alt` held (`WM_SYSKEYDOWN`).
+    AltDown,
+    Up,
+}
+
+/// Posts one message of the virtual key `vk`, to hold it across other events. The window's loop
+/// makes the character of a key-down, as it does with a real key.
+///
+/// # Errors
+/// As [`post_char`].
+pub fn post_key_event(
+    hwnd: isize,
+    owner_pid: u32,
+    vk: u16,
+    step: KeyStep,
+) -> Result<(), PlatformError> {
     let hwnd = ensure_owned(hwnd, owner_pid)?;
     // SAFETY: plain query of the current keyboard layout.
     let scan = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC) } & 0xFF;
-    // Repeat count 1 and the scan code in bits 16-23; key-up also sets bits 30 and 31.
-    let down = 1 | (scan << 16);
-    let up = down | (0b11 << 30);
-    // lParam is the 32-bit pattern sign-extended (bit 31 is set for key-up).
-    post(
-        hwnd,
-        WM_KEYDOWN,
-        usize::from(vk),
-        isize::try_from(down.cast_signed()).unwrap_or(1),
-    )?;
-    post(
-        hwnd,
-        WM_KEYUP,
-        usize::from(vk),
-        isize::try_from(up.cast_signed()).unwrap_or(-1),
-    )
+    // Bit 29: Alt is held; bit 30: the key was down before; bit 31: it is released.
+    let (msg, flags) = match step {
+        KeyStep::Down => (WM_KEYDOWN, 0),
+        KeyStep::Repeat => (WM_KEYDOWN, 1 << 30),
+        KeyStep::AltDown => (WM_SYSKEYDOWN, 1 << 29),
+        KeyStep::Up => (WM_KEYUP, 0b11 << 30),
+    };
+    // Repeat count 1 and the scan code in bits 16-23.
+    let bits: u32 = 1 | (scan << 16) | flags;
+    // lParam is the 32-bit pattern sign-extended (bit 31 is set for a key-up).
+    let lparam = isize::try_from(bits.cast_signed()).unwrap_or(1);
+    post(hwnd, msg, usize::from(vk), lparam)
 }
 
 /// The mouse messages [`post_mouse`] may send.

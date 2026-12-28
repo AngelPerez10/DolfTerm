@@ -5,8 +5,6 @@ use dolf_ui::{Command, KeyTranslator, Win32KeyTranslator, pane_chord, tab_chord}
 use dolf_window::KeyInput;
 use tracing::info;
 
-use crate::app::tabs::Tabs;
-
 /// Keys typed before the session runs are kept, up to this many.
 pub(super) const MAX_PENDING_KEYS: usize = 4096;
 
@@ -83,25 +81,10 @@ impl Keyboard {
         }
     }
 
-    /// The current key-down ran a shortcut: neither translator sends its character.
-    pub(super) fn consumed(&mut self) {
-        self.vt.consumed();
-        self.win32.consumed();
-    }
-
     /// Clears what both translators keep pending (on focus loss).
     pub(in crate::app) fn reset(&mut self) {
         self.vt.reset();
         self.win32.reset();
-    }
-}
-
-/// Marks the current key-down as consumed in the keyboard of the active tab of `tabs`. A
-/// shortcut calls it before and after its command: a tab command may activate another tab,
-/// whose keyboard then gets the shortcut's `WM_CHAR` (0x14 for Ctrl+Shift+T).
-pub(in crate::app) fn consume_active(tabs: &mut Tabs) {
-    if let Some(tab) = tabs.focused_pane_mut() {
-        tab.keyboard.consumed();
     }
 }
 
@@ -115,9 +98,8 @@ pub(super) fn chord_consumed(key: &KeyInput, panes: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Encoded, Keyboard, KeyboardEvent, consume_active};
+    use super::{Encoded, Keyboard, KeyboardEvent};
     use crate::app::input::typing::snaps_to_input;
-    use crate::app::tabs::Tabs;
     use dolf_term::{ENHANCED_KEY, Key, KeyEvent, LEFT_CTRL_PRESSED, Modifiers, Win32Key};
     use dolf_window::{KeyInput, KeyMods};
 
@@ -214,51 +196,6 @@ mod tests {
             kb.translate(false, KeyboardEvent::Text('\u{1}')),
             Encoded::Vt(Vec::new())
         );
-    }
-
-    #[test]
-    fn a_shortcut_is_consumed_in_both_translators() {
-        let mut kb = Keyboard::default();
-        kb.consumed();
-        assert_eq!(
-            kb.translate(false, KeyboardEvent::Text('\u{3}')),
-            Encoded::Vt(Vec::new())
-        );
-        let mut kb = Keyboard::default();
-        kb.consumed();
-        assert_eq!(
-            kb.translate(true, KeyboardEvent::Text('\u{3}')),
-            Encoded::Win32(Vec::new())
-        );
-    }
-
-    #[test]
-    fn a_tab_shortcut_char_reaches_neither_tab() {
-        let grid = dolf_term::GridSize::new(80, 24);
-        for win32 in [false, true] {
-            let mut tabs = Tabs::default();
-            let _ = tabs.new_tab(grid);
-            let _ = tabs.new_tab(grid);
-            // Ctrl+Shift+T on the first tab: consumed there, then the command activates the
-            // second tab, which gets the key's WM_CHAR 0x14.
-            consume_active(&mut tabs);
-            tabs.next();
-            consume_active(&mut tabs);
-            let tab = tabs.focused_pane_mut().unwrap();
-            let sent = tab.keyboard.translate(win32, KeyboardEvent::Text('\u{14}'));
-            let nothing = if win32 {
-                Encoded::Win32(Vec::new())
-            } else {
-                Encoded::Vt(Vec::new())
-            };
-            assert_eq!(sent, nothing, "win32 = {win32}");
-            // Without the second call, the new tab would send it.
-            let mut fresh = Keyboard::default();
-            assert_ne!(
-                fresh.translate(win32, KeyboardEvent::Text('\u{14}')),
-                nothing
-            );
-        }
     }
 
     #[test]

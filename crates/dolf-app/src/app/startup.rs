@@ -22,6 +22,7 @@ use super::chrome::Chrome;
 use super::deadline::Deadlines;
 use super::fields::Fields;
 use super::gfx::Gfx;
+use super::input::TextGate;
 use super::procs::ProcWorker;
 use super::shared::{Shared, lock};
 use super::tabs::{Tab, Tabs};
@@ -109,10 +110,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         arm_test_panic(shared, &waker, after)?;
     }
 
-    let state_path = state_path(options);
-    let state = state_path
-        .as_deref()
-        .map_or_else(State::default, load_state);
+    let (state_path, state) = saved_state(options);
 
     let gfx = Gfx::new(window.hwnd(), client, &text, dpi).map_err(Fatal::Graphics)?;
     info!(
@@ -152,6 +150,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state_path,
         state_tx: None,
         view_keys: views::ViewHeld::default(),
+        text_gate: TextGate::default(),
         separator_drag: None,
         fields: Fields::default(),
         search: None,
@@ -216,6 +215,13 @@ pub(super) fn state_path(options: &Options) -> Option<PathBuf> {
         return Some(dir.join("state.toml"));
     }
     dolf_platform::paths::data_dir().map(|dir| dir.join("state.toml"))
+}
+
+/// Where the state is saved (see [`state_path`]) and what it holds.
+fn saved_state(options: &Options) -> (Option<PathBuf>, State) {
+    let path = state_path(options);
+    let state = path.as_deref().map_or_else(State::default, load_state);
+    (path, state)
 }
 
 /// Loads `state.toml` (S21: bounded, validated); an invalid one is ignored and rewritten on the

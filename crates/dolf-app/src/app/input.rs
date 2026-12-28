@@ -8,6 +8,7 @@ mod ime;
 mod keyboard;
 mod pointer;
 mod separator;
+mod text_gate;
 mod typing;
 
 use dolf_session::SessionId;
@@ -21,10 +22,11 @@ use super::agents::InputKind;
 use super::tabs::Tab;
 use super::{Terminal, merge, with_session};
 
+pub(super) use keyboard::Keyboard;
 #[cfg(test)]
 pub(super) use keyboard::{Encoded, KeyboardEvent};
-pub(super) use keyboard::{Keyboard, consume_active};
 pub(super) use separator::SeparatorDrag;
+pub(super) use text_gate::{KeyTarget, TextGate};
 
 /// The focus report (mode 1004) a pane gets when the focus moves between panes: a focus-in
 /// (`gained`) or focus-out, only while the window has the focus (`window_focused`) and the
@@ -93,6 +95,8 @@ impl Terminal {
             self.cancel_field_press();
             self.end_field_composition();
             self.tooltip.cancel();
+            // The keys held now are released elsewhere.
+            self.text_gate.key_up();
             if let Some(tab) = self.tabs.focused_pane_mut() {
                 tab.keyboard.reset();
             }

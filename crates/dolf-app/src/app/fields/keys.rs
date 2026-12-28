@@ -9,7 +9,6 @@ use dolf_window::{Control, KeyInput, Window};
 use tracing::debug;
 
 use super::{FieldId, Focus};
-use crate::app::input::consume_active;
 use crate::app::search::{BarKey, bar_key};
 use crate::app::tabs::Tab;
 use crate::app::{Terminal, merge};
@@ -38,13 +37,11 @@ impl Terminal {
         if key.repeat && !self.view_keys.holds(key.vk) {
             // Held since before the field had the focus: the shell saw it go down, and still
             // gets its release.
-            consume_active(&mut self.tabs);
+            self.text_gate.spend();
             return Some(self.pending_frame());
         }
         self.view_keys.view_down(key.vk);
         let control = self.field_key(window, id, key);
-        // The key may have given the keys back to a pane, which then gets its `WM_CHAR`.
-        consume_active(&mut self.tabs);
         Some(merge(control, self.pending_frame()))
     }
 
@@ -74,7 +71,10 @@ impl Terminal {
         match shortcut(key, false, panes) {
             // The field's own, handled above: never the terminal's.
             None | Some(Command::Copy | Command::Paste) => Control::Idle,
-            Some(command) => self.run_command(window, command),
+            Some(command) => {
+                self.text_gate.spend();
+                self.run_command(window, command)
+            }
         }
     }
 

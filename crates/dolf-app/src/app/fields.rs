@@ -21,6 +21,7 @@ use dolf_ui::{FieldLayout, RowFilter, StatusFilter, TextField};
 use dolf_window::{Control, RectPx};
 
 use super::agents::Activity;
+use super::input::KeyTarget;
 use super::tabs::Tab;
 use super::{Terminal, chrome, views};
 
@@ -89,6 +90,19 @@ impl Terminal {
                 view.prompt_focused.then_some(FieldId::Prompt)
             }
         }
+    }
+
+    /// What gets the keys: that field, or the focused pane or the view of the active tab.
+    pub(super) fn key_target(&self) -> Option<KeyTarget> {
+        let tab = self.tabs.active()?;
+        Some(match self.focused_field() {
+            Some(FieldId::Search) => KeyTarget::Search(self.search.as_ref()?.pane),
+            Some(FieldId::Sidebar) => KeyTarget::Sidebar,
+            Some(FieldId::Prompt) => KeyTarget::Prompt(tab.id),
+            None => tab
+                .focused_pane_id()
+                .map_or(KeyTarget::View(tab.id), KeyTarget::Pane),
+        })
     }
 
     /// The field `id` and its layout in the last frame; `None` if it is not there.
