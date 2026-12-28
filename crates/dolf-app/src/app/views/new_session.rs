@@ -119,6 +119,18 @@ impl NewSessionState {
         true
     }
 
+    /// The user chose `mode` in its menu. The note says what Enter does with it from then on.
+    pub(super) fn set_permissions(&mut self, mode: Permissions) {
+        self.permissions = mode;
+        self.menu = None;
+        self.problem = None;
+    }
+
+    /// The user changed the prompt: what Enter does may be another thing now.
+    pub(in crate::app) fn on_prompt_edited(&mut self) {
+        self.problem = None;
+    }
+
     /// Esc: closes the open menu if there is one, else asks for the tab to be closed.
     pub(crate) fn on_escape(&mut self) -> Escape {
         if self.menu.take().is_some() {
@@ -300,8 +312,7 @@ impl Terminal {
             }
             ViewAction::PickPermissions(mode) => {
                 if let Some(view) = self.tabs.by_id(id).and_then(Tab::new_session_mut) {
-                    view.permissions = mode;
-                    view.menu = None;
+                    view.set_permissions(mode);
                 }
                 self.redraw()
             }

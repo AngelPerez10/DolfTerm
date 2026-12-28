@@ -49,6 +49,8 @@ pub(crate) enum StartError {
     AgentFolder,
     #[error("the agent is not on this computer any more")]
     NoAgent,
+    #[error("there is no thread to start it on")]
+    NoThread,
 }
 
 /// A failure that ends the app with a message to the user. Every message is content-free (codes

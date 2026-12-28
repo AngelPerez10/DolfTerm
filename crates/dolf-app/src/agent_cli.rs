@@ -122,18 +122,20 @@ fn prompt_argument(prompt: &str) -> Option<OsString> {
 }
 
 /// What runs in a terminal when the user writes the name of `cli`: the first one on `PATH`, by
-/// folder. `None` if there is none, or if it is a batch file that is not understood: another
-/// version in a later folder is not what the user has.
+/// folder. `None` if there is none or if it is a script that is not understood: another version,
+/// beside it or in a later folder, is not what the user has.
 fn locate(cli: &Cli, system: &dyn SystemView) -> Option<Program> {
     absolute_path_dirs(system).into_iter().find_map(|folder| {
         let with = |extension| folder.join(cli.name).with_extension(extension);
-        let executable = ["com", "exe"].map(with).into_iter();
-        if let Some(path) = executable.into_iter().find(|path| system.is_file(path)) {
-            return Some(Some(Program::new(path, Vec::new())));
-        }
-        let shim = with("cmd");
-        let found = system.is_file(&shim) || system.is_file(&with("bat"));
-        found.then(|| through_node(cli, &folder, &shim, system))
+        let has = |extension| system.is_file(&with(extension));
+        // The order of `cmd`. PowerShell runs a `.ps1` before any other.
+        let found = ["com", "exe", "bat", "cmd", "ps1"].into_iter();
+        Some(match found.into_iter().find(|&extension| has(extension))? {
+            binary @ ("com" | "exe") if !has("ps1") => Some(Program::new(with(binary), Vec::new())),
+            // npm writes a `.ps1` beside its `.cmd` that runs the same.
+            "cmd" => through_node(cli, &folder, &with("cmd"), system),
+            _ => None,
+        })
     })?
 }
 

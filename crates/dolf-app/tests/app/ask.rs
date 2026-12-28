@@ -132,24 +132,60 @@ fn an_agent_that_is_gone_gives_the_prompt_back() {
     app.close(hwnd);
 }
 
+/// Posts `step` of the Enter key and waits as long as a finger takes to the next.
+fn enter(app: &Dolfterm, hwnd: isize, step: KeyStep) {
+    ui_probe::post_key_event(hwnd, app.pid, VK_RETURN, step).unwrap();
+    thread::sleep(Duration::from_millis(60));
+}
+
+/// Launches the agent with Enter, and presses it again at once: held down if `held`.
+fn launch_with_a_double_press(app: &Dolfterm, hwnd: isize, held: bool) {
+    app.type_text(hwnd, "fix the login");
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    enter(app, hwnd, KeyStep::Down);
+    enter(app, hwnd, KeyStep::Up);
+    enter(app, hwnd, KeyStep::Down);
+    if held {
+        // Long after the agent showed something.
+        assert!(app.wait_asked(SHELL_START).is_some());
+        for _ in 0..25 {
+            enter(app, hwnd, KeyStep::Repeat);
+        }
+    }
+    enter(app, hwnd, KeyStep::Up);
+    assert!(app.wait_asked(SHELL_START).is_some());
+}
+
+/// The agent goes on (the stand-in ends with an Enter) until the user presses it again.
+fn assert_the_next_enter_is_the_first(app: &Dolfterm, hwnd: isize) {
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(app.count_children("cmd.exe"), 1, "an Enter reached it");
+    app.press_enter(hwnd);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+}
+
 /// The first thing that an agent asks is not answered by a double press.
 #[test]
 fn a_double_press_of_enter_is_not_for_the_agent() {
-    let (app, hwnd) = new_session_with(&["claude"]);
-    app.type_text(hwnd, "fix the login");
-    ui_probe::post_focus(hwnd, app.pid).unwrap();
-    for _ in 0..2 {
-        // As a finger does: the character comes before the release.
-        ui_probe::post_key_event(hwnd, app.pid, VK_RETURN, KeyStep::Down).unwrap();
-        thread::sleep(Duration::from_millis(60));
-        ui_probe::post_key_event(hwnd, app.pid, VK_RETURN, KeyStep::Up).unwrap();
-        thread::sleep(Duration::from_millis(60));
+    for held in [false, true] {
+        let (app, hwnd) = new_session_with(&["claude"]);
+        launch_with_a_double_press(&app, hwnd, held);
+        assert_the_next_enter_is_the_first(&app, hwnd);
+        app.close(hwnd);
     }
+}
+
+/// Nor by whoever gets impatient while it shows nothing.
+#[test]
+fn an_enter_before_the_agent_shows_anything_is_not_for_it() {
+    let (app, hwnd) = new_session_with(&["claude"]);
+    std::fs::write(app.agent("claude").with_file_name("slow.txt"), []).unwrap();
+    app.type_text(hwnd, "fix the login");
+    app.press_enter(hwnd);
     assert!(app.wait_asked(SHELL_START).is_some());
     thread::sleep(Duration::from_secs(1));
-    // The stand-in ends with an Enter: it goes on.
-    assert_eq!(app.count_children("cmd.exe"), 1);
     app.press_enter(hwnd);
-    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    thread::sleep(Duration::from_secs(1));
+    assert_the_next_enter_is_the_first(&app, hwnd);
     app.close(hwnd);
 }

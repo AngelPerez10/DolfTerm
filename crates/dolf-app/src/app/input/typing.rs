@@ -61,8 +61,10 @@ impl Terminal {
             self.text_gate.spend();
             return self.pending_frame();
         }
-        let pane = self.tabs.focused_pane();
+        let pane = self.tabs.focused_pane_mut();
         if pane.is_some_and(|pane| pane.is_launch_again(key, Instant::now())) {
+            // Nor its auto-repeats, nor its release.
+            self.view_keys.view_down(key.vk);
             self.text_gate.spend();
             return self.pending_frame();
         }

@@ -17,6 +17,7 @@ mod refused;
 mod split;
 mod starter;
 mod tab;
+mod unread;
 
 use std::thread;
 use std::time::Instant;

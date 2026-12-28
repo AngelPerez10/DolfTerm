@@ -169,6 +169,9 @@ impl Terminal {
                 (at.row, at.col)
             })
         });
+        if let Some(unread) = &mut tab.unread {
+            unread.on_frame(frame, Instant::now());
+        }
         if !focused {
             return;
         }

@@ -1,7 +1,7 @@
 //! A pane: its session, its place and what it was last told.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use dolf_render::CellMetrics;
 use dolf_session::{Session, SessionId};
@@ -15,11 +15,9 @@ use dolf_window::{KeyInput, RectPx, wheel_scroll_lines};
 use super::SEPARATOR_PX;
 use super::starter::folder_name;
 use super::tab::TerminalTab;
+use super::unread::Unread;
 use crate::app::agents::{AgentTrack, InputKind};
 use crate::app::input::Keyboard;
-
-/// How soon the second of two presses is of the same gesture as the first.
-const DOUBLE_PRESS: Duration = Duration::from_millis(500);
 use crate::app::views::{NewSessionState, VK_RETURN};
 
 /// The cell size in whole pixels, rounded up: what [`PaneTree`] checks its minimum with.
@@ -145,8 +143,8 @@ pub(crate) struct Pane {
     /// The New session that asked for an agent, until it starts: if it does not, what the user
     /// wrote is there.
     pub(crate) asked: Option<Box<NewSessionState>>,
-    /// When New session launched an agent here.
-    pub(crate) agent_since: Option<Instant>,
+    /// New session launched an agent here, and the user has not seen it yet.
+    pub(crate) unread: Option<Unread>,
 }
 
 impl Pane {
@@ -170,17 +168,14 @@ impl Pane {
             spawn_grid: grid,
             agent: AgentTrack::default(),
             asked: None,
-            agent_since: None,
+            unread: None,
         }
     }
 
-    /// Whether `key`, pressed `now`, is an Enter that comes with the one that launched the agent.
-    /// It is not for the agent: it would accept the first thing that it asks, unread.
-    pub(crate) fn is_launch_again(&self, key: &KeyInput, now: Instant) -> bool {
-        key.vk == VK_RETURN
-            && self
-                .agent_since
-                .is_some_and(|since| now.duration_since(since) < DOUBLE_PRESS)
+    /// Whether `key`, pressed `now`, is an Enter that the agent must not get (see [`Unread`]).
+    pub(crate) fn is_launch_again(&mut self, key: &KeyInput, now: Instant) -> bool {
+        self.unread = self.unread.filter(|unread| unread.lasts(now));
+        key.vk == VK_RETURN && self.unread.is_some()
     }
 
     /// Takes what `session` reported before the pane had it, whose events went nowhere: while it

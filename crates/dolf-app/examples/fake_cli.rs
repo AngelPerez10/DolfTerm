@@ -3,7 +3,8 @@
 //! runs.
 //!
 //! It writes where it runs and each of its arguments to `asked.txt`, next to itself, says that it
-//! is ready and ends with the next line of its input.
+//! is ready (after two seconds, if there is a `slow.txt` beside it) and ends with the next line of
+//! its input.
 #![forbid(unsafe_code)]
 
 use std::fmt::Write;
@@ -18,6 +19,9 @@ fn main() -> io::Result<()> {
     let part = own.with_file_name("asked.part");
     std::fs::write(&part, said)?;
     std::fs::rename(&part, own.with_file_name("asked.txt"))?;
+    if own.with_file_name("slow.txt").exists() {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
     println!("fake agent ready");
     io::stdin().read_line(&mut String::new())?;
     Ok(())

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use dolf_render::LogoId;
-use dolf_ui::{AGENTS, Composition, NewSessionHit, OnEnter, Permissions};
+use dolf_ui::{AGENTS, Composition, NewSessionHit, OnEnter, Permissions, Problem};
 
 use super::NewSessionState;
 use crate::agent_cli::{AgentStart, FoundAgents};
@@ -96,4 +96,24 @@ fn only_an_agent_the_user_chose_is_remembered() {
     assert_eq!(view.picked_agent(), None);
     view.selected_agent = Some(1);
     assert_eq!(view.picked_agent(), Some(AGENTS[1].0));
+}
+
+/// The note says why the agent did not start until the user changes something: then it says again
+/// what Enter does, and with which permissions.
+#[test]
+fn a_problem_is_told_until_something_changes() {
+    let found = found(&["claude"], &["claude"]);
+    let told = |view: &NewSessionState| view.model(&found, true).problem;
+    let failed = || {
+        let mut view = view("fix the login");
+        view.problem = Some(Problem::Agent);
+        view
+    };
+    assert_eq!(told(&failed()), Some(Problem::Agent));
+    let mut view = failed();
+    view.set_permissions(Permissions::Full);
+    assert_eq!((told(&view), view.permissions), (None, Permissions::Full));
+    let mut view = failed();
+    view.on_prompt_edited();
+    assert_eq!(told(&view), None);
 }

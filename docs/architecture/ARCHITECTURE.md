@@ -669,7 +669,8 @@ vista. Al terminar el agente, el mismo panel sigue con la shell por defecto (`Se
   *Ask before changes* pregunta lo que no esté ya permitido: las reglas `permissions.allow` que el
   usuario tenga en Claude Code siguen valiendo.
 - **Qué ejecutable**: el primero del `PATH`, carpeta a carpeta, que es el que se abre al escribir su
-  nombre en una terminal. Si ese no se entiende, no se busca otra versión más adelante.
+  nombre en una terminal. Si ese no se entiende (un `.bat`, o un `.ps1` sin el `.cmd` de npm, que
+  PowerShell prefiere a un `.exe`), no se busca otra versión en esa carpeta ni más adelante.
 - **Instalado con npm o pnpm**: lo que hay en el `PATH` es un `.cmd` que ejecuta `node` con un
   script. DolfTerm lee ese `.cmd`, saca la ruta del script y ejecuta `node` con ella; el `.cmd` no
   se ejecuta nunca.
@@ -677,8 +678,9 @@ vista. Al terminar el agente, el mismo panel sigue con la shell por defecto (`Se
 - **Si el agente no arranca** (lo desinstalaron, o la carpeta ya no está), vuelve la vista con el
   texto y con el motivo (`tabs/refused.rs`). No se abre la shell en su lugar: recibiría lo que se
   teclea para el agente.
-- **Un segundo Intro** en el primer medio segundo no le llega: aceptaría sin leer lo primero que el
-  agente pregunte (si se confía en la carpeta, por ejemplo).
+- **Un Intro de más** no le llega mientras no haya enseñado nada (con un tope de 15 s) ni en el
+  medio segundo siguiente (`tabs/unread.rs`): aceptaría sin leer lo primero que pregunte, si se
+  confía en la carpeta, por ejemplo. Las demás teclas sí le llegan.
 - **Si la carpeta desaparece mientras trabaja** (un disco que se desconecta), la shell que le sigue
   arranca en la del usuario, y la pantalla con lo que hizo no se pierde.
 
@@ -697,13 +699,22 @@ administrador, sin red y sin scripts:
 - **Actualizar** es ejecutar el instalador nuevo, también con DolfTerm abierto: Windows no deja
   escribir sobre un programa en marcha, pero sí cambiarle el nombre. El abierto sigue y el siguiente
   arranque ya es el nuevo.
+- **Todo o nada**: los tres archivos se escriben enteros en el disco, con otro nombre, antes de
+  cambiar el primero. Si uno no se puede cambiar, vuelven los que había, y lo que dejara una
+  instalación cortada sólo se borra cuando la nueva ya está en su sitio.
 - **Desinstalar** borra sólo esos archivos, por su nombre. Lo que el usuario haya dejado en la
-  carpeta, `config.toml`, `state.toml` y `usage.json` se quedan. Con DolfTerm abierto no toca nada.
+  carpeta, `config.toml`, `state.toml` y `usage.json` se quedan. Con DolfTerm abierto no toca nada,
+  tampoco si es la copia de antes de una actualización. `uninstall.exe` no puede borrarse a sí mismo:
+  se aparta a la carpeta temporal (`dolfterm-uninstall-<n>.exe`, unos 5 MB) o, si está en otro
+  disco, a la de programas, y la siguiente instalación lo borra. Abierto a mano, desinstala.
+- **De uno en uno**: mientras trabaja tiene `Programs\DolfTerm.lock`, que Windows borra al terminar;
+  un segundo instalador lo dice y no toca nada.
 - **Sin ventanas**: `--quiet`, y `--uninstall --quiet`; el código de salida dice el resultado.
 - **Avisos** (`xtask/src/notices.rs`): las licencias de lo que va dentro del ejecutable, leídas de
   las fuentes con las que se compiló, más la de la fuente Inter y la de los logos.
 - **Compilación**: en `target/dist/build`, para no chocar con una app abierta, y sin las carpetas de
-  quien compila en los mensajes ni en la ruta de los símbolos.
+  quien compila en los mensajes ni en la ruta de los símbolos. Las variables `RUSTFLAGS` de quien
+  compila no se usan: anularían las protecciones de `.cargo/config.toml`.
 
 ## 5. Núcleo del terminal (Fase 2)
 
@@ -1292,7 +1303,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 ## 10. Calidad y flujo de trabajo
 
 - `cargo xtask ci` = longitud de los archivos + `fmt --check` + `clippy --workspace
-  --all-targets -D warnings` + el mismo `clippy` de la app en *release* + `test --workspace` +
+  --all-targets -D warnings` + el mismo `clippy` de la app y del instalador en *release* + `test --workspace` +
   `cargo deny check` + `cargo xtask shaders --check` (shaders precompilados al día) + `cargo xtask
   icons --check` (`.ico` y `.res` al día, desde el 3.3a). Obligatorio en verde antes de cada commit.
 - **Archivos pequeños, una responsabilidad por archivo.** Ningún `.rs` pasa de 500 líneas (lo

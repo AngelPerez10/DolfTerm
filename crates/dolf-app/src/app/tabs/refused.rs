@@ -32,7 +32,9 @@ impl Terminal {
         let content = TabContent::NewSession(view);
         if self.tabs.get(tab).is_some_and(|tab| tab.panes().len() > 1) {
             // Split meanwhile: the other panes stay, and the view goes to a tab of its own.
-            let _ = self.tabs.new_view(content);
+            if self.tabs.new_view(content).is_none() {
+                warn!("no room for the view: what the user wrote is lost");
+            }
             return Some(self.close_pane(window, tab, pane));
         }
         let active = self.tabs.active().is_some_and(|other| other.id == tab);

@@ -11,6 +11,7 @@ use tracing::{debug, info, warn};
 use super::list::{MAX_TABS, Tabs};
 use super::starter::{Launched, Start, spawn_starter};
 use super::tab::{Tab, TabContent, TabId};
+use super::unread::Unread;
 use crate::agent_cli::AgentStart;
 use crate::app::views::{self, NewSessionState};
 use crate::app::{Fatal, StartError, Terminal, with_session};
@@ -117,7 +118,7 @@ impl Terminal {
         let with_agent = agent.is_some();
         if with_agent && let Some(pane) = self.tabs.pane_mut(id, pane) {
             pane.asked = Some(Box::new(view));
-            pane.agent_since = Some(Instant::now());
+            pane.unread = Some(Unread::new(Instant::now()));
         }
         let started = spawn_starter(
             &self.shared,
@@ -130,7 +131,8 @@ impl Terminal {
         );
         if let Err(err) = started {
             warn!(error = %err, "terminal not opened");
-            return self.remove_tab(window, id);
+            let back = self.take_back(window, pane, &StartError::NoThread);
+            return back.unwrap_or_else(|| self.remove_tab(window, id));
         }
         info!(
             tab = id.0,

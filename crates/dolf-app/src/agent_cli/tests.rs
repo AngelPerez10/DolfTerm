@@ -199,6 +199,20 @@ fn the_first_folder_of_the_path_wins() {
     assert!(!can_start("codex", &Computer::with(&["npm", "old"], &odd)));
     let odd = [(r"npm\codex.bat", NPM), files[3]];
     assert!(!can_start("codex", &Computer::with(&["npm", "old"], &odd)));
+    // Nor one that PowerShell alone would run, nor what is beside it.
+    let odd = [(r"npm\codex.ps1", ""), files[3]];
+    assert!(!can_start("codex", &Computer::with(&["npm", "old"], &odd)));
+    let odd = [(r"old\codex.ps1", ""), files[3]];
+    assert!(!can_start("codex", &Computer::with(&["old"], &odd)));
+    // Where there are both, `cmd` and PowerShell run the `.bat`.
+    let odd = [files[0], files[1], files[2], (r"npm\codex.bat", "")];
+    let pc = Computer::with(&["npm", "nodejs"], &odd);
+    assert!(!can_start("codex", &pc));
+    // npm writes three files that run the same.
+    let npm = [files[0], files[1], files[2], (r"npm\codex.ps1", "")];
+    let pc = Computer::with(&["npm", "nodejs"], &npm);
+    let started = pc.start("codex", Permissions::Settings, "");
+    assert_eq!(started, [r".\nodejs\node.exe", &script]);
 }
 
 #[test]

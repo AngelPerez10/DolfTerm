@@ -11,6 +11,7 @@ use tracing::debug;
 use super::{FieldId, Focus};
 use crate::app::search::{BarKey, bar_key};
 use crate::app::tabs::Tab;
+use crate::app::views::NewSessionState;
 use crate::app::{Terminal, merge};
 use crate::host::ClipboardRead;
 
@@ -90,7 +91,12 @@ impl Terminal {
     fn field_edited(&mut self, id: FieldId) -> Control {
         match id {
             FieldId::Search => self.search_edited(),
-            FieldId::Sidebar | FieldId::Prompt => self.redraw(),
+            FieldId::Prompt => {
+                let view = self.tabs.active_mut().and_then(Tab::new_session_mut);
+                view.into_iter().for_each(NewSessionState::on_prompt_edited);
+                self.redraw()
+            }
+            FieldId::Sidebar => self.redraw(),
         }
     }
 
