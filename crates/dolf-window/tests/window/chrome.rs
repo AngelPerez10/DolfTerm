@@ -1,6 +1,6 @@
 //! Windows with the custom frame, and their messages.
 
-use dolf_window::{ChromeRegions, RectPx, Window, WindowEvent, WindowOptions};
+use dolf_window::{ChromeRegions, RectPx, Show, Window, WindowEvent, WindowOptions};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
@@ -36,7 +36,7 @@ pub(super) fn chrome_options() -> WindowOptions {
     WindowOptions {
         title: "dolf-window chrome test".into(),
         client_dip: CHROME_DIP,
-        visible: false,
+        show: Show::Hidden,
         custom_frame: true,
         icon_resource: None,
         test_commands: false,

@@ -28,13 +28,23 @@ impl WindowError {
     }
 }
 
+/// How a window is shown when it is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Show {
+    Hidden,
+    /// In front and with the focus.
+    Active,
+    /// Without taking the focus from the window that has it.
+    Inactive,
+}
+
 /// How to create a [`Window`].
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
     pub title: String,
     /// Client-area size in DIP; scaled by the DPI of the monitor the window opens on.
     pub client_dip: (u32, u32),
-    pub visible: bool,
+    pub show: Show,
     /// The app draws the title bar: the system caption is removed (the client area reaches the
     /// top of the window), `WM_NCHITTEST` answers with [`Window::set_chrome_regions`] (with
     /// `HTMAXBUTTON` for Snap Layouts), the caption buttons report `CaptionHover` and

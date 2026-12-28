@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use dolf_window::{App, Control, KeyMods, Window, WindowEvent, WindowOptions, run};
+use dolf_window::{App, Control, KeyMods, Show, Window, WindowEvent, WindowOptions, run};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -25,7 +25,7 @@ pub(super) fn hidden_options() -> WindowOptions {
     WindowOptions {
         title: "dolf-window test".into(),
         client_dip: (400, 300),
-        visible: false,
+        show: Show::Hidden,
         custom_frame: false,
         icon_resource: None,
         test_commands: false,

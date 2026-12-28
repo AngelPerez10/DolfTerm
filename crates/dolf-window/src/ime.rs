@@ -180,7 +180,7 @@ pub(crate) fn set_area(hwnd: HWND, x: i32, y: i32, line_height: i32) {
 #[cfg(test)]
 mod tests {
     use super::{MAX_COMPOSITION_CHARS, composition_from_utf16_units, result_from_utf16_units};
-    use crate::{Window, WindowOptions};
+    use crate::{Show, Window, WindowOptions};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::UI::Input::Ime::GCS_COMPSTR;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -231,7 +231,7 @@ mod tests {
         let window = Window::create(&WindowOptions {
             title: "dolf-window test".into(),
             client_dip: (100, 100),
-            visible: false,
+            show: Show::Hidden,
             custom_frame: false,
             icon_resource: None,
             test_commands: false,

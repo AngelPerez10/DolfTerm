@@ -6,7 +6,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dolf_window::{App, Control, Window, WindowEvent, WindowOptions, run};
+use dolf_window::{App, Control, Show, Window, WindowEvent, WindowOptions, run};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -154,7 +154,7 @@ fn invalid_options_are_rejected() {
     let zero = WindowOptions {
         title: String::new(),
         client_dip: (0, 300),
-        visible: false,
+        show: Show::Hidden,
         custom_frame: false,
         icon_resource: None,
         test_commands: false,
@@ -163,7 +163,7 @@ fn invalid_options_are_rejected() {
     let nul = WindowOptions {
         title: "a\0b".into(),
         client_dip: (400, 300),
-        visible: false,
+        show: Show::Hidden,
         custom_frame: false,
         icon_resource: None,
         test_commands: false,

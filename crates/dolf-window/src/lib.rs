@@ -22,4 +22,4 @@ pub use mouse::WheelLines;
 pub use run::{App, run};
 pub use shortcut::create_shortcut;
 pub use waker::Waker;
-pub use window::{Window, WindowError, WindowOptions, wheel_scroll_lines};
+pub use window::{Show, Window, WindowError, WindowOptions, wheel_scroll_lines};
