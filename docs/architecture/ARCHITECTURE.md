@@ -67,7 +67,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 
 | Crate | Responsabilidad | `unsafe` | Fase |
 |---|---|---|---|
-| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. Desde el 3.4, `paths::data_dir` (`%LOCALAPPDATA%\DolfTerm`), `fsutil` (`read_bounded`, lectura acotada; `write_atomic`, temporal en la misma carpeta y `rename`) y `git::branch_of` (rama desde `.git/HEAD`, S23). Desde el estado de agentes, `process` (`snapshot_processes`, `find_descendant`, `process_creation_time`; S25, §4.13). | Sí | 1-2, 3.2a, 3.4, estado de agentes |
+| `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. Desde el 3.4, `paths::data_dir` (`%LOCALAPPDATA%\DolfTerm`), `fsutil` (`read_bounded`, lectura acotada; `write_atomic`, temporal en la misma carpeta y `rename`) y `git::branch_of` (rama desde `.git/HEAD`, S23). Desde el estado de agentes, `process` (`snapshot_processes`, `find_descendant`, `process_creation_time`; S25, §4.13). Para `dolf-project`, `git::git_dir`, `git::is_on_drive` y `drives::is_fixed`. | Sí | 1-2, 3.2a, 3.4, estado de agentes |
 | `dolf-conpty` | Wrapper seguro de ConPTY: crear pseudoconsola, lanzar proceso, pipes, resize, espera de salida, cierre ordenado. | Sí | 2 |
 | `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). Desde el estado de agentes, `Progress`, `ProgressReport` y el análisis de `OSC 9;4` en el `OscGuard` (§4.13). Desde el 3.3b-2, `search`: búsqueda literal por porciones (`LiteralPattern`, `SearchScan`, `visible_matches`, `show_match`; §4.15). | No | 2, 3.2a, estado de agentes, 3.3b-2 |
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. Desde el estado de agentes, `SessionEvent::Progress` (`OSC 9;4`, coalescido en un `ProgressReport`: el último valor y si alguno era de trabajo) y `Session::take_progress` (§4.13). | No | 2, estado de agentes |
@@ -81,6 +81,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `tools/dolf-setup` (binario `dolfterm-setup`) | Instalador y desinstalador por usuario (§4.21, S32); la app va dentro. Usa `create_shortcut`, `ask` y `show_info` de `dolf-window`. | No | 6, adelantado |
 | `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
+| `dolf-project` | De una carpeta: raíz del repositorio, rama, lo que cambió desde el último commit y lenguaje (§4.17, S29). Sólo lee y nunca lanza `git`. Todavía no lo usa la app. | No | 3.5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
 | `xtask` | Automatización: `ci`, `bench`, `shaders` e `icons` (genera el `.ico` y el `.res` del icono, §4.11). | No | 1, 3.3a |
@@ -615,6 +616,38 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   tests nunca leen los registros del usuario.
 - **Límites conocidos**: Claude Code no escribe los límites del plan en sus registros, así que no
   se muestran; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
+
+### 4.17 Datos del proyecto (hito 3.5)
+
+`dolf-project` lee lo que dirá la cabecera de un proyecto. `read(carpeta, usuario, límites, parar)`
+es síncrona, para un hilo de trabajo, y devuelve un `Project`: raíz, rama, `Changes` y lenguaje.
+
+- **Cambios**: lo mismo que `git diff --shortstat HEAD`. Cuentan los archivos rastreados, con y sin
+  *stage*; un renombrado es uno solo. Antes del primer commit se compara con nada, donde `git` da
+  un error.
+- **Cómo** (D101, D102): `index` y `tree` recorren a la vez el índice y el último commit, `folders`
+  lista cada carpeta una vez y `compare` los une. Un archivo con el tamaño y la fecha que guardó el
+  índice no se abre; los demás se convierten como lo haría `git` (`attributes`, `content`) y se
+  compara su hash. Sólo de los que cambiaron se cuentan líneas (`renames`, `lines`).
+- **Topes** (`Limits`): 1 000 archivos, 16 MiB entre las dos versiones y 2 s. Al pasar uno, o si algo
+  no se puede saber, el resultado es parcial (`lines: None`): los archivos que seguro cambiaron, que
+  pueden ser menos de los que hay y contar dos veces un renombrado. Con `parar` no hay resultado.
+- **Filtros externos** (D103): nunca se ejecutan. De Git LFS basta el tamaño: si es otro, cambió el
+  puntero, que son dos líneas; si es el mismo no se sabe, y el resultado es parcial. Con cualquier
+  otro filtro, también. Un filtro sin programa configurado no hace nada, como en `git`.
+- **Configuración**: la de la instalación de Git, la del usuario y la del repositorio
+  (`UserFiles`). Hace falta la primera porque Git para Windows activa ahí `core.autocrlf`.
+- **Lenguaje**: el manifiesto más cercano, desde la carpeta hasta la raíz del repositorio; sin
+  repositorio, sólo la carpeta. En una misma carpeta: `Cargo.toml`, `go.mod`, `pyproject.toml`,
+  `requirements.txt`, `tsconfig.json` y `package.json`, que va al final porque muchos proyectos de
+  otros lenguajes lo tienen para sus herramientas. Sólo se mira si existe.
+- **Medidas** (*release*, disco local): 20 000 archivos sin cambios, unos 60 ms (`git`, unos 400);
+  este repositorio, unos 30 ms. Retiene unos 0,3 MiB tras 40 lecturas y como mucho 1,1 MiB tras 1 000. Un
+  ejecutable mínimo crece 0,6 MiB.
+- **Límites conocidos**: no se leen los archivos de `include.path`; no hay cambios (`None`) con
+  SHA-256, `reftable` ni `core.splitIndex`; tampoco con `packs` en una unidad extraíble o de red. Lo
+  que hay detrás de un enlace no se mira. Un submódulo con `ignore = none` no cuenta sus archivos sin
+  rastrear. Donde la respuesta no es la de `git`: D103.
 
 ### 4.18 Integración de shell
 
@@ -1289,6 +1322,21 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     (la vista la muestra antes de lanzarlo), y `cmd` busca los programas primero en su carpeta; y
     un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:
     `what_is_not_a_folder_of_this_computer_is_ignored`, `a_report_must_end_well_and_be_short`.
+- **Datos del proyecto (hito 3.5)**:
+  - **S29 — Un repositorio ajeno**: la carpeta puede venir de cualquiera y basta con entrar en ella
+    para leerla. No se ejecuta nada de su configuración (filtros, `core.fsmonitor`, `textconv`,
+    *hooks*) ni se lanza `git`. Nada lleva a la red: la carpeta, `gitdir:`, `commondir`,
+    `alternates` y `core.attributesFile` sólo valen con letra de unidad, `include.path` no se sigue,
+    ningún enlace se cruza, lo que está sólo en la nube no se abre y un objeto que falta no se pide.
+    Una ruta del índice con `..`, `:`, un dispositivo o una ruta absoluta no se busca en el disco. No
+    se escribe nada: ni el índice ni un `.lock`. Todo tiene tope: índice (64 MiB), ruta, objetos,
+    diferencias encadenadas, atributos, carpetas abiertas, submódulos (3 niveles) y tiempo. Los
+    packs se mapean sólo en unidades fijas, porque quitar la unidad terminaría el proceso. Un pánico
+    de `gix-pack` se queda en un resultado sin cambios. `Debug`, errores y logs no llevan rutas,
+    ramas ni contenido (D24). Límites que quedan, como en D61: una letra puede ser de red si el
+    usuario la asignó así, y un enlace cambiado entre mirarlo y abrirlo se sigue. Tests: los de
+    `tests/git/hostile.rs`, como `no_program_of_the_settings_is_ever_run`,
+    `nothing_leads_out_of_this_computer`, `nothing_is_written` y `nothing_damaged_makes_it_panic`.
 - **Instalador (S32)**: sólo escribe donde el usuario ya puede; el manifiesto dice `asInvoker`, así
   que Windows no pide administrador por llamarse *setup*. Lleva las mismas mitigaciones que la app:
   se ejecuta desde la carpeta de descargas, donde cualquiera puede haber dejado una DLL. No descarga
@@ -1338,17 +1386,17 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | # | Fecha | Decisión | Motivo |
 |---|---|---|---|
 | D1 | 2026-11-24 | Rust stable 1.100.0, edición 2024, MSVC | Toolchain instalado y actual |
-| D12 | 2026-11-24 | Sólo Windows 11 22H2+ (build ≥ 22621); se elimina Windows 10 | Decisión del usuario. 22H2 es el primer build con `DWMWA_SYSTEMBACKDROP_TYPE`, Cascadia Mono incluida y ConPTY más maduro |
 | D2 | 2026-11-24 | `alacritty_terminal` encapsulado en `dolf-term` | §4.1 |
 | D3 | 2026-11-24 | Hilos + canales `std`, sin `tokio` en el núcleo | §4.3 |
 | D4 | 2026-11-24 | `windows-sys` + `winreg` para FFI | §4.2 |
 | D5 | 2026-11-24 | Sin Job Object con kill-on-close | §5.2 |
 | D6 | 2026-11-24 | `OscGuard` propio (64 KiB) | `vte` std no acota OSC (verificado en el código fuente) |
 | D7 | 2026-11-24 | Framework UI: spike GPUI vs D3D11 propio al inicio de la Fase 3 (preferencia GPUI) — **sustituida por D25** | §4.8 y referencia visual |
-| D10 | 2026-11-24 | Tipografía UI: Inter (OFL) en lugar de SF Pro | Licencia de SF Pro limitada a plataformas Apple |
-| D11 | 2026-11-24 | Barra de título propia con botones nativos de Windows a la derecha (no semáforo de macOS) | Convención de la plataforma y Snap Layouts |
 | D8 | 2026-11-24 | Sólo dependencias permisivas | Licencia del proyecto sin decidir |
 | D9 | 2026-11-24 | Sin Codex; implementación y revisión con subagentes Claude | Decisión del usuario |
+| D10 | 2026-11-24 | Tipografía UI: Inter (OFL) en lugar de SF Pro | Licencia de SF Pro limitada a plataformas Apple |
+| D11 | 2026-11-24 | Barra de título propia con botones nativos de Windows a la derecha (no semáforo de macOS) | Convención de la plataforma y Snap Layouts |
+| D12 | 2026-11-24 | Sólo Windows 11 22H2+ (build ≥ 22621); se elimina Windows 10 | Decisión del usuario. 22H2 es el primer build con `DWMWA_SYSTEMBACKDROP_TYPE`, Cascadia Mono incluida y ConPTY más maduro |
 | D13 | 2026-11-24 | Memoria por sesión en reposo: presupuesto ≤ 6 MiB en las Fases 1-2 (antes ≤ 3 MiB) | Medido 5,2 MiB a 120 columnas: buffer de sync de `vte` 2,01 MiB (reserva anticipada), caché de filas de `alacritty_terminal` ~2,9 MiB (la activa el `ESC[2J` inicial de ConPTY), DolfTerm ~0,4 MiB. Sin fork ni filtrar `ESC[2J` (riesgo semántico). Fase 6: proponer cambios upstream (con permiso del usuario) para volver a ≤ 3 MiB |
 | D14 | 2026-11-24 | Parser ASCII ≥ 60 MB/s (antes ≥ 200); throughput ConPTY sólo informativo, se acota `session_overhead_pct` ≤ 10 % | El parser lo limita el motor (scroll/historial de alacritty; ~168 MB/s sin scrollback) y aun así supera con creces lo que entrega ConPTY. El throughput extremo a extremo lo limita conhost (~1,5 MB/s con `cmd /c type`, escrituras de ~80 bytes); lo que controla DolfTerm es su sobrecoste sobre ese techo |
 | D15 | 2026-11-24 | `OscGuard` con estado `EscSent` y emisión de `ESC \` al descartar | Cierra un bypass del guard y evita que una OSC descartada deje a `vte` a mitad de secuencia (hallazgos críticos de la Tarea 10) |
@@ -1391,8 +1439,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D52 | 2026-11-26 | Enrutado de eventos por id de sesión y del ratón por quien recibió la pulsación | Una pestaña en segundo plano no fuerza frames de terminal y un arrastre no cambia de dueño a mitad |
 | D53 | 2026-11-26 | Gancho de comando de prueba sólo en debug; el bench de release usa un clic a la ventana propia | Los modificadores se leen con `GetKeyState`, de modo que un atajo no puede enviarse con `PostMessage`; el clic no inyecta entrada global |
 | D54 | 2026-11-26 | Presupuesto `gui_per_tab_private_mib` ≤ 8 MiB, medido en un lanzamiento propio | Medido 5,3 a 5,9 MiB; sólo es la pestaña (sesión + terminal), sin hijos |
-| D56 | 2026-11-26 | Un único dispositivo Direct2D por `Gpu` (`Gpu::d2d`, perezoso), compartido por los dos atlas y la UI; los atlas mantienen `ClearResources(0)` | Medido: ~1,3 MiB menos en reposo (mediana 55,98 frente a 57,27 MiB; 55,6-57,0 frente a 57,1-57,6). `ClearResources(0)` vacía también las cachés de la UI, que se rehacen en el mismo frame: CPU sólo en frames con glifos nuevos, sin memoria extra en reposo |
 | D55 | 2026-11-26 | Cerrar pestaña con `Ctrl+Shift+W` (E3) y el 3.3 partido en 3.3a y 3.3b (E4) | `Ctrl+W` pertenece a la shell; el chrome y las pestañas se pueden usar antes que los paneles divididos y la búsqueda |
+| D56 | 2026-11-26 | Un único dispositivo Direct2D por `Gpu` (`Gpu::d2d`, perezoso), compartido por los dos atlas y la UI; los atlas mantienen `ClearResources(0)` | Medido: ~1,3 MiB menos en reposo (mediana 55,98 frente a 57,27 MiB; 55,6-57,0 frente a 57,1-57,6). `ClearResources(0)` vacía también las cachés de la UI, que se rehacen en el mismo frame: CPU sólo en frames con glifos nuevos, sin memoria extra en reposo |
 | D57 | 2026-11-26 | Enmiendas E7-E11 de la spec: el 3.4 antes que el 3.3b; prompt no editable hasta el 3.3b (Intro = Open terminal, Esc cierra); `+`/`Ctrl+Shift+T`/New session abren la vista; textos de la UI en inglés («No agent data yet»); rama desde `.git/HEAD` sin `gix` | Decisión del usuario: ver pronto las vistas del prototipo. El campo de texto con IME es del 3.3b y `gix` de la cabecera de proyecto del 3.5; leer `HEAD` basta para mostrar la rama sin dependencias nuevas |
 | D58 | 2026-11-26 | `Tab` con `TabContent::{Terminal, NewSession, Usage}` en `dolf-app`; Open terminal convierte la vista en terminal en el mismo sitio y con el mismo `TabId` | Una vista no necesita sesión, grid ni teclado: no cuesta memoria de terminal y ninguna tecla puede llegar a un PTY por error. El nombre `TabContent` evita la confusión con el `TabKind` de visualización de `dolf-ui` |
 | D59 | 2026-11-26 | `state.toml` con un único escritor (`dolf-state`, canal que se queda con la instantánea más reciente, unido al cerrar); `dolf-config` depende de `dolf-platform` para `read_bounded`/`write_atomic` | Dos guardados seguidos en hilos sueltos podían terminar en otro orden y dejar el estado antiguo. La dependencia no crea ciclos |
@@ -1436,5 +1484,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D97 | 2026-12-28 | Las coincidencias guardan números de línea que no cambian, contados por la dirección de las celdas de la fila más nueva del historial | Con el historial lleno, un índice desde la línea más antigua cambia con cada línea nueva. El motor no expone cuántas tira y no se mantiene un *fork*; guardar líneas de más para contarlas costaría memoria. Depende de un detalle del motor (versión fijada) y un test de propiedades lo vigila |
 | D99 | 2026-12-28 | El prompt de New session es un argumento del ejecutable del agente, no texto escrito en una shell ni una orden de `cmd`; con npm se ejecuta `node` y el script en vez del `.cmd` | Es la única forma en que ninguna shell interpreta lo escrito. Entrecomillar para `cmd` no lo garantiza, y escribirlo en la shell depende de cuál sea y de si ya está lista |
 | D100 | 2026-12-28 | Sólo se lanzan desde New session los agentes con la línea de órdenes comprobada (Claude Code y Codex); los demás se ven en el menú, con la nota de abrirlos desde una terminal. Permisos iniciales: preguntar | Una opción supuesta podría dar más permisos de los que dice la vista. Los permisos no se recuerdan, para que el acceso completo sea siempre una elección de ese momento |
+| D101 | 2026-12-28 | `dolf-project` usa subcrates de `gix` (`gix-pack`, `gix-object`, `gix-hash`, `gix-attributes`, `gix-imara-diff`, `gix-zlib`, `gix-validate`), no `gix` entero | Con las mínimas *features*, `gix` traía unos 90 crates nuevos a la app; así son unos 40. Además abre por su cuenta lo que dicen `alternates` y la configuración, también en la red (S29). Por eso son propios el recorrido de objetos sueltos, las referencias y la configuración |
+| D102 | 2026-12-28 | Lector propio del índice en vez de `gix-index` 0.59 | Comprobado con índices hechos a mano: uno de 1,4 MB con la extensión `TREE` muy anidada desborda la pila y termina el proceso, y uno de 1,3 MB en versión 4 pide 4 GB pese a su límite de memoria. El propio guarda el archivo y una ruta |
+| D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Con `diff.algorithm` `histogram` o `patience` las líneas pueden variar un poco; con el de fábrica y `minimal` son las mismas |
 | D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
 | D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |
