@@ -1,0 +1,258 @@
+//! Where things go: narrow panes, scroll, hits and degenerate sizes.
+
+use dolf_render::{LogoId, RectF};
+
+use super::{NARROW, WIDE, assert_all_inside, centre, draw_checked, record, rect_inside, state};
+use crate::chrome::recorder::Op;
+use crate::chrome::theme::TOOLTIP_BG;
+use crate::views::usage::layout::visible;
+use crate::views::usage::{
+    Provider, Range, UsageData, UsageHit, UsageLayout, UsageLimit, UsageRecord, clamp_scroll,
+    fixture, view_summary,
+};
+
+#[test]
+fn tooltip_is_clamped_inside_the_pane() {
+    let mut shown = 0;
+    let d = fixture();
+    let st0 = state(Range::All);
+    let s = view_summary(&d, &st0);
+    for pane in [
+        NARROW,
+        WIDE,
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 800.0,
+            h: 500.0,
+        },
+    ] {
+        let l0 = UsageLayout::compute(pane, &s, &st0);
+        let max = clamp_scroll(f32::MAX, l0.content_h, pane.h);
+        for scroll in [0.0, max / 2.0, max] {
+            for model in 0..d.models.len() {
+                let mut st = st0.clone();
+                st.scroll = scroll;
+                st.hover = Some(UsageHit::Model(model));
+                let lay = UsageLayout::compute(pane, &s, &st);
+                let c = draw_checked(&lay, &s, &d, &st);
+                assert_all_inside(&c, pane);
+                // The tooltip is there whenever its row is.
+                let row_shown = lay
+                    .model_rows
+                    .iter()
+                    .any(|(idx, row)| *idx == model && visible(pane, *row));
+                let tip = c.fills().find(|(_, col)| *col == TOOLTIP_BG);
+                if row_shown {
+                    shown += 1;
+                    let (tip_r, _) =
+                        tip.unwrap_or_else(|| panic!("no tooltip for {model} in {pane:?}"));
+                    assert!(rect_inside(tip_r, pane));
+                } else {
+                    assert!(tip.is_none());
+                }
+            }
+        }
+    }
+    assert!(shown > 10, "{shown} tooltips");
+}
+
+#[test]
+fn narrow_usage_layout_stacks_and_stays_inside() {
+    let d = fixture();
+    let st0 = state(Range::Days7);
+    let s = view_summary(&d, &st0);
+    let l = UsageLayout::compute(NARROW, &s, &st0);
+    // KPIs in rows of two, two and one, the last one as wide as the row.
+    assert!((l.kpis[0].y - l.kpis[1].y).abs() < f32::EPSILON);
+    assert!(l.kpis[2].y >= l.kpis[0].y + 140.0);
+    assert!((l.kpis[0].x - l.kpis[2].x).abs() < f32::EPSILON);
+    assert!((l.kpis[0].h - 140.0).abs() < f32::EPSILON);
+    assert!(l.kpis[4].y > l.kpis[3].y && (l.kpis[4].w - l.tokens.head.w).abs() < 0.01);
+    // Rows stacked.
+    assert!(l.heat.head.y >= l.tokens.body.y + l.tokens.body.h);
+    assert!(l.agents.head.y >= l.models.body.y + l.models.body.h);
+    // 32 DIP side margins.
+    assert!((l.kpis[0].x - (NARROW.x + 32.0)).abs() < f32::EPSILON);
+    assert!(l.content_h > NARROW.h);
+
+    let max = clamp_scroll(1e9, l.content_h, NARROW.h);
+    assert!(max > 0.0);
+    for scroll in [0.0, max / 3.0, max] {
+        for hover in [None, Some(UsageHit::Model(0)), Some(UsageHit::Agent(0))] {
+            let mut st = st0.clone();
+            st.scroll = scroll;
+            st.hover = hover;
+            let c = record(NARROW, &s, &d, &st);
+            assert!(c.ops.len() > 10);
+            assert_all_inside(&c, NARROW);
+        }
+    }
+    // In between: rows of three and two that fill the width.
+    let mid = UsageLayout::compute(RectF { w: 700.0, ..WIDE }, &s, &st0);
+    assert!((mid.kpis[0].y - mid.kpis[2].y).abs() < f32::EPSILON);
+    assert!(mid.kpis[3].y > mid.kpis[2].y);
+    for last in [mid.kpis[2], mid.kpis[4]] {
+        assert!((last.x + last.w - (WIDE.x + 700.0 - 32.0)).abs() < 0.01);
+    }
+    // Wide: every KPI in a row and the rows side by side.
+    let w = UsageLayout::compute(WIDE, &s, &st0);
+    assert!((w.kpis[0].y - w.kpis[4].y).abs() < f32::EPSILON);
+    assert!((w.tokens.head.y - w.heat.head.y).abs() < f32::EPSILON);
+    assert!((w.models.head.y - w.agents.head.y).abs() < f32::EPSILON);
+}
+
+#[test]
+fn scroll_is_clamped() {
+    assert!(clamp_scroll(-5.0, 2000.0, 700.0).abs() < f32::EPSILON);
+    assert!((clamp_scroll(1e9, 2000.0, 700.0) - 1300.0).abs() < f32::EPSILON);
+    assert!((clamp_scroll(200.0, 2000.0, 700.0) - 200.0).abs() < f32::EPSILON);
+    assert!(clamp_scroll(50.0, 500.0, 700.0).abs() < f32::EPSILON);
+    assert!(clamp_scroll(f32::NAN, 2000.0, 700.0).abs() < f32::EPSILON);
+    assert!(clamp_scroll(10.0, f32::NAN, 700.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn range_segment_hits() {
+    let d = fixture();
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    for pane in [WIDE, NARROW] {
+        let l = UsageLayout::compute(pane, &s, &st);
+        let ranges: Vec<Range> = l.segments.iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            ranges,
+            [Range::Days7, Range::Days30, Range::Days90, Range::All]
+        );
+        for (range, r) in l.segments {
+            assert!(r.w > 0.0);
+            assert_eq!(l.hit(centre(r)), Some(UsageHit::Range(range)));
+        }
+        assert_eq!(l.hit(centre(l.esc)), Some(UsageHit::Esc));
+        assert_eq!(l.hit((pane.x + 1.0, pane.y + 1.0)), None);
+    }
+}
+
+#[test]
+fn model_rows_are_capped_with_a_more_row() {
+    let mut d = fixture();
+    let n = d.models.len();
+    for i in 0..4 {
+        d.models.push((format!("extra-{i}"), Provider::Other));
+        d.records.push(UsageRecord {
+            days_ago: 0,
+            weekday: 0,
+            hour: 1,
+            agent: 0,
+            model: n + i,
+            input: 10,
+            cached_input: 0,
+            output: 1,
+            turns: 1,
+            tasks: 1,
+            ms: 1,
+            cost_nano: 1,
+            unpriced: 0,
+        });
+    }
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    let lay = UsageLayout::compute(WIDE, &s, &st);
+    assert_eq!(lay.model_rows.len(), 6);
+    let c = record(WIDE, &s, &d, &st);
+    let more = s.models.len() - 6;
+    assert!(c.has_text(&format!("{more} more")));
+}
+
+#[test]
+fn degenerate_panes_and_huge_values_are_safe() {
+    let huge = UsageData {
+        agents: vec![
+            ("a".repeat(300), LogoId::Claude),
+            ("b".into(), LogoId::Grok),
+        ],
+        models: vec![
+            ("m".repeat(300), Provider::Anthropic),
+            ("n".into(), Provider::Google),
+        ],
+        records: (0..4)
+            .map(|i| UsageRecord {
+                days_ago: i,
+                weekday: u8::try_from(i).unwrap(),
+                hour: 23,
+                agent: usize::from(i % 2),
+                model: usize::from(i % 2),
+                input: u64::MAX,
+                cached_input: u64::MAX,
+                output: u64::MAX,
+                turns: u32::MAX,
+                tasks: u32::MAX,
+                ms: u64::MAX,
+                cost_nano: u64::MAX,
+                unpriced: u32::MAX,
+            })
+            .collect(),
+        limits: (0..3)
+            .map(|agent| UsageLimit {
+                agent,
+                window: "w".repeat(300),
+                used_permille: u32::MAX / 2,
+                resets: "r".repeat(300),
+            })
+            .collect(),
+    };
+    let panes = [
+        RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        },
+        RectF {
+            x: 10.0,
+            y: 10.0,
+            w: 1.0,
+            h: 1.0,
+        },
+        RectF {
+            x: 0.0,
+            y: 44.0,
+            w: 40.0,
+            h: 900.0,
+        },
+        RectF {
+            x: 0.0,
+            y: 44.0,
+            w: 1500.0,
+            h: 30.0,
+        },
+        NARROW,
+        WIDE,
+    ];
+    for d in [huge, UsageData::default(), fixture()] {
+        for range in [Range::Days7, Range::Days30, Range::Days90, Range::All] {
+            for empty in [false, true] {
+                for pane in panes {
+                    let mut st = state(range);
+                    st.empty = empty;
+                    st.agent = Some(0);
+                    let s = view_summary(&d, &st);
+                    let l = UsageLayout::compute(pane, &s, &st);
+                    assert!(l.content_h.is_finite() && l.content_h >= 0.0);
+                    for scroll in [0.0, f32::MAX, -1.0, f32::NAN] {
+                        st.scroll = clamp_scroll(scroll, l.content_h, pane.h);
+                        st.hover = Some(UsageHit::Model(0));
+                        let c = record(pane, &s, &d, &st);
+                        assert_all_inside(&c, pane);
+                        // Long names are cut by `Canvas::text` within their rectangle.
+                        for op in &c.ops {
+                            if let Op::Text { r, drawn, .. } = op {
+                                assert!(*drawn <= r.w.max(0.0) + 0.001);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

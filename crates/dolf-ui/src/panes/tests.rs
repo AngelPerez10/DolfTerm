@@ -1,3 +1,4 @@
+use super::drag::DRAG_TRIALS;
 use super::*;
 
 const A: PaneId = PaneId(1);

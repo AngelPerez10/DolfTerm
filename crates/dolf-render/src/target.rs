@@ -23,7 +23,9 @@ use crate::RenderError;
 use crate::gpu::{Gpu, hresult_bits, map_err};
 
 pub use offscreen::Offscreen;
-pub(crate) use offscreen::{flag_bits, read_texture_rgba};
+pub(crate) use offscreen::flag_bits;
+#[cfg(feature = "test-support")]
+pub(crate) use offscreen::read_texture_rgba;
 pub use surface::Surface;
 
 /// Pixel format of every render target view of this crate (non-sRGB, see the module docs).
