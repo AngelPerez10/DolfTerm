@@ -5,11 +5,11 @@ use gix_imara_diff::{Algorithm, Diff, InternedInput};
 use crate::error::{Error, Result};
 
 /// Lines of both texts, without the ones they start and end with alike. Comparing them cannot be
-/// cancelled: this many take under half a second.
-const MAX_LINES: u32 = 200_000;
+/// cancelled: this many take 0.3 seconds at most.
+const MAX_LINES: u32 = 100_000;
 /// The same for the algorithms that git does not use by default, whose time may grow with the
 /// square of the lines: the settings of a hostile repository can ask for one.
-const MAX_LINES_OTHERS: u32 = 20_000;
+const MAX_LINES_OTHERS: u32 = 12_000;
 
 /// The lines added and removed from `old` to `new`.
 pub(crate) fn count(old: &[u8], new: &[u8], algorithm: Algorithm) -> Result<(u32, u32)> {
