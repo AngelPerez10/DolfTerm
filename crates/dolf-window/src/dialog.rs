@@ -1,12 +1,13 @@
 //! Modal message boxes: owned by the window ([`Window::confirm`], [`Window::notify`]) or
-//! ownerless ([`show_error`]).
+//! ownerless ([`show_error`], [`show_info`], [`ask`]).
 
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDOK, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL,
-    MB_SETFOREGROUND, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE, MessageBoxW,
+    IDOK, IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING,
+    MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNO, MESSAGEBOX_RESULT, MESSAGEBOX_STYLE,
+    MessageBoxW,
 };
 use windows::core::PCWSTR;
 
@@ -65,4 +66,19 @@ impl Window {
 /// after it is gone). Blocks until the user dismisses it. NULs end each string.
 pub fn show_error(caption: &str, text: &str) {
     let _ = message_box(None, caption, text, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+}
+
+/// Shows a modal information box with no owner window. Blocks until the user dismisses it. NULs
+/// end each string.
+pub fn show_info(caption: &str, text: &str) {
+    let style = MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND;
+    let _ = message_box(None, caption, text, style);
+}
+
+/// Asks a yes or no question with a modal box with no owner window. `false` also if it could not
+/// be shown. Blocks until the user answers. NULs end each string.
+#[must_use]
+pub fn ask(caption: &str, text: &str) -> bool {
+    let style = MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND;
+    message_box(None, caption, text, style) == IDYES
 }

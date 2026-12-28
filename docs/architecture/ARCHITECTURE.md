@@ -79,6 +79,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). Desde el 3.3b-2, `fields` (foco y enrutado de los campos de texto), `search` (barra e hilo `dolf-search`) y `tooltip` (§4.15). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1, 3.3b-2 |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
+| `tools/dolf-setup` (binario `dolfterm-setup`) | Instalador y desinstalador por usuario (§4.21, S32); la app va dentro. Usa `create_shortcut`, `ask` y `show_info` de `dolf-window`. | No | 6, adelantado |
 | `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
@@ -642,6 +643,29 @@ donde está la shell, no donde arrancó, y la sidebar agrupa por la carpeta real
 - **Apagarlo**: `shell_integration = false` en `config.toml`. Quita también el gancho heredado, si
   DolfTerm se abrió desde una de sus shells.
 
+### 4.21 Instalador
+
+`cargo xtask dist` deja en `target/dist` un solo archivo, `DolfTerm-<versión>-setup.exe`
+(`tools/dolf-setup`), con la app y los avisos de licencia dentro. Instala **para el usuario**, sin
+administrador, sin red y sin scripts:
+
+| Qué | Dónde |
+|---|---|
+| `dolfterm.exe`, `uninstall.exe`, `THIRD-PARTY.txt` | `%LOCALAPPDATA%\Programs\DolfTerm` |
+| Acceso directo | menú Inicio del usuario |
+| Entrada de Configuración > Aplicaciones | `HKCU\…\Uninstall\DolfTerm` |
+
+- **Actualizar** es ejecutar el instalador nuevo, también con DolfTerm abierto: Windows no deja
+  escribir sobre un programa en marcha, pero sí cambiarle el nombre. El abierto sigue y el siguiente
+  arranque ya es el nuevo.
+- **Desinstalar** borra sólo esos archivos, por su nombre. Lo que el usuario haya dejado en la
+  carpeta, `config.toml`, `state.toml` y `usage.json` se quedan. Con DolfTerm abierto no toca nada.
+- **Sin ventanas**: `--quiet`, y `--uninstall --quiet`; el código de salida dice el resultado.
+- **Avisos** (`xtask/src/notices.rs`): las licencias de lo que va dentro del ejecutable, leídas de
+  las fuentes con las que se compiló, más la de la fuente Inter y la de los logos.
+- **Compilación**: en `target/dist/build`, para no chocar con una app abierta, y sin las carpetas de
+  quien compila en los mensajes ni en la ruta de los símbolos.
+
 ## 5. Núcleo del terminal (Fase 2)
 
 ### 5.1 ConPTY
@@ -1200,6 +1224,12 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     en qué carpeta existente arranca esa shell, y `cmd` busca los programas primero en su carpeta; y
     un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:
     `what_is_not_a_folder_of_this_computer_is_ignored`, `a_report_must_end_well_and_be_short`.
+- **Instalador (S32)**: sólo escribe donde el usuario ya puede; el manifiesto dice `asInvoker`, así
+  que Windows no pide administrador por llamarse *setup*. Lleva las mismas mitigaciones que la app:
+  se ejecuta desde la carpeta de descargas, donde cualquiera puede haber dejado una DLL. No descarga
+  nada, no cambia el `PATH` ni las asociaciones y no se añade al inicio de sesión. **Sin firma
+  todavía**: SmartScreen puede avisar la primera vez. Tests: los de `dolf-setup`, con carpetas y
+  clave propias.
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -1339,3 +1369,5 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D95 | 2026-12-28 | *Tooltips* con el hilo `dolf-deadline` y un solo plazo pendiente (el menor entre agentes, búsqueda y *tooltip*) | Cero trabajo en reposo: sin `WM_TIMER` ni un hilo más |
 | D96 | 2026-12-28 | Los caracteres van sólo al destino que recibió el key-down (`TextGate`, en la app); se retira el `consumed()` de los dos traductores de teclado | Un traductor sólo sabía tragarse un carácter de control y sólo en la sesión activa: una letra mantenida al cambiar el foco, o `Alt+Mayús+D`, escribía en la shell. Un solo sitio vale para los dos modos y para los campos |
 | D97 | 2026-12-28 | Las coincidencias guardan números de línea que no cambian, contados por la dirección de las celdas de la fila más nueva del historial | Con el historial lleno, un índice desde la línea más antigua cambia con cada línea nueva. El motor no expone cuántas tira y no se mantiene un *fork*; guardar líneas de más para contarlas costaría memoria. Depende de un detalle del motor (versión fijada) y un test de propiedades lo vigila |
+| D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
+| D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |

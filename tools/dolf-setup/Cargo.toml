@@ -1,0 +1,22 @@
+[package]
+name = "dolf-setup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "dolfterm-setup"
+path = "src/main.rs"
+
+[dependencies]
+dolf-platform = { path = "../../crates/dolf-platform" }
+dolf-window = { path = "../../crates/dolf-window" }
+thiserror.workspace = true
+winreg.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

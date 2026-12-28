@@ -1,9 +1,11 @@
-//! Workspace automation: `cargo xtask ci`, `shaders`, `icons` and `bench`.
+//! Workspace automation: `cargo xtask ci`, `shaders`, `icons`, `dist` and `bench`.
 #![forbid(unsafe_code)]
 
 mod budgets;
+mod dist;
 mod icons;
 mod lines;
+mod notices;
 mod shaders;
 
 use std::process::{Command, ExitCode};
@@ -35,6 +37,8 @@ const CI_STEPS: &[&[&str]] = &[
         "--locked",
         "-p",
         "dolf-app",
+        "-p",
+        "dolf-setup",
         "--",
         "-D",
         "warnings",
@@ -68,6 +72,9 @@ fn main() -> anyhow::Result<ExitCode> {
             }
         }
         Ok(ExitCode::SUCCESS)
+    } else if command.as_deref() == Some("dist") {
+        dist::run()?;
+        Ok(ExitCode::SUCCESS)
     } else if command.as_deref() == Some("bench") {
         bench()
     } else {
@@ -81,6 +88,7 @@ commands:
                      (--check: fail if they are out of date)
   icons [--check]    rasterise assets/icon/dolfterm.svg into the versioned .ico and .res
                      (--check: fail if they are out of date)
+  dist               build the installer in target/dist
   bench              run the benchmarks and enforce benches/budgets.toml"
         );
         Ok(ExitCode::from(2))

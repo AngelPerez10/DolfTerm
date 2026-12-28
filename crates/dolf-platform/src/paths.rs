@@ -5,7 +5,8 @@ use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_RoamingAppData, SHGetKnownFolderPath,
+    FOLDERID_LocalAppData, FOLDERID_Profile, FOLDERID_Programs, FOLDERID_RoamingAppData,
+    FOLDERID_UserProgramFiles, SHGetKnownFolderPath,
 };
 use windows_sys::core::GUID;
 
@@ -59,6 +60,18 @@ pub fn data_dir() -> Option<PathBuf> {
     known_folder(&FOLDERID_LocalAppData).map(|p| p.join("DolfTerm"))
 }
 
+/// The folder of the programs installed for this user alone (`%LOCALAPPDATA%\Programs`).
+#[must_use]
+pub fn user_programs_dir() -> Option<PathBuf> {
+    known_folder(&FOLDERID_UserProgramFiles)
+}
+
+/// The folder of this user's Start menu.
+#[must_use]
+pub fn start_menu_dir() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Programs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +82,14 @@ mod tests {
         assert!(p.is_absolute());
         assert!(p.ends_with("DolfTerm"));
         assert!(log_dir().unwrap().starts_with(&p));
+    }
+
+    #[test]
+    fn the_places_of_programs_are_the_users_own() {
+        let home = home_dir().unwrap();
+        for dir in [user_programs_dir().unwrap(), start_menu_dir().unwrap()] {
+            assert!(dir.starts_with(&home), "{}", dir.display());
+        }
     }
 
     #[test]

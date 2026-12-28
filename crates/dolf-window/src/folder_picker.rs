@@ -17,13 +17,13 @@ use windows::core::PCWSTR;
 
 use crate::Window;
 
-/// Keeps COM initialised on this thread while the dialog objects live.
-struct ComScope {
+/// Keeps COM initialised on this thread while its objects live.
+pub(crate) struct ComScope {
     uninit: bool,
 }
 
 impl ComScope {
-    fn enter() -> windows::core::Result<ComScope> {
+    pub(crate) fn enter() -> windows::core::Result<ComScope> {
         // SAFETY: no reserved pointer; balanced by `CoUninitialize` in `Drop` when it succeeds.
         let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         if hr == RPC_E_CHANGED_MODE {

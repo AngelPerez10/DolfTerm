@@ -500,6 +500,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolf-setup"
+version = "0.1.0"
+dependencies = [
+ "dolf-platform",
+ "dolf-window",
+ "tempfile",
+ "thiserror",
+ "winreg",
+]
+
+[[package]]
 name = "dolf-term"
 version = "0.1.0"
 dependencies = [

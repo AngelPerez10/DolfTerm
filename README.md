@@ -41,6 +41,13 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
   (SAC). Los binarios de release se firmarán en la Fase 6; mientras tanto hay que tener SAC
   desactivado para ejecutar DolfTerm.
 
+## Instalar
+
+`cargo xtask dist` crea `target/dist/DolfTerm-<versión>-setup.exe`. Al abrirlo instala DolfTerm para
+tu usuario, sin administrador, con su acceso en el menú Inicio. Para actualizar, abre el instalador
+nuevo; para quitarlo, Configuración > Aplicaciones (tu configuración y tus datos de uso se quedan).
+Aún no está firmado: Windows SmartScreen puede avisar la primera vez.
+
 ## Atajos y ratón
 
 | Acción | Cómo |
@@ -121,6 +128,7 @@ por defecto es Cancelar. Un pegado de más de 4 MiB se rechaza con un aviso.
 ```powershell
 cargo xtask ci          # longitud de archivos, fmt, clippy (pedantic), tests, cargo-deny, shaders e iconos
 cargo xtask bench       # benchmarks contra los presupuestos de benches/budgets.toml
+cargo xtask dist        # crea el instalador en target/dist
 cargo run -p dolf-probe -- --list-shells
 cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r\n"
 ```

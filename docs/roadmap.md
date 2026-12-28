@@ -65,6 +65,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   lista y los límites del plan que Codex deja escritos. Sin red ni credenciales (S26), nada en
   reposo. §4.16 y D81-D86 en la arquitectura; auditoría en
   [`audits/2026-consumo-de-agentes.md`](audits/2026-consumo-de-agentes.md).
+- **Instalador — completado** (adelantado de la fase 6). `cargo xtask dist` crea un solo archivo que
+  instala, actualiza y desinstala para el usuario. §4.21, S32, D107 y D108 en la arquitectura. Falta
+  la firma, que necesita un certificado, y probarlo en un equipo limpio.
 - **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
   comprueba (D87, §10).
 

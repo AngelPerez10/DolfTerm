@@ -9,14 +9,16 @@ mod folder_picker;
 mod ime;
 mod mouse;
 mod run;
+mod shortcut;
 mod waker;
 mod window;
 
 pub use chrome::{CaptionButton, ChromeRegions, RectPx, ResizeCursor};
-pub use dialog::show_error;
+pub use dialog::{ask, show_error, show_info};
 pub use events::{Control, KeyInput, KeyMods, MouseButton, MouseButtons, WindowEvent};
 pub use ime::MAX_COMPOSITION_CHARS;
 pub use mouse::WheelLines;
 pub use run::{App, run};
+pub use shortcut::create_shortcut;
 pub use waker::Waker;
 pub use window::{Window, WindowError, WindowOptions, wheel_scroll_lines};
