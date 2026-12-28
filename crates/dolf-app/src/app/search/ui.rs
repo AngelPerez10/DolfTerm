@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use dolf_term::{MatchPoint, TextMatch};
+use dolf_term::MatchPoint;
 use dolf_ui::{SearchBarLayout, SearchHit};
 use dolf_window::{Control, KeyInput, MouseButton, Window, WindowEvent};
 use tracing::{debug, warn};
@@ -210,13 +210,17 @@ impl Terminal {
         self.redraw()
     }
 
-    /// Scrolls the pane so that the current match is on the screen and not under the bar.
+    /// Scrolls the pane searched so that the current match is on the screen and not under the
+    /// bar. Never another one: in the wake that brings the matches, the pane may have ended and
+    /// its sibling have the focus.
     fn show_current(&self) {
-        let current: Option<TextMatch> = self.search.as_ref().and_then(|b| b.matches.current());
-        if let Some(current) = current {
-            let covered = self.rows_under_bar();
-            self.with_terminal(|t| t.show_match(current, covered));
-        }
+        let Some((session, current)) = self.search.as_ref().and_then(SearchBar::current) else {
+            return;
+        };
+        let covered = self.rows_under_bar();
+        with_session(&self.shared, Some(session), |s| {
+            s.with_terminal(|t| t.show_match(current, covered))
+        });
     }
 
     /// How many rows of the pane the bar covers, whole or in part.

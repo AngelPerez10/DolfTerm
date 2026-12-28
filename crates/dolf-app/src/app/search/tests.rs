@@ -54,6 +54,7 @@ fn the_result_of_a_replaced_search_is_dropped() {
     assert_eq!(b.on_found(found(1, &[5])), None);
     assert_eq!(b.on_found(found(2, &[7, 5])), Some(Reason::Pattern));
     assert_eq!(b.matches.label(), "1 of 2");
+    assert_eq!(b.current(), Some((SessionId(1), at(7))), "where it scrolls");
     assert_eq!(b.on_found(found(2, &[1])), None, "only once");
 }
 

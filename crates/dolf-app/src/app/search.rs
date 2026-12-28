@@ -93,6 +93,11 @@ impl SearchBar {
         self.pattern.is_some()
     }
 
+    /// The current match and the session it is in.
+    pub(crate) fn current(&self) -> Option<(SessionId, TextMatch)> {
+        self.matches.current().map(|m| (self.session, m))
+    }
+
     /// The pattern to search, unless there is none.
     pub(crate) fn pattern(&self) -> Option<&LiteralPattern> {
         self.pattern.as_ref()
