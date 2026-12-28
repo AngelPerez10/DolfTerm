@@ -62,7 +62,7 @@ fn ui_probe_refuses_foreign_window() {
     thread::sleep(Duration::from_millis(1500));
     assert!(app.is_running(), "a refused post reached the app");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn app_opens_a_window_with_a_shell() {
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
     let status = app
-        .wait_exit(Duration::from_secs(6))
+        .wait_exit()
         .expect("dolfterm did not exit after WM_CLOSE");
     assert_eq!(status.code(), Some(0));
 }
@@ -88,7 +88,7 @@ fn app_exits_when_shell_exits() {
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
     app.type_text(hwnd, "exit\r");
     let status = app
-        .wait_exit(Duration::from_secs(5))
+        .wait_exit()
         .expect("dolfterm did not exit after the shell exited");
     assert_eq!(status.code(), Some(0));
 }
@@ -99,11 +99,7 @@ fn typed_input_before_the_shell_starts_is_kept() {
     let hwnd = app.window();
     // Typed as soon as the window exists, possibly before the session is running.
     app.type_text(hwnd, "exit\r");
-    assert!(
-        app.wait_exit(Duration::from_secs(SHELL_START.as_secs() + 5))
-            .is_some(),
-        "early input was lost"
-    );
+    assert!(app.wait_exit().is_some(), "early input was lost");
 }
 
 #[test]
@@ -115,7 +111,7 @@ fn title_follows_the_shell() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "dolf-title-probe");
     assert!(title.is_ok(), "title stayed {title:?}");
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -140,7 +136,7 @@ fn minimize_and_restore_keeps_session() {
     );
     app.type_text(hwnd, "exit\r");
     assert!(
-        app.wait_exit(Duration::from_secs(5)).is_some(),
+        app.wait_exit().is_some(),
         "the session did not survive minimise/restore"
     );
 }
@@ -156,7 +152,7 @@ fn gui_mitigations_are_active() {
     assert!(m.strict_handle_checks, "{m:?}");
     assert!(m.extension_points_disabled, "{m:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 /// `--test-panic-after-ms` exists only in debug builds.
@@ -175,7 +171,7 @@ fn panic_in_ui_closes_sessions() {
         .collect();
     assert!(watched.iter().any(|(c, _)| c.pid == shell));
     let status = app
-        .wait_exit(Duration::from_secs(15))
+        .wait_exit()
         .expect("dolfterm did not end after the UI panic");
     assert_eq!(status.code(), Some(101), "{status:?}");
     for (child, process) in &watched {
@@ -200,7 +196,7 @@ fn shell_starts_in_the_configured_directory() {
     let cwd = wait_line(&start.join("cwd.txt"), Duration::from_secs(5));
     assert_eq!(cwd.as_deref(), start.to_str());
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -218,7 +214,7 @@ fn missing_starting_directory_falls_back_to_the_profile() {
     let home = dolf_platform::paths::home_dir().unwrap();
     assert_eq!(Some(cwd.as_str()), home.to_str());
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -227,7 +223,7 @@ fn logs_go_to_the_log_dir() {
     let hwnd = app.window();
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
     let logs: Vec<_> = std::fs::read_dir(app.log_dir())
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -257,7 +253,7 @@ fn metrics_dir_records_ready_and_metrics() {
     }
     thread::sleep(Duration::from_millis(500));
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
     let text = std::fs::read_to_string(metrics.path().join("metrics.json")).unwrap();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     let first = v["first_frame_ms"].as_f64().unwrap();
@@ -280,7 +276,7 @@ fn metrics_mark_is_ignored_without_metrics_dir() {
     thread::sleep(Duration::from_millis(300));
     assert!(app.is_running());
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
     // Only the test's own files are in the app's directory: no metrics were written anywhere
     // (and nothing saved `state.toml`, whose folder stays empty).
     let dir = app.log_dir().parent().unwrap().to_path_buf();
@@ -304,5 +300,5 @@ fn exe_window_has_the_app_icon() {
         Err(PlatformError::WindowNotOwned { .. })
     ));
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
 }

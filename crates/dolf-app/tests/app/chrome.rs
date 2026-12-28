@@ -57,7 +57,7 @@ fn chrome_is_drawn_around_the_terminal() {
         "the terminal drew over the sidebar"
     );
     app.type_text(hwnd, "\rexit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -82,7 +82,7 @@ fn sidebar_toggle_moves_the_pane() {
     );
     assert_eq!(copied.as_deref(), Some("DOLFMARK"));
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn caption_buttons_hit_test_through_the_app() {
     };
     assert_eq!(hit(free), HTCAPTION);
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 /// How many frames 20 moves of the pointer over the same tab presented.
@@ -135,7 +135,7 @@ fn presents_of_a_hover() -> u64 {
     ui_probe::post_registered(hwnd, app.pid, MARK, 1).unwrap();
     thread::sleep(Duration::from_millis(100));
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
     let text = std::fs::read_to_string(metrics.path().join("metrics.json")).unwrap();
     let v: serde_json::Value = serde_json::from_str(&text).unwrap();
     v["idle_presents"].as_u64().unwrap()
@@ -243,5 +243,5 @@ fn claude_mascot_renders_without_seams() {
         "top of row 0",
     );
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }

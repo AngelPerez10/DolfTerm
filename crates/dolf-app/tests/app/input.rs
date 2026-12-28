@@ -32,7 +32,7 @@ fn triple_click_copies_the_line() {
     };
     assert_eq!(copied.as_deref(), Some("DOLFMARK"));
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -51,7 +51,7 @@ fn right_click_pastes_a_single_line() {
         "a single line needs no confirmation"
     );
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -80,7 +80,7 @@ fn multiline_paste_asks_and_cancel_sends_nothing() {
     let log = std::fs::read_to_string(app.host_dir().join("dialogs.log")).unwrap();
     assert_eq!(log, "confirm 2\nconfirm 2\n");
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -103,7 +103,7 @@ fn paste_of_unavailable_clipboard_does_nothing() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFALIVE");
     assert!(title.is_ok(), "title stayed {title:?}");
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -131,7 +131,7 @@ fn wheel_scrolls_the_history_and_typing_snaps_back() {
         "typing did not bring the live screen back"
     );
     app.type_text(hwnd, "\rexit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 /// `ConPTY` asks for win32-input-mode (`CSI ? 9001 h`) as it starts, so typing reaches cmd as
@@ -156,7 +156,7 @@ fn win32_mode_typing_reaches_the_shell() {
     });
     assert!(title.is_ok(), "title stayed {title:?}");
     type_keys(&app, hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
     // The keys went the win32 way: the app saw the mode (the log holds no typed text).
     let log = app.log_text();
     assert!(
@@ -240,5 +240,5 @@ fn drag_from_pane_into_chrome_keeps_selecting() {
     // The release over the tab was the drag's, not a click on the chrome.
     assert_eq!(app.count_children("cmd.exe"), 1);
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }

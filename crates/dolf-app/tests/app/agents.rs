@@ -97,7 +97,7 @@ fn fake_claude_with_osc_shows_working_then_done() {
     assert!(has_row(&after, 0, CLAUDE, "done"), "{after:?}");
     keep_capture(&app, hwnd, "task-5-done.bmp");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -131,7 +131,7 @@ fn fake_claude_without_osc_uses_output_activity() {
         started.elapsed()
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -150,7 +150,7 @@ fn agent_exit_restores_the_terminal_logo() {
     });
     assert!(gone.is_ok(), "the agent's logo stayed: {gone:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -183,7 +183,7 @@ fn activating_the_tab_clears_done() {
     });
     assert!(cleared.is_ok(), "Done was not cleared: {cleared:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -213,5 +213,5 @@ fn result_for_a_closed_tab_is_dropped() {
         "{left:?}"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }

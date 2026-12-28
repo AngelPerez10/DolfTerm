@@ -116,7 +116,7 @@ fn split_right_starts_a_second_shell_side_by_side() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "der");
     assert!(title.is_ok(), "title stayed {title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn closing_a_pane_keeps_the_tab_and_focuses_the_sibling() {
     wait_tab_ready(&app, hwnd, "solo");
     app.tab_command(hwnd, CLOSE_TAB);
     let status = app
-        .wait_exit(Duration::from_secs(8))
+        .wait_exit()
         .expect("closing the last pane did not close the window");
     assert_eq!(status.code(), Some(0));
 }
@@ -156,7 +156,7 @@ fn exit_in_one_pane_collapses_it() {
     assert!(title.is_ok(), "title stayed {title:?}");
     assert!(app.is_running(), "a pane's exit closed the window");
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -185,7 +185,7 @@ fn unfocused_visible_pane_renders_its_output() {
         "the right pane's output was not drawn while it had no focus"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn eight_panes_is_the_limit() {
     assert_eq!(app.count_children("cmd.exe"), 8);
     assert!(app.is_running());
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(10)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn a_split_down_stacks_two_panes_beside_the_first() {
     thread::sleep(Duration::from_millis(500));
     keep_capture(&app, hwnd, "task-6-panes.bmp");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -270,7 +270,7 @@ fn a_split_starts_in_the_focused_panes_folder() {
         "the new pane is not in the folder: {title:?}"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 /// The shell says where it is, so a split follows it and not the folder it started in.

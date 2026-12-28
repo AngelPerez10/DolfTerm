@@ -116,6 +116,12 @@ impl SearchBar {
         self.stale = false;
     }
 
+    /// Whether a search is in progress.
+    #[cfg(debug_assertions)]
+    pub(crate) fn is_searching(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// Takes the result of a search, if it is the one in progress; why it ran.
     pub(crate) fn on_found(&mut self, found: Found) -> Option<Reason> {
         let (_, reason) = self.running.take_if(|(g, _)| *g == found.generation)?;

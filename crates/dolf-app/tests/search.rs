@@ -20,6 +20,12 @@ fn search(app: &Dolfterm, hwnd: isize, text: &str) {
         f.focus() == "search" && f.num("search") == 1
     });
     app.type_text(hwnd, text);
+    // Each letter is a search that starts from the first match: what comes next waits for the
+    // last one.
+    let typed = i64::try_from(text.chars().count()).unwrap();
+    app.wait_fields(hwnd, "the search did not end", |f| {
+        f.num("pattern") == typed && f.num("searching") == 0
+    });
 }
 
 #[test]

@@ -234,12 +234,6 @@ impl Terminal {
             known.branch.is_some(),
             known.changes
         );
-        // Written whole, then renamed, so a reader never sees half of it.
-        let part = dir.join("project.txt.tmp");
-        let written = std::fs::write(&part, text)
-            .and_then(|()| std::fs::rename(&part, dir.join("project.txt")));
-        if let Err(err) = written {
-            debug!(kind = ?err.kind(), "project not written");
-        }
+        super::test_host::answer(dir, "project.txt", &text);
     }
 }

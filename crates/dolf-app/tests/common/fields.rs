@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use dolf_render::RectF;
 use dolf_uiprobe as ui_probe;
 
-use super::{Dolfterm, VK_RETURN};
+use super::{ANSWER, Dolfterm, SHELL_START, VK_RETURN};
 
 /// Test commands: open the search bar, write the state of the fields, and rest the pointer on
 /// the `+` button.
@@ -19,8 +19,6 @@ pub(crate) const REST_ON_PLUS: u32 = 14;
 
 pub(crate) const VK_F3: u16 = 0x72;
 
-/// How long a shell may take to start and answer.
-pub(crate) const SHELL_START: Duration = Duration::from_secs(10);
 /// How long the window may take to do what a key or a click asks.
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -45,7 +43,7 @@ impl Dolfterm {
         let path = self.host_dir().join("fields.txt");
         let _ = std::fs::remove_file(&path);
         self.tab_command(hwnd, DUMP_FIELDS);
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + ANSWER;
         while Instant::now() < deadline {
             if let Ok(text) = std::fs::read_to_string(&path) {
                 let pairs = text.split_whitespace().filter_map(|p| p.split_once('='));
@@ -159,7 +157,7 @@ impl Dolfterm {
     /// Closes the window and waits for the app to end.
     pub(crate) fn close(mut self, hwnd: isize) {
         ui_probe::post_close(hwnd, self.pid).unwrap();
-        assert!(self.wait_exit(Duration::from_secs(8)).is_some());
+        assert!(self.wait_exit().is_some());
     }
 
     /// Saves the client area as `name` (a BMP) when `DOLF_E2E_CAPTURE_DIR` is set, for a report.

@@ -35,7 +35,7 @@ fn plus_opens_new_session_and_open_terminal_starts_a_shell() {
         "the shell is not in the picked folder: {title:?}"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -64,7 +64,7 @@ fn open_terminal_in_a_vanished_folder_uses_the_fallback() {
     let cwd = wait_line(&out, SHELL_START).expect("the new shell did not run the command");
     assert_eq!(Some(cwd.as_str()), app.work_dir().to_str());
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -97,7 +97,7 @@ fn keys_in_a_view_tab_never_reach_a_session() {
         "keys typed in the view reached the shell"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -118,7 +118,7 @@ fn state_is_saved_after_open_terminal() {
     });
     assert!(saved.is_ok(), "state.toml: {saved:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -147,7 +147,7 @@ fn escape_back_to_a_terminal_sends_nothing_to_its_shell() {
         "the line was erased: Esc reached the shell ({title:?})"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -182,7 +182,7 @@ fn enter_opens_a_terminal_without_typing_into_it() {
         "the new shell got input before the test typed: {copied:?}"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -214,5 +214,5 @@ fn unfocused_click_on_folder_opens_no_picker() {
         "a focused click did not open the picker: {log:?}"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }

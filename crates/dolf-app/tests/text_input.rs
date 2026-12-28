@@ -7,7 +7,8 @@ mod common;
 
 use std::time::Duration;
 
-use common::fields::{REST_ON_PLUS, SHELL_START};
+use common::SHELL_START;
+use common::fields::REST_ON_PLUS;
 use common::{Dolfterm, NEW_TAB, VK_ESCAPE, tab_title};
 use dolf_ui::{ChromeHit, StatusFilter};
 use dolf_uiprobe as ui_probe;

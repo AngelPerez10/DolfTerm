@@ -22,9 +22,7 @@ fn new_tab_command_starts_a_second_shell() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t != "DOLFREADY");
     assert!(title.is_ok(), "title stayed {title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    let status = app
-        .wait_exit(Duration::from_secs(8))
-        .expect("no exit after WM_CLOSE");
+    let status = app.wait_exit().expect("no exit after WM_CLOSE");
     assert_eq!(status.code(), Some(0));
 }
 
@@ -42,7 +40,7 @@ fn test_command_is_ignored_without_test_host() {
     assert_eq!(app.count_children("cmd.exe"), 1);
     assert!(app.is_running(), "a test command closed the app");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(6)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -65,7 +63,7 @@ fn exit_in_one_tab_keeps_the_others() {
     assert!(app.is_running());
     app.type_text(hwnd, "exit\r");
     let status = app
-        .wait_exit(Duration::from_secs(8))
+        .wait_exit()
         .expect("the app did not exit with its last tab");
     assert_eq!(status.code(), Some(0));
 }
@@ -89,7 +87,7 @@ fn window_title_follows_the_active_tab() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "dos");
     assert!(title.is_ok(), "PrevTab: title stayed {title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -119,7 +117,7 @@ fn background_tab_output_is_acknowledged() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(10), |t| t == "fin");
     assert!(title.is_ok(), "title stayed {title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -142,7 +140,7 @@ fn close_tab_command_closes_only_the_active() {
     // Closing the last tab closes the window.
     app.tab_command(hwnd, CLOSE_TAB);
     let status = app
-        .wait_exit(Duration::from_secs(8))
+        .wait_exit()
         .expect("closing the last tab did not close the window");
     assert_eq!(status.code(), Some(0));
 }
@@ -164,7 +162,7 @@ fn clicking_plus_opens_a_tab() {
     app.chrome_click(hwnd, view.open_terminal);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -188,7 +186,7 @@ fn unfocused_click_on_plus_opens_nothing() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
     assert!(title.is_ok(), "{title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -208,7 +206,7 @@ fn clicking_a_tab_activates_it() {
     assert!(title.is_ok(), "title stayed {title:?}");
     assert_eq!(app.count_children("cmd.exe"), 2);
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[cfg(debug_assertions)]
@@ -228,7 +226,7 @@ fn clicking_tab_close_closes_it() {
     assert!(title.is_ok(), "title stayed {title:?}");
     assert!(app.is_running());
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -252,5 +250,5 @@ fn ctrl_c_interrupts_a_program() {
     });
     assert!(free, "ping was not interrupted");
     app.type_text(hwnd, "exit\r");
-    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+    assert!(app.wait_exit().is_some());
 }

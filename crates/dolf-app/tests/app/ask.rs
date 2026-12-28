@@ -3,7 +3,7 @@
 #![cfg(debug_assertions)]
 
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dolf_uiprobe::{self as ui_probe, KeyStep};
 
@@ -13,8 +13,21 @@ use super::support::{
     wait_tab_ready,
 };
 
-/// While this lasts, another Enter is of the same gesture as the one that started the agent.
-const DOUBLE_PRESS: Duration = Duration::from_millis(550);
+/// Ends the agent on the screen with Enter, and the shell takes its place. An Enter right after it
+/// showed something is not for it, so there may be more than one.
+fn end_agent(app: &Dolfterm, hwnd: isize) {
+    let deadline = Instant::now() + SHELL_START;
+    loop {
+        app.press_enter(hwnd);
+        if app
+            .wait_children("cmd.exe", 2, Duration::from_secs(1))
+            .is_ok()
+        {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the agent did not end");
+    }
+}
 
 /// New session in front of an app that finds the agents `names`.
 fn new_session_with(names: &[&str]) -> (Dolfterm, isize) {
@@ -44,9 +57,7 @@ fn enter_with_a_prompt_starts_the_agent_and_then_a_shell() {
     assert!(rows.is_ok(), "the agent is not in the sidebar: {rows:?}");
     assert_eq!(app.count_children("cmd.exe"), 1);
     // It ends, and the shell takes its place.
-    thread::sleep(DOUBLE_PRESS);
-    app.press_enter(hwnd);
-    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    end_agent(&app, hwnd);
     wait_tab_ready(&app, hwnd, "after");
     assert!(!app.work_dir().join("x.txt").exists());
     app.close(hwnd);
@@ -107,9 +118,7 @@ fn an_agent_never_starts_in_another_folder() {
     assert_eq!(asked[0], gone.display().to_string());
     assert_eq!(asked[3], r#""delete the tests""#);
     // Nobody has the folder any more before it is removed.
-    thread::sleep(DOUBLE_PRESS);
-    app.press_enter(hwnd);
-    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    end_agent(&app, hwnd);
     app.close(hwnd);
 }
 

@@ -1,11 +1,30 @@
 //! Commands of the test host (debug builds only).
 
+#[cfg(debug_assertions)]
+use std::{fs, path::Path, thread, time::Duration};
+
 use dolf_ui::{Command, FocusDir, SplitDir};
 use dolf_window::{Control, Window};
 use tracing::debug;
 
 use super::Terminal;
 use super::fields::Focus;
+
+/// Writes `text` to `name` in the test host's folder `dir`: whole and then renamed, so a reader
+/// never sees half of it. Another program (an antivirus, say) may have the last one open for a
+/// moment, so it is tried for a while; the test that waits for it fails if it never works.
+#[cfg(debug_assertions)]
+pub(super) fn answer(dir: &Path, name: &str, text: &str) {
+    let whole = dir.join(format!("{name}.tmp"));
+    let write = || fs::write(&whole, text).and_then(|()| fs::rename(&whole, dir.join(name)));
+    for _ in 0..50 {
+        let Err(err) = write() else {
+            return;
+        };
+        debug!(code = err.raw_os_error(), "answer for a test not written");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
 
 impl Terminal {
     /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
@@ -60,13 +79,7 @@ impl Terminal {
                 u8::from(self.separator_drag.is_some())
             );
         }
-        // Written whole, then renamed, so a reader never sees half of it.
-        let tmp = dir.join("rows.txt.tmp");
-        let written =
-            std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, dir.join("rows.txt")));
-        if let Err(err) = written {
-            debug!(kind = ?err.kind(), "rows not written");
-        }
+        answer(dir, "rows.txt", &text);
     }
 
     /// A tab command from a shortcut or the test hook.

@@ -11,7 +11,7 @@ use super::chrome::write_bmp;
 use super::common;
 use super::common::Dolfterm;
 
-pub(super) const SHELL_START: Duration = Duration::from_secs(10);
+pub(super) use super::common::SHELL_START;
 
 /// Reads `file` once it holds a complete line (the shell writes it asynchronously).
 pub(super) fn wait_line(file: &std::path::Path, timeout: Duration) -> Option<String> {
@@ -204,7 +204,7 @@ pub(super) fn rows(app: &Dolfterm, hwnd: isize) -> Option<Vec<String>> {
     let path = app.host_dir().join("rows.txt");
     let _ = std::fs::remove_file(&path);
     app.tab_command(hwnd, DUMP_ROWS);
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + common::ANSWER;
     loop {
         if let Ok(text) = std::fs::read_to_string(&path) {
             return Some(text.lines().map(str::to_owned).collect());

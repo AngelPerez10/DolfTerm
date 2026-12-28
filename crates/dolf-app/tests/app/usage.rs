@@ -81,10 +81,7 @@ fn usage_view_shows_the_empty_state_in_real_runs() {
     assert!(title.is_ok(), "{title:?}");
     assert!(app.is_running(), "a second Agent usage tab was opened");
     app.tab_command(hwnd, CLOSE_TAB);
-    assert!(
-        app.wait_exit(Duration::from_secs(8)).is_some(),
-        "more than one tab was left"
-    );
+    assert!(app.wait_exit().is_some(), "more than one tab was left");
 }
 
 #[cfg(debug_assertions)]
@@ -100,7 +97,7 @@ fn usage_view_with_fixture_draws_data() {
         "no output bars in the pane"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 /// A Claude Code response of now, as its log has it, with `output` tokens written.
@@ -140,7 +137,7 @@ fn usage_view_shows_what_the_agents_logs_say() {
         "F5 did not read the logs again"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
     // The sums are kept beside the test's state, and neither they nor the log tell the project,
     // the file or the model.
     let kept = std::fs::read_to_string(app.host_dir().join("usage.json")).unwrap();
@@ -173,7 +170,7 @@ fn agent_usage_can_be_turned_off() {
     let pane = app.chrome(hwnd, 2, true).pane;
     assert_eq!(output_bar_blocks(hwnd, &usage, pane), 0);
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
     assert!(!app.host_dir().join("usage.json").exists());
     assert!(!app.log_text().contains("agent logs read"));
 }
@@ -192,7 +189,7 @@ fn escape_closes_the_usage_tab() {
     // One tab is left: closing it closes the window.
     app.tab_command(hwnd, CLOSE_TAB);
     assert!(
-        app.wait_exit(Duration::from_secs(8)).is_some(),
+        app.wait_exit().is_some(),
         "the Agent usage tab is still open"
     );
 }
@@ -213,10 +210,8 @@ fn escape_on_a_lone_view_keeps_the_window() {
     assert!(title.is_ok(), "{title:?}");
     ui_probe::post_focus(hwnd, app.pid).unwrap();
     ui_probe::post_key(hwnd, app.pid, common::VK_ESCAPE).unwrap();
-    assert!(
-        app.wait_exit(Duration::from_millis(1500)).is_none(),
-        "Esc on the only tab quit DolfTerm"
-    );
+    thread::sleep(Duration::from_millis(1500));
+    assert!(app.is_running(), "Esc on the only tab quit DolfTerm");
     assert_eq!(
         common::tab_title(&ui_probe::window_text(hwnd)),
         "Agent usage"
@@ -224,7 +219,7 @@ fn escape_on_a_lone_view_keeps_the_window() {
     // Closing the tab itself still closes the window.
     app.tab_command(hwnd, CLOSE_TAB);
     assert!(
-        app.wait_exit(Duration::from_secs(8)).is_some(),
+        app.wait_exit().is_some(),
         "closing the only tab left the window open"
     );
 }
@@ -292,5 +287,5 @@ fn usage_range_click_and_wheel_change_the_view() {
         "an unfocused wheel did not scroll"
     );
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }

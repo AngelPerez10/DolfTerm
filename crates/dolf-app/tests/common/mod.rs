@@ -32,7 +32,15 @@ pub(crate) use commands::{
 };
 pub(crate) use pointer::{MK_LBUTTON, px, scale};
 
-pub(crate) const WINDOW_TIMEOUT: Duration = Duration::from_secs(5);
+// How long the app or a shell may take, on a computer that is also compiling. A longer limit only
+// makes a failure slower.
+pub(crate) const WINDOW_TIMEOUT: Duration = Duration::from_secs(10);
+/// A shell starts and answers.
+pub(crate) const SHELL_START: Duration = Duration::from_secs(20);
+/// The app writes what a test command asks for.
+pub(crate) const ANSWER: Duration = Duration::from_secs(10);
+/// The app ends once it is asked to.
+const EXIT: Duration = Duration::from_secs(30);
 pub(crate) const SC_MINIMIZE: usize = 0xF020;
 pub(crate) const SC_RESTORE: usize = 0xF120;
 const POLL: Duration = Duration::from_millis(20);
@@ -125,9 +133,9 @@ impl Dolfterm {
         }
     }
 
-    /// The exit status, if the app ends within `timeout`.
-    pub(crate) fn wait_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
-        let deadline = Instant::now() + timeout;
+    /// The exit status, if the app ends within [`EXIT`].
+    pub(crate) fn wait_exit(&mut self) -> Option<ExitStatus> {
+        let deadline = Instant::now() + EXIT;
         loop {
             if let Some(status) = self.child.try_wait().unwrap() {
                 return Some(status);

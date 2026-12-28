@@ -29,7 +29,7 @@ fn click_focuses_the_pane_under_the_pointer() {
     let panes = pane_rows(&app, hwnd);
     assert!(panes[0].focused && !panes[1].focused, "{panes:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -46,7 +46,7 @@ fn an_unfocused_window_click_does_not_move_the_pane_focus() {
     assert!(!panes[0].focused && panes[1].focused, "{panes:?}");
     wait_tab_ready(&app, hwnd, "der2");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn dragging_the_separator_resizes_both_panes() {
     let edge = wait_pane_rows(&app, hwnd, Duration::from_secs(5), |p| p[1].cols == 20);
     assert!(edge.is_ok(), "{edge:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -130,7 +130,7 @@ fn a_separator_drag_ends_on_cancel_focus_loss_or_its_pane_closing() {
     );
     app.left_up(hwnd, at);
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn a_press_keeps_selecting_in_its_own_pane_over_another() {
     let panes = pane_rows(&app, hwnd);
     assert!(panes[0].focused && !panes[1].focused, "{panes:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn sidebar_has_one_row_per_pane_and_click_focuses_it() {
     let panes = pane_rows(&app, hwnd);
     assert!(panes[0].focused && !panes[1].focused, "{panes:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
 
 #[test]
@@ -237,5 +237,5 @@ fn wheel_over_an_unfocused_pane_scrolls_it() {
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(1), |t| t == "der");
     assert!(title.is_ok(), "title is {title:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();
-    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(app.wait_exit().is_some());
 }
