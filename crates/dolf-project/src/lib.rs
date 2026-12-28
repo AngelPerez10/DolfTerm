@@ -12,6 +12,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use dolf_platform::git::{branch_of, is_on_drive};
+use dolf_platform::links;
 
 use crate::error::Error;
 
@@ -125,7 +126,8 @@ impl Default for Limits {
 }
 
 /// Reads what is known of the project of `dir`, an absolute folder of a drive; of any other,
-/// nothing. `None` if `stop` was set meanwhile.
+/// nothing. It may be behind a link, but only if that leads to a drive of this computer. `None`
+/// if `stop` was set meanwhile.
 ///
 /// It blocks on the disk for up to [`Limits::time`], so it is for a worker thread.
 #[must_use]
@@ -134,7 +136,13 @@ pub fn read(dir: &Path, user: &UserFiles, limits: &Limits, stop: &AtomicBool) ->
     budget.check().or_else(still_wanted).ok()?;
     // Without `..`, whose parent would not be the one of the path.
     let dir = match std::path::absolute(dir) {
-        Ok(absolute) if dir.is_absolute() && is_on_drive(&absolute) => absolute,
+        Ok(absolute)
+            if dir.is_absolute()
+                && is_on_drive(&absolute)
+                && links::resolve(&absolute).is_some() =>
+        {
+            absolute
+        }
         _ => return Some(Project::default()),
     };
     let root = repo::root_of(&dir);

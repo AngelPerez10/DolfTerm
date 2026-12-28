@@ -46,6 +46,8 @@ enum Source {
     Text(Vec<u8>),
     /// A submodule with changes of its own over its commit.
     Dirty,
+    /// The file on disk, but not how git would write it: only that it is another one.
+    Unknown,
 }
 
 impl From<Item> for Side {
@@ -74,8 +76,8 @@ impl Side {
 
 impl Reader<'_> {
     /// What the attributes say of the file at `path`.
-    pub(crate) fn rules(&mut self, path: &[u8]) -> Result<Rules> {
-        self.attributes.of(path, &mut self.objects)
+    pub(crate) fn rules(&mut self, path: &[u8], budget: &Budget<'_>) -> Result<Rules> {
+        self.attributes.of(path, &mut self.objects, budget)
     }
 
     /// What there is now at the path of `d`, or `None` if nothing. The error is that it cannot
@@ -91,7 +93,7 @@ impl Reader<'_> {
                 }
                 self.file(d, mode, size, budget).map(Some)
             }
-            Now::Link => self.link(d.path).map(Some),
+            Now::Link => self.link(d.path, budget).map(Some),
             Now::Submodule => self.submodule(d, budget).map(Some),
             Now::Unknown => Err(Error::Elsewhere),
         }
@@ -111,11 +113,12 @@ impl Reader<'_> {
                 format!("Subproject commit {}\n", side.item.id).into_bytes()
             }
             Source::Dirty => format!("Subproject commit {}-dirty\n", side.item.id).into_bytes(),
+            Source::Unknown => return Err(Error::Unsupported),
             Source::Objects => self
                 .objects
                 .read(&side.item.id, Kind::Blob, budget.bytes_left())?,
             Source::Disk(eol) => {
-                let bytes = self.on_disk(path, budget.bytes_left())?;
+                let bytes = self.on_disk(path, budget.bytes_left(), budget)?;
                 content::to_stored(bytes, *eol)
             }
         };
@@ -124,26 +127,26 @@ impl Reader<'_> {
     }
 
     /// Whether the start of the file `side` is enough to know that it is binary.
-    pub(crate) fn starts_binary(&self, path: &[u8], side: &Side) -> bool {
+    pub(crate) fn starts_binary(&self, path: &[u8], side: &Side, budget: &Budget<'_>) -> bool {
         matches!(side.source, Source::Disk(_))
             && self
-                .path_of(path)
+                .path_of(path, budget)
                 .and_then(|p| read_start(&p, content::BINARY_LOOK))
                 .is_ok_and(|start| content::is_binary(&start))
     }
 
-    fn path_of(&self, path: &[u8]) -> Result<PathBuf> {
+    fn path_of(&self, path: &[u8], budget: &Budget<'_>) -> Result<PathBuf> {
         let path = std::str::from_utf8(path).map_err(|_| Error::Unsupported)?;
         let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
         let folder = match folder {
             "" => self.root.clone(),
-            _ => below(&self.root, folder)?.ok_or(Error::Io)?,
+            _ => below(&self.root, folder, budget)?.ok_or(Error::Io)?,
         };
         Ok(folder.join(name))
     }
 
-    fn on_disk(&self, path: &[u8], max: u64) -> Result<Vec<u8>> {
-        read(&self.path_of(path)?, max)?.ok_or(Error::Io)
+    fn on_disk(&self, path: &[u8], max: u64, budget: &Budget<'_>) -> Result<Vec<u8>> {
+        read(&self.path_of(path, budget)?, max)?.ok_or(Error::Io)
     }
 
     fn file(
@@ -153,10 +156,10 @@ impl Reader<'_> {
         size: u64,
         budget: &Budget<'_>,
     ) -> Result<Side> {
-        let rules = self.rules(d.path)?;
+        let rules = self.rules(d.path, budget)?;
         match rules.filter {
             Filter::None => {}
-            Filter::Lfs => return self.lfs_file(d, mode, size),
+            Filter::Lfs => return self.lfs_file(d, mode, size, budget),
             Filter::Other => return Err(Error::Unsupported),
         }
         self.unfiltered(d, mode, size, rules, budget)
@@ -171,11 +174,13 @@ impl Reader<'_> {
         budget: &Budget<'_>,
     ) -> Result<Side> {
         if size > content::MAX_WHOLE {
-            let path = self.path_of(d.path)?;
+            let path = self.path_of(d.path, budget)?;
             let as_is = match rules.eol {
                 Eol::Keep => true,
                 Eol::Text => false,
-                Eol::Auto => content::is_binary(&read_start(&path, content::BINARY_LOOK)?),
+                Eol::Auto | Eol::Unknown => {
+                    content::is_binary(&read_start(&path, content::BINARY_LOOK)?)
+                }
             };
             if !as_is || rules.ident {
                 return Err(Error::TooLong);
@@ -187,7 +192,7 @@ impl Reader<'_> {
                 source: Source::Disk(Eol::Keep),
             });
         }
-        let bytes = self.on_disk(d.path, content::MAX_WHOLE)?;
+        let bytes = self.on_disk(d.path, content::MAX_WHOLE, budget)?;
         if rules.ident && bytes.windows(3).any(|w| w == b"$Id") {
             return Err(Error::Unsupported);
         }
@@ -200,6 +205,9 @@ impl Reader<'_> {
             }
             _ => Ok(false),
         })?;
+        if eol == Eol::Unknown {
+            return either(d, mode, bytes);
+        }
         let id = content::blob_id(&content::to_stored(bytes, eol))?;
         Ok(Side {
             item: Item { mode, id },
@@ -209,9 +217,15 @@ impl Reader<'_> {
 
     /// A file that Git LFS stores as a pointer to its content. Its program is not run, but the
     /// pointer of a content of another size is another one.
-    fn lfs_file(&mut self, d: &Difference<'_>, mode: u32, size: u64) -> Result<Side> {
+    fn lfs_file(
+        &mut self,
+        d: &Difference<'_>,
+        mode: u32,
+        size: u64,
+        budget: &Budget<'_>,
+    ) -> Result<Side> {
         if size <= MAX_LFS_POINTER {
-            let bytes = self.on_disk(d.path, MAX_LFS_POINTER)?;
+            let bytes = self.on_disk(d.path, MAX_LFS_POINTER, budget)?;
             // Not downloaded: the file is the pointer itself.
             if size == 0 || content::lfs_size(&bytes).is_some() {
                 return Side::text(mode, bytes);
@@ -227,22 +241,23 @@ impl Reader<'_> {
         Side::text(mode, content::lfs_pointer(size))
     }
 
-    fn link(&self, path: &[u8]) -> Result<Side> {
-        let target = std::fs::read_link(self.path_of(path)?).map_err(|_| Error::Io)?;
+    fn link(&self, path: &[u8], budget: &Budget<'_>) -> Result<Side> {
+        let target = std::fs::read_link(self.path_of(path, budget)?).map_err(|_| Error::Io)?;
         let target = target.to_str().ok_or(Error::Unsupported)?;
         Side::text(mode::LINK, target.replace('\\', "/").into_bytes())
     }
 
     /// The commit that a submodule is on, and whether it has changes of its own.
     fn submodule(&mut self, d: &Difference<'_>, budget: &Budget<'_>) -> Result<Side> {
+        budget.check()?;
         let recorded = d.index.ok_or(Error::Damaged)?;
         let path = std::str::from_utf8(d.path).map_err(|_| Error::Unsupported)?;
-        let folder = below(&self.root, path)?.ok_or(Error::Io)?;
+        let folder = below(&self.root, path, budget)?.ok_or(Error::Io)?;
         if plain(&folder.join(".git"))?.is_none() {
             // Not downloaded.
             return Ok(recorded.into());
         }
-        let Some(commit) = Repo::open(&folder)?.head()? else {
+        let Some(commit) = Repo::open(&folder, budget)?.head(budget)? else {
             return Ok(recorded.into());
         };
         let now = Item {
@@ -255,7 +270,12 @@ impl Reader<'_> {
         if self.depth == MAX_SUBMODULES {
             return Err(Error::TooLong);
         }
-        let dirty = Checkout::open(&folder, self.user, self.depth + 1)?.is_dirty(budget)?;
+        let free = budget.memory_left();
+        let dirty = Checkout::open(&folder, self.user, self.depth + 1, budget)
+            .and_then(|mut inside| inside.is_dirty(budget));
+        // What it held went away with it.
+        budget.release(free.saturating_sub(budget.memory_left()));
+        let dirty = dirty?;
         Ok(Side {
             item: now,
             source: if dirty {
@@ -265,4 +285,19 @@ impl Reader<'_> {
             },
         })
     }
+}
+
+/// The file with content `bytes` when it is not known whether git would change its ends of line.
+/// At least it is another one if neither content is there already.
+fn either(d: &Difference<'_>, mode: u32, bytes: Vec<u8>) -> Result<Side> {
+    let id = content::blob_id(&bytes)?;
+    let changed = content::blob_id(&content::to_stored(bytes, Eol::Text))?;
+    let is_there = |item: &Item| item.id == id || item.id == changed;
+    if d.head.iter().chain(&d.index).any(is_there) {
+        return Err(Error::Unsupported);
+    }
+    Ok(Side {
+        item: Item { mode, id },
+        source: Source::Unknown,
+    })
 }

@@ -9,8 +9,9 @@ use gix_hash::{ObjectId, oid};
 use gix_object::Kind;
 use gix_zlib::{Inflate, Status};
 
+use crate::budget::Budget;
 use crate::error::{Error, Result};
-use crate::files::{below, read};
+use crate::files::{folder, read};
 use crate::repo::local_folder;
 
 mod pack;
@@ -31,12 +32,13 @@ pub(crate) struct Objects {
 }
 
 impl Objects {
-    pub(crate) fn open(common: &Path) -> Result<Self> {
-        let mut places = vec![local_folder(&common.join("objects"))?];
+    pub(crate) fn open(common: &Path, budget: &Budget<'_>) -> Result<Self> {
+        let mut places = vec![local_folder(&common.join("objects"), common)?];
         let mut next = 0;
         while let Some(place) = places.get(next).cloned() {
+            budget.check()?;
             next += 1;
-            for borrowed in alternates(&place)? {
+            for borrowed in alternates(&place, budget)? {
                 if !places.contains(&borrowed) {
                     places.push(borrowed);
                 }
@@ -46,7 +48,7 @@ impl Objects {
             }
         }
         Ok(Self {
-            packs: pack::Packs::list(&places)?,
+            packs: pack::Packs::list(&places, budget)?,
             places,
             inflate: Inflate::default(),
         })
@@ -72,13 +74,13 @@ impl Objects {
 
     fn loose(&mut self, id: &oid, max: u64) -> Result<Option<(Kind, Vec<u8>)>> {
         let hex = id.to_hex().to_string();
-        let (folder, name) = hex.split_at(2);
+        let (start, name) = hex.split_at(2);
         for place in &self.places {
-            let Some(folder) = below(place, folder)? else {
+            let Some(place) = folder(place.join(start))? else {
                 continue;
             };
             // What does not compress takes a little more than its content.
-            if let Some(packed) = read(&folder.join(name), max.saturating_add(max / 8 + 4096))? {
+            if let Some(packed) = read(&place.join(name), max.saturating_add(max / 8 + 4096))? {
                 return inflate(&mut self.inflate, &packed, max).map(Some);
             }
         }
@@ -87,8 +89,8 @@ impl Objects {
 }
 
 /// The folders of objects that the one at `place` borrows from.
-fn alternates(place: &Path) -> Result<Vec<PathBuf>> {
-    let Some(info) = below(place, "info")? else {
+fn alternates(place: &Path, budget: &Budget<'_>) -> Result<Vec<PathBuf>> {
+    let Some(info) = folder(place.join("info"))? else {
         return Ok(Vec::new());
     };
     let Some(text) = read(&info.join("alternates"), MAX_ALTERNATES)? else {
@@ -98,7 +100,12 @@ fn alternates(place: &Path) -> Result<Vec<PathBuf>> {
     let lines = text
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'));
-    lines.map(|line| local_folder(&place.join(line))).collect()
+    lines
+        .map(|line| {
+            budget.check()?;
+            local_folder(&place.join(line), place)
+        })
+        .collect()
 }
 
 /// Reads a loose object: its kind, its size and its content, compressed together.
@@ -126,4 +133,30 @@ fn inflate(zlib: &mut Inflate, packed: &[u8], max: u64) -> Result<(Kind, Vec<u8>
     }
     whole.drain(..=end);
     Ok((kind, whole))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::budget::endless;
+
+    #[test]
+    fn objects_are_only_borrowed_from_a_folder_of_a_drive() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("objects/info")).unwrap();
+        std::fs::create_dir(dir.path().join("other")).unwrap();
+        // The reason tells a path that is refused from one that was looked for.
+        for (from, expected) in [
+            ("../other", Ok(())),
+            ("../missing", Err(Error::Damaged)),
+            (r"\\server\share", Err(Error::Elsewhere)),
+            ("//server/share", Err(Error::Elsewhere)),
+            (r"\\?\UNC\server\share", Err(Error::Elsewhere)),
+            (r"\\.\pipe\x", Err(Error::Elsewhere)),
+        ] {
+            std::fs::write(dir.path().join("objects/info/alternates"), from).unwrap();
+            let open = Objects::open(dir.path(), &endless()).map(|_| ());
+            assert_eq!(open, expected, "{from}");
+        }
+    }
 }

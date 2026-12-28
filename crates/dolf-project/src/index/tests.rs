@@ -1,4 +1,5 @@
 use super::*;
+use crate::budget::endless;
 
 const WRITTEN: Time = (2_000, 0);
 
@@ -35,7 +36,7 @@ fn file(version: u32, entries: &[Vec<u8>], extensions: &[u8]) -> Vec<u8> {
 }
 
 fn paths(data: Vec<u8>) -> Result<Vec<String>> {
-    let index = Index::new(data, WRITTEN)?;
+    let index = Index::new(data, WRITTEN, &endless())?;
     let mut entries = index.entries();
     let mut found = Vec::new();
     while entries.next()?.is_some() {
@@ -136,7 +137,8 @@ fn no_cut_and_no_flipped_bit_makes_it_panic() {
 #[test]
 fn only_a_file_older_than_the_index_is_trusted() {
     let index = |written| {
-        let index = Index::new(file(2, &[entry(2, b"a", 0, 0)], &[]), written).unwrap();
+        let data = file(2, &[entry(2, b"a", 0, 0)], &[]);
+        let index = Index::new(data, written, &endless()).unwrap();
         let entry = index.entries().next().unwrap().unwrap();
         (index, entry)
     };
@@ -161,4 +163,21 @@ fn only_a_file_older_than_the_index_is_trusted() {
     assert!(!same_ms.is_as_recorded(&entry, 10, saved));
     let (next, entry) = index((1_000, 501_000_000));
     assert!(next.is_as_recorded(&entry, 10, saved));
+}
+
+#[test]
+fn an_index_takes_its_length_out_of_the_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = dir.path().join(".git");
+    std::fs::create_dir(&git).unwrap();
+    std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    let data = file(2, &[entry(2, b"a", 0, 0)], &[]);
+    std::fs::write(git.join("index"), &data).unwrap();
+    let budget = endless();
+    let repo = Repo::open(dir.path(), &budget).unwrap();
+    let whole = budget.memory_left();
+    assert!(Index::open(&repo, &budget).is_ok());
+    assert_eq!(budget.memory_left(), whole - data.len());
+    budget.hold(budget.memory_left() - data.len() + 1).unwrap();
+    assert_eq!(Index::open(&repo, &budget).err(), Some(Error::TooLong));
 }

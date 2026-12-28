@@ -3,10 +3,9 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
-use dolf_project::{Limits, Lines, Project};
+use dolf_project::Lines;
 
 use crate::repo::Repo;
 
@@ -28,31 +27,6 @@ fn everything(folder: &Path) -> BTreeMap<PathBuf, (SystemTime, Vec<u8>)> {
         }
     }
     found
-}
-
-fn junction(at: &Path, to: &Path) {
-    // `mklink` takes a `/` for an option.
-    let at: PathBuf = at.components().collect();
-    let made = Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .args([&at, to])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&made.stderr);
-    assert!(made.status.success(), "{error}{}", at.display());
-}
-
-/// Reads with little time, and checks that it ends soon after.
-fn read_soon(repo: &Repo, folder: &Path) -> Project {
-    let limits = Limits {
-        time: Duration::from_secs(1),
-        ..Limits::default()
-    };
-    let start = Instant::now();
-    let project = repo.read_with(folder, &limits);
-    let spent = start.elapsed();
-    assert!(spent < Duration::from_secs(8), "it took {spent:?}");
-    project
 }
 
 #[test]
@@ -121,108 +95,6 @@ fn nothing_is_written() {
     for (path, now) in everything(repo.root()) {
         assert!(before.get(&path) == Some(&now), "{}", path.display());
     }
-}
-
-#[test]
-fn nothing_leads_out_of_this_computer() {
-    // Each one is alone with a file that says where something is.
-    let cases: [(&str, &str, bool); 10] = [
-        (
-            ".git/objects/info/alternates",
-            r"\\server.invalid\share",
-            false,
-        ),
-        (
-            ".git/objects/info/alternates",
-            "//server.invalid/share\n",
-            false,
-        ),
-        (
-            ".git/objects/info/alternates",
-            r"\\?\UNC\server.invalid\share",
-            false,
-        ),
-        (".git/commondir", r"\\server.invalid\share", false),
-        (
-            ".git/config",
-            "[core]\nworktree = //server.invalid/share",
-            false,
-        ),
-        (
-            ".git/config",
-            "[core]\nattributesFile = //server.invalid/share/x",
-            true,
-        ),
-        (
-            ".git/config",
-            "[include]\npath = //server.invalid/share/x",
-            true,
-        ),
-        (
-            ".git/config",
-            "[includeIf \"gitdir:/\"]\npath = \\\\\\\\server.invalid\\\\share",
-            true,
-        ),
-        (
-            ".git/HEAD",
-            r"ref: refs/heads/\\server.invalid\share\x",
-            true,
-        ),
-        (
-            ".gitattributes",
-            "[attr]x filter=\\\\server.invalid\\x",
-            true,
-        ),
-    ];
-    for (file, text, readable) in cases {
-        let repo = Repo::with(&[("a", "1\n")]);
-        repo.write(file, text);
-        repo.write("a", "2\n");
-        let start = Instant::now();
-        let changes = repo.changes();
-        // A server that does not exist takes seconds.
-        assert!(start.elapsed() < Duration::from_secs(1), "{file}: {text}");
-        assert_eq!(changes.is_some(), readable, "{file}: {text}");
-    }
-    let repo = Repo::with(&[("a", "1\n")]);
-    let other = repo.outside().join("other");
-    fs::create_dir(&other).unwrap();
-    for to in [
-        r"\\server.invalid\share\.git",
-        "//server.invalid/share",
-        r"\\.\pipe\x",
-    ] {
-        fs::write(other.join(".git"), format!("gitdir: {to}\n")).unwrap();
-        let project = repo.read_in(&other);
-        assert_eq!((project.root, project.changes), (None, None), "{to}");
-        let share = Path::new(r"\\server.invalid\share");
-        assert_eq!(repo.read_in(share), Project::default());
-    }
-}
-
-#[test]
-fn no_link_is_crossed() {
-    for linked in [".git", ".git/objects", ".git/refs", ".git/objects/pack"] {
-        let repo = Repo::with(&[("a", "1\n")]);
-        repo.git(&["repack", "-q", "-a", "-d"]);
-        fs::create_dir_all(repo.path(linked)).unwrap();
-        let elsewhere = repo.outside().join("elsewhere");
-        fs::rename(repo.path(linked), &elsewhere).unwrap();
-        junction(&repo.path(linked), &elsewhere);
-        assert_eq!(repo.changes(), None, "{linked}");
-        // Before the folder goes: only the link.
-        fs::remove_dir(repo.path(linked)).unwrap();
-    }
-    // Among the files, what is behind it is not known.
-    let repo = Repo::with(&[("a", "1\n"), ("dir/b", "1\n")]);
-    let elsewhere = repo.outside().join("elsewhere");
-    fs::rename(repo.path("dir"), &elsewhere).unwrap();
-    junction(&repo.path("dir"), &elsewhere);
-    repo.write("a", "2\n");
-    let changes = repo.changes().unwrap();
-    assert!(changes.is_partial() && changes.files == 1);
-    assert_eq!(repo.read_in(&repo.path("dir")).root, None);
-    fs::remove_dir(repo.path("dir")).unwrap();
 }
 
 #[test]
@@ -314,7 +186,7 @@ fn nothing_damaged_makes_it_panic() {
                     .for_each(|b| *b = next(256).try_into().unwrap()),
             }
             fs::write(path, broken).unwrap();
-            read_soon(&repo, repo.root());
+            repo.read_soon(repo.root());
         }
         fs::write(path, content).unwrap();
     }
@@ -323,62 +195,6 @@ fn nothing_damaged_makes_it_panic() {
         removed: whole.2,
     });
     assert_eq!(repo.changes().unwrap().lines, lines);
-}
-
-#[test]
-fn a_tree_that_multiplies_itself_ends_in_time() {
-    let repo = Repo::with(&[("a", "1\n")]);
-    let blob = repo.git(&["rev-parse", "HEAD:a"]);
-    let list = repo.outside().join("list");
-    let tree_of = |mode: &str, kind: &str, id: &str, count: u32| {
-        let lines: Vec<_> = (0..count)
-            .map(|n| format!("{mode} {kind} {}\t{n}\n", id.trim()))
-            .collect();
-        fs::write(&list, lines.concat()).unwrap();
-        let sh = format!(
-            "git mktree < '{}'",
-            list.to_str().unwrap().replace('\\', "/")
-        );
-        repo.git(&["-c", &format!("alias.x=!{sh}"), "x"])
-    };
-    let mut tree = tree_of("100644", "blob", &blob, 10);
-    for _ in 0..12 {
-        tree = tree_of("040000", "tree", &tree, 10);
-    }
-    let commit = repo.git(&["commit-tree", "-m", "x", tree.trim()]);
-    repo.git(&["update-ref", "HEAD", commit.trim()]);
-    let changes = read_soon(&repo, repo.root()).changes.unwrap();
-    assert!(changes.is_partial() && changes.files > 1_000);
-    // And one deeper than any path.
-    for _ in 0..30 {
-        tree = tree_of("040000", "tree", &tree, 1);
-    }
-    let commit = repo.git(&["commit-tree", "-m", "x", tree.trim()]);
-    repo.git(&["update-ref", "HEAD", commit.trim()]);
-    read_soon(&repo, repo.root());
-}
-
-#[test]
-fn a_submodule_that_is_the_repository_itself_ends() {
-    let repo = Repo::with(&[("a", "1\n")]);
-    let id = repo.git(&["rev-parse", "HEAD"]);
-    fs::create_dir(repo.path("x")).unwrap();
-    fs::write(repo.path("x/.git"), "gitdir: ../.git\n").unwrap();
-    let entry = format!("160000,{},x", id.trim());
-    repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
-    let changes = read_soon(&repo, repo.root()).changes.unwrap();
-    assert_eq!(changes.files, 1);
-}
-
-#[test]
-fn patterns_made_to_be_slow_end_in_time() {
-    let name = "a".repeat(100);
-    let repo = Repo::with(&[(&name, "1\n"), ("b", "1\n")]);
-    let slow = format!("{}b text\n", "*a".repeat(40));
-    repo.write(".gitattributes", slow.repeat(1024 * 1024 / slow.len()));
-    repo.write(&name, "2\n");
-    repo.write("b", "2\n");
-    read_soon(&repo, repo.root());
 }
 
 #[test]

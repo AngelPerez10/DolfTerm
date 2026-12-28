@@ -68,7 +68,7 @@ impl Sides<'_> {
         budget: &Budget<'_>,
         each: &mut dyn FnMut(&mut Reader<'u>, &Difference<'_>) -> Result<Next>,
     ) -> Result<()> {
-        let mut tree = Tree::new(&mut reader.objects, head)?;
+        let mut tree = Tree::new(&mut reader.objects, head, budget)?;
         let mut entries = self.index.entries();
         let mut entry = entries.next()?;
         for n in 0_u32.. {
@@ -92,7 +92,7 @@ impl Sides<'_> {
             }
             let recorded = entry.as_ref().filter(|_| order != Ordering::Greater);
             let difference = match recorded {
-                Some(recorded) => self.look(reader, entries.path(), recorded, head),
+                Some(recorded) => self.look(reader, entries.path(), recorded, head, budget)?,
                 None => Some(Difference {
                     path: tree.path(),
                     head,
@@ -126,40 +126,93 @@ impl Sides<'_> {
     /// Compares a tracked path, or returns `None` if everything is the same.
     fn look<'p>(
         &mut self,
-        reader: &Reader<'_>,
+        reader: &mut Reader<'_>,
         path: &'p [u8],
         entry: &Entry,
         head: Option<Item>,
-    ) -> Option<Difference<'p>> {
+        budget: &Budget<'_>,
+    ) -> Result<Option<Difference<'p>>> {
         let index = Item {
             mode: entry.mode,
             id: entry.id,
         };
+        // Like git, that forgets that a file should not be there if it is.
+        let looks = !entry.skipped || reader.config.looks_for_skipped();
         let now = if entry.mode == mode::TREE {
-            // A sparse index: nothing of the folder is on disk, and it is only looked into if it
-            // is not the one of the commit.
-            Now::Unknown
-        } else if entry.unwatched {
+            // A folder of a sparse index, that should not be on disk. It is not looked into if it
+            // is not the one of the commit or something of it is there.
+            if head == Some(index) && !(looks && self.has_some(reader, path, entry, budget)?) {
+                Now::Recorded(index)
+            } else {
+                Now::Unknown
+            }
+        } else if entry.unwatched
+            || !looks
+            || entry.skipped && self.folders.find(path, budget)? == Found::Nothing
+        {
             Now::Recorded(index)
         } else {
-            self.on_disk(reader, path, entry, index)
+            self.on_disk(reader, path, entry, index, budget)?
         };
-        let same = head == Some(index);
-        if same && (now == Now::Recorded(index) || entry.mode == mode::TREE) {
-            return None;
+        if head == Some(index) && now == Now::Recorded(index) {
+            return Ok(None);
         }
-        Some(Difference {
+        Ok(Some(Difference {
             path,
             head,
             index: Some(index),
             conflict: entry.stage != 0,
             now,
-        })
+        }))
     }
 
-    fn on_disk(&mut self, reader: &Reader<'_>, path: &[u8], entry: &Entry, index: Item) -> Now {
+    /// Whether something of `folder`, whose path is `path` with a `/` at the end, is on disk. If
+    /// it cannot be known, it may be.
+    fn has_some(
+        &mut self,
+        reader: &mut Reader<'_>,
+        path: &[u8],
+        folder: &Entry,
+        budget: &Budget<'_>,
+    ) -> Result<bool> {
+        // As it should be. Its content may not even be in this computer.
+        if self.folders.find(&path[..path.len() - 1], budget)? == Found::Nothing {
+            return Ok(false);
+        }
+        self.has_some_of(reader, path, &folder.id, budget)
+            .or_else(|e| if e.ends() { Err(e) } else { Ok(true) })
+    }
+
+    fn has_some_of(
+        &mut self,
+        reader: &mut Reader<'_>,
+        path: &[u8],
+        id: &ObjectId,
+        budget: &Budget<'_>,
+    ) -> Result<bool> {
+        let mut tree = Tree::new(&mut reader.objects, Some(id), budget)?;
+        while let Some(item) = tree.current() {
+            budget.check()?;
+            let inside = [path, tree.path()].concat();
+            match self.folders.find(&inside, budget)? {
+                Found::Nothing => tree.advance()?,
+                Found::Folder if item.mode == mode::TREE => tree.enter(&mut reader.objects)?,
+                _ => return Ok(true),
+            }
+        }
+        Ok(false)
+    }
+
+    fn on_disk(
+        &mut self,
+        reader: &Reader<'_>,
+        path: &[u8],
+        entry: &Entry,
+        index: Item,
+        budget: &Budget<'_>,
+    ) -> Result<Now> {
         let submodule = entry.mode == mode::COMMIT;
-        match self.folders.find(path) {
+        Ok(match self.folders.find(path, budget)? {
             Found::Folder if submodule => Now::Submodule,
             Found::Nothing | Found::Folder => Now::Gone,
             Found::Unknown => Now::Unknown,
@@ -177,7 +230,7 @@ impl Sides<'_> {
                     Now::File { mode, size, here }
                 }
             }
-        }
+        })
     }
 }
 

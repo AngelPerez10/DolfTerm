@@ -4,9 +4,12 @@
 #![allow(clippy::format_collect, clippy::format_push_string)]
 
 mod changes;
+mod elsewhere;
 mod hostile;
 mod limits;
 mod renames;
 mod repo;
 mod settings;
 mod shapes;
+mod slow;
+mod unseen;

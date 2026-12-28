@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 
-use dolf_platform::git;
+use dolf_platform::{git, links};
 use gix_hash::ObjectId;
 use gix_validate::path::component;
 
+use crate::budget::Budget;
 use crate::error::{Error, Result};
-use crate::files::{below, plain, read};
+use crate::files::{below, folder, plain, read};
 
 /// Folders looked at from the one of the tab to the root of its drive.
 const MAX_DEPTH: usize = 256;
@@ -49,13 +50,14 @@ pub(crate) struct Repo {
 }
 
 impl Repo {
-    pub(crate) fn open(root: &Path) -> Result<Self> {
+    pub(crate) fn open(root: &Path, budget: &Budget<'_>) -> Result<Self> {
+        budget.check()?;
         let own = git::git_dir(root).ok_or(Error::Unsupported)?;
         let common = match read(&own.join("commondir"), MAX_POINTER)? {
             None => own.clone(),
             Some(text) => {
                 let text = std::str::from_utf8(&text).map_err(|_| Error::Damaged)?;
-                local_folder(&own.join(text.trim()))?
+                local_folder(&own.join(text.trim()), &own)?
             }
         };
         Ok(Self {
@@ -66,7 +68,7 @@ impl Repo {
     }
 
     /// The commit of `HEAD`, or `None` in a branch without commits.
-    pub(crate) fn head(&self) -> Result<Option<ObjectId>> {
+    pub(crate) fn head(&self, budget: &Budget<'_>) -> Result<Option<ObjectId>> {
         let mut at = read(&self.own.join("HEAD"), MAX_POINTER)?.ok_or(Error::Damaged)?;
         for _ in 0..MAX_SYMBOLIC {
             let text = std::str::from_utf8(&at)
@@ -77,15 +79,15 @@ impl Repo {
                 return id.map(Some).map_err(|_| Error::Damaged);
             };
             let name = name.trim_start();
-            match self.loose_ref(name)? {
+            match self.loose_ref(name, budget)? {
                 Some(next) => at = next,
-                None => return self.packed_ref(name),
+                None => return self.packed_ref(name, budget),
             }
         }
         Err(Error::Damaged)
     }
 
-    fn loose_ref(&self, name: &str) -> Result<Option<Vec<u8>>> {
+    fn loose_ref(&self, name: &str, budget: &Budget<'_>) -> Result<Option<Vec<u8>>> {
         let Some((folder, file)) = name.rsplit_once('/') else {
             return Err(Error::Damaged);
         };
@@ -96,17 +98,19 @@ impl Repo {
         if !name.split('/').all(is_file_name) {
             return Ok(None);
         }
-        match below(&self.common, folder)? {
+        match below(&self.common, folder, budget)? {
             Some(folder) => read(&folder.join(file), MAX_POINTER),
             None => Ok(None),
         }
     }
 
-    fn packed_ref(&self, name: &str) -> Result<Option<ObjectId>> {
+    fn packed_ref(&self, name: &str, budget: &Budget<'_>) -> Result<Option<ObjectId>> {
+        budget.check()?;
         let Some(list) = read(&self.common.join("packed-refs"), MAX_PACKED_REFS)? else {
             return Ok(None);
         };
-        for line in list.split(|b| *b == b'\n') {
+        for (n, line) in list.split(|b| *b == b'\n').enumerate() {
+            budget.check_some(n)?;
             let Some((id, rest)) = line.split_at_checked(40) else {
                 continue;
             };
@@ -122,15 +126,14 @@ impl Repo {
     }
 }
 
-/// `path`, if it is a plain folder of a drive.
-pub(crate) fn local_folder(path: &Path) -> Result<PathBuf> {
-    if !git::is_on_drive(path) {
+/// `path`, if it is a folder of a drive and there is no link on the way to it. Those on the way
+/// to `known`, the folder that says it, are not looked at.
+pub(crate) fn local_folder(path: &Path, known: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path).map_err(|_| Error::Damaged)?;
+    if !git::is_on_drive(&path) || !links::is_free_of_links(&path, known) {
         return Err(Error::Elsewhere);
     }
-    match plain(path)? {
-        Some(meta) if meta.is_dir() => Ok(path.to_path_buf()),
-        _ => Err(Error::Damaged),
-    }
+    folder(path)?.ok_or(Error::Damaged)
 }
 
 /// Whether `name` can only be a file or folder with that very name: not `..`, a device, a stream
@@ -142,6 +145,7 @@ pub(crate) fn is_file_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::endless;
 
     #[test]
     fn a_name_never_leads_elsewhere() {
@@ -203,14 +207,18 @@ mod tests {
             ("", Err(Error::Damaged)),
         ] {
             std::fs::write(git.join("HEAD"), head).unwrap();
-            let repo = Repo::open(dir.path()).unwrap();
-            assert_eq!(repo.head().map(|h| h.map(|_| ())), expected, "{head}");
+            let repo = Repo::open(dir.path(), &endless()).unwrap();
+            assert_eq!(
+                repo.head(&endless()).map(|h| h.map(|_| ())),
+                expected,
+                "{head}"
+            );
         }
         // One that names itself ends too.
         std::fs::write(git.join("HEAD"), "ref: refs/heads/a").unwrap();
         std::fs::write(git.join("refs/heads/a"), "ref: refs/heads/a").unwrap();
-        let repo = Repo::open(dir.path()).unwrap();
-        assert_eq!(repo.head(), Err(Error::Damaged));
+        let repo = Repo::open(dir.path(), &endless()).unwrap();
+        assert_eq!(repo.head(&endless()), Err(Error::Damaged));
     }
 
     #[test]
@@ -219,15 +227,18 @@ mod tests {
         let git = dir.path().join(".git");
         std::fs::create_dir_all(git.join("shared")).unwrap();
         std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
-        for (to, fine) in [
-            ("shared\n", true),
-            (r"\\server\share", false),
-            (r"\\?\UNC\server\share", false),
-            (r"\\.\pipe\x", false),
-            ("missing", false),
+        // The reason tells a path that is refused from one that was looked for.
+        for (to, expected) in [
+            ("shared\n", Ok(())),
+            ("missing", Err(Error::Damaged)),
+            (r"\\server\share", Err(Error::Elsewhere)),
+            ("//server/share", Err(Error::Elsewhere)),
+            (r"\\?\UNC\server\share", Err(Error::Elsewhere)),
+            (r"\\.\pipe\x", Err(Error::Elsewhere)),
         ] {
             std::fs::write(git.join("commondir"), to).unwrap();
-            assert_eq!(Repo::open(dir.path()).is_ok(), fine, "{to}");
+            let open = Repo::open(dir.path(), &endless()).map(|_| ());
+            assert_eq!(open, expected, "{to}");
         }
     }
 }

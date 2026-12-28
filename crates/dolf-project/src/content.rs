@@ -23,6 +23,8 @@ pub(crate) enum Eol {
     Text,
     /// Like `Text`, if the content looks like text and was not stored with CRLF already.
     Auto,
+    /// `Auto` or `Keep`: it depends on a setting that is not read.
+    Unknown,
 }
 
 /// Whether git takes `bytes` for binary, unless the attributes say otherwise.
@@ -31,18 +33,21 @@ pub(crate) fn is_binary(bytes: &[u8]) -> bool {
     bytes.iter().take(start).any(|b| *b == 0)
 }
 
-/// Whether git changes the ends of line of `bytes`: `Text` if it does, `Keep` if not.
-/// `stored_crlf` says whether what was stored before has CRLF.
+/// Whether git changes the ends of line of `bytes`: `Text` if it does, `Keep` if not, and
+/// `Unknown` if the setting that is not read decides it. `stored_crlf` says whether what was
+/// stored before has CRLF.
 pub(crate) fn settle(
     bytes: &[u8],
     eol: Eol,
     stored_crlf: impl FnOnce() -> Result<bool>,
 ) -> Result<Eol> {
-    Ok(match eol {
-        Eol::Auto if has_text_crlf(bytes) && !stored_crlf()? => Eol::Text,
-        Eol::Auto => Eol::Keep,
-        settled => settled,
-    })
+    let changed = match eol {
+        Eol::Keep | Eol::Text => return Ok(eol),
+        Eol::Auto => Eol::Text,
+        Eol::Unknown => Eol::Unknown,
+    };
+    let is_changed = has_text_crlf(bytes) && !stored_crlf()?;
+    Ok(if is_changed { changed } else { Eol::Keep })
 }
 
 /// `bytes` with the ends of line that git would store, once they are settled.
@@ -160,6 +165,15 @@ mod tests {
         assert_eq!(settle(b"a\n", Eol::Auto, never), Ok(Eol::Keep));
         assert_eq!(settle(b"a\r\n", Eol::Text, never), Ok(Eol::Text));
         assert_eq!(settle(b"a\r\n", Eol::Auto, never), Err(Error::Missing));
+        assert_eq!(settle(b"a\n", Eol::Unknown, never), Ok(Eol::Keep));
+    }
+
+    #[test]
+    fn a_setting_that_is_not_read_only_matters_if_there_is_something_to_change() {
+        let settle = |bytes: &[u8], stored| settle(bytes, Eol::Unknown, || Ok(stored)).unwrap();
+        assert_eq!(settle(b"a\r\n", false), Eol::Unknown);
+        assert_eq!(settle(b"a\r\n", true), Eol::Keep);
+        assert_eq!(settle(b"a\r\n\0", false), Eol::Keep);
     }
 
     #[test]

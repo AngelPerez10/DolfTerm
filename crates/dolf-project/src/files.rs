@@ -5,6 +5,7 @@ use std::io::{ErrorKind, Read};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use crate::budget::Budget;
 use crate::error::{Error, Result};
 
 /// Whether the content is on this computer, and not only in the cloud: opening it would
@@ -37,15 +38,23 @@ pub(crate) fn plain(path: &Path) -> Result<Option<Metadata>> {
 
 /// `base` followed by the folders of `relative` (with `/`), or `None` if one is missing. None of
 /// them may be a link.
-pub(crate) fn below(base: &Path, relative: &str) -> Result<Option<PathBuf>> {
+pub(crate) fn below(base: &Path, relative: &str, budget: &Budget<'_>) -> Result<Option<PathBuf>> {
     let mut at = base.to_path_buf();
     for name in relative.split('/') {
-        at.push(name);
-        if !plain(&at)?.is_some_and(|m| m.is_dir()) {
-            return Ok(None);
+        // A hostile path has thousands of them.
+        budget.check()?;
+        match folder(at.join(name))? {
+            Some(next) => at = next,
+            None => return Ok(None),
         }
     }
     Ok(Some(at))
+}
+
+/// `path`, or `None` if it is not a folder. It may not be a link.
+pub(crate) fn folder(path: PathBuf) -> Result<Option<PathBuf>> {
+    let is_folder = plain(&path)?.is_some_and(|m| m.is_dir());
+    Ok(is_folder.then_some(path))
 }
 
 /// The content of a plain file of at most `max` bytes, or `None` if there is none.

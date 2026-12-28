@@ -8,13 +8,14 @@ use std::time::UNIX_EPOCH;
 
 use gix_hash::ObjectId;
 
+use crate::budget::Budget;
 use crate::error::{Error, Result};
 use crate::files::read_dated;
 use crate::mode;
 use crate::repo::Repo;
 
 /// Longest index that is read: some 600 000 files.
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// Longest path. Git for Windows takes no more.
 pub(crate) const MAX_PATH: usize = 4096;
 const HEADER: usize = 12;
@@ -51,8 +52,10 @@ pub(crate) struct Entry {
     pub(crate) mode: u32,
     /// Not 0 in a merge conflict.
     pub(crate) stage: u8,
-    /// The folder is not looked at: `skip-worktree` or `assume-unchanged`.
+    /// `assume-unchanged`: the folder is not looked at.
     pub(crate) unwatched: bool,
+    /// `skip-worktree`: it should not be on disk.
+    pub(crate) skipped: bool,
     modified: Time,
     /// The low half of the size of the file.
     size: u32,
@@ -60,9 +63,13 @@ pub(crate) struct Entry {
 
 impl Index {
     /// The index of `repo`, checked from end to end. Without one, nothing is tracked.
-    pub(crate) fn open(repo: &Repo) -> Result<Self> {
-        match read_dated(&repo.own.join("index"), MAX_BYTES)? {
-            Some((data, meta)) => Self::new(data, time_of(&meta)),
+    pub(crate) fn open(repo: &Repo, budget: &Budget<'_>) -> Result<Self> {
+        let max = MAX_BYTES.min(budget.memory_left());
+        match read_dated(&repo.own.join("index"), max as u64)? {
+            Some((data, meta)) => {
+                budget.hold(data.len())?;
+                Self::new(data, time_of(&meta), budget)
+            }
             None => Ok(Self {
                 data: Vec::new(),
                 version: 2,
@@ -72,7 +79,7 @@ impl Index {
         }
     }
 
-    fn new(data: Vec<u8>, written: Time) -> Result<Self> {
+    fn new(data: Vec<u8>, written: Time, budget: &Budget<'_>) -> Result<Self> {
         let header = data.get(..HEADER).ok_or(Error::Damaged)?;
         if !header.starts_with(b"DIRC") {
             return Err(Error::Damaged);
@@ -87,16 +94,19 @@ impl Index {
             count,
             written,
         };
-        index.verify()?;
+        index.verify(budget)?;
         Ok(index)
     }
 
     /// Goes through everything once, so that nothing is counted from half an index.
-    fn verify(&self) -> Result<()> {
+    fn verify(&self, budget: &Budget<'_>) -> Result<()> {
         let mut entries = self.entries();
+        let mut n = 0;
         let mut before: Vec<u8> = Vec::new();
         let mut before_stage = 0;
         while let Some(entry) = entries.next()? {
+            n += 1;
+            budget.check_some(n)?;
             let path = entries.path();
             // In order, and never twice: both sides are read together, path by path.
             if (path, entry.stage) <= (&before[..], before_stage) {
@@ -123,6 +133,11 @@ impl Index {
         } else {
             Err(Error::Damaged)
         }
+    }
+
+    /// How many files are tracked.
+    pub(crate) fn len(&self) -> u32 {
+        self.count
     }
 
     pub(crate) fn entries(&self) -> Entries<'_> {
@@ -178,13 +193,13 @@ impl Entries<'_> {
         let (fixed, mut rest) = start.split_at_checked(FIXED).ok_or(Error::Damaged)?;
         let id = ObjectId::from_bytes_or_panic(&fixed[40..60]);
         let flags = u16::from_be_bytes([fixed[60], fixed[61]]);
-        let mut unwatched = flags & 0x8000 != 0;
+        let mut skipped = false;
         if flags & 0x4000 != 0 {
             let (more, after) = rest.split_at_checked(2).ok_or(Error::Damaged)?;
             if self.version == 2 {
                 return Err(Error::Damaged);
             }
-            unwatched |= more[0] & 0x40 != 0;
+            skipped = more[0] & 0x40 != 0;
             rest = after;
         }
         if self.version == 4 {
@@ -220,7 +235,8 @@ impl Entries<'_> {
             id,
             mode,
             stage: u8::try_from(flags >> 12 & 3).unwrap_or(0),
-            unwatched,
+            unwatched: flags & 0x8000 != 0,
+            skipped,
             modified: (be32(&fixed[8..]), be32(&fixed[12..])),
             size: be32(&fixed[36..]),
         }))

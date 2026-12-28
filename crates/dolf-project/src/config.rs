@@ -28,11 +28,16 @@ pub(crate) enum Source {
 #[derive(Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // One per setting of git, and each has its own meaning.
 pub(crate) struct Config {
-    /// `core.autocrlf`, `true` or `input`: both turn CRLF into LF on the way in.
-    pub(crate) crlf: bool,
+    /// `core.autocrlf`, `true` or `input`: both turn CRLF into LF on the way in. `None` if a file
+    /// that is not read could have changed it.
+    pub(crate) crlf: Option<bool>,
     pub(crate) file_mode: bool,
     pub(crate) symlinks: bool,
     pub(crate) ignore_case: bool,
+    /// `core.sparseCheckout`, without `sparse.expectFilesOutsideOfPatterns`: a file that should
+    /// not be on disk counts if it is.
+    sparse: bool,
+    sparse_with_others: bool,
     pub(crate) bare: bool,
     pub(crate) worktree: Option<String>,
     pub(crate) attributes: Option<String>,
@@ -54,11 +59,13 @@ pub(crate) struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            crlf: false,
+            crlf: Some(false),
             file_mode: true,
             // Unlike in other systems: Git for Windows starts with them off.
             symlinks: false,
             ignore_case: false,
+            sparse: false,
+            sparse_with_others: false,
             bare: false,
             worktree: None,
             attributes: None,
@@ -95,6 +102,11 @@ impl Config {
         self.includes || self.filters.contains(name)
     }
 
+    /// Whether the folder is looked at for a file that is recorded as not being there.
+    pub(crate) fn looks_for_skipped(&self) -> bool {
+        self.sparse && !self.sparse_with_others
+    }
+
     fn set(&mut self, s: &Setting<'_>, source: Source) {
         let value = s.value.unwrap_or("true");
         let own = source == Source::Repository;
@@ -109,7 +121,20 @@ impl Config {
                     .insert(value.to_owned(), s.subsection.to_owned());
             }
             _ if source == Source::Modules => {}
-            ("core", "autocrlf") => self.crlf = value.eq_ignore_ascii_case("input") || truth(value),
+            ("filter", "clean" | "process") if !value.is_empty() => {
+                self.filters.insert(s.subsection.to_owned());
+            }
+            ("include" | "includeif", "path") => {
+                self.includes = true;
+                self.crlf = None;
+            }
+            // `[core "x"]` or `[diff "x"]` are about something else.
+            ("core" | "diff" | "sparse", _) if !s.subsection.is_empty() => {}
+            ("core", "autocrlf") => {
+                self.crlf = Some(value.eq_ignore_ascii_case("input") || truth(value));
+            }
+            ("core", "sparsecheckout") => self.sparse = truth(value),
+            ("sparse", "expectfilesoutsideofpatterns") => self.sparse_with_others = truth(value),
             ("core", "filemode") => self.file_mode = truth(value),
             ("core", "symlinks") => self.symlinks = truth(value),
             ("core", "ignorecase") => self.ignore_case = truth(value),
@@ -130,10 +155,6 @@ impl Config {
                     _ => Algorithm::Myers,
                 };
             }
-            ("filter", "clean" | "process") if !value.is_empty() => {
-                self.filters.insert(s.subsection.to_owned());
-            }
-            ("include" | "includeif", "path") => self.includes = true,
             ("diff", "ignoresubmodules") => self.submodules = ignore(value),
             ("extensions", key) if own => match key {
                 "worktreeconfig" => self.per_worktree = truth(value),

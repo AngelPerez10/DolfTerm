@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::atomic::AtomicBool;
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use dolf_project::{Changes, Limits, Lines, Project, UserFiles, read};
 
@@ -12,6 +12,49 @@ pub(crate) struct Repo {
     /// With the home of its user and the repository inside.
     dir: tempfile::TempDir,
     root: PathBuf,
+}
+
+/// A link to a folder, that needs no permission. It has to go before what it leads to: see
+/// [`Junction`].
+pub(crate) fn junction(at: &Path, to: &Path) -> Junction {
+    // `mklink` takes a `/` for an option.
+    let at: PathBuf = at.components().collect();
+    let made = Command::new("cmd")
+        .args(["/C", "mklink", "/J"])
+        .args([&at, to])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&made.stderr);
+    assert!(made.status.success(), "{error}{}", at.display());
+    Junction(at)
+}
+
+/// Takes the link away, and not what is behind it, even if the test fails.
+pub(crate) struct Junction(PathBuf);
+
+impl Drop for Junction {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+
+/// The content of an index with these entries: mode, id in hexadecimal and path.
+pub(crate) fn index_of(entries: &mut [(u32, &str, String)]) -> Vec<u8> {
+    entries.sort_by(|a, b| a.2.as_bytes().cmp(b.2.as_bytes()));
+    let mut index = b"DIRC\0\0\0\x02".to_vec();
+    index.extend(u32::try_from(entries.len()).unwrap().to_be_bytes());
+    for (mode, id, path) in entries {
+        let mut entry = vec![0; 24];
+        entry.extend(mode.to_be_bytes());
+        entry.extend([0; 12]);
+        entry.extend((0..20).map(|n| u8::from_str_radix(&id[2 * n..2 * n + 2], 16).unwrap()));
+        entry.extend(u16::try_from(path.len().min(0xfff)).unwrap().to_be_bytes());
+        entry.extend(path.as_bytes());
+        entry.resize((entry.len() + 8) & !7, 0);
+        index.extend(entry);
+    }
+    index.extend([0; 20]);
+    index
 }
 
 /// A run of git that everything else depends on.
@@ -140,6 +183,39 @@ impl Repo {
             ..Limits::default()
         };
         self.read_with(folder, &limits)
+    }
+
+    /// What is read of `folder` in one second, checking that it ends soon after. It should be
+    /// some hundredths; the rest is for a busy computer.
+    pub(crate) fn read_soon(&self, folder: &Path) -> Project {
+        let limits = Limits {
+            time: Duration::from_secs(1),
+            ..Limits::default()
+        };
+        let start = Instant::now();
+        let project = self.read_with(folder, &limits);
+        let spent = start.elapsed();
+        assert!(spent < Duration::from_secs(3), "it took {spent:?}");
+        project
+    }
+
+    /// Cancels a reading without limit of time after `wait`, and checks that it ends soon. It
+    /// may have finished before.
+    pub(crate) fn cancel_soon(&self, folder: &Path, wait: Duration) {
+        let limits = Limits {
+            time: Duration::from_mins(1),
+            ..Limits::default()
+        };
+        let (user, stop) = (self.user(), AtomicBool::new(false));
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(|| read(folder, &user, &limits, &stop));
+            std::thread::sleep(wait);
+            stop.store(true, Ordering::Relaxed);
+            let since = Instant::now();
+            let _ = reading.join().unwrap();
+            let spent = since.elapsed();
+            assert!(spent < Duration::from_secs(1), "it took {spent:?}");
+        });
     }
 
     pub(crate) fn changes(&self) -> Option<Changes> {

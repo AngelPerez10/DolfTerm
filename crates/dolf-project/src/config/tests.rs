@@ -67,11 +67,12 @@ fn the_last_value_is_the_one_that_counts() {
     let mut config = Config::default();
     let user = b"[core]\nautocrlf = true\nattributesFile = ~/a\n[diff]\nrenames = no";
     config.add(user, Source::User).unwrap();
-    assert!(config.crlf && !config.renames);
+    assert!(config.crlf == Some(true) && !config.renames);
     assert_eq!(config.attributes.as_deref(), Some("~/a"));
     let own = b"[core]\nautocrlf = false\nfilemode = 0\nsymlinks = off\nignorecase";
     config.add(own, Source::Repository).unwrap();
-    assert!(!config.crlf && !config.file_mode && !config.symlinks && config.ignore_case);
+    assert!(!config.file_mode && !config.symlinks && config.ignore_case);
+    assert_eq!(config.crlf, Some(false));
 }
 
 #[test]
@@ -104,9 +105,49 @@ fn a_submodule_is_ignored_by_its_path() {
     config.add(modules, Source::Modules).unwrap();
     assert_eq!(config.ignored("libs/x"), Ignore::All);
     assert_eq!(config.ignored("libs/z"), Ignore::Untracked);
-    assert!(!config.crlf, "a committed file changes no setting");
+    assert_eq!(
+        config.crlf,
+        Some(false),
+        "a committed file changes no setting"
+    );
     config
         .add(b"[submodule \"y\"]\nignore = none", Source::Repository)
         .unwrap();
     assert_eq!(config.ignored("libs/y"), Ignore::Untracked);
+}
+
+#[test]
+fn a_subsection_is_not_the_setting_of_the_same_name() {
+    let text = "[core \"x\"]\nautocrlf\nbare\nworktree = /x\nsparseCheckout\n\
+                [diff \"x\"]\nalgorithm = minimal\nrenames = no\nignoreSubmodules = all";
+    assert!(repository(text) == Config::default());
+    assert!(repository("[core.x]\nautocrlf") == Config::default());
+}
+
+#[test]
+fn what_is_in_another_file_may_change_the_ends_of_line() {
+    for (text, crlf) in [
+        ("[core]\nautocrlf\n[include]\npath = x", None),
+        ("[core]\nautocrlf\n[includeIf \"gitdir:/\"]\npath = x", None),
+        ("[include]\npath = x\n[core]\nautocrlf", Some(true)),
+        ("[include]\npath = x\n[core]\nautocrlf = no", Some(false)),
+        ("[include]\nother = x", Some(false)),
+    ] {
+        assert_eq!(repository(text).crlf, crlf, "{text}");
+    }
+}
+
+#[test]
+fn a_file_that_should_not_be_there_is_looked_for_as_git_does() {
+    for (text, looks) in [
+        ("", false),
+        ("[core]\nsparseCheckout", true),
+        (
+            "[core]\nsparseCheckout\n[sparse]\nexpectFilesOutsideOfPatterns",
+            false,
+        ),
+        ("[core]\nsparseCheckout = false", false),
+    ] {
+        assert_eq!(repository(text).looks_for_skipped(), looks, "{text}");
+    }
 }

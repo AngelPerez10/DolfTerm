@@ -1,17 +1,23 @@
 //! What there is on disk where the index says there is a file.
 //!
-//! Each folder is listed once instead of asking for each file: that takes a tenth of the time.
-//! The listing of a file that another program keeps open may be a moment behind (NTFS brings it
-//! up to date when it is closed), as with `core.fscache` in Git for Windows.
+//! With few files each one is asked for. With many, each folder is listed once, which takes a
+//! fraction of the time but may be behind: NTFS writes the size and the time of a file in its
+//! folder when it is closed, and only under the name that was used. So a file that another
+//! program keeps open, or that was edited through another hard link, may look unchanged.
 
 use std::collections::HashMap;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 
+use crate::budget::Budget;
+use crate::error::Result;
 use crate::files::is_here;
 use crate::index::{Time, time_of};
 use crate::repo::is_file_name;
 
+/// Tracked files that are asked for one by one. Each one takes some 45 µs, so this is as much as
+/// 50 ms more than listing their folders.
+const MAX_ASKED: u32 = 1_000;
 /// Things listed of all the open folders. Past them each file is asked for: listing the
 /// untracked ones has no end.
 const MAX_LISTED: usize = 100_000;
@@ -66,7 +72,7 @@ fn is_missing(error: &std::io::Error) -> bool {
 
 enum Inside {
     Listed(HashMap<String, Found>),
-    /// Too long to list.
+    /// Not listed: each one is asked for.
     Asked,
     /// The same for whatever is looked for in it.
     All(Found),
@@ -81,14 +87,20 @@ struct Folder {
 
 impl Folder {
     /// `room` is how many things may be listed.
-    fn new(len: usize, path: PathBuf, what: Found, room: usize) -> Self {
+    fn new(
+        len: usize,
+        path: PathBuf,
+        what: Found,
+        room: usize,
+        budget: &Budget<'_>,
+    ) -> Result<Self> {
         let inside = match what {
-            Found::Folder => list(&path, room),
+            Found::Folder => list(&path, room, budget)?,
             Found::Nothing | Found::File { .. } => Inside::All(Found::Nothing),
             // What is behind a link is not looked at.
             Found::Link | Found::Unknown => Inside::All(Found::Unknown),
         };
-        Self { len, path, inside }
+        Ok(Self { len, path, inside })
     }
 
     fn listed(&self) -> usize {
@@ -112,51 +124,57 @@ impl Folder {
     }
 }
 
-fn list(path: &Path, room: usize) -> Inside {
+fn list(path: &Path, room: usize, budget: &Budget<'_>) -> Result<Inside> {
+    budget.check()?;
+    if room == 0 {
+        return Ok(Inside::Asked);
+    }
     let entries = match std::fs::read_dir(path) {
         Ok(entries) => entries,
-        Err(e) if is_missing(&e) => return Inside::All(Found::Nothing),
-        Err(_) => return Inside::All(Found::Unknown),
+        Err(e) if is_missing(&e) => return Ok(Inside::All(Found::Nothing)),
+        Err(_) => return Ok(Inside::All(Found::Unknown)),
     };
     let mut names = HashMap::new();
-    for entry in entries {
-        if names.len() == room {
-            return Inside::Asked;
+    for (n, entry) in entries.enumerate() {
+        budget.check_some(n)?;
+        if n == room {
+            return Ok(Inside::Asked);
         }
         // Of the entry itself, never of what a link points to.
         let Ok((entry, meta)) = entry.and_then(|e| e.metadata().map(|m| (e, m))) else {
-            return Inside::Asked;
+            return Ok(Inside::Asked);
         };
         if let Ok(name) = entry.file_name().into_string() {
             names.insert(name, Found::new(&meta));
         }
     }
-    Inside::Listed(names)
+    Ok(Inside::Listed(names))
 }
 
 /// Looks for files in the order of the index, keeping only the folders of the last one.
 pub(crate) struct Folders {
     open: String,
     levels: Vec<Folder>,
+    /// Things that may be listed.
+    room: usize,
 }
 
 impl Folders {
-    pub(crate) fn new(root: &Path) -> Self {
-        Self {
+    /// Those of a repository with this many `tracked` files.
+    pub(crate) fn new(root: &Path, tracked: u32, budget: &Budget<'_>) -> Result<Self> {
+        let most = if tracked > MAX_ASKED { MAX_LISTED } else { 0 };
+        let first = Folder::new(0, root.to_path_buf(), Found::at(root), most, budget)?;
+        Ok(Self {
             open: String::new(),
-            levels: vec![Folder::new(
-                0,
-                root.to_path_buf(),
-                Found::at(root),
-                MAX_LISTED,
-            )],
-        }
+            levels: vec![first],
+            room: most,
+        })
     }
 
-    /// What there is at `path`, with `/` and from the root.
-    pub(crate) fn find(&mut self, path: &[u8]) -> Found {
+    /// What there is at `path`, with `/` and from the root. It only fails if the reading ends.
+    pub(crate) fn find(&mut self, path: &[u8], budget: &Budget<'_>) -> Result<Found> {
         let Ok(path) = std::str::from_utf8(path) else {
-            return Found::Unknown;
+            return Ok(Found::Unknown);
         };
         let name_at = path.rfind('/').map_or(0, |at| at + 1);
         let (folder, name) = path.split_at(name_at);
@@ -166,24 +184,26 @@ impl Folders {
         }
         for part in folder[self.open.len()..].split_terminator('/') {
             let Some(last) = self.levels.last() else {
-                return Found::Unknown;
+                return Ok(Found::Unknown);
             };
-            let what = last.find(part);
-            let path = last.path.join(part);
+            let len = self.open.len() + part.len() + 1;
+            let listed: usize = self.levels.iter().map(Folder::listed).sum();
+            let room = self.room.saturating_sub(listed);
+            let next = Folder::new(len, last.path.join(part), last.find(part), room, budget)?;
             self.open.push_str(part);
             self.open.push('/');
-            let listed: usize = self.levels.iter().map(Folder::listed).sum();
-            let room = MAX_LISTED.saturating_sub(listed);
-            self.levels
-                .push(Folder::new(self.open.len(), path, what, room));
+            self.levels.push(next);
         }
-        self.levels.last().map_or(Found::Unknown, |l| l.find(name))
+        let found = self.levels.last().map(|l| l.find(name));
+        Ok(found.unwrap_or(Found::Unknown))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budget::endless;
+    use crate::error::Error;
     use std::fs;
 
     fn size(found: Found) -> Option<u64> {
@@ -201,17 +221,37 @@ mod tests {
         for (file, text) in [("a/x", "1"), ("a/b/x", "22"), ("a/b/c/x", "333"), ("z", "")] {
             fs::write(root.join(file), text).unwrap();
         }
-        let mut folders = Folders::new(root);
-        for _ in 0..2 {
-            assert_eq!(size(folders.find(b"a/b/c/x")), Some(3));
-            assert_eq!(size(folders.find(b"a/b/x")), Some(2));
-            assert_eq!(folders.find(b"a/b/missing"), Found::Nothing);
-            assert_eq!(folders.find(b"a/b/missing/more/x"), Found::Nothing);
-            assert_eq!(folders.find(b"a/x/below-a-file"), Found::Nothing);
-            assert_eq!(folders.find(b"a/b"), Found::Folder);
-            assert_eq!(size(folders.find(b"a/X")), Some(1), "another case");
-            assert_eq!(size(folders.find(b"ab")), None);
-            assert_eq!(size(folders.find(b"z")), Some(0));
+        // Listed, and one by one.
+        for tracked in [MAX_ASKED + 1, MAX_ASKED] {
+            let mut folders = Folders::new(root, tracked, &endless()).unwrap();
+            let mut find = |path: &[u8]| folders.find(path, &endless()).unwrap();
+            for _ in 0..2 {
+                assert_eq!(size(find(b"a/b/c/x")), Some(3));
+                assert_eq!(size(find(b"a/b/x")), Some(2));
+                assert_eq!(find(b"a/b/missing"), Found::Nothing);
+                assert_eq!(find(b"a/b/missing/more/x"), Found::Nothing);
+                assert_eq!(find(b"a/x/below-a-file"), Found::Nothing);
+                assert_eq!(find(b"a/b"), Found::Folder);
+                assert_eq!(size(find(b"a/X")), Some(1), "another case");
+                assert_eq!(size(find(b"ab")), None);
+                assert_eq!(size(find(b"z")), Some(0));
+            }
+        }
+    }
+
+    /// A repository may name the same folder in many ways, and each one is listed again.
+    #[test]
+    fn nothing_is_listed_once_the_reading_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        fs::write(dir.path().join("a/b/x"), "1").unwrap();
+        let stop = std::sync::atomic::AtomicBool::new(true);
+        let stopped = Budget::new(&crate::Limits::default(), &stop);
+        for tracked in [MAX_ASKED + 1, MAX_ASKED] {
+            let mut folders = Folders::new(dir.path(), tracked, &endless()).unwrap();
+            assert_eq!(folders.find(b"a", &stopped), Ok(Found::Folder));
+            assert_eq!(folders.find(b"a/b/x", &stopped), Err(Error::Cancelled));
+            assert_eq!(size(folders.find(b"a/b/x", &endless()).unwrap()), Some(1));
         }
     }
 
@@ -228,7 +268,13 @@ mod tests {
             .output()
             .unwrap();
         assert!(made.status.success());
-        let mut folders = Folders::new(&root);
+        let mut folders = Folders::new(&root, MAX_ASKED + 1, &endless()).unwrap();
+        let mut asked = Folders::new(&root, 1, &endless()).unwrap();
+        let mut find = |path: &[u8]| {
+            let found = folders.find(path, &endless()).unwrap();
+            assert_eq!(asked.find(path, &endless()), Ok(found));
+            found
+        };
         for path in [
             "../out/secret",
             "a/../../out/secret",
@@ -246,9 +292,9 @@ mod tests {
             "/x",
             ".git/HEAD",
         ] {
-            assert_eq!(folders.find(path.as_bytes()), Found::Unknown, "{path}");
+            assert_eq!(find(path.as_bytes()), Found::Unknown, "{path}");
         }
-        assert_eq!(folders.find(b"link"), Found::Link);
-        assert_eq!(folders.find(b"a/\xff"), Found::Unknown);
+        assert_eq!(find(b"link"), Found::Link);
+        assert_eq!(find(b"a/\xff"), Found::Unknown);
     }
 }

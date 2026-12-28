@@ -34,7 +34,16 @@ pub(crate) fn read(
     limits: &Limits,
     budget: &Budget<'_>,
 ) -> Result<Changes> {
-    let mut checkout = Checkout::open(root, user, 0)?;
+    let mut checkout = match Checkout::open(root, user, 0, budget) {
+        // It is a repository that can be read, but not in this time.
+        Err(Error::Late) => {
+            return Ok(Changes {
+                files: 0,
+                lines: None,
+            });
+        }
+        opened => opened?,
+    };
     let max = usize::try_from(limits.files).unwrap_or(usize::MAX);
     let mut changed: Vec<Change> = Vec::new();
     // Those that are only counted.
@@ -144,8 +153,8 @@ fn compared(
     budget: &Budget<'_>,
 ) -> Result<Option<(Text, Text)>> {
     if let Some(new) = &change.new
-        && reader.rules(&change.path)?.text.is_none()
-        && reader.starts_binary(&change.path, new)
+        && reader.rules(&change.path, budget)?.text.is_none()
+        && reader.starts_binary(&change.path, new, budget)
     {
         return Ok(None);
     }
@@ -169,7 +178,7 @@ fn texts(change: &Change, reader: &mut Reader<'_>, budget: &Budget<'_>) -> Resul
 
 fn text(path: &[u8], side: &Side, reader: &mut Reader<'_>, budget: &Budget<'_>) -> Result<Text> {
     let bytes = reader.content(path, side, budget)?;
-    let says = reader.rules(path)?.text;
+    let says = reader.rules(path, budget)?.text;
     Ok(Text {
         binary: !says.unwrap_or_else(|| !content::is_binary(&bytes)),
         bytes,

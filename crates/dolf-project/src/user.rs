@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 use dolf_platform::git::is_on_drive;
-use dolf_platform::{Hive, SystemView, resolve_executable};
+use dolf_platform::{Hive, SystemView, links, resolve_executable};
 
 use crate::config::{Config, Source};
 use crate::files::read;
@@ -87,16 +87,25 @@ impl UserFiles {
     /// `chosen` is `core.attributesFile`.
     pub(crate) fn attributes(&self, chosen: Option<&str>) -> Vec<PathBuf> {
         let own = match chosen {
-            Some(path) => match path.strip_prefix("~/") {
-                Some(rest) => self.home.as_ref().map(|h| h.join(rest)),
-                None => Some(PathBuf::from(path)),
-            },
+            Some(path) => self.chosen(path),
             None => self.xdg.as_ref().map(|x| x.join("attributes")),
         };
         let system = self.system.as_ref().map(|s| s.join("gitattributes"));
-        // It may come from the settings of a repository, which can say anything.
-        let files = system.into_iter().chain(own);
-        files.filter(|p| is_on_drive(p)).collect()
+        system.into_iter().chain(own).collect()
+    }
+
+    /// The file at `path`, that may come from the settings of a repository and say anything: it
+    /// has to be on a drive, and without a link on the way but those to the home of the user.
+    fn chosen(&self, path: &str) -> Option<PathBuf> {
+        let home = self.home.as_deref();
+        let path = match path.strip_prefix("~/") {
+            Some(rest) => home?.join(rest),
+            None => PathBuf::from(path),
+        };
+        // One that is not absolute would be made so.
+        let path = is_on_drive(&path).then(|| std::path::absolute(path).ok())??;
+        let known = home.unwrap_or(Path::new(""));
+        (is_on_drive(&path) && links::is_free_of_links(&path, known)).then_some(path)
     }
 }
 
@@ -194,7 +203,13 @@ mod tests {
             UserFiles::find(&Computer::default(), Some(Path::new(r"\\server\a"))),
             UserFiles::default()
         );
-        for chosen in [r"\\server\x", "//server/x", r"\\.\pipe\x", "relative"] {
+        for chosen in [
+            r"\\server\x",
+            "//server/x",
+            r"\\.\pipe\x",
+            r"\\.\C:\x",
+            "relative",
+        ] {
             assert!(files.attributes(Some(chosen)).is_empty(), "{chosen}");
         }
         assert_eq!(files.attributes(Some("~/x")), [Path::new(r"C:\Users\a\x")]);

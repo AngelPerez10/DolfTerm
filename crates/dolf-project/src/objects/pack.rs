@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use dolf_platform::drives;
+use dolf_platform::{drives, links};
 use gix_hash::{Kind as Hash, oid};
 use gix_object::Kind;
 use gix_pack::cache::Never;
@@ -11,8 +11,9 @@ use gix_pack::data::decode::{entry, header};
 use gix_pack::{data, index};
 use gix_zlib::Inflate;
 
+use crate::budget::Budget;
 use crate::error::{Error, Result};
-use crate::files::{below, plain};
+use crate::files::{folder, plain};
 
 /// Packs of a repository. Git joins them long before.
 const MAX_PACKS: usize = 1_000;
@@ -21,6 +22,8 @@ const MAX_LISTED: usize = 20_000;
 /// Differences that make up one object: git leaves 50, or 250 if asked. Each one may copy the
 /// whole object, and applying them cannot be cancelled.
 const MAX_DELTAS: u32 = 256;
+/// Bytes that those differences may write, all of them: some 0.2 seconds.
+const MAX_WORK: u64 = 1024 * 1024 * 1024;
 /// Memory that `gix-pack` may take at once. It needs twice the longest object of a chain and its
 /// differences.
 const MAX_MEMORY: usize = 64 * 1024 * 1024;
@@ -40,14 +43,17 @@ enum Pack {
 
 impl Packs {
     /// The packs of `places`, still closed.
-    pub(super) fn list(places: &[PathBuf]) -> Result<Self> {
+    pub(super) fn list(places: &[PathBuf], budget: &Budget<'_>) -> Result<Self> {
         let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
         for place in places {
-            let Some(folder) = below(place, "pack")? else {
+            let Some(folder) = folder(place.join("pack"))? else {
                 continue;
             };
             let entries = std::fs::read_dir(folder).map_err(|_| Error::Io)?;
-            for (n, entry) in entries.flatten().enumerate() {
+            for (n, entry) in entries.enumerate() {
+                budget.check_some(n)?;
+                // The first error ends it: the next one could be the same, without end.
+                let entry = entry.map_err(|_| Error::Io)?;
                 let path = entry.path();
                 if n == MAX_LISTED || found.len() == MAX_PACKS {
                     return Err(Error::TooLong);
@@ -59,7 +65,9 @@ impl Packs {
             }
         }
         // They are read through a mapping: if the drive went away, the process would die.
-        if !found.is_empty() && !places.iter().all(|p| drives::is_fixed(p)) {
+        // The letter is the one of where they are, past the links on the way to the repository.
+        let stays = |p: &PathBuf| links::resolve(p).is_some_and(|p| drives::is_fixed(&p));
+        if !found.is_empty() && !places.iter().all(stays) {
             return Err(Error::Unsupported);
         }
         found.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
@@ -121,7 +129,7 @@ fn extract(
             Ok(base(id)?.map(header::ResolvedBase::InPack))
         })
         .map_err(damaged)?;
-    if size.object_size > max || size.num_deltas > MAX_DELTAS {
+    if size.object_size > max || is_too_much(size.object_size, size.num_deltas) {
         return Err(Error::TooLong);
     }
     let mut out = Vec::new();
@@ -140,4 +148,27 @@ fn extract(
     }
     out.truncate(size);
     Ok((whole.kind, out))
+}
+
+/// Whether applying this many `deltas` to an object of `size` bytes takes too long.
+fn is_too_much(size: u64, deltas: u32) -> bool {
+    deltas > MAX_DELTAS || size.saturating_mul(deltas.into()) > MAX_WORK
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chain_is_as_long_as_its_object_is_short() {
+        let mib = 1024 * 1024;
+        assert!(
+            !is_too_much(16 * mib, 50),
+            "what git leaves, of the longest text"
+        );
+        assert!(!is_too_much(4 * mib, 250));
+        assert!(is_too_much(16 * mib, 250));
+        assert!(is_too_much(1, MAX_DELTAS + 1));
+        assert!(is_too_much(u64::MAX, 2));
+    }
 }

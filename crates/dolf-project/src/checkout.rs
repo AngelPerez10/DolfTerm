@@ -28,18 +28,24 @@ pub(crate) struct Checkout<'a> {
 
 impl<'a> Checkout<'a> {
     /// `depth` is how many submodules this one is inside of.
-    pub(crate) fn open(root: &Path, user: &'a UserFiles, depth: u32) -> Result<Self> {
-        let repo = Repo::open(root)?;
+    pub(crate) fn open(
+        root: &Path,
+        user: &'a UserFiles,
+        depth: u32,
+        budget: &Budget<'_>,
+    ) -> Result<Self> {
+        budget.check()?;
+        let repo = Repo::open(root, budget)?;
         let config = settings(&repo, user)?;
-        let mut objects = Objects::open(&repo.common)?;
-        let head = match repo.head()? {
+        let mut objects = Objects::open(&repo.common, budget)?;
+        let head = match repo.head(budget)? {
             Some(commit) => Some(tree::root(&mut objects, &commit)?),
             None => None,
         };
-        let index = Index::open(&repo)?;
-        let attributes = Attributes::new(&repo, &config, user, &index, &mut objects)?;
+        let index = Index::open(&repo, budget)?;
+        let attributes = Attributes::new(&repo, &config, user, &index, &mut objects, budget)?;
         Ok(Self {
-            folders: Folders::new(&repo.root),
+            folders: Folders::new(&repo.root, index.len(), budget)?,
             reader: Reader {
                 root: repo.root,
                 config,
