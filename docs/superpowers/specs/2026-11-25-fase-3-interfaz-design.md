@@ -498,7 +498,7 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
     chrome y de la barra de búsqueda: «Available in Phase 4» en Waiting y «Not available yet» en
     los que aún no tienen fase (carpeta, actividad y globo, éste como «To be defined»). Archived y
     los selectores de modelo y de permisos no son botones y no tienen.
-  - Arquitectura: §4.15, S27 y D90-D95.
+  - Arquitectura: §4.15, S27 y D90-D97.
 
 ## 11. Decisiones del arquitecto (para revisar)
 

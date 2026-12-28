@@ -322,7 +322,7 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   y después la pestaña, salvo si es la única: Esc descarta una vista, nunca cierra la app; la ×
   y `Ctrl+Shift+W` sí la cierran, y con ella la ventana) actúan con foco; el resto se ignora,
   igual que el texto y la IME. El `WM_CHAR` y el key-up de la tecla nunca llegan a una sesión, aunque la tecla haya activado
-  una pestaña de terminal (`consume_active`), y toda tecla que bajó en una vista (también los
+  una pestaña de terminal (`TextGate`, §4.15), y toda tecla que bajó en una vista (también los
   modificadores, como el `Ctrl` de un `Ctrl+Tab`) tiene descartadas su auto-repetición y su
   key-up en la terminal que queda activa: una terminal nunca recibe un key-up sin su key-down.
 - **Puntero**: el enrutador del chrome no cambia; lo que iría «al panel» va a la vista. Un clic
@@ -499,25 +499,51 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
   activa. `keys` enruta teclas, texto, portapapeles (por `Host`) e IME; `pointer`, las
   pulsaciones y el arrastre que selecciona; `frame`, el dibujo. Una tecla que baja en un campo es
   suya hasta que se suelta: ni su repetición ni su `WM_KEYUP` ni su `WM_CHAR` llegan a la shell,
-  aunque Esc haya devuelto el foco; una que bajó en la shell se suelta en la shell. Todo comando de
-  pestañas o paneles devuelve el foco al contenido. Con el foco en un campo, el panel dibuja el
-  cursor hueco.
+  aunque Esc o un clic hayan devuelto el foco; una que bajó en la shell se suelta en la shell. Todo
+  comando de pestañas o paneles devuelve el foco al contenido. Con el foco en un campo, el panel
+  dibuja el cursor hueco.
+- **Caracteres de una tecla** (`dolf-app::input::text_gate`, D96): la ventana da la tecla y después
+  sus caracteres, y entre medias pueden cambiar de manos el foco, el panel o la pestaña. `TextGate`
+  guarda a quién fue el último key-down (`KeyTarget`: un panel, la barra de un panel, la sidebar,
+  el prompt de una pestaña o una vista) y sólo ese destino recibe los caracteres; si la tecla era
+  un atajo, o la repetición de una que bajó en otro sitio, no los recibe nadie. Vale igual en modo
+  VT y win32. Un campo no escribe `Alt`+letra; `AltGr` (y el `Ctrl+Alt` equivalente) sí. Un
+  carácter que llega tras soltar la tecla no es de ninguna (código `Alt`+numérico o texto de otro
+  programa) y va a donde esté el foco. Si la shell del panel buscado termina con una tecla
+  mantenida en la barra, sus repeticiones se descartan; la siguiente pulsación ya es del panel que
+  toma el foco.
+- **Composición del IME al cambiar de destino**: `App::event` compara el `KeyTarget` de antes y de
+  después de cada evento y, si ha cambiado, llama a `Window::cancel_composition`
+  (`ImmNotifyIME` con `CPS_CANCEL`). Un solo sitio cubre clics, atajos, pestañas, paneles y el
+  final de una shell. Lo que el IME conteste mientras se cancela no se entrega a nadie.
 - **Motor de búsqueda** (`dolf-term::search`, D92): texto literal, sin distinguir mayúsculas,
   sobre las celdas (sigue las líneas partidas por el ajuste). `SearchScan` recorre el historial de
   lo nuevo a lo viejo en porciones de 65 536 celdas (`Terminal::search_step`), en tiempo lineal
   (KMP) sea cual sea el patrón. Topes: 256 caracteres de patrón y 10 000 coincidencias (el
   contador muestra «+» si hay más). La búsqueda por expresión regular de la Fase 2 sigue igual y
   no la usa la interfaz.
+- **Número de línea** (`dolf-term::numbering`, D97): `MatchPoint::line` es un número que la salida
+  nueva no cambia, tampoco con el historial en su tope, cuando cada línea nueva tira la más
+  antigua; se traduce a una posición al desplazar y al resaltar. El motor no avisa de lo que tira,
+  pero mueve las filas sin mover sus celdas: tras cada porción de salida (como mucho tantos bytes
+  como líneas caben) se busca la que era la más nueva por la dirección de sus celdas, y lo que
+  subió sin alargar el historial es lo que se ha tirado. Si no aparece (historial borrado, o más
+  líneas de golpe de las que caben) todas reciben un número nuevo y ninguno pasa de una línea a
+  otra. Una coincidencia cuya línea ya no está se descarta y no desplaza la vista. Un ancho nuevo
+  vuelve a partir las líneas y sus números no valen hasta la búsqueda siguiente.
 - **Hilo `dolf-search`** (D92): se crea con la primera búsqueda y se bloquea sin trabajo. Toma el
   mutex de la sesión sólo durante una porción y descansa 200 µs entre dos, para que ni la salida
-  ni la UI se queden esperando (el bloqueo no es justo). Cada petición lleva un número: una nueva
-  deja a medias la anterior y un resultado viejo se descarta.
+  ni la UI se queden esperando (el bloqueo no es justo). Lee con `Session::read_terminal`, que no
+  da por vistos la salida, la campana ni el título: eso sólo lo hace la UI (`with_terminal`).
+  Cada petición lleva un número: una nueva deja a medias la anterior y un resultado viejo se
+  descarta.
 - **Barra de búsqueda** (`dolf-app::search`, `dolf-ui::search_bar`): `Ctrl+Shift+F` la abre
   arriba a la derecha del panel con foco, o vuelve a ella con el texto seleccionado. Intro o `F3`
   van a la siguiente coincidencia hacia atrás en el historial y `Mayús+Intro` o `Mayús+F3` a la
   anterior, dando la vuelta en los extremos; la primera es la más cercana hacia atrás desde lo que
-  se veía. El historial se desplaza lo justo para enseñarla fuera de la barra. Se cierra con Esc,
-  con su botón o cuando otro panel o pestaña toma el foco; la vista se queda donde está.
+  se veía. El historial de su propio panel se desplaza lo justo para enseñarla fuera de la barra.
+  Se cierra con Esc, con su botón o cuando otro panel o pestaña toma el foco; la vista se queda
+  donde está.
 - **Resaltado**: las coincidencias visibles se buscan en la propia pantalla al pintar el panel,
   bajo el mismo bloqueo que copia sus celdas (`Terminal::visible_matches`), así que nunca quedan
   desplazadas aunque el resultado del hilo sea de antes; `overlay_matches` cambia los colores de
@@ -541,7 +567,10 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
 - **Pruebas**: comandos de prueba 12 (`Find`), 13 (escribe `fields.txt`: qué campo tiene el foco,
   longitudes y recuentos, nunca texto) y 14 (el ratón reposa en `+`: a un movimiento enviado
   Windows responde con un `WM_MOUSELEAVE`, porque el ratón real está en otro sitio). E2E en
-  `tests/search.rs` y `tests/text_input.rs`.
+  `tests/search.rs`, `tests/text_input.rs` y `tests/held_keys.rs`. Un test de propiedades compara
+  los números de línea de un historial lleno con los de uno que nunca se llena. Sin comprobar con
+  un IME real: los tests sólo prueban que cancelar sin composición no hace nada y que lo
+  contestado al cancelar no se entrega.
 
 ### 4.16 Consumo real de los agentes
 
@@ -1153,11 +1182,14 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     registra nunca, sólo su longitud y los recuentos; el `Debug` de `TextField`, `LiteralPattern`
     y los tipos que los contienen está redactado (D45). No se guarda en disco y no llega a ninguna
     sesión: el campo con foco consume teclas, texto, composición y pegado, con sus repeticiones y
-    sus `WM_KEYUP`. Lo que entra pierde los controles y los caracteres bidi y se corta en el tope
+    sus `WM_KEYUP`. Los caracteres de una tecla sólo van a quien recibió su key-down (`TextGate`),
+    aunque el foco cambie con la tecla mantenida, y una composición a medias se cancela al cambiar
+    de destino. Lo que entra pierde los controles y los caracteres bidi y se corta en el tope
     (256, 100 y 4000 caracteres). Copiar y pegar sólo salen de una tecla y pasan por el `Host`.
     Los clics en un campo, en la barra y en los segmentos pasan por la puerta de foco S20. Tests:
-    `debug_never_shows_the_text`, los e2e `the_bar_finds_shows_and_gives_the_keys_back` y
-    `the_prompt_is_edited_and_sent_to_nobody`.
+    `debug_never_shows_the_text`, los de `text_gate`, los e2e
+    `the_bar_finds_shows_and_gives_the_keys_back`, `the_prompt_is_edited_and_sent_to_nobody` y
+    `a_letter_held_in_a_field_never_reaches_the_shell`.
   - **S30 — La carpeta que dice la shell**: cualquier programa puede escribir esos avisos, también
     uno remoto. Sólo se acepta una ruta con letra de unidad (nunca UNC ni de dispositivo, que
     enviaría las credenciales a un servidor), sin flujos (`:`), sin controles ni caracteres que
@@ -1305,3 +1337,5 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D93 | 2026-12-28 | El filtro de la sidebar se aplica al construir el modelo del chrome; los recuentos son de lo que deja el texto, y `Waiting` sigue deshabilitado | El *hit testing* y el dibujo ven las mismas filas sin cambios. Nunca se inventa un estado (§4.13) |
 | D94 | 2026-12-28 | El prompt tiene el foco al abrir New session, por lo que `/` se escribe en él; un clic en la zona libre lo suelta | Es la vista donde se escribe, y `/` empieza los comandos de los agentes. En Agent usage `/` va directo al buscador |
 | D95 | 2026-12-28 | *Tooltips* con el hilo `dolf-deadline` y un solo plazo pendiente (el menor entre agentes, búsqueda y *tooltip*) | Cero trabajo en reposo: sin `WM_TIMER` ni un hilo más |
+| D96 | 2026-12-28 | Los caracteres van sólo al destino que recibió el key-down (`TextGate`, en la app); se retira el `consumed()` de los dos traductores de teclado | Un traductor sólo sabía tragarse un carácter de control y sólo en la sesión activa: una letra mantenida al cambiar el foco, o `Alt+Mayús+D`, escribía en la shell. Un solo sitio vale para los dos modos y para los campos |
+| D97 | 2026-12-28 | Las coincidencias guardan números de línea que no cambian, contados por la dirección de las celdas de la fila más nueva del historial | Con el historial lleno, un índice desde la línea más antigua cambia con cada línea nueva. El motor no expone cuántas tira y no se mantiene un *fork*; guardar líneas de más para contarlas costaría memoria. Depende de un detalle del motor (versión fijada) y un test de propiedades lo vigila |

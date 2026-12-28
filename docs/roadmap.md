@@ -58,7 +58,7 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   historial del panel con foco (texto literal, en un hilo aparte y por porciones), «Search agents»
   y los segmentos All/Working filtran la sidebar, el prompt de New session se edita (aún no se
   envía a nadie) y los botones del chrome tienen *tooltip*. Campo de texto propio con IME,
-  selección y portapapeles. Enmienda E13 de la spec, §4.15, S27 y D90-D95 en la arquitectura. Una
+  selección y portapapeles. Enmienda E13 de la spec, §4.15, S27 y D90-D97 en la arquitectura. Una
   dependencia nueva: `unicode-segmentation`.
 - **Consumo real de los agentes — completado** (fases 4 y 5, adelantadas). Agent usage lee los
   registros locales de Claude Code y Codex: tokens, tareas, tiempo, coste estimado a precio de
