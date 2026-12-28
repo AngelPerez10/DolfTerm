@@ -2,7 +2,7 @@
 
 use dolf_render::LogoId;
 
-use super::model::{Provider, UsageData, UsageRecord};
+use super::model::{Provider, UsageData, UsageLimit, UsageRecord};
 use crate::AGENTS;
 
 /// Days of history in the fixture.
@@ -48,6 +48,9 @@ pub fn fixture() -> UsageData {
                 + (u64::from(d) * 37 + u64::from(s) * 91 + u64::try_from(agent).unwrap_or(0) * 53)
                     % 100;
             let input = size * 40_000;
+            let turns = 10 + u32::from(s) * 3 + u32::from(d % 7);
+            // The last model has no known price.
+            let priced = model + 1 < n_models;
             records.push(UsageRecord {
                 days_ago: d,
                 weekday: u8::try_from(weekday).unwrap_or(0),
@@ -57,16 +60,28 @@ pub fn fixture() -> UsageData {
                 input,
                 cached_input: input / 10 * (7 + u64::from(s % 3)),
                 output: input / 25,
-                turns: 10 + u32::from(s) * 3 + u32::from(d % 7),
+                turns,
                 tasks: 1 + u32::from(s % 2),
                 ms: 600_000 + size * 30_000,
+                cost_nano: if priced { input * 800 } else { 0 },
+                unpriced: if priced { 0 } else { turns },
             });
         }
     }
+    let limit = |agent, window: &str, used_permille, resets: &str| UsageLimit {
+        agent,
+        window: window.to_owned(),
+        used_permille,
+        resets: resets.to_owned(),
+    };
     UsageData {
         agents,
         models,
         records,
+        limits: vec![
+            limit(1, "5 hours", 380, "18:20"),
+            limit(1, "weekly", 920, "Sun 4 Jan 14:05"),
+        ],
     }
 }
 

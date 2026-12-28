@@ -1,5 +1,7 @@
 //! Number formatting for Agent usage.
 
+use super::model::Cost;
+
 const HOUR_MS: u128 = 3_600_000;
 
 /// `n / d` rounded to the nearest integer (halves up). `d` must not be 0.
@@ -60,6 +62,37 @@ pub fn format_duration(ms: u64) -> String {
     }
 }
 
+/// An estimated cost given in billionths of a dollar: `"$12.35"`, `"$1,234"` from a thousand
+/// on, `"$1.2M"` from a million on, and `"<$0.01"` below a cent. With turns that have no price
+/// it is a minimum, `"\u{2265}$12.35"`, or unknown, `"\u{2014}"`, if none has one.
+#[must_use]
+pub fn format_cost(c: Cost) -> String {
+    const CENT: u128 = 10_000_000;
+    let nano = u128::from(c.nano);
+    if nano == 0 {
+        let none = if c.unpriced > 0 { "\u{2014}" } else { "$0.00" };
+        return none.to_owned();
+    }
+    // A minimum is rounded down: it must hold.
+    let (least, round): (&str, fn(u128, u128) -> u128) = if c.unpriced > 0 {
+        ("\u{2265}", |n, d| n / d)
+    } else {
+        ("", div_round)
+    };
+    let cents = round(nano, CENT);
+    if cents == 0 && c.unpriced == 0 {
+        return "<$0.01".to_owned();
+    }
+    let dollars = u64::try_from(round(cents, 100)).unwrap_or(u64::MAX);
+    if cents < 100_000 {
+        format!("{least}${}.{:02}", cents / 100, cents % 100)
+    } else if dollars < 1_000_000 {
+        format!("{least}${}", format_count(dollars))
+    } else {
+        format!("{least}${}", format_tokens(dollars))
+    }
+}
+
 /// A variation: `"+12%"` or `"\u{2212}12%"` (U+2212), capped at +-999.
 #[must_use]
 pub fn format_delta(p: i32) -> String {
@@ -97,6 +130,26 @@ mod tests {
         assert_eq!(format_delta(-12), "\u{2212}12%");
         assert_eq!(format_delta(5000), "+999%");
         assert_eq!(format_delta(-5000), "\u{2212}999%");
+    }
+
+    #[test]
+    fn costs_never_look_more_exact_than_they_are() {
+        const USD: u64 = 1_000_000_000;
+        let priced = |nano| format_cost(Cost { nano, unpriced: 0 });
+        assert_eq!(priced(0), "$0.00");
+        assert_eq!(priced(USD / 1000), "<$0.01");
+        assert_eq!(priced(USD / 100), "$0.01");
+        assert_eq!(priced(12_345_000_000), "$12.35");
+        assert_eq!(priced(999_994_000_000), "$999.99");
+        assert_eq!(priced(999_996_000_000), "$1,000");
+        assert_eq!(priced(12_345 * USD), "$12,345");
+        assert_eq!(priced(1_234_567 * USD), "$1.2M");
+        assert_eq!(priced(u64::MAX), "$18.4B");
+        let some = |nano| format_cost(Cost { nano, unpriced: 3 });
+        assert_eq!(some(0), "\u{2014}");
+        assert_eq!(some(1), "\u{2265}$0.00");
+        assert_eq!(some(5_019_999_999), "\u{2265}$5.01");
+        assert_eq!(some(1_999_999_999_999), "\u{2265}$1,999");
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use dolf_render::RectF;
 
-use super::model::{Range, UsageData, UsageSummary, summarize};
+use super::model::{KPIS, Range, UsageData, UsageLine, UsageSummary, summarize};
 
 /// Side margin of the content inside the pane.
 const SIDE: f32 = 32.0;
@@ -19,8 +19,10 @@ pub(super) const MODEL_ROW_H: f32 = 26.0;
 pub(super) const AGENT_ROW_H: f32 = 28.0;
 /// Most model rows; the rest go into the "N more" row.
 pub(super) const MAX_MODEL_ROWS: usize = 6;
-/// Below this pane width the KPIs go 2 x 2.
-const KPI_ROW_MIN_W: f32 = 760.0;
+/// From this pane width the KPIs go in one row.
+const KPI_ROW_MIN_W: f32 = 940.0;
+/// From this one, in rows of three and two; below it, of two, two and one.
+const KPI_TWO_ROWS_MIN_W: f32 = 600.0;
 /// From this pane width the middle and bottom rows go side by side.
 const SIDE_BY_SIDE_MIN_W: f32 = 1100.0;
 
@@ -47,6 +49,8 @@ pub(super) const PROVIDER_BAR_H: f32 = 4.0;
 pub(super) const PROVIDER_LEGEND_Y: f32 = 14.0;
 pub(super) const MODEL_COLUMNS_Y: f32 = 40.0;
 const MODEL_ROWS_Y: f32 = 62.0;
+/// PLAN LIMITS: one row per window.
+pub(super) const LIMIT_ROW_H: f32 = 26.0;
 /// AGENTS: column titles, then the rows and the hint below them.
 const AGENT_ROWS_Y: f32 = 20.0;
 const AGENT_NOTE_GAP: f32 = 8.0;
@@ -85,6 +89,21 @@ pub struct UsageViewState {
     pub scroll: f32,
     /// No usage data: the view shows the empty state and never the numbers of the summary.
     pub empty: bool,
+    pub source: UsageSource,
+}
+
+/// Where the data stands; the header and the empty state say it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum UsageSource {
+    /// The logs are being read for the first time.
+    #[default]
+    Reading,
+    /// Read at this local time ("14:05").
+    Read(String),
+    /// The user turned the reading off.
+    Off,
+    /// The reading ended without an answer.
+    Failed,
 }
 
 /// An element of the view the pointer can act on.
@@ -120,7 +139,11 @@ pub struct UsageLayout {
     pub esc: RectF,
     /// The empty-state message and its note; zero-sized when there is data.
     pub empty_note: RectF,
-    pub kpis: [RectF; 4],
+    pub kpis: [RectF; KPIS],
+    /// Zero-sized, like its rows, when there is no limit to show.
+    pub limits: Section,
+    /// `(limit index, row)`.
+    pub limit_rows: Vec<(usize, RectF)>,
     pub tokens: Section,
     pub heat: Section,
     pub models: Section,
@@ -273,19 +296,44 @@ impl UsageLayout {
             ZERO
         };
 
-        // KPI cards: one row of four, or 2 x 2.
-        let cols = if pane.w >= KPI_ROW_MIN_W { 4 } else { 2 };
-        let card_w = ((cw - CARD_GAP * count(cols - 1)) / count(cols)).max(0.0);
-        let kpis = std::array::from_fn(|i| {
-            rect(
-                x0 + count(i % cols) * (card_w + CARD_GAP),
-                y + count(i / cols) * (KPI_H + CARD_GAP),
-                card_w,
-                KPI_H,
-            )
-        });
-        let kpi_rows = 4 / cols;
-        y += count(kpi_rows) * KPI_H + count(kpi_rows - 1) * CARD_GAP + SECTION_GAP;
+        // KPI cards: the ones of each row fill its width.
+        let rows: &[usize] = if pane.w >= KPI_ROW_MIN_W {
+            &[KPIS]
+        } else if pane.w >= KPI_TWO_ROWS_MIN_W {
+            &[3, 2]
+        } else {
+            &[2, 2, 1]
+        };
+        let mut kpis = [ZERO; KPIS];
+        let mut cards = kpis.iter_mut();
+        for &cols in rows {
+            let card_w = ((cw - CARD_GAP * count(cols - 1)) / count(cols)).max(0.0);
+            for (i, card) in cards.by_ref().take(cols).enumerate() {
+                *card = rect(x0 + count(i) * (card_w + CARD_GAP), y, card_w, KPI_H);
+            }
+            y += KPI_H + CARD_GAP;
+        }
+        y += SECTION_GAP - CARD_GAP;
+
+        // PLAN LIMITS, only when an agent told one.
+        let limit_lines = if st.empty { 0 } else { s.limits.len() };
+        let (limits, limit_rows) = if limit_lines == 0 {
+            let none = Section {
+                head: ZERO,
+                body: ZERO,
+            };
+            (none, Vec::new())
+        } else {
+            let body_h = count(limit_lines) * LIMIT_ROW_H;
+            let sec = section(x0, y, cw, LIST_HEAD_GAP, body_h);
+            y += section_h(LIST_HEAD_GAP, body_h) + SECTION_GAP;
+            let row = |i: usize| {
+                let top = sec.body.y + count(i) * LIMIT_ROW_H;
+                rect(x0, top, cw, LIMIT_ROW_H)
+            };
+            let rows = s.limits.iter().enumerate().map(|(i, &l)| (l, row(i)));
+            (sec, rows.collect())
+        };
 
         // Middle row: TOKENS BY DAY and WHEN THEY WORK.
         let (tokens, heat) = if let Some(((lx, lw), (rx, rw))) = columns(pane.w, x0, cw) {
@@ -340,7 +388,7 @@ impl UsageLayout {
             .iter()
             .take(shown_models)
             .enumerate()
-            .map(|(i, m)| (m.0, model_row(i)))
+            .map(|(i, m)| (m.id, model_row(i)))
             .collect();
         let more = if has_more {
             model_row(shown_models)
@@ -355,7 +403,7 @@ impl UsageLayout {
             .enumerate()
             .map(|(i, a)| {
                 (
-                    a.0,
+                    a.id,
                     rect(
                         ab.x,
                         ab.y + AGENT_ROWS_Y + count(i) * AGENT_ROW_H,
@@ -382,6 +430,8 @@ impl UsageLayout {
             esc,
             empty_note,
             kpis,
+            limits,
+            limit_rows,
             tokens,
             heat,
             models,
@@ -436,8 +486,11 @@ pub fn view_summary(d: &UsageData, st: &UsageViewState) -> UsageSummary {
     if let Some(a) = st.agent {
         s.agents = summarize(d, st.range, None).agents;
         // The selected agent keeps its row, with zeros, when it has no usage in the range.
-        if a < d.agents.len() && !s.agents.iter().any(|x| x.0 == a) {
-            s.agents.push((a, 0, 0, 0));
+        if a < d.agents.len() && !s.agents.iter().any(|x| x.id == a) {
+            s.agents.push(UsageLine {
+                id: a,
+                ..UsageLine::default()
+            });
         }
     }
     s

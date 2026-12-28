@@ -43,6 +43,8 @@ pub struct Config {
     /// bidirectional-override characters, at most [`MAX_STARTING_DIRECTORY_CHARS`] long. Whether
     /// it exists is checked when a session starts, not here.
     pub starting_directory: Option<PathBuf>,
+    /// Whether Agent usage reads the logs the agents leave on this computer.
+    pub agent_usage: bool,
 }
 
 impl Default for Config {
@@ -52,6 +54,7 @@ impl Default for Config {
             clipboard: ClipboardSetting::CopyOnly,
             default_shell: None,
             starting_directory: None,
+            agent_usage: true,
         }
     }
 }
@@ -274,6 +277,13 @@ mod tests {
         assert_eq!(c.scrollback_lines, 500);
         assert_eq!(c.clipboard, ClipboardSetting::Disabled);
         assert_eq!(c.default_shell.as_deref(), Some("Git Bash"));
+    }
+    #[test]
+    fn agent_usage_is_on_unless_turned_off() {
+        assert!(Config::default().agent_usage);
+        let off = Config::from_toml_str("agent_usage = false").unwrap();
+        assert!(!off.agent_usage);
+        assert!(Config::from_toml_str("agent_usage = 0").is_err());
     }
     #[test]
     fn scrollback_zero_is_allowed() {

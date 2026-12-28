@@ -399,6 +399,7 @@ dependencies = [
  "dolf-term",
  "dolf-ui",
  "dolf-uiprobe",
+ "dolf-usage",
  "dolf-window",
  "serde_json",
  "tempfile",

@@ -27,6 +27,20 @@ pub struct UsageData {
     pub agents: Vec<(String, LogoId)>,
     pub models: Vec<(String, Provider)>,
     pub records: Vec<UsageRecord>,
+    pub limits: Vec<UsageLimit>,
+}
+
+/// How much of a plan's window an agent has spent, already in words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageLimit {
+    /// Index into `UsageData::agents`.
+    pub agent: usize,
+    /// Which window: "5 hours", "weekly".
+    pub window: String,
+    /// Spent, in thousandths; it can go over 1000.
+    pub used_permille: u32,
+    /// When it starts again: "Sun 14:05".
+    pub resets: String,
 }
 
 /// Activity of one agent with one model during one hour of one day.
@@ -48,6 +62,10 @@ pub struct UsageRecord {
     pub turns: u32,
     pub tasks: u32,
     pub ms: u64,
+    /// Estimated cost of the turns whose model has a known price, in billionths of a dollar.
+    pub cost_nano: u64,
+    /// Turns of a model without a known price, left out of `cost_nano`.
+    pub unpriced: u32,
 }
 
 /// The period the view covers, counted back from today.
@@ -80,6 +98,27 @@ pub struct Kpi {
     pub delta_pct: Option<i32>,
 }
 
+/// An estimated cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cost {
+    /// Of the turns with a known price, in billionths of a dollar.
+    pub nano: u64,
+    /// Turns without one.
+    pub unpriced: u64,
+}
+
+/// A row of MODELS or AGENTS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UsageLine {
+    /// Index into `UsageData::models` or `UsageData::agents`.
+    pub id: usize,
+    pub input: u64,
+    pub output: u64,
+    pub cost: Cost,
+    pub tasks: u64,
+    pub ms: u64,
+}
+
 /// Everything the view draws for a range and an optional agent filter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageSummary {
@@ -87,6 +126,10 @@ pub struct UsageSummary {
     pub output: Kpi,
     pub tasks: Kpi,
     pub agent_ms: Kpi,
+    /// Estimated cost in billionths of a dollar, without the turns of `unpriced`.
+    pub cost: Kpi,
+    /// Turns of a model without a known price.
+    pub unpriced: u64,
     /// Share of the input that came from the cache, 0..=100.
     pub cache_pct: u32,
     /// Output tokens per turn, times 10 (one decimal).
@@ -94,9 +137,10 @@ pub struct UsageSummary {
     pub turns: u64,
     /// The most distinct agents active in the same hour of the same day.
     pub max_concurrent: u32,
-    /// Input, output, tasks and agent time, oldest bar first, newest last. One bar per day, or
-    /// per group of days (the newest groups are full) when the range has more than 30 days.
-    pub mini: [Vec<u64>; 4],
+    /// Input, output, cost, tasks and agent time, oldest bar first, newest last. One bar per
+    /// day, or per group of days (the newest groups are full) when the range has more than 30
+    /// days.
+    pub mini: [Vec<u64>; KPIS],
     /// `(input, output)` per day, oldest first; one entry per day of the range.
     pub by_day: Vec<(u64, u64)>,
     /// Days with any activity.
@@ -107,14 +151,20 @@ pub struct UsageSummary {
     pub heat: [[u64; 24]; 7],
     /// `(weekday, hour)` of the hottest cell (the first one on a tie); `None` if all are 0.
     pub busiest: Option<(u8, u8)>,
-    /// `(model, input, output, tasks)`, most input first.
-    pub models: Vec<(usize, u64, u64, u64)>,
+    /// Most input first.
+    pub models: Vec<UsageLine>,
     /// Per mille of the input plus output tokens by provider, rounded down, so the parts can
     /// sum to slightly under 1000.
     pub providers: [(Provider, u32); 4],
-    /// `(agent, input, output, ms)`, most input first.
-    pub agents: Vec<(usize, u64, u64, u64)>,
+    /// Most input first.
+    pub agents: Vec<UsageLine>,
+    /// Indexes into `UsageData::limits`: those of the agents the filter lets through, whatever
+    /// the range.
+    pub limits: Vec<usize>,
 }
+
+/// How many headline numbers there are.
+pub(super) const KPIS: usize = 5;
 
 /// Most mini-bars a KPI card shows.
 const MAX_MINI_BARS: usize = 30;
@@ -143,6 +193,8 @@ struct Totals {
     turns: u64,
     tasks: u64,
     ms: u64,
+    cost: u64,
+    unpriced: u64,
 }
 
 impl Totals {
@@ -153,6 +205,22 @@ impl Totals {
         self.turns = self.turns.saturating_add(u64::from(r.turns));
         self.tasks = self.tasks.saturating_add(u64::from(r.tasks));
         self.ms = self.ms.saturating_add(r.ms);
+        self.cost = self.cost.saturating_add(r.cost_nano);
+        self.unpriced = self.unpriced.saturating_add(u64::from(r.unpriced));
+    }
+
+    fn line(self, id: usize) -> UsageLine {
+        UsageLine {
+            id,
+            input: self.input,
+            output: self.output,
+            cost: Cost {
+                nano: self.cost,
+                unpriced: self.unpriced,
+            },
+            tasks: self.tasks,
+            ms: self.ms,
+        }
     }
 }
 
@@ -208,11 +276,11 @@ pub fn summarize(d: &UsageData, range: Range, agent: Option<usize>) -> UsageSumm
     let bars = days.div_ceil(group);
 
     let mut by_day = vec![(0_u64, 0_u64); days];
-    let mut mini: [Vec<u64>; 4] = std::array::from_fn(|_| vec![0_u64; bars]);
+    let mut mini: [Vec<u64>; KPIS] = std::array::from_fn(|_| vec![0_u64; bars]);
     let mut heat = [[0_u64; 24]; 7];
     let mut active = BTreeSet::new();
-    let mut models: BTreeMap<usize, (u64, u64, u64)> = BTreeMap::new();
-    let mut agents: BTreeMap<usize, (u64, u64, u64)> = BTreeMap::new();
+    let mut models: BTreeMap<usize, Totals> = BTreeMap::new();
+    let mut agents: BTreeMap<usize, Totals> = BTreeMap::new();
     let mut provider_tokens = [0_u128; 4];
     let mut together: BTreeMap<(u16, u8), BTreeSet<usize>> = BTreeMap::new();
 
@@ -229,10 +297,8 @@ pub fn summarize(d: &UsageData, range: Range, agent: Option<usize>) -> UsageSumm
             day.1 = day.1.saturating_add(r.output);
         }
         if let Some(bar) = bars.checked_sub(1 + ago / group) {
-            for (series, v) in mini
-                .iter_mut()
-                .zip([r.input, r.output, u64::from(r.tasks), r.ms])
-            {
+            let values = [r.input, r.output, r.cost_nano, u64::from(r.tasks), r.ms];
+            for (series, v) in mini.iter_mut().zip(values) {
                 if let Some(slot) = series.get_mut(bar) {
                     *slot = slot.saturating_add(v);
                 }
@@ -240,15 +306,8 @@ pub fn summarize(d: &UsageData, range: Range, agent: Option<usize>) -> UsageSumm
         }
         let cell = &mut heat[usize::from(r.weekday)][usize::from(r.hour)];
         *cell = cell.saturating_add(tokens);
-        for (map, key, ms_or_tasks) in [
-            (&mut models, r.model, u64::from(r.tasks)),
-            (&mut agents, r.agent, r.ms),
-        ] {
-            let e = map.entry(key).or_default();
-            e.0 = e.0.saturating_add(r.input);
-            e.1 = e.1.saturating_add(r.output);
-            e.2 = e.2.saturating_add(ms_or_tasks);
-        }
+        models.entry(r.model).or_default().add(r);
+        agents.entry(r.agent).or_default().add(r);
         if let Some((_, p)) = d.models.get(r.model)
             && let Some(i) = PROVIDERS.iter().position(|x| x == p)
         {
@@ -267,10 +326,9 @@ pub fn summarize(d: &UsageData, range: Range, agent: Option<usize>) -> UsageSumm
         }
     }
 
-    let sorted = |map: BTreeMap<usize, (u64, u64, u64)>| {
-        let mut v: Vec<(usize, u64, u64, u64)> =
-            map.into_iter().map(|(k, (i, o, x))| (k, i, o, x)).collect();
-        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let sorted = |map: BTreeMap<usize, Totals>| {
+        let mut v: Vec<UsageLine> = map.into_iter().map(|(id, t)| t.line(id)).collect();
+        v.sort_by_key(|l| (std::cmp::Reverse(l.input), l.id));
         v
     };
 
@@ -310,6 +368,8 @@ pub fn summarize(d: &UsageData, range: Range, agent: Option<usize>) -> UsageSumm
         output: kpi(total.output, |t| t.output),
         tasks: kpi(total.tasks, |t| t.tasks),
         agent_ms: kpi(total.ms, |t| t.ms),
+        cost: kpi(total.cost, |t| t.cost),
+        unpriced: total.unpriced,
         cache_pct,
         output_per_turn_x10,
         turns: total.turns,
@@ -324,6 +384,12 @@ pub fn summarize(d: &UsageData, range: Range, agent: Option<usize>) -> UsageSumm
         models: sorted(models),
         providers,
         agents: sorted(agents),
+        limits: (0..d.limits.len())
+            .filter(|&i| {
+                let of = d.limits[i].agent;
+                of < d.agents.len() && agent.is_none_or(|a| a == of)
+            })
+            .collect(),
     }
 }
 
@@ -343,6 +409,7 @@ mod tests {
                 ("model-b".to_owned(), Provider::OpenAi),
             ],
             records: Vec::new(),
+            limits: Vec::new(),
         }
     }
 
@@ -359,6 +426,8 @@ mod tests {
             turns: 1,
             tasks: 1,
             ms: 60_000,
+            cost_nano: input.saturating_mul(3),
+            unpriced: 0,
         }
     }
 
@@ -366,7 +435,7 @@ mod tests {
     fn summary_of_empty_data_is_all_zero_and_no_deltas() {
         for range in [Range::Days7, Range::Days30, Range::Days90, Range::All] {
             let s = summarize(&UsageData::default(), range, None);
-            for k in [&s.input, &s.output, &s.tasks, &s.agent_ms] {
+            for k in [&s.input, &s.output, &s.cost, &s.tasks, &s.agent_ms] {
                 assert_eq!(k.value, 0);
                 assert_eq!(k.delta_pct, None);
             }
@@ -426,13 +495,13 @@ mod tests {
         assert_eq!(s.heat[2][15], 45);
         assert_eq!(s.busiest, Some((2, 15)));
         assert_eq!(s.models.len(), 1);
-        assert_eq!(s.models[0].0, 1);
+        assert_eq!(s.models[0].id, 1);
         assert_eq!(s.agents.len(), 1);
         assert_eq!(s.max_concurrent, 1);
         let all = summarize(&d, Range::Days7, None);
         assert_eq!(all.models.len(), 2);
-        assert_eq!(all.models[0].0, 0, "sorted by input, descending");
-        assert_eq!(all.agents[0].0, 0);
+        assert_eq!(all.models[0].id, 0, "sorted by input, descending");
+        assert_eq!(all.agents[0].id, 0);
     }
 
     #[test]
@@ -482,7 +551,8 @@ mod tests {
         assert_eq!(s.by_day.len(), 90);
         assert_eq!(s.mini[0].len(), 30);
         assert!(s.mini[0].iter().all(|&v| v == 3));
-        assert_eq!(s.mini[2].iter().sum::<u64>(), 90);
+        assert_eq!(s.mini[2].iter().sum::<u64>(), 270);
+        assert_eq!(s.mini[3].iter().sum::<u64>(), 90);
         d.records = vec![rec(100, 0, 0, 5)];
         let s = summarize(&d, Range::All, None);
         assert_eq!(s.by_day.len(), 101);
@@ -503,6 +573,40 @@ mod tests {
         assert_eq!(get(Provider::Anthropic), Some(750));
         assert_eq!(get(Provider::OpenAi), Some(250));
         assert_eq!(get(Provider::Google), Some(0));
+    }
+
+    #[test]
+    fn cost_is_added_up_and_missing_prices_are_told() {
+        let mut d = data();
+        let mut unknown = rec(1, 1, 1, 50);
+        unknown.cost_nano = 0;
+        unknown.unpriced = 4;
+        d.records = vec![rec(0, 0, 0, 100), rec(8, 0, 0, 50), unknown];
+        let s = summarize(&d, Range::Days7, None);
+        assert_eq!((s.cost.value, s.cost.delta_pct), (300, Some(100)));
+        assert_eq!(s.unpriced, 4);
+        let cost = |nano, unpriced| Cost { nano, unpriced };
+        let costs: Vec<Cost> = s.models.iter().map(|m| m.cost).collect();
+        assert_eq!(costs, [cost(300, 0), cost(0, 4)]);
+        assert_eq!(s.agents[1].cost, cost(0, 4));
+        assert_eq!(s.mini[2].iter().sum::<u64>(), 300);
+    }
+
+    #[test]
+    fn limits_follow_the_agent_filter_and_not_the_range() {
+        let mut d = data();
+        let limit = |agent| UsageLimit {
+            agent,
+            window: "weekly".to_owned(),
+            used_permille: 20,
+            resets: "Sun 14:05".to_owned(),
+        };
+        d.limits = vec![limit(1), limit(0), limit(9)];
+        let of = |range, agent| summarize(&d, range, agent).limits;
+        assert_eq!(of(Range::Days7, None), [0, 1]);
+        assert_eq!(of(Range::All, None), [0, 1]);
+        assert_eq!(of(Range::Days7, Some(0)), [1]);
+        assert_eq!(of(Range::Days7, Some(9)).len(), 0);
     }
 
     #[test]
@@ -535,6 +639,8 @@ mod tests {
         r.turns = u32::MAX;
         r.tasks = u32::MAX;
         r.ms = u64::MAX;
+        r.cost_nano = u64::MAX;
+        r.unpriced = u32::MAX;
         let mut p = r.clone();
         p.days_ago = 8;
         p.input = 1;

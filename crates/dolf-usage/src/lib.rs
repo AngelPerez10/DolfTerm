@@ -17,7 +17,7 @@ mod scan;
 mod tally;
 mod walk;
 
-pub use clock::{LocalClock, weekday_of};
+pub use clock::{LocalClock, LocalTime, month_and_day, weekday_of};
 pub use scan::{Row, Stats, Usage, scan};
 pub use tally::model_name;
 pub use walk::Roots;

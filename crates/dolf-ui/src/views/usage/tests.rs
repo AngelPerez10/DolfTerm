@@ -5,13 +5,13 @@ use dolf_render::{Canvas, Color, LogoId, RectF, TextStyle};
 use super::draw::draw_all;
 use super::layout::visible;
 use super::{
-    Provider, Range, UsageData, UsageHit, UsageLayout, UsageRecord, UsageSummary, UsageViewState,
-    clamp_scroll, draw_usage, fixture, format_count, format_duration, format_tokens, summarize,
-    view_summary,
+    Cost, Provider, Range, UsageData, UsageHit, UsageLayout, UsageLimit, UsageLine, UsageRecord,
+    UsageSource, UsageSummary, UsageViewState, clamp_scroll, draw_usage, fixture, format_cost,
+    format_count, format_duration, format_tokens, summarize, view_summary,
 };
 use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::theme::{
-    AGENT_BAR, DELTA_BG, HEAT, INPUT_BAR, MINI_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC,
+    AGENT_BAR, DELTA_BG, HEAT, INPUT_BAR, LIMIT_HIGH, MINI_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC,
     PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, ROW_HOVER, SURFACE_2, TEXT, TEXT_SECONDARY,
     TOOLTIP_BG,
 };
@@ -37,6 +37,7 @@ fn state(range: Range) -> UsageViewState {
         pressed: None,
         scroll: 0.0,
         empty: false,
+        source: UsageSource::Read("14:05".to_owned()),
     }
 }
 
@@ -114,12 +115,22 @@ fn kpi_labels_and_values_are_drawn() {
     let st = state(Range::Days30);
     let s = view_summary(&d, &st);
     let c = record(WIDE, &s, &d, &st);
-    for label in ["INPUT TOKENS", "OUTPUT TOKENS", "TASKS", "AGENT TIME"] {
+    for label in [
+        "INPUT TOKENS",
+        "OUTPUT TOKENS",
+        "EST. COST",
+        "TASKS",
+        "AGENT TIME",
+    ] {
         assert!(c.has_text(label), "{label}");
     }
     for value in [
         format_tokens(s.input.value),
         format_tokens(s.output.value),
+        format_cost(Cost {
+            nano: s.cost.value,
+            unpriced: s.unpriced,
+        }),
         format_count(s.tasks.value),
         format_duration(s.agent_ms.value),
     ] {
@@ -131,7 +142,7 @@ fn kpi_labels_and_values_are_drawn() {
     }
     for title in [
         "Agent usage",
-        "Last 30 days",
+        "Last 30 days \u{b7} updated 14:05",
         "TOKENS BY DAY",
         "WHEN THEY WORK",
     ] {
@@ -148,12 +159,11 @@ fn empty_state_never_invents_numbers() {
         "7 days",
         "30 days",
         "90 days",
-        "Last 7 days",
+        "Last 7 days \u{b7} updated 14:05",
         "0",
         "6",
         "12",
         "18",
-        "Usage appears here once agents run (Phase 5)",
     ];
     let mut st = state(Range::Days7);
     st.empty = true;
@@ -176,7 +186,7 @@ fn empty_state_never_invents_numbers() {
             ),
             "{msg:?}"
         );
-        assert!(c.has_text("Usage appears here once agents run (Phase 5)"));
+        assert!(c.has_text("Usage appears here once Claude Code or Codex CLI has worked"));
         assert!(c.has_text("\u{2014}"));
         for op in &c.ops {
             if let Op::Text { s, .. } = op {
@@ -193,13 +203,14 @@ fn empty_state_never_invents_numbers() {
             PROVIDER_OPENAI,
             PROVIDER_GOOGLE,
             PROVIDER_OTHER,
+            LIMIT_HIGH,
         ];
         assert!(
             c.fills().all(|(_, col)| !bars.contains(&col)),
             "bars in the empty state"
         );
         assert!(c.ops.iter().all(|op| !matches!(op, Op::Logo { .. })));
-        assert!(l.model_rows.is_empty() && l.agent_rows.is_empty());
+        assert!(l.model_rows.is_empty() && l.agent_rows.is_empty() && l.limit_rows.is_empty());
         assert!(!c.has_text("click one to see only its usage"));
         assert_all_inside(&c, WIDE);
     }
@@ -332,11 +343,12 @@ fn narrow_usage_layout_stacks_and_stays_inside() {
     let st0 = state(Range::Days7);
     let s = view_summary(&d, &st0);
     let l = UsageLayout::compute(NARROW, &s, &st0);
-    // KPIs in 2 x 2.
+    // KPIs in rows of two, two and one, the last one as wide as the row.
     assert!((l.kpis[0].y - l.kpis[1].y).abs() < f32::EPSILON);
     assert!(l.kpis[2].y >= l.kpis[0].y + 140.0);
     assert!((l.kpis[0].x - l.kpis[2].x).abs() < f32::EPSILON);
     assert!((l.kpis[0].h - 140.0).abs() < f32::EPSILON);
+    assert!(l.kpis[4].y > l.kpis[3].y && (l.kpis[4].w - l.tokens.head.w).abs() < 0.01);
     // Rows stacked.
     assert!(l.heat.head.y >= l.tokens.body.y + l.tokens.body.h);
     assert!(l.agents.head.y >= l.models.body.y + l.models.body.h);
@@ -356,9 +368,16 @@ fn narrow_usage_layout_stacks_and_stays_inside() {
             assert_all_inside(&c, NARROW);
         }
     }
-    // Wide: four KPIs in a row and the rows side by side.
+    // In between: rows of three and two that fill the width.
+    let mid = UsageLayout::compute(RectF { w: 700.0, ..WIDE }, &s, &st0);
+    assert!((mid.kpis[0].y - mid.kpis[2].y).abs() < f32::EPSILON);
+    assert!(mid.kpis[3].y > mid.kpis[2].y);
+    for last in [mid.kpis[2], mid.kpis[4]] {
+        assert!((last.x + last.w - (WIDE.x + 700.0 - 32.0)).abs() < 0.01);
+    }
+    // Wide: every KPI in a row and the rows side by side.
     let w = UsageLayout::compute(WIDE, &s, &st0);
-    assert!((w.kpis[0].y - w.kpis[3].y).abs() < f32::EPSILON);
+    assert!((w.kpis[0].y - w.kpis[4].y).abs() < f32::EPSILON);
     assert!((w.tokens.head.y - w.heat.head.y).abs() < f32::EPSILON);
     assert!((w.models.head.y - w.agents.head.y).abs() < f32::EPSILON);
 }
@@ -412,6 +431,8 @@ fn model_rows_are_capped_with_a_more_row() {
             turns: 1,
             tasks: 1,
             ms: 1,
+            cost_nano: 1,
+            unpriced: 0,
         });
     }
     let st = state(Range::Days7);
@@ -476,6 +497,16 @@ fn degenerate_panes_and_huge_values_are_safe() {
                 turns: u32::MAX,
                 tasks: u32::MAX,
                 ms: u64::MAX,
+                cost_nano: u64::MAX,
+                unpriced: u32::MAX,
+            })
+            .collect(),
+        limits: (0..3)
+            .map(|agent| UsageLimit {
+                agent,
+                window: "w".repeat(300),
+                used_permille: u32::MAX / 2,
+                resets: "r".repeat(300),
             })
             .collect(),
     };
@@ -543,7 +574,11 @@ fn selected_agent_without_usage_keeps_its_row() {
     let mut st = state(Range::Days7);
     st.agent = Some(idle);
     let s = view_summary(&d, &st);
-    assert_eq!(s.agents.last(), Some(&(idle, 0, 0, 0)));
+    let zeros = UsageLine {
+        id: idle,
+        ..UsageLine::default()
+    };
+    assert_eq!(s.agents.last(), Some(&zeros));
     let l = UsageLayout::compute(WIDE, &s, &st);
     let row = l.agent_rows.iter().find(|(a, _)| *a == idle).unwrap().1;
     let c = draw_checked(&l, &s, &d, &st);
@@ -573,8 +608,11 @@ fn equal_heat_cells_get_the_top_shade() {
                 turns: 1,
                 tasks: 1,
                 ms: 1,
+                cost_nano: 1,
+                unpriced: 0,
             })
             .collect(),
+        limits: Vec::new(),
     };
     let st = state(Range::Days7);
     let s = view_summary(&d, &st);
@@ -599,6 +637,7 @@ fn delta_pill_is_green_only_when_up() {
     s.output.delta_pct = Some(5);
     s.tasks.delta_pct = Some(-3);
     s.agent_ms.delta_pct = None;
+    s.cost.delta_pct = Some(7);
     let c = record(WIDE, &s, &d, &st);
     let pill = |txt: &str| {
         let r = c
@@ -613,6 +652,8 @@ fn delta_pill_is_green_only_when_up() {
     assert_eq!(pill("+0%"), Some(SURFACE_2));
     assert_eq!(pill("+5%"), Some(DELTA_BG));
     assert_eq!(pill("\u{2212}3%"), Some(SURFACE_2));
+    // Spending more is not good news.
+    assert_eq!(pill("+7%"), Some(SURFACE_2));
 }
 
 #[test]
@@ -623,8 +664,14 @@ fn narrow_kpi_labels_are_whole_next_to_their_pill() {
     assert!(s.input.delta_pct.is_some() && s.output.delta_pct.is_some());
     let l = UsageLayout::compute(NARROW, &s, &st);
     let mut c = draw_checked(&l, &s, &d, &st);
-    let labels = ["INPUT TOKENS", "OUTPUT TOKENS", "TASKS", "AGENT TIME"];
-    let kpis = [s.input, s.output, s.tasks, s.agent_ms];
+    let labels = [
+        "INPUT TOKENS",
+        "OUTPUT TOKENS",
+        "EST. COST",
+        "TASKS",
+        "AGENT TIME",
+    ];
+    let kpis = [s.input, s.output, s.cost, s.tasks, s.agent_ms];
     for ((label, kpi), card) in labels.iter().zip(kpis).zip(l.kpis) {
         let full = c.measure(label, TextStyle::Label);
         let (lr, drawn) = c
@@ -649,5 +696,96 @@ fn narrow_kpi_labels_are_whole_next_to_their_pill() {
             .unwrap_or_else(|| panic!("no pill for {label}"));
         let apart = pr.x >= lr.x + lr.w || pr.y >= lr.y + lr.h;
         assert!(apart, "{label}: pill {pr:?} over label {lr:?}");
+    }
+}
+
+#[test]
+fn plan_limits_show_what_is_spent_and_when_it_resets() {
+    let d = fixture();
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    let c = record(WIDE, &s, &d, &st);
+    assert!(c.has_text("PLAN LIMITS"));
+    let agent = &d.agents[1].0;
+    for text in [
+        format!("{agent} \u{b7} 5 hours"),
+        format!("{agent} \u{b7} weekly"),
+        "38% used".to_owned(),
+        "92% used".to_owned(),
+        "resets 18:20".to_owned(),
+        "resets Sun 4 Jan 14:05".to_owned(),
+    ] {
+        assert!(c.has_text(&text), "{text}");
+    }
+    let high = c.fills().filter(|(_, col)| *col == LIMIT_HIGH).count();
+    assert_eq!(high, 1, "only the window over 90 %");
+    // Another agent's usage has no limits, and no empty block either.
+    let mut other = st.clone();
+    other.agent = Some(0);
+    let s = view_summary(&d, &other);
+    assert!(!record(WIDE, &s, &d, &other).has_text("PLAN LIMITS"));
+}
+
+#[test]
+fn costs_are_shown_and_unknown_prices_are_not_invented() {
+    let d = fixture();
+    let st = state(Range::Days90);
+    let s = view_summary(&d, &st);
+    assert!(s.unpriced > 0);
+    let c = record(WIDE, &s, &d, &st);
+    let note = format!("{} turns have no price", format_count(s.unpriced));
+    assert!(c.has_text(&note));
+    let priceless = d.models.len() - 1;
+    let line = s.models.iter().find(|m| m.id == priceless).unwrap();
+    assert_eq!(format_cost(line.cost), "\u{2014}");
+    let l = UsageLayout::compute(WIDE, &s, &st);
+    let row = l.model_rows.iter().find(|(m, _)| *m == priceless).unwrap();
+    assert!(c.texts_of("\u{2014}").any(|op| match op {
+        Op::Text { r, .. } => rect_inside(*r, row.1),
+        _ => false,
+    }));
+    let mut priced = s.clone();
+    priced.unpriced = 0;
+    assert!(record(WIDE, &priced, &d, &st).has_text("at API list prices"));
+}
+
+#[test]
+fn a_narrow_list_gives_up_its_output_and_keeps_the_cost() {
+    let d = fixture();
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    let tall = RectF {
+        h: 3000.0,
+        ..NARROW
+    };
+    let c = record(tall, &s, &d, &st);
+    assert_eq!(c.texts_of("est. cost").count(), 2);
+    // Only the axis of TOKENS BY DAY still says it.
+    assert_eq!(c.texts_of("output").count(), 1);
+    assert_eq!(record(WIDE, &s, &d, &st).texts_of("output").count(), 3);
+}
+
+#[test]
+fn the_empty_state_says_why() {
+    let d = UsageData::default();
+    let mut st = state(Range::Days7);
+    st.empty = true;
+    let s = view_summary(&d, &st);
+    for (source, title, subtitle) in [
+        (
+            UsageSource::Reading,
+            "Reading the agents\u{2019} logs\u{2026}",
+            "Last 7 days \u{b7} reading\u{2026}",
+        ),
+        (UsageSource::Off, "Agent usage is off", "Last 7 days"),
+        (
+            UsageSource::Failed,
+            "The agents\u{2019} logs could not be read",
+            "Last 7 days",
+        ),
+    ] {
+        st.source = source;
+        let c = record(WIDE, &s, &d, &st);
+        assert!(c.has_text(title) && c.has_text(subtitle), "{title}");
     }
 }

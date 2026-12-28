@@ -13,9 +13,9 @@
 //!   `dolf-state` writer thread and turns the tab into a terminal tab in the folder.
 //!
 //! Agent usage (spec §6.5) is the one tab the title bar's chart icon opens or activates. It shows
-//! the empty state until Phase 5 brings real data; only a debug build launched with
-//! `--dev-usage-fixture` shows the sample data (S24). Its summary is computed when the range or
-//! the agent filter change, never on a hover, a scroll or a frame.
+//! what [`super::usage`] reads; only a debug build launched with `--dev-usage-fixture` shows the
+//! sample data instead (S24). Its summary is computed when the data, the range or the agent
+//! filter change, never on a hover, a scroll or a frame.
 //!
 //! Every view action goes through the focus gate of S20. Folder paths, branches and agent names
 //! (and every name and number of the usage data) are drawn, never logged (D24).
@@ -29,8 +29,8 @@ use dolf_config::state::State;
 use dolf_config::validate_starting_directory;
 use dolf_render::{LogoId, RectF};
 use dolf_ui::views::usage::{
-    Range, UsageData, UsageHit, UsageLayout, UsageSummary, UsageViewState, clamp_scroll,
-    view_summary,
+    Range, UsageData, UsageHit, UsageLayout, UsageSource, UsageSummary, UsageViewState,
+    clamp_scroll, view_summary,
 };
 use dolf_ui::{AGENTS, NewSessionHit, NewSessionLayout, NewSessionModel};
 use dolf_window::{
@@ -42,9 +42,10 @@ use super::tabs::{Pane, Tab, TabContent, TabId, Tabs};
 use super::{Shared, Terminal, lock, merge};
 use crate::host::chrome_click_accepted;
 
-/// `VK_RETURN` and `VK_ESCAPE`.
+/// `VK_RETURN`, `VK_ESCAPE` and `VK_F5`.
 const VK_RETURN: u16 = 0x0D;
 const VK_ESCAPE: u16 = 0x1B;
+const VK_F5: u16 = 0x74;
 
 /// The label of a New session tab, in the title bar and the window title.
 pub(crate) const NEW_SESSION_TITLE: &str = "New session";
@@ -77,12 +78,12 @@ const USAGE_LINE_DIP: f32 = 20.0;
 const WHEEL_NOTCH: f32 = 120.0;
 
 /// The state of the Agent usage tab: its data, what the view shows besides it, and the summary
-/// drawn, kept until the range or the agent filter change.
+/// drawn, kept until the data, the range or the agent filter change.
 #[derive(Debug)]
 pub(crate) struct UsageState {
     pub(crate) data: UsageData,
     pub(crate) view: UsageViewState,
-    /// `view_summary(&data, &view)`, computed again only when the range or the filter change.
+    /// `view_summary(&data, &view)`, computed again only when one of the two changes.
     pub(crate) summary: UsageSummary,
     /// How many times the summary was computed (a count, for the log and the tests).
     pub(crate) summaries: u64,
@@ -111,7 +112,7 @@ fn usage_action(hit: UsageHit) -> Option<UsageAction> {
 
 impl UsageState {
     /// The view of `data` over the last 7 days, unfiltered; with no records, the empty state.
-    pub(crate) fn new(data: UsageData) -> UsageState {
+    pub(crate) fn new(data: UsageData, source: UsageSource) -> UsageState {
         let view = UsageViewState {
             range: Range::Days7,
             agent: None,
@@ -119,6 +120,7 @@ impl UsageState {
             pressed: None,
             scroll: 0.0,
             empty: data.records.is_empty(),
+            source,
         };
         UsageState {
             summary: view_summary(&data, &view),
@@ -128,7 +130,21 @@ impl UsageState {
         }
     }
 
-    /// Computes the summary again (after a change of range or filter).
+    /// Shows `data` instead, with the same range, filter and scroll. A reading that failed
+    /// (`UsageSource::Failed`) leaves the data there was.
+    pub(crate) fn set_data(&mut self, data: UsageData, source: UsageSource) {
+        if source == UsageSource::Failed && !self.view.empty {
+            return;
+        }
+        self.view.source = source;
+        self.view.empty = data.records.is_empty();
+        self.data = data;
+        // They are indexes into the old data.
+        self.forget_pointer();
+        self.summarise();
+    }
+
+    /// Computes the summary again (after a change of data, range or filter).
     fn summarise(&mut self) {
         self.summary = view_summary(&self.data, &self.view);
         self.summaries += 1;
@@ -215,25 +231,23 @@ impl UsageState {
     }
 }
 
-/// The data Agent usage shows: none until Phase 5 (the empty state). Only a debug build
-/// launched with `--dev-usage-fixture` (`fixture`) shows the sample data (S24); a release build
-/// does not even compile it.
-fn usage_data(fixture: bool) -> UsageData {
-    #[cfg(debug_assertions)]
-    if fixture {
-        return dolf_ui::views::usage::fixture();
-    }
-    let _ = fixture;
-    UsageData::default()
+/// Agent usage's sample data: only in a debug build launched with `--dev-usage-fixture` (S24);
+/// a release build does not even compile it.
+#[cfg(debug_assertions)]
+fn sample_usage() -> UsageState {
+    UsageState::new(
+        dolf_ui::views::usage::fixture(),
+        UsageSource::Read("14:05".to_owned()),
+    )
 }
 
 /// The Agent usage tab: the open one if there is one (there is never more than one), else a new
-/// one at the end with `data()` (not activated). `None` when the tab limit is reached.
-pub(crate) fn usage_tab(tabs: &mut Tabs, data: impl FnOnce() -> UsageData) -> Option<TabId> {
+/// one at the end with `state()` (not activated). `None` when the tab limit is reached.
+pub(crate) fn usage_tab(tabs: &mut Tabs, state: impl FnOnce() -> UsageState) -> Option<TabId> {
     if let Some(tab) = tabs.iter().find(|tab| tab.usage().is_some()) {
         return Some(tab.id);
     }
-    tabs.new_view(TabContent::Usage(Box::new(UsageState::new(data()))))
+    tabs.new_view(TabContent::Usage(Box::new(state())))
 }
 
 /// What Esc does in New session.
@@ -266,9 +280,11 @@ pub(crate) enum ViewKey {
     Enter,
     /// Esc: close the menu, else the tab.
     Escape,
+    /// F5: Agent usage reads the logs again.
+    Refresh,
 }
 
-/// The view action of `key`: only a first press (not an auto-repeat) of Enter or Esc without
+/// The view action of `key`: only a first press (not an auto-repeat) of Enter, Esc or F5 without
 /// `Ctrl`, `Alt` or `AltGr`. Holding the key never repeats the action.
 pub(crate) fn view_key(key: &KeyInput) -> Option<ViewKey> {
     let m = key.mods;
@@ -278,6 +294,7 @@ pub(crate) fn view_key(key: &KeyInput) -> Option<ViewKey> {
     match key.vk {
         VK_RETURN => Some(ViewKey::Enter),
         VK_ESCAPE => Some(ViewKey::Escape),
+        VK_F5 => Some(ViewKey::Refresh),
         _ => None,
     }
 }
@@ -652,7 +669,7 @@ impl Terminal {
 
     /// A key-down while a view is active: the tab shortcuts work, Enter (New session: Open
     /// terminal) and Esc (New session: close the menu, else the tab; Agent usage: close the tab;
-    /// never the only tab) act, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing.
+    /// never the only tab) act, F5 reads the logs of Agent usage again, and every other key (text, `Ctrl+C`, `Ctrl+V`...) does nothing.
     /// The key's character and release never reach a session, even when the key made a
     /// terminal tab active (Enter, Esc, `Ctrl+Tab`).
     pub(super) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
@@ -676,6 +693,10 @@ impl Terminal {
             match view_key(key) {
                 Some(ViewKey::Enter) => self.view_enter(window),
                 Some(ViewKey::Escape) => self.view_escape(window),
+                Some(ViewKey::Refresh) => {
+                    self.refresh_usage();
+                    Control::Idle
+                }
                 None => Control::Idle,
             }
         };
@@ -833,10 +854,16 @@ impl Terminal {
         let existed = self.tabs.iter().any(|tab| tab.usage().is_some());
         #[cfg(debug_assertions)]
         let fixture = self.usage_fixture;
-        #[cfg(not(debug_assertions))]
-        let fixture = false;
-        // The data is built only for a new tab, never when the icon activates the open one.
-        let Some(id) = usage_tab(&mut self.tabs, || usage_data(fixture)) else {
+        let source = self.usage.source();
+        // The state is built only for a new tab, never when the icon activates the open one.
+        let state = || {
+            #[cfg(debug_assertions)]
+            if fixture {
+                return sample_usage();
+            }
+            UsageState::new(UsageData::default(), source)
+        };
+        let Some(id) = usage_tab(&mut self.tabs, state) else {
             debug!(
                 max = super::tabs::MAX_TABS,
                 "agent usage ignored: the tab limit is reached"
@@ -851,6 +878,11 @@ impl Terminal {
             );
         }
         match self.tabs.index_of(id) {
+            // The icon of the view already shown reads the logs again.
+            Some(index) if index == self.tabs.active_index() => {
+                self.refresh_usage();
+                Control::Idle
+            }
             Some(index) => self.show_tab(window, index),
             None => Control::Idle,
         }
@@ -933,6 +965,10 @@ mod tests {
 
     fn grid() -> GridSize {
         GridSize::new(80, 24)
+    }
+
+    fn empty_usage() -> UsageState {
+        UsageState::new(UsageData::default(), UsageSource::Reading)
     }
 
     #[test]
@@ -1161,7 +1197,7 @@ mod tests {
     fn usage_icon_opens_one_tab_and_reactivates_it() {
         let mut tabs = Tabs::default();
         let _ = tabs.new_tab(grid());
-        let first = usage_tab(&mut tabs, UsageData::default).unwrap();
+        let first = usage_tab(&mut tabs, empty_usage).unwrap();
         assert!(tabs.activate(tabs.index_of(first).unwrap()));
         assert!(tabs.active().and_then(Tab::usage).is_some());
         // Back on the terminal, the icon again: the same tab, no new one.
@@ -1191,7 +1227,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn summary_is_recomputed_only_on_filter_change() {
-        let mut u = UsageState::new(dolf_ui::views::usage::fixture());
+        let mut u = sample_usage();
         let n = u.summaries;
         // Hover, press, scroll and frames never summarise again.
         assert!(u.on_move(Some(UsageHit::Model(0))));
@@ -1224,7 +1260,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn usage_clicks_act_on_release_and_models_only_hover() {
-        let mut u = UsageState::new(dolf_ui::views::usage::fixture());
+        let mut u = sample_usage();
         for hit in [
             UsageHit::Range(Range::All),
             UsageHit::Agent(0),
@@ -1252,7 +1288,7 @@ mod tests {
     #[cfg(debug_assertions)]
     #[test]
     fn usage_wheel_scrolls_lines_of_20_dip_and_keeps_partial_deltas() {
-        let mut u = UsageState::new(dolf_ui::views::usage::fixture());
+        let mut u = sample_usage();
         assert!(u.on_wheel(-120, WheelLines::Lines(3), pane()));
         assert!((u.view.scroll - 60.0).abs() < 1e-3, "{}", u.view.scroll);
         // A high-resolution wheel: three thirds of a notch are one notch.
@@ -1285,12 +1321,38 @@ mod tests {
         assert!(u.view.scroll.abs() < 1e-3);
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    fn new_data_keeps_the_range_the_filter_and_the_scroll() {
+        let mut u = empty_usage();
+        assert!(u.apply(UsageAction::Range(Range::Days90)));
+        let read = |at: &str| UsageSource::Read(at.to_owned());
+        u.set_data(dolf_ui::views::usage::fixture(), read("10:00"));
+        assert!(!u.view.empty);
+        assert_eq!(u.view.range, Range::Days90);
+        assert!(u.summary.input.value > 0);
+        assert!(u.apply(UsageAction::Agent(1)));
+        u.view.scroll = 40.0;
+        let _ = u.on_move(Some(UsageHit::Model(0)));
+        u.set_data(dolf_ui::views::usage::fixture(), read("10:05"));
+        assert_eq!((u.view.agent, u.view.hover), (Some(1), None));
+        assert!((u.view.scroll - 40.0).abs() < f32::EPSILON);
+        assert_eq!(u.view.source, read("10:05"));
+        // A reading that failed does not take away what is shown.
+        u.set_data(UsageData::default(), UsageSource::Failed);
+        assert_eq!((u.view.empty, &u.view.source), (false, &read("10:05")));
+        let mut first = empty_usage();
+        first.set_data(UsageData::default(), UsageSource::Failed);
+        assert_eq!(first.view.source, UsageSource::Failed);
+    }
+
     #[test]
     fn usage_starts_empty_without_data() {
-        let u = UsageState::new(UsageData::default());
+        let u = empty_usage();
         assert!(u.view.empty);
+        assert_eq!(u.view.source, UsageSource::Reading);
         assert_eq!(u.view.range, Range::Days7);
         #[cfg(debug_assertions)]
-        assert!(!UsageState::new(dolf_ui::views::usage::fixture()).view.empty);
+        assert!(!sample_usage().view.empty);
     }
 }

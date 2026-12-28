@@ -3,17 +3,17 @@
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
-use super::format::{format_count, format_delta, format_duration, format_tokens};
+use super::format::{format_cost, format_count, format_delta, format_duration, format_tokens};
 use super::layout::{
     AGENT_ROW_H, HEAD_H, HEAT_AXIS_Y, HEAT_CELL_H, HEAT_GAP, HEAT_LEGEND_Y, MODEL_COLUMNS_Y,
     MODEL_ROW_H, PROVIDER_BAR_H, PROVIDER_LEGEND_Y, Section, TOKENS_IN_H, TOKENS_LABEL_Y,
-    TOKENS_OUT_H, UsageHit, UsageLayout, UsageViewState, visible,
+    TOKENS_OUT_H, UsageHit, UsageLayout, UsageSource, UsageViewState, visible,
 };
-use super::model::{Kpi, Provider, Range, UsageData, UsageSummary};
+use super::model::{Cost, KPIS, Provider, Range, UsageData, UsageSummary};
 use crate::chrome::theme::{
-    AGENT_BAR, CARD_BG, CARD_STROKE, CHIP_BORDER, DELTA_BG, DELTA_FG, HEAT, INPUT_BAR, MINI_BAR,
-    OUTPUT_BAR, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, ROW_HOVER,
-    SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3, TEXT, TEXT_SECONDARY, TOOLTIP_BG,
+    AGENT_BAR, CARD_BG, CARD_STROKE, CHIP_BORDER, DELTA_BG, DELTA_FG, HEAT, INPUT_BAR, LIMIT_HIGH,
+    MINI_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER,
+    ROW_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3, TEXT, TEXT_SECONDARY, TOOLTIP_BG,
     TOOLTIP_STROKE,
 };
 
@@ -235,9 +235,10 @@ pub(super) fn draw_all(
     };
     draw_header(c, lay, st);
     if st.empty {
-        draw_empty_note(c, lay);
+        draw_empty_note(c, lay, &st.source);
     }
     draw_kpis(c, lay, sum, st.empty);
+    draw_limits(c, lay, data);
     draw_tokens(c, lay.tokens, sum, st.empty);
     draw_heat(c, lay.heat, sum, st.empty);
     draw_models(c, lay, sum, data, st);
@@ -257,9 +258,14 @@ fn draw_header(c: &mut Clip<'_>, lay: &UsageLayout, st: &UsageViewState) {
         TEXT,
         Align::Start,
     );
+    let subtitle = match &st.source {
+        UsageSource::Reading => format!("{} \u{b7} reading\u{2026}", range_label(st.range)),
+        UsageSource::Read(at) => format!("{} \u{b7} updated {at}", range_label(st.range)),
+        UsageSource::Off | UsageSource::Failed => range_label(st.range).to_owned(),
+    };
     c.text(
         lay.subtitle,
-        range_label(st.range),
+        &subtitle,
         TextStyle::Body,
         TEXT_SECONDARY,
         Align::Start,
@@ -299,21 +305,39 @@ fn draw_header(c: &mut Clip<'_>, lay: &UsageLayout, st: &UsageViewState) {
     }
 }
 
-fn draw_empty_note(c: &mut Clip<'_>, lay: &UsageLayout) {
+fn draw_empty_note(c: &mut Clip<'_>, lay: &UsageLayout, source: &UsageSource) {
     let r = lay.empty_note;
     if !visible(lay.pane, r) {
         return;
     }
+    let (title, note) = match source {
+        UsageSource::Reading => (
+            "Reading the agents\u{2019} logs\u{2026}",
+            "Claude Code and Codex CLI, on this computer only",
+        ),
+        UsageSource::Read(_) => (
+            "No agent data yet",
+            "Usage appears here once Claude Code or Codex CLI has worked",
+        ),
+        UsageSource::Off => (
+            "Agent usage is off",
+            "Set agent_usage = true in config.toml to turn it on",
+        ),
+        UsageSource::Failed => (
+            "The agents\u{2019} logs could not be read",
+            "Press F5 to try again",
+        ),
+    };
     c.text(
         rect(r.x, r.y, r.w, 22.0),
-        "No agent data yet",
+        title,
         TextStyle::BodyMed,
         TEXT,
         Align::Center,
     );
     c.text(
         rect(r.x, r.y + 24.0, r.w, 18.0),
-        "Usage appears here once agents run (Phase 5)",
+        note,
         TextStyle::Small,
         TEXT_SECONDARY,
         Align::Center,
@@ -353,7 +377,17 @@ fn draw_head(c: &mut Clip<'_>, pane: RectF, r: RectF, label: &str, summary: &str
     }
 }
 
-fn kpi_texts(sum: &UsageSummary) -> [(&'static str, Kpi, String, String); 4] {
+/// What a KPI card says.
+struct Card {
+    label: &'static str,
+    value: String,
+    sub: String,
+    delta: Option<i32>,
+    /// Whether more is good news, which makes the variation green.
+    more_is_good: bool,
+}
+
+fn kpi_cards(sum: &UsageSummary) -> [Card; KPIS] {
     let x10 = sum.output_per_turn_x10;
     let per_turn = if x10 < 10_000 {
         format!("{}.{} per turn", x10 / 10, x10 % 10)
@@ -363,45 +397,139 @@ fn kpi_texts(sum: &UsageSummary) -> [(&'static str, Kpi, String, String); 4] {
             format_tokens(x10 / 10 + u64::from(x10 % 10 >= 5))
         )
     };
+    let card = |label, value, sub, delta| Card {
+        label,
+        value,
+        sub,
+        delta,
+        more_is_good: true,
+    };
+    let cost = Cost {
+        nano: sum.cost.value,
+        unpriced: sum.unpriced,
+    };
+    let cost_note = match sum.unpriced {
+        0 => "at API list prices".to_owned(),
+        1 => "1 turn has no price".to_owned(),
+        n => format!("{} turns have no price", format_count(n)),
+    };
     [
-        (
+        card(
             "INPUT TOKENS",
-            sum.input,
             format_tokens(sum.input.value),
             format!("{}% from cache", sum.cache_pct),
+            sum.input.delta_pct,
         ),
-        (
+        card(
             "OUTPUT TOKENS",
-            sum.output,
             format_tokens(sum.output.value),
             per_turn,
+            sum.output.delta_pct,
         ),
-        (
+        Card {
+            more_is_good: false,
+            ..card(
+                "EST. COST",
+                format_cost(cost),
+                cost_note,
+                sum.cost.delta_pct,
+            )
+        },
+        card(
             "TASKS",
-            sum.tasks,
             format_count(sum.tasks.value),
             format!("{} turns", format_count(sum.turns)),
+            sum.tasks.delta_pct,
         ),
-        (
+        card(
             "AGENT TIME",
-            sum.agent_ms,
             format_duration(sum.agent_ms.value),
             format!("up to {} at once", sum.max_concurrent),
+            sum.agent_ms.delta_pct,
         ),
     ]
 }
 
 fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary, empty: bool) {
-    for (i, (label, kpi, value, sub)) in kpi_texts(sum).into_iter().enumerate() {
-        let r = lay.kpis[i];
+    for ((mut card, &r), series) in kpi_cards(sum).into_iter().zip(&lay.kpis).zip(&sum.mini) {
         if !visible(lay.pane, r) {
             continue;
         }
         if empty {
-            draw_kpi_card(c, r, label, DASH, DASH, None);
-        } else {
-            let bars_top = draw_kpi_card(c, r, label, &value, &sub, kpi.delta_pct);
-            draw_mini_bars(c, r, bars_top, &sum.mini[i]);
+            DASH.clone_into(&mut card.value);
+            DASH.clone_into(&mut card.sub);
+            card.delta = None;
+        }
+        let bars_top = draw_kpi_card(c, r, &card);
+        if !empty {
+            draw_mini_bars(c, r, bars_top, series);
+        }
+    }
+}
+
+/// PLAN LIMITS: how much of each window of a plan is spent, and when it starts again.
+fn draw_limits(c: &mut Clip<'_>, lay: &UsageLayout, data: &UsageData) {
+    if lay.limit_rows.is_empty() {
+        return;
+    }
+    let pane = lay.pane;
+    draw_head(
+        c,
+        pane,
+        lay.limits.head,
+        "PLAN LIMITS",
+        "as the agent last said",
+    );
+    for &(i, row) in &lay.limit_rows {
+        if !visible(pane, row) {
+            continue;
+        }
+        let Some((limit, (name, logo))) = data
+            .limits
+            .get(i)
+            .and_then(|l| Some((l, data.agents.get(l.agent)?)))
+        else {
+            continue;
+        };
+        let used = format!("{}% used", (limit.used_permille + 5) / 10);
+        let resets = format!("resets {}", limit.resets);
+        let right = row.x + row.w - 8.0;
+        let used_w = 72.0;
+        // The reset goes first when there is no room for everything.
+        let resets_w = if row.w >= 480.0 { 164.0 } else { 0.0 };
+        let used_x = right - resets_w - used_w;
+        let name_x = row.x + 8.0;
+        let room = (used_x - 12.0 - name_x).max(0.0);
+        let name_w = room.min(210.0);
+        draw_name(
+            c,
+            rect(name_x, row.y, name_w, row.h),
+            Some(*logo),
+            TEXT,
+            16.0,
+            &format!("{name} \u{b7} {}", limit.window),
+            TEXT,
+        );
+        let bar = rect(name_x + name_w + 8.0, row.y, room - name_w - 8.0, row.h);
+        if bar.w >= 40.0 {
+            let color = if limit.used_permille >= 900 {
+                LIMIT_HIGH
+            } else {
+                AGENT_BAR
+            };
+            draw_bar(c, bar, 1.0, SURFACE_3);
+            draw_bar(c, bar, ratio(limit.used_permille.into(), 1000), color);
+        }
+        let texts = [
+            (rect(used_x, row.y, used_w, row.h), &used, TEXT),
+            (
+                rect(right - resets_w, row.y, resets_w, row.h),
+                &resets,
+                TEXT_SECONDARY,
+            ),
+        ];
+        for (r, s, color) in texts {
+            c.text(r, s, TextStyle::Body, color, Align::End);
         }
     }
 }
@@ -429,21 +557,15 @@ fn place_pill(c: &mut Clip<'_>, inner: RectF, texts: [(&str, TextStyle); 3], w: 
 }
 
 /// A KPI card without its mini-bars; returns the top of the room left for them.
-fn draw_kpi_card(
-    c: &mut Clip<'_>,
-    r: RectF,
-    label: &str,
-    value: &str,
-    sub: &str,
-    delta: Option<i32>,
-) -> f32 {
+fn draw_kpi_card(c: &mut Clip<'_>, r: RectF, card: &Card) -> f32 {
+    let (label, value, sub) = (card.label, card.value.as_str(), card.sub.as_str());
     c.fill_round_rect(r, CARD_RADIUS, CARD_BG);
     c.stroke_round_rect(r, CARD_RADIUS, 1.0, CARD_STROKE);
     let inner = rect(r.x + 16.0, r.y + 14.0, (r.w - 32.0).max(0.0), r.h - 28.0);
     let base = inner.y + inner.h;
     let mut bars_top = base - 31.0;
-    // Variation pill: green when up, neutral grey when flat or down.
-    if let Some(p) = delta {
+    // Variation pill: green when up, neutral grey when flat or down and for a cost.
+    if let Some(p) = card.delta {
         let txt = format_delta(p);
         let w = c.measure(&txt, TextStyle::Small) + 12.0;
         if w <= inner.w {
@@ -456,7 +578,7 @@ fn draw_kpi_card(
             if pr.y >= inner.y + PILL_OWN_LINE_Y {
                 bars_top = pr.y + PILL_H + 4.0;
             }
-            let (bg, fg) = if p > 0 {
+            let (bg, fg) = if p > 0 && card.more_is_good {
                 (DELTA_BG, DELTA_FG)
             } else {
                 (SURFACE_2, TEXT_SECONDARY)
@@ -739,26 +861,35 @@ fn draw_heat(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empty: bool) {
     }
 }
 
-/// Columns of a MODELS or AGENTS row: name area (logo and name), bar, then three values.
+/// Columns of a MODELS or AGENTS row: name area (logo and name), bar, then the values: input,
+/// output, cost, and tasks or time.
 struct Cols {
     name: RectF,
     bar: RectF,
-    values: [RectF; 3],
+    values: [RectF; 4],
 }
+
+/// A row whose name would get less than this gives up its output column.
+const NAME_MIN_W: f32 = 120.0;
 
 /// The columns of `row`; `name_max` is the widest the name area gets and `last` the width of
 /// the last value column. The bar goes when there is no room for it.
 fn columns(row: RectF, name_max: f32, last: f32) -> Cols {
     let right = row.x + row.w - 8.0;
-    let widths = [64.0, 64.0, last];
-    let mut values = [rect(0.0, row.y, 0.0, row.h); 3];
-    let mut x = right;
-    for i in (0..3).rev() {
-        x -= widths[i];
-        values[i] = rect(x, row.y, widths[i], row.h);
-        x -= 8.0;
-    }
     let name_x = row.x + 8.0;
+    let mut widths = [64.0, 64.0, 64.0, last];
+    if right - name_x - widths.iter().map(|w| w + 8.0).sum::<f32>() < NAME_MIN_W {
+        widths[1] = 0.0;
+    }
+    let mut values = [rect(0.0, row.y, 0.0, row.h); 4];
+    let mut x = right;
+    for (value, w) in values.iter_mut().zip(widths).rev() {
+        if w > 0.0 {
+            x -= w;
+            *value = rect(x, row.y, w, row.h);
+            x -= 8.0;
+        }
+    }
     let room = (x - name_x).max(0.0);
     let (name_w, bar_w) = if room >= name_max + 8.0 + 40.0 {
         (name_max, room - name_max - 8.0)
@@ -782,7 +913,11 @@ fn draw_columns_head(c: &mut Clip<'_>, row: RectF, cols: &Cols, last: &str) {
     if !visible(c.pane, row) {
         return;
     }
-    for (r, s) in cols.values.iter().zip(["input", "output", last]) {
+    for (r, s) in cols
+        .values
+        .iter()
+        .zip(["input", "output", "est. cost", last])
+    {
         c.text(*r, s, TextStyle::Small, TEXT_SECONDARY, Align::End);
     }
 }
@@ -938,8 +1073,8 @@ fn draw_models(
         draw_skeleton_row(c, row, &columns(row, 200.0, 44.0));
         return;
     }
-    let max_input = sum.models.iter().map(|m| m.1).max().unwrap_or(0);
-    for (&(m, row), &(_, input, output, tasks)) in lay.model_rows.iter().zip(&sum.models) {
+    let max_input = sum.models.iter().map(|m| m.input).max().unwrap_or(0);
+    for (&(m, row), line) in lay.model_rows.iter().zip(&sum.models) {
         if !visible(pane, row) {
             continue;
         }
@@ -962,13 +1097,14 @@ fn draw_models(
         draw_bar(
             c,
             cols.bar,
-            ratio(input, max_input),
+            ratio(line.input, max_input),
             provider_color(*provider),
         );
         let vals = [
-            (format_tokens(input), TEXT),
-            (format_tokens(output), TEXT),
-            (format_count(tasks), TEXT_SECONDARY),
+            (format_tokens(line.input), TEXT),
+            (format_tokens(line.output), TEXT),
+            (format_cost(line.cost), TEXT),
+            (format_count(line.tasks), TEXT_SECONDARY),
         ];
         for (r, (v, color)) in cols.values.iter().zip(vals) {
             c.text(*r, &v, TextStyle::Body, color, Align::End);
@@ -1012,8 +1148,8 @@ fn draw_agents(
         let row = rect(b.x, b.y + HEAD_H + 4.0, b.w, AGENT_ROW_H);
         draw_skeleton_row(c, row, &columns(row, 170.0, 52.0));
     }
-    let max_input = sum.agents.iter().map(|a| a.1).max().unwrap_or(0);
-    for (&(a, row), &(_, input, output, ms)) in lay.agent_rows.iter().zip(&sum.agents) {
+    let max_input = sum.agents.iter().map(|a| a.input).max().unwrap_or(0);
+    for (&(a, row), line) in lay.agent_rows.iter().zip(&sum.agents) {
         if !visible(pane, row) {
             continue;
         }
@@ -1032,11 +1168,12 @@ fn draw_agents(
             (TEXT, AGENT_BAR)
         };
         draw_name(c, cols.name, Some(*logo), fg, 18.0, name, fg);
-        draw_bar(c, cols.bar, ratio(input, max_input), bar);
+        draw_bar(c, cols.bar, ratio(line.input, max_input), bar);
         let vals = [
-            (format_tokens(input), fg),
-            (format_tokens(output), fg),
-            (format_duration(ms), TEXT_SECONDARY),
+            (format_tokens(line.input), fg),
+            (format_tokens(line.output), fg),
+            (format_cost(line.cost), fg),
+            (format_duration(line.ms), TEXT_SECONDARY),
         ];
         for (r, (v, color)) in cols.values.iter().zip(vals) {
             c.text(*r, &v, TextStyle::Body, color, Align::End);
@@ -1054,7 +1191,7 @@ fn draw_agents(
     }
 }
 
-/// The MODELS tooltip of the hovered row: name and provider, then input, output and tasks.
+/// The MODELS tooltip of the hovered row: name and provider, then input, output, cost and tasks.
 /// Kept inside the pane: below the row, above it if there is no room, then clamped.
 fn draw_tooltip(
     c: &mut Clip<'_>,
@@ -1074,18 +1211,19 @@ fn draw_tooltip(
     else {
         return;
     };
-    let (Some((name, provider)), Some(&(_, input, output, tasks))) = (
+    let (Some((name, provider)), Some(line)) = (
         data.models.get(model),
-        sum.models.iter().find(|x| x.0 == model),
+        sum.models.iter().find(|x| x.id == model),
     ) else {
         return;
     };
     let line1 = format!("{name} \u{b7} {}", provider_name(*provider));
     let line2 = format!(
-        "input {} \u{b7} output {} \u{b7} {} tasks",
-        format_tokens(input),
-        format_tokens(output),
-        format_count(tasks)
+        "input {} \u{b7} output {} \u{b7} {} \u{b7} {} tasks",
+        format_tokens(line.input),
+        format_tokens(line.output),
+        format_cost(line.cost),
+        format_count(line.tasks)
     );
     let text_w = c
         .measure(&line1, TextStyle::BodySemi)

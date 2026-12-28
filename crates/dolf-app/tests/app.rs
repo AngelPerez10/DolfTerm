@@ -529,10 +529,7 @@ fn win32_mode_typing_reaches_the_shell() {
     type_keys(&app, hwnd, "exit\r");
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
     // The keys went the win32 way: the app saw the mode (the log holds no typed text).
-    let log = std::fs::read_dir(app.log_dir())
-        .unwrap()
-        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
-        .collect::<String>();
+    let log = app.log_text();
     assert!(
         log.contains("keyboard mode changed") && log.contains("win32=true"),
         "win32-input-mode was never used"
@@ -1367,6 +1364,92 @@ fn usage_view_with_fixture_draws_data() {
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
 
+/// A Claude Code response of now, as its log has it, with `output` tokens written.
+#[cfg(debug_assertions)]
+fn claude_log(id: &str, output: u64) -> String {
+    // The start of the current UTC day: always past, and within the 7 days the view starts with.
+    let now = std::time::SystemTime::now();
+    let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let mut day = i32::try_from(secs / 86_400).unwrap();
+    let (month, of_month) = dolf_usage::month_and_day(day);
+    let mut year = 1970;
+    loop {
+        // Right until 2100.
+        let length = if year % 4 == 0 { 366 } else { 365 };
+        if day < length {
+            break;
+        }
+        day -= length;
+        year += 1;
+    }
+    format!(
+        r#"{{"message":{{"model":"claude-opus-5-6","id":"{id}","role":"assistant","content":[],"usage":{{"input_tokens":1000,"output_tokens":{output}}}}},"requestId":"r","type":"assistant","timestamp":"{year}-{month:02}-{of_month:02}T00:00:01Z"}}"#
+    )
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_view_shows_what_the_agents_logs_say() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    // The home of the test, never the user's.
+    let project = app.host_dir().join(r"home\.claude\projects\secret-project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("one.jsonl"), claude_log("a", 500)).unwrap();
+    let usage = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    assert!(
+        output_bar_blocks(hwnd, &usage, pane) > 20,
+        "no output bars in the pane"
+    );
+    // F5 reads what was written since.
+    std::fs::write(project.join("two.jsonl"), claude_log("b", 90_000)).unwrap();
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_F5).unwrap();
+    assert!(
+        app.wait_capture_change(hwnd, &usage, Duration::from_secs(5)),
+        "F5 did not read the logs again"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    // The sums are kept beside the test's state, and neither they nor the log tell the project,
+    // the file or the model.
+    let kept = std::fs::read_to_string(app.host_dir().join("usage.json")).unwrap();
+    assert!(!kept.contains("secret") && !kept.contains("one.jsonl"));
+    let log = app.log_text();
+    assert!(
+        log.contains("agent logs read"),
+        "the reading was not logged"
+    );
+    assert!(!log.contains("secret-project") && !log.contains("claude-opus"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn agent_usage_can_be_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("host");
+    let project = host.join(r"home\.claude\projects\p");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("one.jsonl"), claude_log("a", 500)).unwrap();
+    let host = host.to_str().unwrap().to_owned();
+    let mut app = Dolfterm::launch_in(
+        dir,
+        "agent_usage = false\n",
+        &["--test-host-dir", host.as_str()],
+    );
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let usage = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    assert_eq!(output_bar_blocks(hwnd, &usage, pane), 0);
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(!app.host_dir().join("usage.json").exists());
+    assert!(!app.log_text().contains("agent logs read"));
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn escape_closes_the_usage_tab() {
@@ -1421,7 +1504,9 @@ fn escape_on_a_lone_view_keeps_the_window() {
 #[cfg(debug_assertions)]
 #[test]
 fn usage_range_click_and_wheel_change_the_view() {
-    use dolf_ui::views::usage::{Range, UsageLayout, UsageViewState, fixture, view_summary};
+    use dolf_ui::views::usage::{
+        Range, UsageLayout, UsageSource, UsageViewState, fixture, view_summary,
+    };
     let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
@@ -1434,6 +1519,7 @@ fn usage_range_click_and_wheel_change_the_view() {
         pressed: None,
         scroll: 0.0,
         empty: false,
+        source: UsageSource::Read(String::new()),
     };
     let lay = UsageLayout::compute(pane, &view_summary(&fixture(), &st), &st);
     let (_, days30) = lay.segments[1];

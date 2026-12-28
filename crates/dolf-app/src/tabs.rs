@@ -514,6 +514,11 @@ impl Tabs {
         }
     }
 
+    /// The Agent usage tab, if it is open.
+    pub(crate) fn usage_tab_mut(&mut self) -> Option<&mut Tab> {
+        self.list.iter_mut().find(|tab| tab.usage().is_some())
+    }
+
     /// Activates the next tab, wrapping to the first.
     pub(crate) fn next(&mut self) {
         if !self.list.is_empty() {
@@ -1137,6 +1142,7 @@ impl Terminal {
         }
         self.render_visible();
         self.show_title(window);
+        self.refresh_usage();
         self.redraw()
     }
 

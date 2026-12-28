@@ -57,6 +57,8 @@ pub const MINI_BAR: Color = Color(0x004a_4a4a);
 pub const INPUT_BAR: Color = Color(0x003f_3f3f);
 pub const OUTPUT_BAR: Color = Color(0x004c_9ffe);
 pub const AGENT_BAR: Color = Color(0x008a_8a8a);
+/// A plan window with 90 % or more spent.
+pub const LIMIT_HIGH: Color = Color(0x00f5_a524);
 /// Heat map, from fewer to more.
 pub const HEAT: [Color; 6] = [
     Color(0x0014_1414),

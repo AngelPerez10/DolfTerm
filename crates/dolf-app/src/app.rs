@@ -63,6 +63,8 @@ mod input;
 mod procs;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "usage.rs"]
+mod usage;
 #[path = "views.rs"]
 mod views;
 
@@ -130,6 +132,10 @@ pub(crate) struct Shared {
     /// What the `dolf-procs` worker found: the agent under each pane's shell, in arrival
     /// order.
     procs: Mutex<procs::Found>,
+    /// What the last `dolf-usage` thread read for Agent usage.
+    usage: Mutex<Option<usage::Reading>>,
+    /// The window closed: a `dolf-usage` thread still reading gives up.
+    usage_stop: AtomicBool,
     /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The closer thread finished closing every session.
@@ -143,6 +149,7 @@ impl Shared {
     /// Joins the background threads and closes every session still open (within the bound of
     /// `SessionManager::close_all`). Runs after the UI thread returned or panicked.
     pub(crate) fn shutdown(&self) {
+        self.usage_stop.store(true, Ordering::Relaxed);
         let threads = std::mem::take(&mut *lock(&self.threads));
         for handle in threads {
             let _ = handle.join();
@@ -297,6 +304,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         deadline_set: None,
         spinner_at: Instant::now(),
         spinner_frames: 0,
+        usage: usage::Reader::new(usage::logs(config, options)),
         #[cfg(debug_assertions)]
         usage_fixture: options.dev_usage_fixture,
         #[cfg(debug_assertions)]
@@ -544,6 +552,8 @@ struct Terminal {
     /// When the spinner of the Working rows last moved, and how many frames it has moved.
     spinner_at: Instant,
     spinner_frames: u64,
+    /// The readings of the agents' logs, for Agent usage.
+    usage: usage::Reader,
     /// Debug builds only (`--dev-usage-fixture`, S24): Agent usage shows the sample data.
     #[cfg(debug_assertions)]
     usage_fixture: bool,
@@ -1046,6 +1056,8 @@ impl Terminal {
             }
         }
         control = merge(control, self.on_branches());
+        control = merge(control, self.on_usage());
+        let working = self.working();
         let mut agents_changed = self.on_agent_results(Instant::now());
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
         while let Some(event) = self.inbox.pop_front() {
@@ -1061,6 +1073,9 @@ impl Terminal {
         agents_changed |= self.on_agent_clock(Instant::now());
         if agents_changed {
             control = merge(control, self.redraw());
+        }
+        if self.working() < working {
+            self.refresh_usage();
         }
         if self.needs_frame {
             control = merge(control, Control::Redraw);

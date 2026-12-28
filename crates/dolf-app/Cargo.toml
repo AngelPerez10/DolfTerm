@@ -25,6 +25,7 @@ dolf-term = { path = "../dolf-term" }
 # `--dev-usage-fixture` flag and the call of `fixture()`) is `#[cfg(debug_assertions)]`: a release
 # build never references it.
 dolf-ui = { path = "../dolf-ui", features = ["usage-fixture"] }
+dolf-usage = { path = "../dolf-usage" }
 dolf-window = { path = "../dolf-window" }
 thiserror.workspace = true
 tracing.workspace = true

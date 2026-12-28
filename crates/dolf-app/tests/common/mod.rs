@@ -91,6 +91,14 @@ impl Dolfterm {
         self.dir.path().join("logs")
     }
 
+    /// Everything the app logged so far.
+    pub(crate) fn log_text(&self) -> String {
+        std::fs::read_dir(self.log_dir())
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect()
+    }
+
     /// The app's main window; panics (killing the app) if it does not appear in time.
     pub(crate) fn window(&self) -> isize {
         ui_probe::find_window_of_process(self.pid, WINDOW_TIMEOUT)
@@ -453,9 +461,11 @@ impl Drop for Dolfterm {
     }
 }
 
-/// `VK_RETURN` and `VK_ESCAPE`.
+/// `VK_RETURN`, `VK_ESCAPE` and `VK_F5`.
 pub(crate) const VK_RETURN: u16 = 0x0D;
 pub(crate) const VK_ESCAPE: u16 = 0x1B;
+#[cfg(debug_assertions)]
+pub(crate) const VK_F5: u16 = 0x74;
 
 /// Where the New session view's buttons are, in client pixels.
 pub(crate) struct NewSessionPoints {

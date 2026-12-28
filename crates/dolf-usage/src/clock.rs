@@ -16,11 +16,35 @@ pub(crate) struct Slot {
     pub(crate) hour: u8,
 }
 
-/// 0 is Monday.
+/// A local date and time, to the minute.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalTime {
+    /// Days since 1970-01-01.
+    pub day: i32,
+    /// 0 to 23.
+    pub hour: u8,
+    /// 0 to 59.
+    pub minute: u8,
+}
+
+/// The day of the week of a day since 1970-01-01; 0 is Monday.
 #[must_use]
 pub fn weekday_of(day: i32) -> u8 {
     // 1970-01-01 was a Thursday.
     u8::try_from((i64::from(day) + 3).rem_euclid(7)).unwrap_or(0)
+}
+
+/// Month (1 to 12) and day of the month of a day since 1970-01-01.
+#[must_use]
+pub fn month_and_day(day: i32) -> (u8, u8) {
+    // The inverse of `days_from_civil`, by the same author.
+    let doe = (i64::from(day) + 719_468).rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (u8::try_from(m).unwrap_or(1), u8::try_from(d).unwrap_or(1))
 }
 
 /// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
@@ -117,20 +141,8 @@ impl LocalClock {
         self.now_ms
     }
 
-    /// The local day of the present, in days since 1970-01-01.
-    pub fn today(&mut self) -> i32 {
-        self.local(self.now_ms).day
-    }
-
-    /// The local hour of `at_ms`; `None` for a time before the agents existed or in the future.
-    pub(crate) fn slot(&mut self, at_ms: i64) -> Option<Slot> {
-        let latest = self.now_ms.saturating_add(FUTURE_SLACK_MS);
-        (EARLIEST_MS..=latest)
-            .contains(&at_ms)
-            .then(|| self.local(at_ms))
-    }
-
-    fn local(&mut self, at_ms: i64) -> Slot {
+    /// The local date and time of an instant in Unix milliseconds.
+    pub fn local(&mut self, at_ms: i64) -> LocalTime {
         let secs = at_ms.div_euclid(1000);
         let quarter = secs.div_euclid(900);
         let offset = match self.last {
@@ -143,10 +155,24 @@ impl LocalClock {
             }
         };
         let local = secs + offset;
-        Slot {
+        let second = local.rem_euclid(DAY_SECS);
+        LocalTime {
             day: i32::try_from(local.div_euclid(DAY_SECS)).unwrap_or(0),
-            hour: u8::try_from(local.rem_euclid(DAY_SECS) / 3600).unwrap_or(0),
+            hour: u8::try_from(second / 3600).unwrap_or(0),
+            minute: u8::try_from(second % 3600 / 60).unwrap_or(0),
         }
+    }
+
+    /// The local hour of `at_ms`; `None` for a time before the agents existed or in the future.
+    pub(crate) fn slot(&mut self, at_ms: i64) -> Option<Slot> {
+        let latest = self.now_ms.saturating_add(FUTURE_SLACK_MS);
+        (EARLIEST_MS..=latest)
+            .contains(&at_ms)
+            .then(|| self.local(at_ms))
+            .map(|t| Slot {
+                day: t.day,
+                hour: t.hour,
+            })
     }
 }
 
@@ -208,7 +234,9 @@ mod tests {
                 hour: 0
             })
         );
-        assert_eq!(west.today(), day);
+        let at = |hour, minute| LocalTime { day, hour, minute };
+        assert_eq!(west.local(NOW), at(11, 53));
+        assert_eq!(east.local(NOW), at(23, 23));
     }
 
     #[test]
@@ -231,6 +259,16 @@ mod tests {
         assert_eq!(c.slot(i64::MAX), None);
         assert_eq!(c.slot(i64::MIN), None);
         assert!(c.slot(NOW + 3_600_000).is_some(), "a clock slightly ahead");
+    }
+
+    #[test]
+    fn days_go_back_to_their_date() {
+        assert_eq!(month_and_day(0), (1, 1));
+        assert_eq!(month_and_day(-1), (12, 31));
+        for (y, m, d) in [(2024, 2, 29), (2026, 3, 1), (2026, 12, 28), (2100, 2, 28)] {
+            let day = i32::try_from(days_from_civil(y, i64::from(m), i64::from(d))).unwrap();
+            assert_eq!(month_and_day(day), (m, d));
+        }
     }
 
     #[test]
