@@ -87,7 +87,7 @@ fn an_open_bar_draws_nothing_at_rest() {
 fn new_output_is_searched_while_the_bar_is_open() {
     let app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.ready_window();
-    app.type_text(hwnd, "ping -n 5 127.0.0.1>nul&echo needle\r");
+    app.type_text(hwnd, "timeout /t 4 /nobreak>nul&echo needle\r");
     search(&app, hwnd, "needle");
     app.wait_fields(hwnd, "the command line was not found", |f| {
         f.num("matches") == 1

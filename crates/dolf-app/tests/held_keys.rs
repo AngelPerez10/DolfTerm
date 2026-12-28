@@ -75,7 +75,7 @@ fn a_key_held_while_the_searched_shell_ends_does_not_reach_the_next_pane() {
         Ok(())
     );
     app.run_title(hwnd, "RIGHT");
-    app.type_text(hwnd, "ping -n 4 127.0.0.1>nul&exit\r");
+    app.type_text(hwnd, "timeout /t 3 /nobreak>nul&exit\r");
     app.tab_command(hwnd, FIND);
     app.wait_fields(hwnd, "the bar did not open", |f| f.focus() == "search");
     press(&app, hwnd, KeyStep::Down);

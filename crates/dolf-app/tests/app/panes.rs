@@ -165,7 +165,7 @@ fn unfocused_visible_pane_renders_its_output() {
     let hwnd = app.window();
     two_panes(&app, hwnd);
     // About five seconds of silence, then output, while the left pane has the focus.
-    app.type_text(hwnd, "ping -n 6 127.0.0.1 > nul & echo FIN\r");
+    app.type_text(hwnd, "timeout /t 5 /nobreak > nul & echo FIN\r");
     app.tab_command(hwnd, FOCUS_LEFT);
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "izq");
     assert!(title.is_ok(), "title stayed {title:?}");
