@@ -5,6 +5,7 @@
 //! [`ProcThreadAttributeList`]. Early returns therefore never leak.
 
 use std::ffi::{OsStr, OsString, c_void};
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::marker::PhantomData;
@@ -28,8 +29,8 @@ use windows_sys::Win32::System::Threading::{
 use crate::process::last_error;
 use crate::{ProcessHandle, PtyError, PtySize, build_environment_block};
 
-/// Everything needed to launch a program inside a new pseudoconsole.
-#[derive(Debug, Clone)]
+/// Everything needed to launch a program inside a pseudoconsole.
+#[derive(Clone)]
 pub struct SpawnRequest {
     /// Absolute path of the executable (`.exe`/`.com`); never searched for.
     pub program: PathBuf,
@@ -41,6 +42,17 @@ pub struct SpawnRequest {
     pub env: Vec<(OsString, OsString)>,
     /// Initial pseudoconsole size.
     pub size: PtySize,
+}
+
+impl fmt::Debug for SpawnRequest {
+    // Paths, arguments and variables can be the user's text: only how many there are.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SpawnRequest")
+            .field("args", &self.args.len())
+            .field("env", &self.env.len())
+            .field("size", &self.size)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A pseudoconsole and the process running in it.
@@ -74,15 +86,7 @@ impl Pty {
     /// problem, [`PtyError::InvalidCwd`], [`PtyError::InvalidEnv`] and [`PtyError::Win32`] naming
     /// the failing call.
     pub fn spawn(req: &SpawnRequest) -> Result<(Pty, PtyReader, PtyWriter), PtyError> {
-        if !req.program.is_absolute() {
-            return Err(PtyError::ProgramNotAbsolute);
-        }
-        let mut command_line = dolf_platform::build_command_line(&req.program, &req.args)?;
-        // `build_command_line` has rejected NUL characters in the program path.
-        let application = wide_nul(req.program.as_os_str());
-        let cwd = req.cwd.as_deref().map(cwd_wide).transpose()?;
-        let environment = build_environment_block(std::env::vars_os(), &req.env)?;
-
+        let mut child = Child::new(req)?;
         let (input_read, input_write) = create_pipe()?;
         let (output_read, output_write) = create_pipe()?;
         let console = PseudoConsole::create(req.size, &input_read, &output_write)?;
@@ -91,14 +95,7 @@ impl Pty {
         drop(input_read);
         drop(output_write);
 
-        let launched = launch(
-            &console,
-            &application,
-            &mut command_line,
-            &environment,
-            cwd.as_deref(),
-        );
-        let (process, pid) = match launched {
+        let (process, pid) = match launch(&console, &mut child) {
             Ok(launched) => launched,
             Err(err) => {
                 // Close our pipe ends before the console: with no reader left, conhost cannot
@@ -119,6 +116,24 @@ impl Pty {
             PtyReader(File::from(output_read)),
             PtyWriter(File::from(input_write)),
         ))
+    }
+
+    /// Launches `req` in the same pseudoconsole, whose screen and size stay as they are
+    /// (`req.size` is not used), and makes it the child: [`Pty::pid`] and [`Pty::process`] are
+    /// its from then on. For when the previous child has ended.
+    ///
+    /// # Errors
+    /// As [`Pty::spawn`], and [`PtyError::Win32`] (`ERROR_INVALID_HANDLE`) if the console is
+    /// already closed. The previous child stays then.
+    pub fn relaunch(&mut self, req: &SpawnRequest) -> Result<(), PtyError> {
+        let Some(console) = &self.console else {
+            return Err(PtyError::Win32 {
+                call: "CreateProcessW",
+                code: ERROR_INVALID_HANDLE,
+            });
+        };
+        (self.process, self.pid) = launch(console, &mut Child::new(req)?)?;
+        Ok(())
     }
 
     /// Process id of the child.
@@ -307,15 +322,33 @@ impl Drop for ProcThreadAttributeList<'_> {
     }
 }
 
+/// What `CreateProcessW` is given: a request checked and turned into its buffers, each
+/// NUL-terminated.
+struct Child {
+    application: Vec<u16>,
+    command_line: Vec<u16>,
+    environment: Vec<u16>,
+    cwd: Option<Vec<u16>>,
+}
+
+impl Child {
+    fn new(req: &SpawnRequest) -> Result<Child, PtyError> {
+        if !req.program.is_absolute() {
+            return Err(PtyError::ProgramNotAbsolute);
+        }
+        Ok(Child {
+            // It rejects NUL characters in the program path.
+            command_line: dolf_platform::build_command_line(&req.program, &req.args)?,
+            application: wide_nul(req.program.as_os_str()),
+            cwd: req.cwd.as_deref().map(cwd_wide).transpose()?,
+            environment: build_environment_block(std::env::vars_os(), &req.env)?,
+        })
+    }
+}
+
 /// Builds the attribute list for `console` and launches the process; the list is deleted when
 /// this function returns, after `CreateProcessW`.
-fn launch(
-    console: &PseudoConsole,
-    application: &[u16],
-    command_line: &mut [u16],
-    environment: &[u16],
-    cwd: Option<&[u16]>,
-) -> Result<(OwnedHandle, u32), PtyError> {
+fn launch(console: &PseudoConsole, child: &mut Child) -> Result<(OwnedHandle, u32), PtyError> {
     let mut attributes = ProcThreadAttributeList::with_pseudoconsole(console)?;
     let mut startup = STARTUPINFOEXW::default();
     #[allow(clippy::cast_possible_truncation)] // the struct is about a hundred bytes
@@ -326,23 +359,23 @@ fn launch(
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.lpAttributeList = attributes.as_mut_ptr();
     let mut info = PROCESS_INFORMATION::default();
-    // SAFETY: `application`, `environment` and `cwd` are NUL-terminated UTF-16 buffers (the
-    // environment block is double-NUL terminated, matching CREATE_UNICODE_ENVIRONMENT) that live
-    // across the call; `command_line` is a mutable NUL-terminated buffer, as CreateProcessW may
+    // SAFETY: the buffers of `child` are NUL-terminated UTF-16 (`Child::new`; the environment
+    // block is double-NUL terminated, matching CREATE_UNICODE_ENVIRONMENT) and live across the
+    // call; `command_line` is a mutable NUL-terminated buffer, as CreateProcessW may
     // write to it. The startup pointer is derived from the whole STARTUPINFOEXW (so it covers the
     // extension selected by EXTENDED_STARTUPINFO_PRESENT and `cb`), whose attribute list is
     // initialized and outlives the call. Null security attributes, `bInheritHandles = FALSE`;
     // `info` is a live, writable PROCESS_INFORMATION.
     let ok = unsafe {
         CreateProcessW(
-            application.as_ptr(),
-            command_line.as_mut_ptr(),
+            child.application.as_ptr(),
+            child.command_line.as_mut_ptr(),
             ptr::null(),
             ptr::null(),
             FALSE,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-            environment.as_ptr().cast(),
-            cwd.map_or(ptr::null(), <[u16]>::as_ptr),
+            child.environment.as_ptr().cast(),
+            child.cwd.as_ref().map_or(ptr::null(), Vec::as_ptr),
             (&raw const startup).cast::<STARTUPINFOW>(),
             &raw mut info,
         )

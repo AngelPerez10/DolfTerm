@@ -230,3 +230,24 @@ fn clicking_tab_close_closes_it() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit(Duration::from_secs(8)).is_some());
 }
+
+#[test]
+fn ctrl_c_interrupts_a_program() {
+    // A key with `Ctrl` cannot be posted to a window, so the console itself sends the event.
+    const SEND_CTRL_C: &str = concat!(
+        "start /b powershell -NoProfile -Command \"Add-Type -Name K -Namespace W ",
+        "-MemberDefinition '[DllImport(\\\"kernel32.dll\\\")] public static extern bool ",
+        "GenerateConsoleCtrlEvent(uint e, uint g);'; Start-Sleep 1; ",
+        "[W.K]::GenerateConsoleCtrlEvent(0, 0)\"\r"
+    );
+    let mut app = Dolfterm::launch(&[]);
+    let hwnd = app.window();
+    assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
+    app.type_text(hwnd, SEND_CTRL_C);
+    app.type_text(hwnd, "ping -n 60 127.0.0.1 >nul\r");
+    app.type_text(hwnd, "title FREE\r");
+    let free = Dolfterm::wait_title(hwnd, 2 * SHELL_START, |t| t == "FREE");
+    assert!(free.is_ok(), "ping was not interrupted: {free:?}");
+    app.type_text(hwnd, "exit\r");
+    assert!(app.wait_exit(Duration::from_secs(5)).is_some());
+}

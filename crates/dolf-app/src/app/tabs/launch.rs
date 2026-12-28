@@ -8,7 +8,8 @@ use std::time::Instant;
 
 use dolf_config::Config;
 use dolf_session::{
-    Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec, SessionState,
+    Program, Session, SessionError, SessionEvent, SessionId, SessionManager, SessionSpec,
+    SessionState,
 };
 use dolf_term::{GridSize, TerminalConfig};
 use dolf_ui::{PaneId, grid_for, padding_px};
@@ -74,8 +75,11 @@ fn start_session(
     let shell_name = shell_name(&program);
     let folder = folder_name(cwd.as_deref());
     let spec = SessionSpec {
-        program,
-        args,
+        program: Program {
+            path: program,
+            args,
+        },
+        then: None,
         cwd: cwd.clone(),
         size: grid,
         terminal,

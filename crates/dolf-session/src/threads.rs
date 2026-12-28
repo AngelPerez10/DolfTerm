@@ -2,9 +2,10 @@
 //!
 //! - `dolf-reader-<id>` drains the pseudoconsole output into the terminal. It never blocks on
 //!   anything but the pipe until EOF, so `ClosePseudoConsole` can always complete.
-//! - `dolf-waiter-<id>` waits for the child process to exit.
+//! - `dolf-waiter-<id>` waits for the child process to exit, and then for the one that took over.
 //! - `dolf-control-<id>` owns the `Pty` and the `PtyWriter`: input, resize, synchronized-update
-//!   deadlines and the close sequence. It is the only thread that finishes the session.
+//!   deadlines, the program that takes over and the close sequence. It is the only thread that
+//!   finishes the session.
 //! - `dolf-killer-<id>` is spawned by the control thread on close: it terminates the process if
 //!   it is still alive after [`CLOSE_GRACE`].
 //!
@@ -13,7 +14,9 @@
 mod control;
 mod killer;
 mod reader;
+mod running;
 mod shared;
+mod successor;
 
 use std::any::Any;
 use std::io;
@@ -24,6 +27,7 @@ use dolf_term::GridSize;
 
 pub(crate) use control::{ControlParts, spawn_control};
 pub(crate) use reader::{spawn_reader, spawn_waiter};
+pub(crate) use running::Running;
 use shared::DoneSignal;
 pub(crate) use shared::{Shared, warn_responses_dropped};
 

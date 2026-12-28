@@ -8,11 +8,13 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dolf_conpty::{ProcessHandle, Pty, PtySize, PtyWriter};
+use dolf_conpty::{ProcessHandle, Pty, PtySize, PtyWriter, SpawnRequest};
 use dolf_term::GridSize;
 
 use super::killer::spawn_killer;
+use super::running::Running;
 use super::shared::Shared;
+use super::successor::Successor;
 use super::{Control, Worker, panic_message, spawn_named};
 
 #[cfg(test)]
@@ -28,7 +30,11 @@ pub(crate) struct ControlParts {
     pub(crate) rx: Receiver<Control>,
     pub(crate) pty: Pty,
     pub(crate) writer: PtyWriter,
-    pub(crate) process: Arc<ProcessHandle>,
+    pub(crate) running: Arc<Running>,
+    /// Where the waiter gets the processes to wait for; the first one is already there.
+    pub(crate) waiter: Sender<Arc<ProcessHandle>>,
+    /// What takes over when the first program ends.
+    pub(crate) next: Option<SpawnRequest>,
 }
 
 /// Spawns `dolf-control-<id>`. On failure the `Pty` and writer are dropped with the closure.
@@ -54,9 +60,10 @@ pub(crate) fn spawn_control(parts: ControlParts, done: Sender<()>) -> io::Result
                 }
                 ctl.writer = None;
                 ctl.pty = None;
-                if let Ok(None) = ctl.process.wait(Some(Duration::ZERO)) {
+                let process = ctl.running.process();
+                if let Ok(None) = process.wait(Some(Duration::ZERO)) {
                     shared.killed.store(true, Ordering::SeqCst);
-                    if let Err(err) = ctl.process.terminate(1) {
+                    if let Err(err) = process.terminate(1) {
                         tracing::warn!(session = shared.id.0, error = %err, "terminate failed");
                     }
                 }
@@ -76,7 +83,10 @@ struct ControlLoop {
     rx: Option<Receiver<Control>>,
     pty: Option<Pty>,
     writer: Option<PtyWriter>,
-    process: Arc<ProcessHandle>,
+    running: Arc<Running>,
+    /// Dropped with the last process, which lets the waiter end.
+    waiter: Option<Sender<Arc<ProcessHandle>>>,
+    next: Option<Successor>,
     exit_code: Option<u32>,
     process_gone: bool,
     reader_done: bool,
@@ -95,7 +105,9 @@ impl ControlLoop {
             rx: Some(parts.rx),
             pty: Some(parts.pty),
             writer: Some(parts.writer),
-            process: parts.process,
+            running: parts.running,
+            waiter: Some(parts.waiter),
+            next: parts.next.map(Successor::new),
             exit_code: None,
             process_gone: false,
             reader_done: false,
@@ -117,7 +129,7 @@ impl ControlLoop {
                 self.handle(message);
                 #[cfg(test)]
                 if self.fault == Some(Fault::LostFinish) {
-                    let _ = self.process.terminate(1);
+                    let _ = self.running.process().terminate(1);
                     // Returning drops the console and the queue, so the workers finish too.
                     return;
                 }
@@ -164,8 +176,12 @@ impl ControlLoop {
             Control::SyncArmed => {}
             Control::ProcessExited(code) => {
                 tracing::debug!(session = id, code, "process exited");
+                if self.start_next(code) {
+                    return;
+                }
                 self.exit_code = Some(code);
                 self.process_gone = true;
+                self.waiter = None;
                 self.close_console();
             }
             Control::ReaderDone => {
@@ -192,6 +208,43 @@ impl ControlLoop {
                 }
             }
         }
+    }
+
+    /// Gives the console to the next program, now that one ended with `code`, if there is one,
+    /// the session is not closing, the console is alive and it starts.
+    fn start_next(&mut self, code: u32) -> bool {
+        let closing = self.closing || self.shared.close_requested.load(Ordering::Acquire);
+        let due = self.next.as_ref().is_some_and(|next| next.is_due(code));
+        if closing || self.reader_done || !due {
+            return false;
+        }
+        let events = {
+            let mut terminal = self.shared.terminal();
+            terminal.change_program();
+            terminal.take_events()
+        };
+        self.shared.publish(events);
+        self.shared.wake();
+        let (Some(next), Some(pty), Some(waiter)) = (&mut self.next, &mut self.pty, &self.waiter)
+        else {
+            return false;
+        };
+        next.started();
+        let started = pty.relaunch(&next.request).and_then(|()| pty.process());
+        let process = match started {
+            Ok(process) => Arc::new(process),
+            Err(err) => {
+                tracing::warn!(session = self.shared.id.0, error = %err, "next program not started");
+                return false;
+            }
+        };
+        tracing::debug!(
+            session = self.shared.id.0,
+            pid = pty.pid(),
+            "next program running"
+        );
+        self.running.set(pty.pid(), Arc::clone(&process));
+        waiter.send(process).is_ok()
     }
 
     fn write(&mut self, bytes: &[u8]) {
@@ -254,7 +307,7 @@ impl ControlLoop {
         self.closing = true;
         self.shared.set_closing();
         if !self.process_gone && self.killer.is_none() {
-            self.killer = spawn_killer(&self.shared, &self.process);
+            self.killer = spawn_killer(&self.shared, &self.running.process());
         }
         self.close_console();
     }
@@ -278,6 +331,7 @@ impl ControlLoop {
             (None, None) => ExitStatus::Failed("exit code unavailable".into()),
         };
         self.writer = None;
+        self.waiter = None;
         self.pty = None;
         self.rx = None;
         self.shared.finish(status);
@@ -296,7 +350,7 @@ impl ControlLoop {
         self.closing = true;
         self.shared.set_closing();
         if !self.process_gone && self.killer.is_none() {
-            self.killer = spawn_killer(&self.shared, &self.process);
+            self.killer = spawn_killer(&self.shared, &self.running.process());
         }
         // Dropping the `Pty` closes the console.
         self.pty = None;

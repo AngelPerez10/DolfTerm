@@ -30,12 +30,14 @@ fn cycle() {
             }
         }
     });
-    let code = pty
-        .process()
-        .unwrap()
-        .wait(Some(Duration::from_secs(10)))
-        .unwrap();
-    assert!(code.is_some(), "process did not exit in time");
+    let ends = |pty: &Pty| {
+        let limit = Some(Duration::from_secs(10));
+        let code = pty.process().unwrap().wait(limit).unwrap();
+        assert!(code.is_some(), "process did not exit in time");
+    };
+    ends(&pty);
+    pty.relaunch(&req).unwrap();
+    ends(&pty);
     pty.close_console();
     drain.join().unwrap();
 }

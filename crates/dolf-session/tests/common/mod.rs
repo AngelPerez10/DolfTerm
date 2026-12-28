@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dolf_session::{ExitStatus, Session, SessionEvent, SessionId, SessionSpec};
+use dolf_session::{ExitStatus, Program, Session, SessionEvent, SessionId, SessionSpec};
 use dolf_term::{GridSize, TerminalConfig};
 
 fn system32() -> PathBuf {
@@ -35,10 +35,17 @@ pub(crate) const HOLD_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; us
     public static void Install() { SetConsoleCtrlHandler(keep, true); } }'; \
     [Hold]::Install(); Write-Host hold-ready; Start-Sleep -Seconds 60";
 
+pub(crate) fn program_with(path: PathBuf, args: &[&str]) -> Program {
+    Program {
+        path,
+        args: args.iter().map(OsString::from).collect(),
+    }
+}
+
 pub(crate) fn spec(program: PathBuf, args: &[&str], cols: u16, rows: u16) -> SessionSpec {
     SessionSpec {
-        program,
-        args: args.iter().map(OsString::from).collect(),
+        program: program_with(program, args),
+        then: None,
         cwd: None,
         size: GridSize::new(cols, rows),
         terminal: TerminalConfig::default(),

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use dolf_platform::{RealSystem, ShellKind, ShellProfile, discover_shells, resolve_executable};
-use dolf_session::{CLOSE_LIMIT, Session, SessionId, SessionSpec};
+use dolf_session::{CLOSE_LIMIT, Program, Session, SessionId, SessionSpec};
 use dolf_term::{GridSize, TerminalConfig};
 
 const S10: u64 = 10;
@@ -74,8 +74,11 @@ fn cmd_profile_with_tool(tool: &str) -> Option<ShellProfile> {
 fn run_shell(profile: &ShellProfile, input: &str, expect: &Expect, timeout_secs: u64) {
     let (tx, _rx) = mpsc::channel();
     let spec = SessionSpec {
-        program: profile.program.clone(),
-        args: profile.args.clone(),
+        program: Program {
+            path: profile.program.clone(),
+            args: profile.args.clone(),
+        },
+        then: None,
         cwd: None,
         size: GridSize::new(120, 30),
         terminal: TerminalConfig::default(),

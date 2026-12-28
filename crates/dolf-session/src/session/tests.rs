@@ -1,12 +1,11 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use dolf_term::{GridSize, TerminalConfig};
 
-use super::{CLOSE_LIMIT, Session, SessionSpec};
+use super::{CLOSE_LIMIT, Program, Session, SessionSpec};
 use crate::event::{ExitStatus, SessionEvent, SessionId};
 use crate::threads::{Fault, INJECTED_PANIC as INJECTED};
 
@@ -24,8 +23,11 @@ fn silence_injected_panics() {
 fn test_spec_interactive() -> SessionSpec {
     let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
     SessionSpec {
-        program: PathBuf::from(root).join(r"System32\cmd.exe"),
-        args: vec!["/q".into(), "/k".into()],
+        program: Program {
+            path: PathBuf::from(root).join(r"System32\cmd.exe"),
+            args: vec!["/q".into(), "/k".into()],
+        },
+        then: None,
         cwd: None,
         size: GridSize::new(80, 24),
         terminal: TerminalConfig::default(),
@@ -46,8 +48,11 @@ const HOLD_SCRIPT: &str = "Add-Type -TypeDefinition 'using System; using System.
 fn test_spec_hold() -> SessionSpec {
     let root = std::env::var_os("SystemRoot").expect("SystemRoot is set");
     SessionSpec {
-        program: PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
-        args: vec!["-NoProfile".into(), "-Command".into(), HOLD_SCRIPT.into()],
+        program: Program {
+            path: PathBuf::from(root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"),
+            args: vec!["-NoProfile".into(), "-Command".into(), HOLD_SCRIPT.into()],
+        },
+        then: None,
         cwd: None,
         size: GridSize::new(80, 24),
         terminal: TerminalConfig::default(),
@@ -100,7 +105,7 @@ fn close_until_a_past_deadline_skips_the_join_wait() {
         |t| t.contains("hold-ready"),
         Duration::from_secs(30)
     ));
-    let process = Arc::clone(&s.process);
+    let process = s.running.process();
     let t = Instant::now();
     let status = s.close_until(Instant::now());
     let elapsed = t.elapsed();
@@ -138,7 +143,7 @@ fn control_thread_panic_fails_only_that_session() {
         Duration::from_secs(10)
     ));
     assert!(matches!(
-        bad.process.wait(Some(Duration::ZERO)),
+        bad.running.process().wait(Some(Duration::ZERO)),
         Ok(Some(_))
     ));
     good.write(b"set /a 40+2\r".to_vec()).unwrap();

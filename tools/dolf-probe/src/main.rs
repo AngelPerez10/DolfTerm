@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use dolf_config::{ClipboardSetting, Config, load_or_default};
+use dolf_platform::console::accept_ctrl_c;
 use dolf_platform::{
     RealSystem, default_shell, discover_shells, harden_process, os, paths, resolve_executable,
 };
-use dolf_session::{ExitStatus, Session, SessionEvent, SessionId, SessionSpec};
+use dolf_session::{ExitStatus, Program, Session, SessionEvent, SessionId, SessionSpec};
 use dolf_term::{ClipboardPolicy, GridSize, MAX_COLS, MAX_ROWS, TerminalConfig};
 
 const EXIT_USAGE: u8 = 2;
@@ -192,8 +193,11 @@ fn run(opts: &RunArgs) -> Result<u8> {
     let (program, cmd_args) = choose_program(opts, config.default_shell.as_deref())?;
     let (tx, rx) = mpsc::channel();
     let spec = SessionSpec {
-        program,
-        args: cmd_args,
+        program: Program {
+            path: program,
+            args: cmd_args,
+        },
+        then: None,
         cwd: None,
         size: GridSize::new(opts.size.0, opts.size.1),
         terminal: TerminalConfig {
@@ -245,6 +249,9 @@ fn run(opts: &RunArgs) -> Result<u8> {
 fn main() -> ExitCode {
     if let Err(e) = harden_process() {
         eprintln!("warning: process hardening failed: {e}");
+    }
+    if let Err(e) = accept_ctrl_c() {
+        eprintln!("warning: Ctrl+C may not work: {e}");
     }
     if os::check_supported_os().is_err() {
         eprintln!(

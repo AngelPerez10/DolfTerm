@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use dolf_config::Config;
+use dolf_session::Program;
 use dolf_session::Session;
 use dolf_session::SessionError;
 use dolf_session::SessionEvent;
@@ -91,8 +92,11 @@ fn cmd_spec(args: &[&str]) -> SessionSpec {
     };
     let (program, _) = shell::resolve(&config).unwrap();
     SessionSpec {
-        program,
-        args: args.iter().map(std::ffi::OsString::from).collect(),
+        program: Program {
+            path: program,
+            args: args.iter().map(std::ffi::OsString::from).collect(),
+        },
+        then: None,
         cwd: None,
         size: grid(),
         terminal: TerminalConfig::default(),

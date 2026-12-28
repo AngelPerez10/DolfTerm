@@ -132,7 +132,7 @@ nada en el núcleo y añade memoria y dependencias. Por sesión:
 |---|---|---|---|
 | `reader` | 256 KiB | `ReadFile` (pipe de salida) | Lee hasta 64 KiB → `Terminal::advance` bajo mutex → reenvía respuestas al control → wakeup coalescido |
 | `control` | 128 KiB | `recv_timeout` del canal de control | Escribe entrada al PTY, resize, cierre, vence plazo de sync |
-| `waiter` | 64 KiB | `WaitForSingleObject(proceso)` | Notifica salida del proceso al control |
+| `waiter` | 64 KiB | `WaitForSingleObject(proceso)` | Notifica salida del proceso al control; tras un relevo (§5.2) espera al siguiente |
 | `killer` | 64 KiB | espera acotada a `CLOSE_GRACE` | Sólo existe durante el cierre: lo lanza `control` y termina el proceso si sigue vivo al vencer el plazo (§5.2) |
 
 Async (`tokio`) se reevaluará sólo en Fase 4/5 si un adaptador lo necesita, y nunca en la
@@ -546,7 +546,8 @@ ConPTY **no** cierra el pipe de salida cuando el proceso termina; sólo al llama
 `ClosePseudoConsole`. `ClosePseudoConsole` puede **bloquear** hasta que conhost
 termina, y conhost puede bloquearse si nadie drena la salida. Secuencia obligatoria:
 
-1. `waiter` detecta la salida del proceso (o el usuario pide cerrar) → mensaje al `control`.
+1. `waiter` detecta la salida del proceso (o el usuario pide cerrar) → mensaje al `control`. Si
+   la sesión tiene un segundo programa y no se está cerrando, no hay cierre sino **relevo** (abajo).
 2. `control` llama a `ClosePseudoConsole` **mientras `reader` sigue drenando** el pipe.
 3. `reader` recibe EOF/`ERROR_BROKEN_PIPE` y termina.
 4. Al empezar el cierre, `control` lanza el hilo `killer`. Si el proceso sigue vivo
@@ -563,6 +564,15 @@ termina, y conhost puede bloquearse si nadie drena la salida. Secuencia obligato
 `SessionManager::close_all` cierra todas las sesiones **en paralelo con un plazo compartido**
 (`JOIN_BUDGET` desde la llamada, más el *fallback* de las sesiones que lo agoten), y `Drop` del
 manager lo invoca: cerrar la app con N pestañas atascadas no cuesta N × 5 s.
+
+**Relevo (D88).** `SessionSpec::then` es un programa que toma la misma pseudoconsola cuando el
+primero termina, con la pantalla y el historial como estaban: así un agente deja una shell al
+acabar. `control` apaga antes los modos que el primero pudo dejar puestos si murió sin limpiar
+(`Terminal::change_program`): con su pegado entre corchetes activo, pegar varias líneas en la shell
+las ejecutaría sin preguntar (S8). Un Ctrl+C que llega antes de que la shell lo atienda la mata, así
+que durante 10 s se vuelve a lanzar si termina con `STATUS_CONTROL_C_EXIT`. Límites: si el primero
+muere dentro de la pantalla alternativa, la consola sigue en ella; y lo que se tecleó y él no llegó a
+leer lo recibe la shell, como en cualquier terminal.
 
 No se usa Job Object con `KILL_ON_JOB_CLOSE`: mataría programas que el usuario lanza a
 propósito desde la shell (`start notepad`), algo que Windows Terminal tampoco hace. Si
@@ -1173,3 +1183,4 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D85 | 2026-12-28 | Lectura a petición en un hilo que termina, sin vigilar carpetas | Cero trabajo en reposo |
 | D86 | 2026-12-28 | La variación usa el mismo sitio en todas las tarjetas y las etiquetas tienen forma corta | Elegido tarjeta a tarjeta saltaba de un lugar a otro y aplastaba las barras |
 | D87 | 2026-12-28 | Ningún `.rs` de más de 500 líneas, comprobado por el CI; los módulos de `dolf-app` son hijos reales de `app` | Había archivos de más de 2000 líneas; la regla sin comprobación no se mantiene |
+| D88 | 2026-12-28 | Relevo de programas en la misma pseudoconsola (`Pty::relaunch`) en vez de escribir la orden en una shell | El encargo de un agente es texto libre: como argumento de un `.exe` nadie lo interpreta, y al terminar queda la shell con todo lo escrito |

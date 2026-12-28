@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use dolf_conpty::{ProcessHandle, Pty, PtyError, PtySize, SpawnRequest};
+use dolf_conpty::{Pty, PtyError, PtySize, SpawnRequest};
 use dolf_term::{GridSize, KeyEvent, ProgressReport, Terminal, TerminalConfig, encode_key};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 
 #[cfg(test)]
 use crate::threads::Fault;
-use crate::threads::{self, Control, ControlParts, Shared};
+use crate::threads::{self, Control, ControlParts, Running, Shared};
 
 /// How long a closing child gets to exit on its own before it is terminated.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(3);
@@ -56,13 +56,32 @@ const _: () = assert!(
     "the close fallback could overshoot CLOSE_LIMIT"
 );
 
+/// A program and what it is given.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Program {
+    /// Absolute path of the executable.
+    pub path: PathBuf,
+    /// Each reaches the program as it is, whatever it holds.
+    pub args: Vec<OsString>,
+}
+
+impl fmt::Debug for Program {
+    // An argument can be what the user asks an agent (S28).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Program")
+            .field("args", &self.args.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// What to run in a session.
 #[derive(Debug, Clone)]
 pub struct SessionSpec {
-    /// Absolute path of the executable.
-    pub program: PathBuf,
-    pub args: Vec<OsString>,
-    /// Working directory; `None` inherits `DolfTerm`'s.
+    pub program: Program,
+    /// What takes the console over when `program` ends on its own, with the screen and the
+    /// history as they are. The session goes on, and ends with it.
+    pub then: Option<Program>,
+    /// Working directory of both; `None` inherits `DolfTerm`'s.
     pub cwd: Option<PathBuf>,
     pub size: GridSize,
     pub terminal: TerminalConfig,
@@ -87,10 +106,9 @@ pub enum SessionError {
 /// reader, control and waiter threads that connect them.
 pub struct Session {
     id: SessionId,
-    pid: u32,
     shared: Arc<Shared>,
+    running: Arc<Running>,
     control: SyncSender<Control>,
-    process: Arc<ProcessHandle>,
     threads: Vec<JoinHandle<()>>,
     /// One `()` per thread when it ends. In a `Mutex` only so that `Session` is `Sync`; it is
     /// read through `&mut self`, never locked.
@@ -102,7 +120,7 @@ impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session")
             .field("id", &self.id)
-            .field("pid", &self.pid)
+            .field("pid", &self.pid())
             .field("state", &self.state())
             .finish_non_exhaustive()
     }
@@ -149,7 +167,8 @@ fn send_error<T>(err: &TrySendError<T>) -> SessionError {
 }
 
 impl Session {
-    /// Launches `spec.program` in a new pseudoconsole and starts the session threads.
+    /// Launches `spec.program` in a new pseudoconsole and starts the session threads. A
+    /// `spec.then` that cannot start ends the session, as if there were none.
     ///
     /// Events for this session go to `events`; [`SessionEvent::Exited`] is the last one that
     /// matters, and consumers must ignore anything that arrives for the session after it.
@@ -162,14 +181,16 @@ impl Session {
         spec: SessionSpec,
         events: Sender<SessionEvent>,
     ) -> Result<Session, SessionError> {
-        let request = SpawnRequest {
-            program: spec.program,
-            args: spec.args,
-            cwd: spec.cwd,
+        let size = pty_size(spec.size)?;
+        let request = |program: Program| SpawnRequest {
+            program: program.path,
+            args: program.args,
+            cwd: spec.cwd.clone(),
             env: session_env(id),
-            size: pty_size(spec.size)?,
+            size,
         };
-        let (pty, reader, writer) = Pty::spawn(&request)?;
+        let next = spec.then.map(request);
+        let (pty, reader, writer) = Pty::spawn(&request(spec.program))?;
         let pid = pty.pid();
         let process = match pty.process() {
             Ok(process) => Arc::new(process),
@@ -205,12 +226,10 @@ impl Session {
                 return Err(thread_error(&err));
             }
         }
-        match threads::spawn_waiter(
-            &shared,
-            Arc::clone(&process),
-            control.clone(),
-            done_tx.clone(),
-        ) {
+        let running = Arc::new(Running::new(pid, Arc::clone(&process)));
+        let (waiter, processes) = mpsc::channel();
+        let _ = waiter.send(Arc::clone(&process));
+        match threads::spawn_waiter(&shared, processes, control.clone(), done_tx.clone()) {
             Ok(handle) => handles.push(handle),
             Err(err) => {
                 let _ = process.terminate(1);
@@ -225,7 +244,9 @@ impl Session {
             rx,
             pty,
             writer,
-            process: Arc::clone(&process),
+            running: Arc::clone(&running),
+            waiter,
+            next,
         };
         match threads::spawn_control(parts, done_tx) {
             Ok(handle) => handles.push(handle),
@@ -239,10 +260,9 @@ impl Session {
         tracing::debug!(session = id.0, pid, "session running");
         Ok(Session {
             id,
-            pid,
             shared,
+            running,
             control,
-            process,
             threads: handles,
             done: Mutex::new(done),
             closed: false,
@@ -254,10 +274,10 @@ impl Session {
         self.id
     }
 
-    /// Process id of the child.
+    /// Process id of the program that runs now (or was the last to run).
     #[must_use]
     pub fn pid(&self) -> u32 {
-        self.pid
+        self.running.pid()
     }
 
     /// Queues bytes for the child without blocking.
@@ -430,12 +450,13 @@ impl Session {
 
     /// Status when the control thread could not finish in time: make sure the child is gone.
     fn fallback_status(&self) -> ExitStatus {
-        match self.process.wait(Some(Duration::ZERO)) {
+        let process = self.running.process();
+        match process.wait(Some(Duration::ZERO)) {
             Ok(Some(_)) if self.shared.killed.load(Ordering::SeqCst) => ExitStatus::Killed,
             Ok(Some(code)) => ExitStatus::Exited(code),
             Ok(None) => {
                 self.shared.killed.store(true, Ordering::SeqCst);
-                if let Err(err) = self.process.terminate(1) {
+                if let Err(err) = process.terminate(1) {
                     tracing::warn!(session = self.id.0, error = %err, "terminate failed");
                 }
                 ExitStatus::Killed

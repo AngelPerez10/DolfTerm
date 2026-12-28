@@ -3,7 +3,7 @@
 use std::io::{self, ErrorKind, Read};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
-use std::sync::mpsc::{Sender, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 
 use dolf_conpty::{ProcessHandle, PtyReader};
@@ -92,25 +92,32 @@ fn read_loop(shared: &Shared, mut reader: PtyReader, control: &SyncSender<Contro
     }
 }
 
-/// Spawns `dolf-waiter-<id>`.
+/// Spawns `dolf-waiter-<id>`, which waits for one process of `processes` after another and ends
+/// when the control thread will send no more.
 pub(crate) fn spawn_waiter(
     shared: &Shared,
-    process: Arc<ProcessHandle>,
+    processes: Receiver<Arc<ProcessHandle>>,
     control: SyncSender<Control>,
     done: Sender<()>,
 ) -> io::Result<JoinHandle<()>> {
     let id = shared.id.0;
     spawn_named(format!("dolf-waiter-{id}"), WAITER_STACK, done, move || {
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| process.wait(None)));
-        let message = match outcome {
-            Ok(Ok(Some(code))) => Control::ProcessExited(code),
-            Ok(Ok(None)) => Control::Failed(Worker::Waiter, "unbounded wait timed out".into()),
-            Ok(Err(err)) => Control::Failed(Worker::Waiter, err.to_string()),
-            Err(payload) => {
-                tracing::error!(session = id, "waiter thread panicked");
-                Control::Failed(Worker::Waiter, panic_message(payload.as_ref()))
-            }
-        };
-        let _ = control.send(message);
+        while let Ok(process) = processes.recv() {
+            let outcome = panic::catch_unwind(AssertUnwindSafe(|| process.wait(None)));
+            let failure = match outcome {
+                Ok(Ok(Some(code))) => {
+                    let _ = control.send(Control::ProcessExited(code));
+                    continue;
+                }
+                Ok(Ok(None)) => "unbounded wait timed out".into(),
+                Ok(Err(err)) => err.to_string(),
+                Err(payload) => {
+                    tracing::error!(session = id, "waiter thread panicked");
+                    panic_message(payload.as_ref())
+                }
+            };
+            let _ = control.send(Control::Failed(Worker::Waiter, failure));
+            return;
+        }
     })
 }

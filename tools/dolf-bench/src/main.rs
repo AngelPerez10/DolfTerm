@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use dolf_platform::{current_process_metrics, harden_process, os};
-use dolf_session::{Session, SessionEvent, SessionId, SessionSpec};
+use dolf_session::{Program, Session, SessionEvent, SessionId, SessionSpec};
 use dolf_term::{GridSize, TerminalConfig};
 
 const EXIT_USAGE: u8 = 2;
@@ -37,8 +37,11 @@ fn cmd_exe() -> Result<PathBuf> {
 
 fn session_spec(args: &[&str]) -> Result<SessionSpec> {
     Ok(SessionSpec {
-        program: cmd_exe()?,
-        args: args.iter().map(OsString::from).collect(),
+        program: Program {
+            path: cmd_exe()?,
+            args: args.iter().map(OsString::from).collect(),
+        },
+        then: None,
         cwd: None,
         size: GridSize::new(120, 30),
         terminal: TerminalConfig::default(),
