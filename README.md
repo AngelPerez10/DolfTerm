@@ -88,6 +88,9 @@ Aún no está firmado: Windows SmartScreen puede avisar la primera vez.
   ventana. DolfTerm lee el repositorio él mismo: no ejecuta `git` ni nada de lo que el repositorio
   configure.
 - ***Tooltips***: con el ratón medio segundo quieto sobre un botón aparece su nombre y su atajo.
+- **Lectores de pantalla**: los botones, las pestañas, la sidebar, los campos y las vistas se
+  exponen por UI Automation, que es lo que leen el Narrador y NVDA. De cada panel se dice el título y
+  la carpeta, aún no el texto.
 - **Icono** de DolfTerm en la ventana, la barra de tareas y el `.exe`.
 
 **Vistas New session y Agent usage** (hito 3.4):

@@ -74,10 +74,10 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. Desde el 3.4, `state` (`State`: último agente y carpetas recientes de `state.toml`, S21) y `validate_starting_directory` público; depende de `dolf-platform` para la E/S acotada y atómica. | No | 1, 3.4 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
 | `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). Desde el 3.3b-1, `GridRenderer::draw_panes` (varios paneles en un *frame*, cada uno recortado a su rectángulo, D76) y su propio `RectPx`. | Sí | 3.1, 3.3a, 3.4, 3.3b-1 |
-| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). Desde el 3.3b-1, cursores de redimensionado sobre los separadores de paneles (`ChromeRegions.resize` y `drag_cursor`, §4.14). Desde el 3.3b-2, cursor en I sobre los campos de texto y flecha sobre la barra de búsqueda (`ChromeRegions.text_fields` y `over_text`). | Sí | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
-| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. Desde el 3.3b-1, `panes` (`PaneTree`, `PaneId`, `Separator`, `PaneLayout`: el árbol de paneles en píxeles, D75) y los atajos de paneles (`pane_chord`). Desde el 3.3b-2, `text_field`, `search_bar`, `highlight`, `chrome::filter` y `chrome::tooltip` (§4.15); usa `unicode-segmentation` (D90). | No | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). Desde el 3.3b-1, cursores de redimensionado sobre los separadores de paneles (`ChromeRegions.resize` y `drag_cursor`, §4.14). Desde el 3.3b-2, cursor en I sobre los campos de texto y flecha sobre la barra de búsqueda (`ChromeRegions.text_fields` y `over_text`). Desde el 3.6, `access`: los proveedores de UI Automation, `AccessNode` y `WindowEvent::Access` (§4.20). | Sí | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. Desde el 3.3b-1, `panes` (`PaneTree`, `PaneId`, `Separator`, `PaneLayout`: el árbol de paneles en píxeles, D75) y los atajos de paneles (`pane_chord`). Desde el 3.3b-2, `text_field`, `search_bar`, `highlight`, `chrome::filter` y `chrome::tooltip` (§4.15); usa `unicode-segmentation` (D90). Desde el 3.6, `access` (`AccessTree`): lo dibujado, descrito para los lectores de pantalla (§4.20). | No | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
 | `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). Desde el 3.3b-2, `fields` (foco y enrutado de los campos de texto), `search` (barra e hilo `dolf-search`) y `tooltip` (§4.15). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1, 3.3b-2 |
-| `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
+| `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). Desde el 3.6, `AccessClient`, un cliente real de UI Automation (§4.20). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `tools/dolf-setup` (binario `dolfterm-setup`) | Instalador y desinstalador por usuario (§4.21, S32); la app va dentro. Usa `create_shortcut`, `ask` y `show_info` de `dolf-window`. | No | 6, adelantado |
 | `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
@@ -744,6 +744,62 @@ vista. Al terminar el agente, el mismo panel sigue con la shell por defecto (`Se
 - **Si la carpeta desaparece mientras trabaja** (un disco que se desconecta), la shell que le sigue
   arranca en la del usuario, y la pantalla con lo que hizo no se pierde.
 
+### 4.20 Accesibilidad con UI Automation (hito 3.6)
+
+Un lector de pantalla (Narrador, NVDA) u otro cliente de UI Automation ve la ventana como un árbol:
+los botones de la barra de título, las pestañas, la sidebar, la barra de búsqueda, New session,
+Agent usage y cada panel. Puede activarlos y se entera de los cambios. De un panel dice el título y
+la carpeta, no el texto: `ITextProvider` es de la Fase 6. La barra del proyecto (§4.22) es un solo
+texto, con palabras en lugar de colores: `~\dev\app, Rust, branch main, 1 changed file, 4 lines
+added, 0 removed`.
+
+- **Reparto** (D104):
+
+  | Crate | Qué hace |
+  |---|---|
+  | `dolf-ui` (`access` y los `access.rs` de cada zona) | Describe lo dibujado como una lista plana de nodos: identificador, padre, papel, nombre, rectángulo en DIP, estados y valor. Sale de los mismos *layouts* y modelos con los que se dibuja, sin Win32 |
+  | `dolf-window` (`access`) | Los proveedores COM sobre una instantánea de esa lista, `WM_GETOBJECT` y los eventos |
+  | `dolf-app` (`app/access.rs`) | Construye la lista tras cada frame y ejecuta lo que piden los clientes |
+
+- **Nombres**: los textos que se ven o los del *tooltip*; las dos cosas salen de la misma función
+  (`chrome_name`, `search_name`). Lo que se ve por el color o por un icono se dice con palabras
+  (`READY, claude, Working`). Un control deshabilitado sigue ahí, y si tiene *tooltip*, su ayuda
+  dice por qué.
+- **Identidad**: el identificador es un hash de la etiqueta del elemento y de una clave que no
+  cambia (el `TabId`, el `PaneId`…), así que una pestaña sigue siendo la misma al cerrar la de al
+  lado. La etiqueta es también el `AutomationId`.
+- **Nada si nadie pregunta** (D106): sin un cliente no se construye la lista. Con el primer
+  `WM_GETOBJECT` de UI Automation la app describe la ventana antes de responder, y desde entonces lo
+  hace tras cada `Present`. En reposo no hay frames, así que tampoco hay trabajo. La ventana compara
+  la lista con la anterior y sólo avisa de lo que cambió (foco, hijos, nombre, valor, habilitado,
+  expandido, seleccionado), y sólo si `UiaClientsAreListening`.
+- **Hilos** (D105): los proveedores no usan `UseComThreading`, y UI Automation los llama desde sus
+  hilos. Leen la instantánea, que se cambia entera: el candado sólo cubre copiar un `Arc` y nunca
+  se tiene al llamar a UI Automation ni al enviar un mensaje. Los avisos salen de un hilo propio,
+  `dolf-access`, que empieza con el primer cliente y duerme mientras no haya nada que contar: con un
+  cliente colgado, cada aviso tarda unos 2 s, y en el hilo de la ventana la congelaba. Si se
+  acumulan, sólo cuenta lo último. Por eso ni un cliente colgado detiene la ventana, ni una ventana
+  ocupada al cliente.
+- **Un identificador repetido** se descarta al publicar: el siguiente de un nodo repetido sería él
+  mismo, y recorrer el árbol no acabaría nunca.
+- **Peticiones**: pulsar, seleccionar, abrir un menú, enfocar o escribir no se ejecutan en ese hilo.
+  Van a una cola de 64 y la ventana las entrega como `WindowEvent::Access`. La app vuelve a buscar
+  el elemento en lo que hay en ese momento y hace lo mismo que un clic en él, con la puerta de foco
+  S20 (S31). El cliente no espera: el resultado le llega como un cambio.
+- **Al cerrar**: los proveedores que alguien conserve responden que ya no están disponibles, y se
+  llama a `UiaDisconnectProvider` y a `UiaReturnRawElementProvider(hwnd, 0, 0, NULL)`.
+- **Lo que no se dice**: el texto del terminal; el tiempo de cada sesión y los logos del pie de la
+  sidebar; y los ejes de las gráficas, de las que se dan las cifras. La lista se queda como está
+  mientras la ventana está minimizada. No hay `ScrollItem`: lo que queda fuera de la vista en Agent
+  usage se lee y se pulsa, pero un cliente no puede desplazarse hasta ello.
+- **Límites conocidos**: con un cliente conectado, cada aviso deja unos 2 KB ocupados hasta que ese
+  cliente termina (medido con 20 000 avisos; sin aclarar si es propio de UI Automation). Una
+  pulsación que la puerta S20 ignora se anuncia igual como hecha.
+- **Pruebas**: `dolf-uiprobe::AccessClient` es un cliente real (`IUIAutomation`). Con él se prueban
+  la ventana sola (`dolf-window/tests/window/access.rs`) y la app (`dolf-app/tests/access/`): el
+  árbol, los botones, las pestañas, los paneles, los campos, los menús, el cierre con un cliente
+  conectado y que sin cliente no se construye nada (`access_idle.rs`).
+
 ### 4.21 Instalador
 
 `cargo xtask dist` deja en `target/dist` un solo archivo, `DolfTerm-<versión>-setup.exe`
@@ -1387,6 +1443,22 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     (la vista la muestra antes de lanzarlo), y `cmd` busca los programas primero en su carpeta; y
     un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:
     `what_is_not_a_folder_of_this_computer_is_ignored`, `a_report_must_end_well_and_be_short`.
+  - **S31 — Clientes de UI Automation**: cualquier programa del usuario puede ser uno. Lee lo que se
+    ve (títulos, carpetas y lo escrito en los campos), nunca el texto del terminal, y puede pulsar
+    los botones, también el que lanza un agente (S28) y el que abre el selector de carpeta (S22). No
+    gana nada que no pudiera hacer ya con `SendInput` o una captura, y según la documentación de
+    Windows un proceso de menor integridad necesita `uiAccess`. Cada petición pasa por la puerta de
+    foco S20: con la ventana en segundo plano no hace nada. No es una
+    barrera contra un programa hostil, porque por defecto (`AutoSetFocus`) el cliente trae antes la
+    ventana al frente; sí evita que algo ocurra sin que se vea. El elemento se busca otra vez al
+    llegar la petición: si ya no está o está deshabilitado, no hace nada. Lo escrito entra como un
+    pegado (sin controles ni bidi y con el tope de S27). La cola tiene 64 plazas; las demás se
+    rechazan. Los mensajes con los que esto funciona no llevan datos: falsificarlos sólo hace que la
+    ventana mire una cola vacía o conteste a quien pregunta. Los logs dicen la acción y la etiqueta
+    del elemento, nunca nombres ni valores (D24). Tests:
+    `a_window_without_the_focus_ignores_what_is_asked`, `only_what_would_change_something_is_done`,
+    `an_agent_is_chosen_asked_and_started`, `closing_with_a_client_that_listens_ends_the_app` y los
+    de `dolf-window/tests/window/access.rs`.
 - **Datos del proyecto (hito 3.5)**:
   - **S29 — Un repositorio ajeno**: la carpeta puede venir de cualquiera y basta con entrar en ella
     para leerla. No se ejecuta nada de su configuración (filtros, `core.fsmonitor`, `textconv`,
@@ -1434,7 +1506,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
   módulo que crece se divide en submódulos con nombre propio, nunca en «parte 1» y «parte 2».
 - `dolf-app` separa por módulos lo que hace `Terminal`: `app/startup` arranca, `app/events`
   reparte los eventos de la ventana, `app/wake` los de los hilos, `app/frame` dibuja, y `app/tabs`,
-  `app/input`, `app/fields`, `app/search`, `app/tooltip`, `app/views`, `app/chrome` y `app/usage`
+  `app/input`, `app/fields`, `app/search`, `app/tooltip`, `app/views`, `app/chrome`, `app/access` y `app/usage`
   llevan cada uno su parte. Son hijos de `app`, así que ven el estado privado de `Terminal` sin
   hacerlo público.
 - Commits convencionales (`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `perf:`, `refactor:`), en
@@ -1561,6 +1633,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D101 | 2026-12-28 | `dolf-project` usa subcrates de `gix` (`gix-pack`, `gix-object`, `gix-hash`, `gix-attributes`, `gix-imara-diff`, `gix-zlib`, `gix-validate`), no `gix` entero | Con las mínimas *features*, `gix` traía unos 90 crates nuevos a la app; así son unos 40. Además abre por su cuenta lo que dicen `alternates` y la configuración, también en la red (S29). Por eso son propios el recorrido de objetos sueltos, las referencias y la configuración |
 | D102 | 2026-12-28 | Lector propio del índice en vez de `gix-index` 0.59 | Comprobado con índices hechos a mano: uno de 1,4 MB con la extensión `TREE` muy anidada desborda la pila y termina el proceso, y uno de 1,3 MB en versión 4 pide 4 GB pese a su límite de memoria. El propio guarda el archivo y una ruta |
 | D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Las líneas pueden variar un poco: con el algoritmo de fábrica, 2 de 4 968 comparaciones de historiales reales dieron una línea añadida y otra quitada de más o de menos; con textos al azar no se vio ninguna diferencia con ese ni con `minimal`. Con `histogram` y `patience`, que se trata como `histogram`, son frecuentes: el 8 % y el 17 % de esos textos |
+| D104 | 2026-12-28 | La accesibilidad es una lista plana de nodos que `dolf-ui` saca de los *layouts* del dibujo, y proveedores COM propios en `dolf-window` con la *feature* `implement` de `windows` | Lo que se dice y lo que se ve no se pueden separar, y se prueba sin Win32. Sin dependencias nuevas: `windows-core`, que la macro necesita, ya estaba en el árbol |
+| D105 | 2026-12-28 | Los proveedores leen una instantánea desde los hilos de UI Automation y las peticiones llegan a la app como un evento de ventana, sin que el cliente espere | Con `UseComThreading` cada lectura esperaría al hilo de la ventana. Ejecutar la acción en el hilo de COM exigiría compartir el estado de la app, y esperarla bloquearía al cliente si abre un diálogo |
+| D106 | 2026-12-28 | Todo empieza con el primer `WM_GETOBJECT` de UI Automation; `uiautomationcore.dll` se enlaza sin carga diferida | Quien no usa un lector de pantalla no paga la lista ni los eventos. Enlazar la DLL no se nota: 14 arranques alternados dan una mediana de 55,7 MiB y 206 ms al primer frame, frente a 56,0 MiB y 222 ms sin ella y 55,7 MiB y 218 ms con `/DELAYLOAD`, que sólo añadiría otra forma de fallar |
 | D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
 | D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |
 | D109 | 2026-12-28 | El proyecto se relee por avisos (prompt, fin de turno de un agente, foco de la ventana), sin vigilar el disco ni preguntar cada cierto tiempo | `ReadDirectoryChangesW` sobre el repositorio despertaría con cada archivo de una compilación y dejaría la carpeta abierta: no se podría borrar ni renombrar. Un temporizador rompe el reposo a cero. Quien cambia los archivos es casi siempre una orden de la shell o un agente, y de los dos se sabe cuándo terminan |

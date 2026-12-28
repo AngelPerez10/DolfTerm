@@ -75,6 +75,11 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 - **Instalador — completado** (adelantado de la fase 6). `cargo xtask dist` crea un solo archivo que
   instala, actualiza y desinstala para el usuario. §4.21, S32, D107 y D108 en la arquitectura. Falta
   la firma, que necesita un certificado, y probarlo en un equipo limpio.
+- **3.6 Accesibilidad básica — completado.** Un lector de pantalla ve la ventana como un árbol de
+  UI Automation: botones, pestañas, sidebar, búsqueda, New session, Agent usage y paneles. Puede
+  activarlos y oye los cambios. Sin un cliente no cuesta nada. El texto del terminal es de la Fase 6.
+  §4.20, S31 y D104-D106 en la arquitectura; falta probarlo con el Narrador y NVDA. La auditoría de
+  la fase, el resto del hito, queda pendiente.
 - **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
   comprueba (D87, §10).
 
