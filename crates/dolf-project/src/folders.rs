@@ -15,7 +15,7 @@ use crate::files::is_here;
 use crate::index::{Time, time_of};
 use crate::repo::is_file_name;
 
-/// Tracked files that are asked for one by one. Each one takes some 45 µs, so this is as much as
+/// Tracked files that are asked for one by one. Each one takes up to 45 µs, so this is as much as
 /// 50 ms more than listing their folders.
 const MAX_ASKED: u32 = 1_000;
 /// Things listed of all the open folders. Past them each file is asked for: listing the

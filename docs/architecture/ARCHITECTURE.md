@@ -626,28 +626,55 @@ es síncrona, para un hilo de trabajo, y devuelve un `Project`: raíz, rama, `Ch
   *stage*; un renombrado es uno solo. Antes del primer commit se compara con nada, donde `git` da
   un error.
 - **Cómo** (D101, D102): `index` y `tree` recorren a la vez el índice y el último commit, `folders`
-  lista cada carpeta una vez y `compare` los une. Un archivo con el tamaño y la fecha que guardó el
+  dice qué hay en el disco y `compare` los une. Hasta 1 000 archivos rastreados se pregunta por cada
+  uno; con más se lista cada carpeta una vez. Un archivo con el tamaño y la fecha que guardó el
   índice no se abre; los demás se convierten como lo haría `git` (`attributes`, `content`) y se
   compara su hash. Sólo de los que cambiaron se cuentan líneas (`renames`, `lines`).
 - **Topes** (`Limits`): 1 000 archivos, 16 MiB entre las dos versiones y 2 s. Al pasar uno, o si algo
   no se puede saber, el resultado es parcial (`lines: None`): los archivos que seguro cambiaron, que
   pueden ser menos de los que hay y contar dos veces un renombrado. Con `parar` no hay resultado.
+- **Plazo y memoria** (`Budget`): el plazo y `parar` se miran en cada archivo, carpeta y submódulo, y
+  dentro de las listas largas. Lo que no se puede cortar tiene su propio tope para durar menos de
+  unos 0,3 s: comparar un archivo (100 000 líneas; 12 000 con otro algoritmo), deshacer un objeto (1 GiB
+  escrito) y una parte de los atributos. El índice, los atributos y las carpetas del commit salen de
+  128 MiB comunes a la lectura y a los submódulos que tiene abiertos.
 - **Filtros externos** (D103): nunca se ejecutan. De Git LFS basta el tamaño: si es otro, cambió el
   puntero, que son dos líneas; si es el mismo no se sabe, y el resultado es parcial. Con cualquier
   otro filtro, también. Un filtro sin programa configurado no hace nada, como en `git`.
 - **Configuración**: la de la instalación de Git, la del usuario y la del repositorio
   (`UserFiles`). Hace falta la primera porque Git para Windows activa ahí `core.autocrlf`.
+- **Atributos**: como `git`, no cuentan las líneas de 2 048 bytes o más. Un patrón que `gix` podría
+  tardar mucho en comparar no se compara (más de 4 `**`, 32 comodines, 4 `[:` o 256 bytes con
+  comodines), ni una ruta de más de 1 024 bytes: de los archivos a los que podría afectar no se sabe,
+  y el resultado es parcial.
+- ***Sparse checkout***: como `git`, un archivo que no debería estar en el disco cuenta si está, salvo
+  con `sparse.expectFilesOutsideOfPatterns`. Si está en una carpeta que el índice guarda entera
+  (`--sparse-index`), el resultado es parcial.
 - **Lenguaje**: el manifiesto más cercano, desde la carpeta hasta la raíz del repositorio; sin
   repositorio, sólo la carpeta. En una misma carpeta: `Cargo.toml`, `go.mod`, `pyproject.toml`,
   `requirements.txt`, `tsconfig.json` y `package.json`, que va al final porque muchos proyectos de
   otros lenguajes lo tienen para sus herramientas. Sólo se mira si existe.
-- **Medidas** (*release*, disco local): 20 000 archivos sin cambios, unos 60 ms (`git`, unos 400);
-  este repositorio, unos 30 ms. Retiene unos 0,3 MiB tras 40 lecturas y como mucho 1,1 MiB tras 1 000. Un
-  ejecutable mínimo crece 0,6 MiB.
-- **Límites conocidos**: no se leen los archivos de `include.path`; no hay cambios (`None`) con
-  SHA-256, `reftable` ni `core.splitIndex`; tampoco con `packs` en una unidad extraíble o de red. Lo
-  que hay detrás de un enlace no se mira. Un submódulo con `ignore = none` no cuenta sus archivos sin
-  rastrear. Donde la respuesta no es la de `git`: D103.
+- **Medidas** (*release*, disco local): este repositorio, unos 45 ms; 1 000 archivos sin
+  cambios, unos 40 ms preguntando por cada uno, y 2 000, unos 20 ms listando; 20 000, de 140 a 210 ms, y
+  unos 470 ms con 300 cambiados. Retiene como mucho 0,6 MiB tras 40 lecturas sin cambios, y 1,2 MiB con
+  esos 300.
+- **Límites conocidos**:
+  - Con más de 1 000 archivos rastreados, uno que otro programa tiene abierto, o que se editó por otro
+    enlace duro, puede parecer sin cambios: NTFS sólo pone al día la lista de la carpeta al cerrarlo
+    y con el nombre que se usó. Preguntar por cada uno cuesta de 35 a 45 µs, como mucho 50 ms.
+  - Un archivo con el mismo tamaño y fecha y otro contenido parece igual: la fecha de creación, que
+    `git` también guarda, no se mira.
+  - No se leen los archivos de `include.path`. De ellos sólo se cuenta con que pueden tener filtros
+    y cambiar `core.autocrlf`: si está antes que el `include` o no está, un archivo con CRLF sin
+    atributos que decidan da un resultado parcial.
+  - No se miran `diff.renameLimit`, `git replace`, `diff.<driver>.binary` ni
+    `diff.<driver>.algorithm`.
+  - No hay cambios (`None`) con SHA-256, `reftable` ni `core.splitIndex`; tampoco con `packs` en una
+    unidad extraíble o de red. Un disco USB externo es para Windows una unidad fija: quitarlo durante
+    una lectura terminaría el proceso.
+  - Lo que hay detrás de un enlace no se mira (S29). Si es el archivo de `core.attributesFile`, se
+    sigue como si no estuviera. Un submódulo con `ignore = none` no cuenta sus archivos sin rastrear.
+    Donde la respuesta no es la de `git`: D103.
 
 ### 4.18 Integración de shell
 
@@ -1365,16 +1392,25 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     para leerla. No se ejecuta nada de su configuración (filtros, `core.fsmonitor`, `textconv`,
     *hooks*) ni se lanza `git`. Nada lleva a la red: la carpeta, `gitdir:`, `commondir`,
     `alternates` y `core.attributesFile` sólo valen con letra de unidad, `include.path` no se sigue,
-    ningún enlace se cruza, lo que está sólo en la nube no se abre y un objeto que falta no se pide.
+    lo que está sólo en la nube no se abre y un objeto que falta no se pide. Enlaces (simbólicos,
+    *junctions* y puntos de montaje): dentro del repositorio no se cruza ninguno. En el camino a esos
+    cuatro destinos tampoco, desde la raíz de la unidad; sólo se admiten los que ya están en el camino
+    a quien los nombra (la carpeta, el `.git` o, para `core.attributesFile`, la del usuario). La
+    carpeta que se lee sí puede estar detrás de un enlace, porque hay quien trabaja así: se lee a
+    dónde lleva, sin abrirlo, y si no es una unidad de este equipo no se lee nada. La raíz del
+    repositorio no se busca más arriba de un enlace.
     Una ruta del índice con `..`, `:`, un dispositivo o una ruta absoluta no se busca en el disco. No
     se escribe nada: ni el índice ni un `.lock`. Todo tiene tope: índice (64 MiB), ruta, objetos,
-    diferencias encadenadas, atributos, carpetas abiertas, submódulos (3 niveles) y tiempo. Los
-    packs se mapean sólo en unidades fijas, porque quitar la unidad terminaría el proceso. Un pánico
+    diferencias encadenadas, atributos y sus patrones, memoria en toda la lectura, submódulos (3
+    niveles) y tiempo (§4.17). Los packs se mapean sólo en unidades fijas, porque quitar la unidad
+    terminaría el proceso; límite que queda: un disco USB externo cuenta como fijo. Un pánico
     de `gix-pack` se queda en un resultado sin cambios. `Debug`, errores y logs no llevan rutas,
     ramas ni contenido (D24). Límites que quedan, como en D61: una letra puede ser de red si el
     usuario la asignó así, y un enlace cambiado entre mirarlo y abrirlo se sigue. Tests: los de
-    `tests/git/hostile.rs`, como `no_program_of_the_settings_is_ever_run`,
-    `nothing_leads_out_of_this_computer`, `nothing_is_written` y `nothing_damaged_makes_it_panic`.
+    `tests/git/hostile.rs`, `elsewhere.rs` y `slow.rs`, como `no_program_of_the_settings_is_ever_run`,
+    `nothing_is_written`, `nothing_damaged_makes_it_panic`,
+    `a_path_that_is_not_of_a_drive_is_never_used`, `nor_one_with_a_link_on_the_way` y
+    `a_pattern_that_doubles_its_time_is_not_compared`.
 - **Instalador (S32)**: sólo escribe donde el usuario ya puede; el manifiesto dice `asInvoker`, así
   que Windows no pide administrador por llamarse *setup*. Lleva las mismas mitigaciones que la app:
   se ejecuta desde la carpeta de descargas, donde cualquiera puede haber dejado una DLL. No descarga
@@ -1524,7 +1560,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D100 | 2026-12-28 | Sólo se lanzan desde New session los agentes con la línea de órdenes comprobada (Claude Code y Codex); los demás se ven en el menú, con la nota de abrirlos desde una terminal. Permisos iniciales: preguntar | Una opción supuesta podría dar más permisos de los que dice la vista. Los permisos no se recuerdan, para que el acceso completo sea siempre una elección de ese momento |
 | D101 | 2026-12-28 | `dolf-project` usa subcrates de `gix` (`gix-pack`, `gix-object`, `gix-hash`, `gix-attributes`, `gix-imara-diff`, `gix-zlib`, `gix-validate`), no `gix` entero | Con las mínimas *features*, `gix` traía unos 90 crates nuevos a la app; así son unos 40. Además abre por su cuenta lo que dicen `alternates` y la configuración, también en la red (S29). Por eso son propios el recorrido de objetos sueltos, las referencias y la configuración |
 | D102 | 2026-12-28 | Lector propio del índice en vez de `gix-index` 0.59 | Comprobado con índices hechos a mano: uno de 1,4 MB con la extensión `TREE` muy anidada desborda la pila y termina el proceso, y uno de 1,3 MB en versión 4 pide 4 GB pese a su límite de memoria. El propio guarda el archivo y una ruta |
-| D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Con `diff.algorithm` `histogram` o `patience` las líneas pueden variar un poco; con el de fábrica y `minimal` son las mismas |
+| D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Las líneas pueden variar un poco: con el algoritmo de fábrica, 2 de 4 968 comparaciones de historiales reales dieron una línea añadida y otra quitada de más o de menos; con textos al azar no se vio ninguna diferencia con ese ni con `minimal`. Con `histogram` y `patience`, que se trata como `histogram`, son frecuentes: el 8 % y el 17 % de esos textos |
 | D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
 | D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |
 | D109 | 2026-12-28 | El proyecto se relee por avisos (prompt, fin de turno de un agente, foco de la ventana), sin vigilar el disco ni preguntar cada cierto tiempo | `ReadDirectoryChangesW` sobre el repositorio despertaría con cada archivo de una compilación y dejaría la carpeta abierta: no se podría borrar ni renombrar. Un temporizador rompe el reposo a cero. Quien cambia los archivos es casi siempre una orden de la shell o un agente, y de los dos se sabe cuándo terminan |
