@@ -3,6 +3,7 @@
 #![allow(unsafe_code)]
 
 mod chrome;
+mod com;
 mod dialog;
 mod events;
 mod folder_picker;

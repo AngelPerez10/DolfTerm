@@ -12,7 +12,8 @@ use std::process::{Command, ExitCode};
 
 use dolf_window::{ask, show_error, show_info};
 
-use install::{Carried, SetupError, install, uninstall};
+use files::is_same;
+use install::{Carried, SetupError, install, installed, uninstall};
 use places::Places;
 
 const TITLE: &str = "DolfTerm";
@@ -70,7 +71,8 @@ fn main() -> ExitCode {
     };
     // Else the folder of the program could not be removed while it is this one's.
     let _ = std::env::set_current_dir(std::env::temp_dir());
-    let done = if options.uninstall {
+    // The uninstaller opened by hand, without options, must not install.
+    let done = if options.uninstall || is_same(&own, &places.uninstaller()) {
         run_uninstall(&options, &places, &own)
     } else {
         run_install(&options, &places, &own)
@@ -89,11 +91,7 @@ fn fail(options: &Options, why: &str) -> ExitCode {
 }
 
 fn run_install(options: &Options, places: &Places, own: &Path) -> Result<(), SetupError> {
-    let version = CARRIED.version;
-    let question = format!(
-        "Install DolfTerm {version} for your user?\n\nIt goes in {} and in the Start menu.",
-        places.app.display()
-    );
+    let question = question(CARRIED.version, installed(places).as_deref(), &places.app);
     if !options.quiet && !ask(TITLE, &question) {
         return Ok(());
     }
@@ -102,6 +100,18 @@ fn run_install(options: &Options, places: &Places, own: &Path) -> Result<(), Set
         let _ = Command::new(places.program()).spawn();
     }
     Ok(())
+}
+
+/// What is asked before installing `version` in `folder`, where `installed` may be.
+fn question(version: &str, installed: Option<&str>, folder: &Path) -> String {
+    let what = match installed {
+        Some(installed) if installed != version => {
+            format!("Replace DolfTerm {installed} with {version}?")
+        }
+        _ => format!("Install DolfTerm {version} for your user?"),
+    };
+    let folder = folder.display();
+    format!("{what}\n\nIt goes in {folder} and in the Start menu.")
 }
 
 fn run_uninstall(options: &Options, places: &Places, own: &Path) -> Result<(), SetupError> {
@@ -132,5 +142,15 @@ mod tests {
         assert_eq!(parsed(&["--uninstall", "--quiet"]), Ok(both));
         assert!(parsed(&["--uninstal"]).is_err());
         assert!(parsed(&["C:\\"]).is_err());
+    }
+
+    /// Also when the one there is newer: that is for the user to see.
+    #[test]
+    fn it_says_which_version_is_replaced() {
+        let asked = |installed| question("0.1.0", installed, Path::new(r"C:\Programs\DolfTerm"));
+        assert!(asked(None).starts_with("Install DolfTerm 0.1.0 for"));
+        assert!(asked(Some("0.1.0")).starts_with("Install DolfTerm 0.1.0 for"));
+        assert!(asked(Some("0.2.0")).starts_with("Replace DolfTerm 0.2.0 with 0.1.0?"));
+        assert!(asked(None).contains(r"C:\Programs\DolfTerm"));
     }
 }

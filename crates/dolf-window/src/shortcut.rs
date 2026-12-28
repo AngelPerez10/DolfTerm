@@ -1,6 +1,5 @@
 //! Shortcuts (`.lnk`) to a program.
 
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
@@ -8,7 +7,7 @@ use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::core::{Interface, PCWSTR};
 
 use crate::WindowError;
-use crate::folder_picker::ComScope;
+use crate::com::{ComScope, wide_path};
 use crate::window::wide_until_nul;
 
 /// Writes the shortcut `link` to the program `target`, over the one there if any. `description` is
@@ -20,15 +19,10 @@ pub fn create_shortcut(link: &Path, target: &Path, description: &str) -> Result<
     save(link, target, description).map_err(|err| WindowError::win32("IShellLinkW", &err))
 }
 
-fn wide(path: &Path) -> Vec<u16> {
-    let units = path.as_os_str().encode_wide().take_while(|&c| c != 0);
-    units.chain([0]).collect()
-}
-
 fn save(link: &Path, target: &Path, description: &str) -> windows::core::Result<()> {
     // Declared first, so it is dropped last: after every COM object below.
     let _com = ComScope::enter()?;
-    let (link, target) = (wide(link), wide(target));
+    let (link, target) = (wide_path(link), wide_path(target));
     let description = wide_until_nul(description);
     // SAFETY: COM is initialised by `_com` on this thread; the CLSID is the shell's shortcut.
     let shortcut: IShellLinkW =
@@ -59,7 +53,8 @@ mod tests {
         let mut path = [0u16; 512];
         // SAFETY: the path is NUL-terminated and `path` is a valid buffer of its own length.
         unsafe {
-            file.Load(PCWSTR(wide(link).as_ptr()), STGM_READ).unwrap();
+            file.Load(PCWSTR(wide_path(link).as_ptr()), STGM_READ)
+                .unwrap();
             shortcut
                 .GetPath(&mut path, std::ptr::null_mut(), 0)
                 .unwrap();

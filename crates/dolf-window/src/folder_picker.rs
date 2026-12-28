@@ -4,11 +4,8 @@ use std::ffi::{OsString, c_void};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{HWND, RPC_E_CHANGED_MODE};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize,
-};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
     FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
     IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH,
@@ -16,34 +13,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::PCWSTR;
 
 use crate::Window;
-
-/// Keeps COM initialised on this thread while its objects live.
-pub(crate) struct ComScope {
-    uninit: bool,
-}
-
-impl ComScope {
-    pub(crate) fn enter() -> windows::core::Result<ComScope> {
-        // SAFETY: no reserved pointer; balanced by `CoUninitialize` in `Drop` when it succeeds.
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        if hr == RPC_E_CHANGED_MODE {
-            // The thread is already in another apartment: COM is usable and not ours to undo.
-            return Ok(ComScope { uninit: false });
-        }
-        hr.ok()?;
-        // S_FALSE (already initialised in this mode) also needs the balancing call.
-        Ok(ComScope { uninit: true })
-    }
-}
-
-impl Drop for ComScope {
-    fn drop(&mut self) {
-        if self.uninit {
-            // SAFETY: balances the successful `CoInitializeEx` of `enter` on this thread.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
+use crate::com::{ComScope, wide_path};
 
 impl Window {
     /// Opens the native folder picker owned by this window, starting in `initial` when given.
@@ -87,12 +57,7 @@ fn pick(owner: HWND, initial: Option<&Path>) -> windows::core::Result<Option<Pat
     let initial =
         initial.filter(|d| is_drive_path(&d.as_os_str().encode_wide().collect::<Vec<_>>()));
     if let Some(dir) = initial {
-        let mut wide: Vec<u16> = dir
-            .as_os_str()
-            .encode_wide()
-            .take_while(|&c| c != 0)
-            .collect();
-        wide.push(0);
+        let wide = wide_path(dir);
         // SAFETY: `wide` is NUL-terminated and outlives the call; a bad folder only fails it.
         let item: windows::core::Result<IShellItem> =
             unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) };

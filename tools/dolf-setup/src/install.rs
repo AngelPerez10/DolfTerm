@@ -1,6 +1,6 @@
 //! Installing and removing the program, for this user alone (S32).
 
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
@@ -8,8 +8,11 @@ use dolf_window::{WindowError, create_shortcut};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
-use crate::files::{is_running, remove, remove_empty, replace, sweep};
-use crate::places::Places;
+use crate::files::{
+    is_in_use, is_running, is_same, lock, move_away, remove, remove_empty, replace_all,
+    replaced_copies, sweep, sweep_away,
+};
+use crate::places::{NOTICES, PROGRAM, Places, UNINSTALLER};
 
 /// What this installer carries.
 #[derive(Clone, Copy)]
@@ -27,6 +30,10 @@ pub(crate) enum SetupError {
     Empty,
     #[error("DolfTerm is open. Close it and try again.")]
     Running,
+    #[error("DolfTerm is being installed or removed already.")]
+    Busy,
+    #[error("Cannot read this installer: {0}")]
+    Read(io::Error),
     #[error("Cannot write {what}: {source}")]
     Write {
         what: &'static str,
@@ -49,23 +56,55 @@ fn removing(what: &'static str) -> impl FnOnce(io::Error) -> SetupError {
     move |source| SetupError::Remove { what, source }
 }
 
+/// Makes this the only installer at work, until what it returns is dropped.
+fn begin(places: &Places) -> Result<File, SetupError> {
+    let ready = places.programs().map_or(Ok(()), fs::create_dir_all);
+    let lock = ready.and_then(|()| lock(&places.lock()));
+    lock.map_err(|err| match err {
+        err if is_in_use(&err) => SetupError::Busy,
+        err => writing("the folder of programs")(err),
+    })
+}
+
 /// Installs what is `carried`, or updates what is there. `own` is this installer, which stays as
 /// the uninstaller.
 pub(crate) fn install(places: &Places, carried: Carried<'_>, own: &Path) -> Result<(), SetupError> {
     if carried.program.is_empty() {
         return Err(SetupError::Empty);
     }
+    let own = fs::read(own).map_err(SetupError::Read)?;
+    let _lock = begin(places)?;
     fs::create_dir_all(&places.app).map_err(writing("the folder of DolfTerm"))?;
-    let program = places.program();
-    sweep(&program);
-    replace(&program, carried.program).map_err(writing("dolfterm.exe"))?;
-    replace(&places.notices(), carried.notices).map_err(writing("THIRD-PARTY.txt"))?;
-    let own = fs::read(own).map_err(writing("uninstall.exe"))?;
-    sweep(&places.uninstaller());
-    replace(&places.uninstaller(), &own).map_err(writing("uninstall.exe"))?;
-    create_shortcut(&places.shortcut, &program, "Terminal for coding agents")?;
-    let size = carried.program.len() + carried.notices.len() + own.len();
-    register(places, carried.version, size).map_err(writing("the entry of Settings"))
+    let files = [
+        (PROGRAM, carried.program),
+        (NOTICES, carried.notices),
+        (UNINSTALLER, &own),
+    ];
+    if let Err((what, source)) = replace_all(&places.app, &files) {
+        remove_empty(&places.app);
+        return Err(SetupError::Write { what, source });
+    }
+    // Only now: until the new one is there, a copy that an install left half way is the program.
+    for (name, _) in files {
+        sweep(&places.app, name);
+    }
+    sweep_away(&places.away());
+    // Before the shortcut: if that fails, there is an entry to remove it all.
+    let size = files.iter().map(|(_, content)| content.len()).sum();
+    register(places, carried.version, size).map_err(writing("the entry of Settings"))?;
+    let comment = "Terminal for coding agents";
+    Ok(create_shortcut(
+        &places.shortcut,
+        &places.program(),
+        comment,
+    )?)
+}
+
+/// The version that is installed, if any.
+pub(crate) fn installed(places: &Places) -> Option<String> {
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&places.key);
+    let version = key.and_then(|key| key.get_value("DisplayVersion")).ok()?;
+    places.program().is_file().then_some(version)
 }
 
 /// Tells Windows that the program is installed, for the list of Settings > Apps.
@@ -88,23 +127,27 @@ fn register(places: &Places, version: &str, size: usize) -> io::Result<()> {
 /// Removes what [`install`] wrote and nothing else: a file that the user left in the folder stays,
 /// and so do the settings and the data. `own` is the program that runs now.
 pub(crate) fn uninstall(places: &Places, own: &Path) -> Result<(), SetupError> {
+    let _lock = begin(places)?;
     let program = places.program();
-    if is_running(&program) {
+    // An update with the program open leaves that copy running with another name.
+    let copies = replaced_copies(&places.app, PROGRAM);
+    if is_running(&program) || copies.iter().any(|copy| is_running(copy)) {
         return Err(SetupError::Running);
     }
     remove(&places.shortcut).map_err(removing("the shortcut of the Start menu"))?;
-    remove(&program).map_err(removing("dolfterm.exe"))?;
-    sweep(&program);
-    remove(&places.notices()).map_err(removing("THIRD-PARTY.txt"))?;
+    remove(&program).map_err(removing(PROGRAM))?;
+    remove(&places.app.join(NOTICES)).map_err(removing(NOTICES))?;
+    sweep_away(&places.away());
     let uninstaller = places.uninstaller();
-    if is_same(own, &uninstaller) {
-        // A program that runs cannot be removed, but it can be moved. Windows cleans that folder.
-        let name = format!("dolfterm-uninstall-{}.exe", std::process::id());
-        let _ = fs::rename(&uninstaller, std::env::temp_dir().join(name));
+    let removed = if is_same(own, &uninstaller) {
+        move_away(&uninstaller, &places.away())
     } else {
-        remove(&uninstaller).map_err(removing("uninstall.exe"))?;
+        remove(&uninstaller)
+    };
+    removed.map_err(removing(UNINSTALLER))?;
+    for name in [PROGRAM, NOTICES, UNINSTALLER] {
+        sweep(&places.app, name);
     }
-    sweep(&uninstaller);
     remove_empty(&places.app);
     match RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&places.key) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => {
@@ -112,11 +155,6 @@ pub(crate) fn uninstall(places: &Places, own: &Path) -> Result<(), SetupError> {
         }
         _ => Ok(()),
     }
-}
-
-/// Whether both are the same file, however each is written.
-fn is_same(a: &Path, b: &Path) -> bool {
-    matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 #[cfg(test)]

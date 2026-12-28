@@ -7,6 +7,11 @@ use dolf_platform::paths;
 /// Where Windows lists the programs of the user, under `HKEY_CURRENT_USER`.
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\DolfTerm";
 
+/// The files in the folder of the program.
+pub(crate) const PROGRAM: &str = "dolfterm.exe";
+pub(crate) const UNINSTALLER: &str = "uninstall.exe";
+pub(crate) const NOTICES: &str = "THIRD-PARTY.txt";
+
 /// The places an install touches, and nothing else.
 #[derive(Debug, Clone)]
 pub(crate) struct Places {
@@ -16,6 +21,8 @@ pub(crate) struct Places {
     pub(crate) shortcut: PathBuf,
     /// The key of Settings > Apps, under `HKEY_CURRENT_USER`.
     pub(crate) key: String,
+    /// Where temporary files go.
+    pub(crate) temp: PathBuf,
 }
 
 impl Places {
@@ -25,6 +32,7 @@ impl Places {
             app: paths::user_programs_dir()?.join("DolfTerm"),
             shortcut: paths::start_menu_dir()?.join("DolfTerm.lnk"),
             key: UNINSTALL_KEY.to_owned(),
+            temp: std::env::temp_dir(),
         })
     }
 
@@ -35,18 +43,32 @@ impl Places {
             app: dir.join("programs").join("DolfTerm"),
             shortcut: dir.join("DolfTerm.lnk"),
             key: format!(r"Software\DolfTerm-test-{name}"),
+            temp: dir.to_path_buf(),
         }
     }
 
     pub(crate) fn program(&self) -> PathBuf {
-        self.app.join("dolfterm.exe")
+        self.app.join(PROGRAM)
     }
 
     pub(crate) fn uninstaller(&self) -> PathBuf {
-        self.app.join("uninstall.exe")
+        self.app.join(UNINSTALLER)
     }
 
-    pub(crate) fn notices(&self) -> PathBuf {
-        self.app.join("THIRD-PARTY.txt")
+    /// The folder where the programs of the user go.
+    pub(crate) fn programs(&self) -> Option<&Path> {
+        self.app.parent()
+    }
+
+    /// The file that one installer has while it works.
+    pub(crate) fn lock(&self) -> PathBuf {
+        self.app.with_extension("lock")
+    }
+
+    /// Where the uninstaller can go while it still runs. The second one is on the disk of the
+    /// program: a file that runs cannot be moved to another.
+    pub(crate) fn away(&self) -> Vec<&Path> {
+        let temp = Some(self.temp.as_path());
+        [temp, self.programs()].into_iter().flatten().collect()
     }
 }

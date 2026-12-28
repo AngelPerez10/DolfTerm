@@ -36,6 +36,9 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> io::Result<Option<String>> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file is not valid UTF-8"))
 }
 
+/// Between the name of a file and the numbers of a temporary one of it.
+pub const TMP_MARK: &str = ".tmp-";
+
 /// Creates `<name>.tmp-<pid>-<n>` beside `path`. It is always a new file: one that is already
 /// there may be a link that someone left to have another file written over.
 fn create_temporary(path: &Path) -> io::Result<(PathBuf, File)> {
@@ -46,7 +49,7 @@ fn create_temporary(path: &Path) -> io::Result<(PathBuf, File)> {
     loop {
         let mut tmp_name = name.to_os_string();
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        tmp_name.push(format!(".tmp-{}-{n}", std::process::id()));
+        tmp_name.push(format!("{TMP_MARK}{}-{n}", std::process::id()));
         let tmp = path.with_file_name(tmp_name);
         match File::create_new(&tmp) {
             Ok(file) => return Ok((tmp, file)),
@@ -58,9 +61,54 @@ fn create_temporary(path: &Path) -> io::Result<(PathBuf, File)> {
     }
 }
 
-/// Writes `contents` to `path` atomically: a new file beside it is written and synced, then
-/// renamed over the destination. The parent folder is created when missing and the temporary
-/// file is removed if anything fails.
+/// The new content of a file, whole and on the disk beside it. It takes its place with
+/// [`Staged::commit`], and is removed if that never comes.
+#[derive(Debug)]
+pub struct Staged {
+    tmp: PathBuf,
+    path: PathBuf,
+    committed: bool,
+}
+
+impl Staged {
+    /// Writes and syncs `contents`; the file in `path` does not change yet. Its folder must exist.
+    ///
+    /// # Errors
+    /// Any I/O error from creating, writing or syncing the temporary file.
+    pub fn write(path: &Path, contents: &[u8]) -> io::Result<Staged> {
+        let (tmp, mut file) = create_temporary(path)?;
+        // From here on it is removed if anything fails, once `file` is closed.
+        let staged = Staged {
+            tmp,
+            path: path.to_path_buf(),
+            committed: false,
+        };
+        let written = file.write_all(contents).and_then(|()| file.sync_all());
+        drop(file);
+        written.map(|()| staged)
+    }
+
+    /// Renames it over the destination.
+    ///
+    /// # Errors
+    /// Any I/O error from renaming.
+    pub fn commit(mut self) -> io::Result<()> {
+        std::fs::rename(&self.tmp, &self.path)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = std::fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+/// Writes `contents` to `path` atomically (see [`Staged`]). The parent folder is created when
+/// missing.
 ///
 /// # Errors
 /// Any I/O error from creating the folder, writing, syncing or renaming.
@@ -68,17 +116,7 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    let (tmp, mut f) = create_temporary(path)?;
-    let result = (|| {
-        f.write_all(contents)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+    Staged::write(path, contents)?.commit()
 }
 
 #[cfg(test)]
