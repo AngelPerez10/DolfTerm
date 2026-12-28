@@ -141,9 +141,8 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW,
-    IsWindow, IsZoomed, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
-    WS_OVERLAPPEDWINDOW,
+    IsWindow, IsZoomed, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::PCWSTR;
 
@@ -267,12 +266,7 @@ impl Window {
         }
         // Messages sent during creation are not app events; the app queries the initial size.
         window.state().events.borrow_mut().clear();
-        let show = match opts.show {
-            Show::Hidden => None,
-            Show::Active => Some(SW_SHOW),
-            Show::Inactive => Some(SW_SHOWNOACTIVATE),
-        };
-        if let Some(show) = show {
+        if let Some(show) = opts.show.command() {
             // SAFETY: a window owned by this thread. The return value is the previous
             // visibility, not an error.
             let _ = unsafe { ShowWindow(hwnd, show) };

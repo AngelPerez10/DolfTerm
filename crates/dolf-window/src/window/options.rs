@@ -1,6 +1,7 @@
 //! What a window is created with, and why it can fail.
 
 use windows::Win32::Foundation::GetLastError;
+use windows::Win32::UI::WindowsAndMessaging::{SHOW_WINDOW_CMD, SW_SHOW, SW_SHOWNOACTIVATE};
 
 /// Errors of window creation and of the run loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -38,6 +39,16 @@ pub enum Show {
     Inactive,
 }
 
+impl Show {
+    pub(super) fn command(self) -> Option<SHOW_WINDOW_CMD> {
+        match self {
+            Show::Hidden => None,
+            Show::Active => Some(SW_SHOW),
+            Show::Inactive => Some(SW_SHOWNOACTIVATE),
+        }
+    }
+}
+
 /// How to create a [`Window`].
 #[derive(Debug, Clone)]
 pub struct WindowOptions {
@@ -59,4 +70,17 @@ pub struct WindowOptions {
     /// [`WindowEvent::TestCommand`]. Release builds never register the message (the field is
     /// ignored there), so a posted one goes to `DefWindowProcW`.
     pub test_commands: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tests of the app rely on it: the user goes on typing in another window meanwhile.
+    #[test]
+    fn only_an_active_window_takes_the_focus() {
+        assert_eq!(Show::Hidden.command(), None);
+        assert_eq!(Show::Active.command(), Some(SW_SHOW));
+        assert_eq!(Show::Inactive.command(), Some(SW_SHOWNOACTIVATE));
+    }
 }

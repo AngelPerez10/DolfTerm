@@ -148,6 +148,36 @@ fn a_long_folder_keeps_its_last_names() {
 }
 
 #[test]
+fn a_folder_with_thousands_of_names_is_measured_a_few_times() {
+    // As long as what a shell may say (S30).
+    let folder = format!("C:{}", r"\a".repeat(2047));
+    let mut c = RecordingCanvas::new(1.0);
+    assert_eq!(
+        fit_folder(&mut c, &folder, 70.0),
+        format!("…{}", r"\a".repeat(4))
+    );
+    assert!(c.measured <= 13, "{} times", c.measured);
+    assert_eq!(fit_folder(&mut c, &folder, 1.0), "a");
+}
+
+#[test]
+fn the_changes_never_show_without_the_branch() {
+    // They are narrower than it.
+    let view = ProjectView {
+        changes: Some(ChangesView {
+            files: 1,
+            lines: Some((0, 0)),
+        }),
+        ..view()
+    };
+    for w in 0..400_u16 {
+        let texts = texts(&drawn(&view, f32::from(w)));
+        let shows = |text: &str| texts.iter().any(|(s, ..)| s == text);
+        assert!(shows("main") || !shows("±1"), "{w}: {texts:?}");
+    }
+}
+
+#[test]
 fn it_never_says_the_folder_nor_the_branch_in_a_log() {
     let said = format!("{:?}", view());
     assert!(!said.contains("dev") && !said.contains("main"), "{said}");

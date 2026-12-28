@@ -53,6 +53,8 @@ pub enum Op {
 #[derive(Debug, Clone)]
 pub struct RecordingCanvas {
     pub ops: Vec<Op>,
+    /// How many texts were measured.
+    pub measured: usize,
     scale: f32,
 }
 
@@ -62,6 +64,7 @@ impl RecordingCanvas {
     pub fn new(scale: f32) -> Self {
         Self {
             ops: Vec::new(),
+            measured: 0,
             scale,
         }
     }
@@ -130,6 +133,7 @@ impl Canvas for RecordingCanvas {
     }
 
     fn measure(&mut self, s: &str, style: TextStyle) -> f32 {
+        self.measured += 1;
         #[allow(clippy::cast_precision_loss)]
         let n = s.chars().count() as f32;
         // Rounded up to whole DIPs, like the real canvas.

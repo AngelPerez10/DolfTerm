@@ -95,7 +95,11 @@ impl Widths {
         let branch_fits = folder_min + with_gap(branch_min) <= free;
         let branch_min = if branch_fits { branch_min } else { 0.0 };
         let least = folder_min + with_gap(branch_min) + with_gap(full.numbers);
-        let numbers = if least <= free { full.numbers } else { 0.0 };
+        let numbers = if branch_fits && least <= free {
+            full.numbers
+        } else {
+            0.0
+        };
         let free = (free - with_gap(numbers)).max(0.0);
         let branch = if branch_min > 0.0 {
             let rest = free - full.folder - GAP;
@@ -178,21 +182,25 @@ fn centred(row: RectF, x: f32, w: f32, h: f32) -> RectF {
 
 /// `folder` without the first names that do not fit in `w`: the last ones say where the shell is.
 /// One name that does not fit is left for the canvas to cut.
+///
+/// Any program may say a folder with thousands of names (S30), and this runs on every frame: only
+/// a few of the ways to cut it are measured.
 fn fit_folder(c: &mut dyn Canvas, folder: &str, w: f32) -> String {
     if c.measure(folder, BODY) <= w {
         return folder.to_owned();
     }
-    let mut rest = folder;
-    while let Some((_, after)) = rest.split_once('\\')
-        && !after.is_empty()
-    {
-        let shorter = format!("…\\{after}");
-        if c.measure(&shorter, BODY) <= w {
-            return shorter;
-        }
-        rest = after;
+    let names: Vec<&str> = folder
+        .match_indices('\\')
+        .map(|(at, _)| &folder[at + 1..])
+        .filter(|rest| !rest.is_empty())
+        .collect();
+    let cut = |rest: &str| format!("…\\{rest}");
+    // The more names go, the narrower it is.
+    let first = names.partition_point(|rest| c.measure(&cut(rest), BODY) > w);
+    match names.get(first) {
+        Some(rest) => cut(rest),
+        None => names.last().copied().unwrap_or(folder).to_owned(),
     }
-    rest.to_owned()
 }
 
 #[cfg(test)]
