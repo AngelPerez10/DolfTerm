@@ -113,22 +113,31 @@ fn a_second_program_that_cannot_start_ends_the_session() {
 }
 
 /// Closing while the first program is ending or the second one has just started: whatever wins,
-/// the session ends once, on its own (the killer needs [`CLOSE_GRACE`]), and leaves no process.
+/// the session ends once and leaves no process.
+///
+/// It ends on its own, without the killer (which takes [`CLOSE_GRACE`]), except when the close
+/// comes before the program is attached to its console: Windows then loses it, as it does with
+/// a session of only one program. So one or two may be slow, never most of them.
 #[test]
 fn closing_during_the_handover_leaves_nothing_behind() {
-    let closed_in_time = |when: &str, wait: &dyn Fn(&Session)| {
+    let mut slow = Vec::new();
+    let mut close_after = |when: &str, wait: &dyn Fn(&Session)| {
         let (tx, rx) = mpsc::channel();
         let s = Session::spawn(SessionId(5), handover(&["/c", "exit 0"], shell()), tx).unwrap();
         wait(&s);
         let t = Instant::now();
         s.begin_close();
         let mut pids = vec![s.pid()];
-        while !matches!(s.state(), SessionState::Exited(_)) && t.elapsed() < CLOSE_GRACE {
+        while !matches!(s.state(), SessionState::Exited(_)) && t.elapsed() < CLOSE_LIMIT {
             pids.push(s.pid());
             thread::sleep(Duration::from_millis(5));
         }
         s.close();
-        assert!(t.elapsed() < CLOSE_GRACE, "{when}: took {:?}", t.elapsed());
+        let took = t.elapsed();
+        assert!(took < CLOSE_LIMIT, "{when}: took {took:?}");
+        if took >= CLOSE_GRACE {
+            slow.push(when.to_owned());
+        }
         let ends = rx
             .try_iter()
             .filter(|e| matches!(e, SessionEvent::Exited(..)));
@@ -138,7 +147,7 @@ fn closing_during_the_handover_leaves_nothing_behind() {
             assert!(!process_is_alive(pid), "{when}: {pid} is alive");
         }
     };
-    closed_in_time("second just started", &|s| {
+    close_after("second just started", &|s| {
         let (first, limit) = (s.pid(), Instant::now() + S10);
         while s.pid() == first {
             assert!(Instant::now() < limit, "no handover");
@@ -146,10 +155,11 @@ fn closing_during_the_handover_leaves_nothing_behind() {
         }
     });
     for delay in [0, 10, 20, 30, 40, 60, 80, 120] {
-        closed_in_time(&format!("after {delay} ms"), &|_| {
+        close_after(&format!("after {delay} ms"), &|_| {
             thread::sleep(Duration::from_millis(delay));
         });
     }
+    assert!(slow.len() <= 2, "only the killer ended them: {slow:?}");
 }
 
 /// A program that dies without cleaning up leaves its modes on, and the second one never asked
@@ -199,9 +209,14 @@ fn a_late_ctrl_c_does_not_end_the_second_program() {
     assert_eq!(s.state(), SessionState::Running);
     pids.dedup();
     assert!(pids.len() > 2, "no Ctrl+C arrived in time to end a shell");
-    s.write(b"40+2\r".to_vec()).unwrap();
+    // The last ones may still be on their way and end one more shell, and what was typed goes
+    // with it: ask until there is an answer.
     let answer = |t: &str| t.lines().any(|line| line.trim() == "42");
-    assert!(wait_screen(&s, answer, Duration::from_secs(20)));
+    let answered = (0..20).any(|_| {
+        s.write(b"40+2\r".to_vec()).unwrap();
+        wait_screen(&s, answer, Duration::from_secs(1))
+    });
+    assert!(answered, "the shell does not answer: {:?}", s.state());
 }
 
 #[test]
