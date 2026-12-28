@@ -245,9 +245,12 @@ fn ctrl_c_interrupts_a_program() {
     assert!(app.wait_child("cmd.exe", SHELL_START).is_some());
     app.type_text(hwnd, SEND_CTRL_C);
     app.type_text(hwnd, "ping -n 60 127.0.0.1 >nul\r");
-    app.type_text(hwnd, "title FREE\r");
-    let free = Dolfterm::wait_title(hwnd, 2 * SHELL_START, |t| t == "FREE");
-    assert!(free.is_ok(), "ping was not interrupted: {free:?}");
+    // `Ctrl+C` also throws away what was typed ahead: ask until the shell answers.
+    let free = (0..20).any(|_| {
+        app.type_text(hwnd, "title FREE\r");
+        Dolfterm::wait_title(hwnd, Duration::from_secs(1), |t| t == "FREE").is_ok()
+    });
+    assert!(free, "ping was not interrupted");
     app.type_text(hwnd, "exit\r");
     assert!(app.wait_exit(Duration::from_secs(5)).is_some());
 }
