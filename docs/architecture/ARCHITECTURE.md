@@ -81,7 +81,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `tools/dolf-setup` (binario `dolfterm-setup`) | Instalador y desinstalador por usuario (§4.21, S32); la app va dentro. Usa `create_shortcut`, `ask` y `show_info` de `dolf-window`. | No | 6, adelantado |
 | `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
-| `dolf-project` | De una carpeta: raíz del repositorio, rama, lo que cambió desde el último commit y lenguaje (§4.17, S29). Sólo lee y nunca lanza `git`. Todavía no lo usa la app. | No | 3.5 |
+| `dolf-project` | De una carpeta: raíz del repositorio, rama, lo que cambió desde el último commit y lenguaje (§4.17, S29). Sólo lee y nunca lanza `git`. La app lo muestra en la barra del proyecto (§4.22). | No | 3.5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
 | `xtask` | Automatización: `ci`, `bench`, `shaders` e `icons` (genera el `.ico` y el `.res` del icono, §4.11). | No | 1, 3.3a |
@@ -748,6 +748,33 @@ administrador, sin red y sin scripts:
 - **Compilación**: en `target/dist/build`, para no chocar con una app abierta, y sin las carpetas de
   quien compila en los mensajes ni en la ruta de los símbolos. Las variables `RUSTFLAGS` de quien
   compila no se usan: anularían las protecciones de `.cargo/config.toml`.
+
+### 4.22 Barra del proyecto (hito 3.5)
+
+Sobre los paneles de una pestaña de terminal, una barra de 33 DIP dice del panel con el foco: logo del
+lenguaje, carpeta (con `~` en lugar de la del usuario), rama y `±archivos +añadidas −eliminadas`. Sin
+repositorio sólo está la carpeta. En una vista no hay barra y el contenido llega hasta arriba; los
+terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `content_px`).
+
+- **Dibujo** (`dolf-ui/src/project_bar.rs`): si falta sitio se estrecha primero la rama y después
+  la carpeta, que pierde los primeros nombres porque los últimos son los que dicen dónde está; si aún
+  no basta, se quitan los cambios y al final la rama. Con un resultado parcial (§4.17) no hay líneas
+  y tras los archivos va «…»: hay al menos esos.
+- **Cuándo se lee** (D109, `dolf-app/src/app/project.rs`): cuando algo pudo cambiarlo. Es decir, la
+  shell mostró un prompt o cambió de carpeta (§4.18), un agente terminó su turno, o la ventana
+  recibió el foco, porque el usuario puede venir del editor. Sólo se lee lo del panel que se ve; los
+  demás quedan anotados y se leen al enfocarlos. Con la ventana minimizada, nada.
+- **Con qué ritmo** (`project/schedule.rs`): 300 ms después del aviso, una lectura a la vez, y tras
+  cada una un descanso de cuatro veces lo que tardó. Los avisos que lleguen mientras tanto no la
+  retrasan. Si el usuario cambia de carpeta, la lectura en marcha se detiene.
+- **Hilo**: `dolf-project`, uno por lectura, con prioridad baja. Entrega por `Shared::project`, y
+  cerrar la ventana no lo espera. Los paneles de la misma carpeta comparten el resultado.
+- **Al cambiar de carpeta** dentro del mismo repositorio se conserva lo que se sabía hasta la lectura
+  siguiente; fuera de él se borra al momento, para no mostrar la rama de otro proyecto.
+- **En los tests** la configuración de `git` del usuario no se lee (`UserFiles::in_folders`), y con
+  `--metrics-dir` no se lee ningún proyecto.
+- **Límites conocidos**: lo que cambie otro programa con la ventana ya enfocada se ve en el siguiente
+  prompt. Sin integración de shell la carpeta es la de arranque.
 
 ## 5. Núcleo del terminal (Fase 2)
 
@@ -1489,3 +1516,4 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Con `diff.algorithm` `histogram` o `patience` las líneas pueden variar un poco; con el de fábrica y `minimal` son las mismas |
 | D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
 | D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |
+| D109 | 2026-12-28 | El proyecto se relee por avisos (prompt, fin de turno de un agente, foco de la ventana), sin vigilar el disco ni preguntar cada cierto tiempo | `ReadDirectoryChangesW` sobre el repositorio despertaría con cada archivo de una compilación y dejaría la carpeta abierta: no se podría borrar ni renombrar. Un temporizador rompe el reposo a cero. Quien cambia los archivos es casi siempre una orden de la shell o un agente, y de los dos se sabe cuándo terminan |

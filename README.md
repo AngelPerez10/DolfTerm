@@ -5,11 +5,11 @@ trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copil
 y con analítica de uso local.
 
 > Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b,
-> 3.3a, 3.3b y 3.4 de la Fase 3 completados**, además del **consumo real de los agentes**:
-> ventana con barra de título propia, pestañas, paneles divididos, sidebar con las sesiones y los
-> agentes instalados, vistas New session y Agent usage, búsqueda en el historial, selección con
-> ratón, portapapeles, scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Ver el
-> [roadmap](docs/roadmap.md).
+> 3.3a, 3.3b, 3.4 y 3.5 de la Fase 3 completados**, además del **consumo real de los agentes**:
+> ventana con barra de título propia, pestañas, paneles divididos, barra del proyecto con la rama y
+> los cambios, sidebar con las sesiones y los agentes instalados, vistas New session y Agent usage,
+> búsqueda en el historial, selección con ratón, portapapeles, scrollback, ratón para TUIs, teclado
+> completo, IME y emoji en color. Ver el [roadmap](docs/roadmap.md).
 
 ## Requisitos
 
@@ -82,6 +82,11 @@ Aún no está firmado: Windows SmartScreen puede avisar la primera vez.
   pie los logos de los agentes cuyo CLI está en el `PATH` (no se ejecuta nada para detectarlos).
   «Search agents» la filtra por título, agente o carpeta, y All y Working por estado. Waiting,
   actividad, el globo y la carpeta se dibujan pero aún no hacen nada.
+- **Barra del proyecto**, sobre la terminal: la carpeta donde está la shell y, si es un repositorio,
+  su rama, cuántos archivos y líneas cambiaron desde el último commit (`±3 +42 −7`) y el logo del
+  lenguaje. Se actualiza al terminar cada orden, cuando un agente acaba su turno y al volver a la
+  ventana. DolfTerm lee el repositorio él mismo: no ejecuta `git` ni nada de lo que el repositorio
+  configure.
 - ***Tooltips***: con el ratón medio segundo quieto sobre un botón aparece su nombre y su atajo.
 - **Icono** de DolfTerm en la ventana, la barra de tareas y el `.exe`.
 

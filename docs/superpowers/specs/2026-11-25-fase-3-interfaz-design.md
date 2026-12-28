@@ -413,7 +413,7 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
    de Windows, rama, Open terminal, prompt de sólo lectura y selector de agente; el último
    agente y las carpetas recientes en `state.toml`) y Agent usage (estado vacío en la app real
    y *fixture* de desarrollo sólo en debug).
-5. **3.5 Cabecera de proyecto:** integración de shell (PowerShell, Git Bash, cmd), OSC 7/9;9/133,
+5. **3.5 Cabecera de proyecto (completado):** integración de shell (PowerShell, Git Bash, cmd), OSC 7/9;9/133,
    lenguaje y `gix`.
 6. **3.6 Accesibilidad básica y auditoría de la fase** (tag `fase-3`).
 

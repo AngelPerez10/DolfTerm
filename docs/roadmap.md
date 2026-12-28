@@ -69,6 +69,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 - **Lanzar agentes desde New session — completado** (adelantado de la fase 4). Claude Code y Codex
   arrancan con el prompt y los permisos elegidos, y al terminar queda la shell. §4.19, S28, D99 y
   D100 en la arquitectura; enmienda E16.
+- **3.5 Barra del proyecto — completado.** Sobre la terminal: carpeta, rama, archivos y líneas que
+  cambiaron desde el último commit y logo del lenguaje. Lee el repositorio sin lanzar `git` y sólo
+  cuando algo pudo cambiar. §4.17, §4.22, S29, D101-D103 y D109 en la arquitectura.
 - **Instalador — completado** (adelantado de la fase 6). `cargo xtask dist` crea un solo archivo que
   instala, actualiza y desinstala para el usuario. §4.21, S32, D107 y D108 en la arquitectura. Falta
   la firma, que necesita un certificado, y probarlo en un equipo limpio.
