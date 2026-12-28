@@ -213,6 +213,9 @@ fn missing_starting_directory_falls_back_to_the_profile() {
     let cwd = wait_line(&out, Duration::from_secs(5)).expect("the shell did not run the command");
     let home = dolf_platform::paths::home_dir().unwrap();
     assert_eq!(Some(cwd.as_str()), home.to_str());
+    // The profile of whoever runs the tests may be a repository: it is not read, with time for it.
+    thread::sleep(Duration::from_secs(1));
+    assert_eq!(app.project_readings(), 0);
     app.type_text(hwnd, "exit\r");
     assert!(app.wait_exit().is_some());
 }

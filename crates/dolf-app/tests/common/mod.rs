@@ -97,6 +97,8 @@ impl Dolfterm {
             .arg(&state)
             .args(extra)
             .env("PATH", agents::path_var(dir.path()))
+            // More than what users get, to see that it says nothing private either.
+            .env("DOLFTERM_LOG", "info,dolfterm=debug")
             .current_dir(dir.path())
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -118,6 +120,13 @@ impl Dolfterm {
             .unwrap()
             .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
             .collect()
+    }
+
+    /// How many projects were read so far, for the bar over the terminal. The log says it, so that
+    /// nobody has to ask the app: a message wakes it, and would hide that it does not wake by
+    /// itself.
+    pub(crate) fn project_readings(&self) -> usize {
+        self.log_text().matches("project read").count()
     }
 
     /// The app's main window; panics (killing the app) if it does not appear in time.

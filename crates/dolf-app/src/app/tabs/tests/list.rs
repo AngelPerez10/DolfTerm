@@ -1,6 +1,10 @@
 //! The list of tabs.
 
-use super::{grid, three};
+use std::time::Instant;
+
+use dolf_term::Progress;
+
+use super::{grid, pane, three};
 use crate::app::tabs::list::{MAX_TABS, Tabs};
 use crate::app::tabs::*;
 
@@ -70,4 +74,38 @@ fn next_and_prev_wrap() {
     assert_eq!(tabs.active_index(), 1);
     assert!(!tabs.activate(3));
     assert_eq!(tabs.active_index(), 1);
+}
+
+#[test]
+fn a_turn_that_ends_shows_even_if_another_starts() {
+    let (mut tabs, ids) = three();
+    let [a, b, _] = ids.map(|id| pane(&tabs, id));
+    let report = |tabs: &mut Tabs, tab: usize, busy: bool| {
+        let progress = if busy {
+            Progress::Indeterminate
+        } else {
+            Progress::Clear
+        };
+        let agent = &mut tabs.pane_mut(ids[tab], pane(tabs, ids[tab])).unwrap().agent;
+        agent.on_progress(progress, Instant::now());
+    };
+    for id in [a, b] {
+        let tab = tabs.tab_of(id).unwrap();
+        let agent = &mut tabs.pane_mut(tab, id).unwrap().agent;
+        agent.on_agent(Some(0), Instant::now());
+    }
+    assert!(!tabs.ended_turn(&tabs.working()));
+    report(&mut tabs, 0, true);
+    let before = tabs.working();
+    assert_eq!(before, [a]);
+    assert!(!tabs.ended_turn(&before));
+    // In the same wake one ends and the other starts: as many as before.
+    report(&mut tabs, 0, false);
+    report(&mut tabs, 1, true);
+    assert_eq!(tabs.working(), [b]);
+    assert!(tabs.ended_turn(&before));
+    // Closing its tab ends it too.
+    let before = tabs.working();
+    let _ = tabs.close(ids[1]);
+    assert!(tabs.ended_turn(&before));
 }

@@ -16,113 +16,36 @@
 //! Only counts and milliseconds are logged, never a folder or a branch (D24).
 
 mod pane;
+mod readings;
 mod schedule;
+mod settings;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use dolf_platform::{RealSystem, paths};
-use dolf_project::{Limits, Project, UserFiles};
+use dolf_project::Limits;
 use dolf_ui::ProjectView;
 use dolf_window::{Control, Waker};
 use tracing::{debug, warn};
 
 use super::{Shared, Terminal, lock};
-use crate::Options;
 pub(crate) use pane::PaneProject;
 use pane::folder_label;
-use schedule::Schedule;
+pub(crate) use readings::{Projects, Reading};
+use schedule::Start;
+use settings::Settings;
 
-/// Where the settings of git that are not in a repository are.
-#[derive(Clone, Debug)]
-enum Settings {
-    OfUser,
-    /// In a folder of a test, which never reads the user's.
-    #[cfg(debug_assertions)]
-    In(PathBuf),
-}
-
-impl Settings {
-    /// `None` in a measurement run (`--metrics-dir`), which must not depend on the folder it runs
-    /// in: nothing is read then.
-    fn new(options: &Options) -> Option<Settings> {
-        if options.metrics_dir.is_some() {
-            return None;
-        }
-        #[cfg(debug_assertions)]
-        if let Some(dir) = options
-            .test_host_dir
-            .as_ref()
-            .or(options.test_state_dir.as_ref())
-        {
-            return Some(Settings::In(dir.join("home")));
-        }
-        Some(Settings::OfUser)
-    }
-
-    fn find(&self) -> UserFiles {
-        match self {
-            Settings::OfUser => UserFiles::find(&RealSystem, paths::home_dir().as_deref()),
-            #[cfg(debug_assertions)]
-            Settings::In(home) => UserFiles::in_folders(None, Some(home)),
-        }
-    }
-}
-
-/// What a reading ended with.
-#[derive(Debug)]
-pub(crate) struct Reading {
-    folder: PathBuf,
-    took: Duration,
-    /// `None` if it was stopped, or if it failed.
-    project: Option<Project>,
-}
-
-/// The readings of the projects.
-#[derive(Debug)]
-pub(crate) struct Projects {
-    settings: Option<Settings>,
-    schedule: Schedule,
-    /// The folder of the user.
-    home: Option<PathBuf>,
-}
-
-impl Projects {
-    pub(crate) fn new(options: &Options) -> Projects {
-        Projects {
-            settings: Settings::new(options),
-            schedule: Schedule::default(),
-            home: paths::home_dir(),
-        }
-    }
-
-    /// When the next reading starts, if there is one to start.
-    pub(super) fn due(&self) -> Option<Instant> {
-        self.schedule.due()
-    }
-
-    pub(super) fn stop(&self) {
-        self.schedule.stop();
-    }
-}
-
-/// Reads the project of `folder` on a thread of its own.
-fn spawn(
-    shared: &Arc<Shared>,
-    waker: &Waker,
-    settings: Settings,
-    folder: PathBuf,
-    stop: Arc<AtomicBool>,
-) {
+/// Does the reading `start` on a thread of its own.
+fn spawn(shared: &Arc<Shared>, waker: &Waker, settings: Settings, start: Start) {
+    let Start { id, folder, stop } = start;
     let started = Instant::now();
     let deliver = {
         let (shared, waker) = (Arc::clone(shared), waker.clone());
         move |folder, project| {
-            *lock(&shared.project) = Some(Reading {
+            lock(&shared.projects).push(Reading {
+                id,
                 folder,
                 took: started.elapsed(),
                 project,
@@ -148,27 +71,11 @@ fn spawn(
 impl Terminal {
     /// After every event: starts the reading that is due, if the bar needs one.
     pub(super) fn check_project(&mut self) {
-        let Some(settings) = &self.projects.settings else {
-            return;
-        };
         let seen = !self.minimized && !self.closing;
-        let pane = self.tabs.focused_pane().filter(|_| seen);
-        let wanted = pane
-            .filter(|pane| pane.project.is_stale())
-            .and_then(|pane| pane.cwd.clone());
-        let schedule = &mut self.projects.schedule;
-        let Some(stop) = schedule.poll(wanted.as_deref(), Instant::now()) else {
-            return;
-        };
-        let Some(folder) = wanted else {
-            return;
-        };
-        for (_, pane) in self.tabs.panes_mut() {
-            if pane.cwd.as_ref() == Some(&folder) {
-                pane.project.reading();
-            }
+        let start = self.projects.next(&mut self.tabs, seen, Instant::now());
+        if let (Some(start), Some(settings)) = (start, &self.projects.settings) {
+            spawn(&self.shared, &self.waker, settings.clone(), start);
         }
-        spawn(&self.shared, &self.waker, settings.clone(), folder, stop);
     }
 
     /// Something that is not in a pane may have changed any project.
@@ -178,35 +85,19 @@ impl Terminal {
         }
     }
 
-    /// Takes the reading that ended, if any, to the panes in its folder.
+    /// Takes the readings that ended, if any, to the panes in their folders.
     pub(super) fn on_project(&mut self) -> Control {
-        let Some(reading) = lock(&self.shared.project).take() else {
-            return Control::Idle;
-        };
-        let schedule = &mut self.projects.schedule;
-        let stopped = schedule.finish(Instant::now(), reading.took);
-        let changes = reading.project.as_ref().and_then(|p| p.changes);
-        debug!(
-            stopped,
-            read = reading.project.is_some(),
-            files = changes.map(|changes| changes.files),
-            ms = reading.took.as_millis(),
-            "project read"
-        );
-        let shown = self.tabs.focused_pane().map(|pane| pane.id);
+        let ended = std::mem::take(&mut *lock(&self.shared.projects));
         let mut redraw = false;
-        for (_, pane) in self.tabs.panes_mut() {
-            if pane.cwd.as_ref() != Some(&reading.folder) {
-                continue;
-            }
-            match &reading.project {
-                Some(project) => {
-                    redraw |= pane.project.set(project) && shown == Some(pane.id);
-                }
-                // One that failed waits until something else happens.
-                None if stopped => pane.project.touch(),
-                None => {}
-            }
+        for reading in ended {
+            let changes = reading.project.as_ref().and_then(|p| p.changes);
+            debug!(
+                read = reading.project.is_some(),
+                files = changes.map(|changes| changes.files),
+                ms = reading.took.as_millis(),
+                "project read"
+            );
+            redraw |= self.projects.end(&mut self.tabs, &reading, Instant::now());
         }
         if redraw { self.redraw() } else { Control::Idle }
     }

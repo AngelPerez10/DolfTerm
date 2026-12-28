@@ -758,23 +758,32 @@ terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `
 
 - **Dibujo** (`dolf-ui/src/project_bar.rs`): si falta sitio se estrecha primero la rama y después
   la carpeta, que pierde los primeros nombres porque los últimos son los que dicen dónde está; si aún
-  no basta, se quitan los cambios y al final la rama. Con un resultado parcial (§4.17) no hay líneas
+  no basta, se quitan los cambios y al final la rama. Cuántos nombres sobran se busca por mitades:
+  cualquier programa puede decir una carpeta con miles (S30), y medirlos de uno en uno en cada
+  *frame* congelaba la ventana. Con un resultado parcial (§4.17) no hay líneas
   y tras los archivos va «…»: hay al menos esos (`±12…`, o `±…` si aún no se halló ninguno).
 - **Cuándo se lee** (D109, `dolf-app/src/app/project.rs`): cuando algo pudo cambiarlo. Es decir, la
   shell mostró un prompt o cambió de carpeta (§4.18), un agente terminó su turno, o la ventana
   recibió el foco, porque el usuario puede venir del editor. Sólo se lee lo del panel que se ve; los
   demás quedan anotados y se leen al enfocarlos. Con la ventana minimizada, nada.
-- **Con qué ritmo** (`project/schedule.rs`): 300 ms después del aviso, una lectura a la vez, y tras
-  cada una un descanso de cuatro veces lo que tardó. Los avisos que lleguen mientras tanto no la
-  retrasan. Si el usuario cambia de carpeta, la lectura en marcha se detiene.
-- **Hilo**: `dolf-project`, uno por lectura. Entrega por `Shared::project`, y cerrar la ventana no lo
-  espera. Los paneles de la misma carpeta comparten el resultado. Su prioridad es la normal: con
-  todos los núcleos ocupados por una compilación, por debajo de ella agotaba los 2 s en un
-  repositorio pequeño (5 de 10 veces; con la normal, ninguna).
+- **Con qué ritmo** (`project/schedule.rs`): 300 ms después del aviso y una lectura a la vez. Los
+  avisos que lleguen mientras tanto no la retrasan. Después, esa carpeta descansa cuatro veces lo que
+  tardó, con un tope de 10 s; las demás no esperan por ella.
+- **Si el disco no contesta**: al cambiar de carpeta, la lectura en marcha se manda parar y la
+  siguiente empieza sin esperarla. Con tres así, sin terminar, no se abre otra.
+- **Si no dio tiempo a todo** (disco lento, equipo ocupado), se repite una sola vez tras el descanso.
+- **Reparto** (`project/readings.rs`): los paneles de la misma carpeta comparten el resultado. El de
+  una lectura parada no se usa y su carpeta se lee otra vez cuando se vea.
+- **Hilo**: `dolf-project`, uno por lectura. Entrega por `Shared::projects`, y cerrar la ventana no lo
+  espera. Su prioridad es la normal: con todos los núcleos ocupados por una compilación, por debajo
+  de ella agotaba los 2 s en un repositorio pequeño (5 de 10 veces; con la normal, ninguna).
 - **Al cambiar de carpeta** dentro del mismo repositorio se conserva lo que se sabía hasta la lectura
-  siguiente; fuera de él se borra al momento, para no mostrar la rama de otro proyecto.
-- **En los tests** la configuración de `git` del usuario no se lee (`UserFiles::in_folders`), y con
-  `--metrics-dir` no se lee ningún proyecto.
+  siguiente, para que la barra no parpadee con cada `cd`; fuera de él se borra al momento. Si dentro
+  hay otro repositorio (un submódulo, un clon), durante ese rato, unos 0,4 s, dice la rama del de
+  fuera: saberlo antes exigiría mirar el disco desde el hilo de la interfaz.
+- **En los tests** (`project/settings.rs`) sólo se lee dentro de la carpeta de la prueba, y la
+  configuración de `git` del usuario, nunca. Con `--metrics-dir` no se lee ningún proyecto. El
+  comando de prueba 15 escribe en `project.txt` lo que se sabe, sin la carpeta ni la rama.
 - **Límites conocidos**: lo que cambie otro programa con la ventana ya enfocada se ve en el siguiente
   prompt. Sin integración de shell la carpeta es la de arranque.
 
@@ -1345,8 +1354,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     enviaría las credenciales a un servidor), sin flujos (`:`), sin controles ni caracteres que
     oculten o reordenen texto, sin nombres que acaben en punto o espacio (Windows los recorta: `..`
     y `... ` dirían una carpeta y abrirían otra) y de 4 KiB como mucho; en `OSC 7`, sólo de este
-    equipo. Sirve para mostrarla y para arrancar ahí la shell de un panel que abre el usuario (con
-    las comprobaciones de S22), y no se registra. Límites que quedan: quien escriba el aviso elige
+    equipo. Sirve para mostrarla, para leer su proyecto (S29) y para arrancar ahí la shell de
+    un panel que abre el usuario (con las comprobaciones de S22), y no se registra. Límites que quedan: quien escriba el aviso elige
     en qué carpeta existente arranca esa shell y cuál propone New session, también para un agente
     (la vista la muestra antes de lanzarlo), y `cmd` busca los programas primero en su carpeta; y
     un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:

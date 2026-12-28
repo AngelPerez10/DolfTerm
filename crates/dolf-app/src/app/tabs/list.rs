@@ -6,6 +6,7 @@ use dolf_ui::PaneId;
 
 use super::pane::Pane;
 use super::tab::{Tab, TabContent, TabId, TerminalTab};
+use crate::app::agents::Activity;
 
 /// Most tabs open at once (S19). One more `NewTab` does nothing.
 pub(crate) const MAX_TABS: usize = 32;
@@ -197,6 +198,23 @@ impl Tabs {
     /// Every pane of every terminal tab.
     pub(crate) fn panes(&self) -> impl Iterator<Item = &Pane> {
         self.list.iter().flat_map(Tab::panes)
+    }
+
+    /// The panes whose agent is at work.
+    pub(crate) fn working(&self) -> Vec<PaneId> {
+        let working = |pane: &&Pane| pane.agent.activity() == Activity::Working;
+        self.panes().filter(working).map(|pane| pane.id).collect()
+    }
+
+    /// Whether the agent of one of those that were `working` ended its turn, or is gone. Another
+    /// one may have started meanwhile, so counting them would not tell.
+    pub(crate) fn ended_turn(&self, working: &[PaneId]) -> bool {
+        let still = if working.is_empty() {
+            Vec::new()
+        } else {
+            self.working()
+        };
+        working.iter().any(|pane| !still.contains(pane))
     }
 
     /// Every terminal tab's panes, with the tab's id.

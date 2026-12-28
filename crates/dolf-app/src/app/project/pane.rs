@@ -12,6 +12,8 @@ pub(crate) struct PaneProject {
     known: Project,
     /// Something happened since that reading that may have changed it.
     stale: bool,
+    /// It is to be read, or was, again only because it was cut.
+    again: bool,
 }
 
 impl Default for PaneProject {
@@ -19,6 +21,7 @@ impl Default for PaneProject {
         PaneProject {
             known: Project::default(),
             stale: true,
+            again: false,
         }
     }
 }
@@ -27,12 +30,14 @@ impl PaneProject {
     /// Something may have changed it.
     pub(crate) fn touch(&mut self) {
         self.stale = true;
+        self.again = false;
     }
 
-    /// The shell went to `folder`. What is known stays while it is of the same repository: the bar
-    /// does not blink with every `cd`.
+    /// The shell went to `folder`. What is known stays while that is inside of the repository, so
+    /// that the bar does not blink with every `cd`: if there is another one inside, its reading
+    /// says so in a moment.
     pub(crate) fn enter(&mut self, folder: &Path) {
-        self.stale = true;
+        self.touch();
         let root = self.known.root.as_ref();
         if !root.is_some_and(|root| folder.starts_with(root)) {
             self.known = Project::default();
@@ -48,8 +53,13 @@ impl PaneProject {
         self.stale = false;
     }
 
-    /// The reading ended with `project`; `true` if it says another thing.
-    pub(super) fn set(&mut self, project: &Project) -> bool {
+    /// The reading ended with `project`; `true` if it says another thing. One that was `cut` is
+    /// repeated once: more would go on for ever where there is never enough time.
+    pub(super) fn set(&mut self, project: &Project, cut: bool) -> bool {
+        if cut && !self.again {
+            self.stale = true;
+            self.again = true;
+        }
         let changed = self.known != *project;
         if changed {
             self.known = project.clone();
@@ -133,8 +143,11 @@ mod tests {
         let mut pane = PaneProject::default();
         assert!(pane.is_stale());
         pane.reading();
-        assert!(pane.set(&project(r"C:\dev\app")));
-        assert!(!pane.set(&project(r"C:\dev\app")), "it says the same");
+        assert!(pane.set(&project(r"C:\dev\app"), false));
+        assert!(
+            !pane.set(&project(r"C:\dev\app"), false),
+            "it says the same"
+        );
         assert!(!pane.is_stale());
 
         pane.enter(Path::new(r"C:\dev\app\src"));
@@ -148,7 +161,7 @@ mod tests {
     #[test]
     fn the_bar_says_what_was_read() {
         let mut pane = PaneProject::default();
-        pane.set(&project(r"C:\dev\app"));
+        pane.set(&project(r"C:\dev\app"), false);
         let view = pane.view("~".to_owned());
         assert_eq!(view.folder, "~");
         assert_eq!(view.language, Some(LogoId::Rust));
@@ -160,7 +173,7 @@ mod tests {
             files: 1000,
             lines: None,
         });
-        pane.set(&part);
+        pane.set(&part, false);
         let files = 1000;
         let part = ChangesView { files, lines: None };
         assert_eq!(pane.view(String::new()).changes, Some(part));

@@ -55,7 +55,7 @@ impl Terminal {
         control = merge(control, self.on_branches());
         control = merge(control, self.on_usage());
         control = merge(control, self.on_project());
-        let working = self.working();
+        let working = self.tabs.working();
         let mut agents_changed = self.on_agent_results(Instant::now());
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
         while let Some(event) = self.inbox.pop_front() {
@@ -75,7 +75,7 @@ impl Terminal {
         if agents_changed {
             control = merge(control, self.redraw());
         }
-        if self.working() < working {
+        if self.tabs.ended_turn(&working) {
             self.refresh_usage();
             // It may have changed files.
             self.touch_projects();

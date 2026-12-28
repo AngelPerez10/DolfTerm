@@ -280,8 +280,8 @@ impl Terminal {
     }
 
     /// Gives the `dolf-deadline` thread the next deadline (an agent's, the search bar's, the
-    /// tooltip's or a project's), if it changed. After a wake the thread may have fired the one it had, so a
-    /// pending one is given again.
+    /// tooltip's or a project's), if it changed. After a wake the thread may have fired the one it
+    /// had, so a pending one is given again.
     pub(super) fn sync_deadline(&mut self, woke: bool) {
         let now = Instant::now();
         let agents =

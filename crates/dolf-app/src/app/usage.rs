@@ -27,7 +27,6 @@ use dolf_usage::{LocalClock, Roots, scan};
 use dolf_window::{Control, Waker};
 use tracing::{info, warn};
 
-use super::agents::Activity;
 use super::tabs::Tab;
 use super::{Shared, Terminal, lock};
 use crate::Options;
@@ -207,14 +206,6 @@ impl Terminal {
             view.set_data(reading.data, reading.source);
         }
         if shown { self.redraw() } else { Control::Idle }
-    }
-
-    /// How many panes have an agent at work.
-    pub(super) fn working(&self) -> usize {
-        self.tabs
-            .panes()
-            .filter(|p| p.agent.activity() == Activity::Working)
-            .count()
     }
 }
 

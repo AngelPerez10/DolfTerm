@@ -40,8 +40,8 @@ pub(crate) struct Shared {
     pub(super) procs: Mutex<procs::Found>,
     /// What the `dolf-search` worker found last, for the search bar.
     pub(super) found: Mutex<Option<search::Found>>,
-    /// What the last `dolf-project` thread read, for the bar over the terminal.
-    pub(super) project: Mutex<Option<project::Reading>>,
+    /// What the `dolf-project` threads read, for the bar over the terminal, in arrival order.
+    pub(super) projects: Mutex<Vec<project::Reading>>,
     /// What the last `dolf-usage` thread read for Agent usage.
     pub(super) usage: Mutex<Option<usage::Reading>>,
     /// The window closed: a `dolf-usage` thread still reading gives up.

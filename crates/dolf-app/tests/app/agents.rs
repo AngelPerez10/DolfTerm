@@ -87,14 +87,17 @@ fn fake_claude_with_osc_shows_working_then_done() {
     thread::sleep(Duration::from_millis(3000));
     let still = rows(&app, hwnd).unwrap();
     assert!(has_row(&still, 0, CLAUDE, "working"), "{still:?}");
+    let before = app.project_readings();
     let done = wait_rows(&app, hwnd, Duration::from_secs(6), |r| {
         has_row(r, 0, CLAUDE, "done")
     });
     assert!(done.is_ok(), "never done: {done:?}");
-    // The text after the OSC does not bring Working back.
+    // The text after the OSC does not bring Working back. The end of the turn reads the project
+    // again: the agent may have changed it.
     thread::sleep(Duration::from_millis(1500));
     let after = rows(&app, hwnd).unwrap();
     assert!(has_row(&after, 0, CLAUDE, "done"), "{after:?}");
+    assert!(app.project_readings() > before);
     keep_capture(&app, hwnd, "task-5-done.bmp");
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit().is_some());

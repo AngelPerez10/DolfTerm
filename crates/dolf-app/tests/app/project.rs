@@ -4,11 +4,12 @@
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use dolf_uiprobe as ui_probe;
 
-use super::common::Dolfterm;
+use super::common::{Dolfterm, SC_MINIMIZE, SC_RESTORE};
 use super::support::{changed_inside, keep_capture, wait_host_file, wait_shell_ready};
 
 /// Test command: write what is known of the project.
@@ -112,6 +113,29 @@ fn the_bar_follows_the_shell_and_what_its_commands_change() {
     app.close(hwnd);
 }
 
+/// Waits, without touching the app, until it read a project after the first `before`.
+#[track_caller]
+fn wait_reading(app: &Dolfterm, before: usize) {
+    let limit = Instant::now() + READ;
+    while app.project_readings() <= before {
+        assert!(Instant::now() < limit, "nothing was read");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Waits until nothing is left to read: the prompts of the shell were seen and read.
+fn wait_idle(app: &Dolfterm) -> usize {
+    let mut seen = app.project_readings();
+    loop {
+        thread::sleep(Duration::from_millis(1500));
+        let now = app.project_readings();
+        if now == seen {
+            return now;
+        }
+        seen = now;
+    }
+}
+
 #[test]
 fn coming_back_to_the_window_reads_again() {
     let app = Dolfterm::launch_with_test_host(None);
@@ -121,10 +145,39 @@ fn coming_back_to_the_window_reads_again() {
     repository(&app, &repo);
     app.type_text(hwnd, "cd demo\r");
     wait_project(&app, hwnd, CLEAN);
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    let before = wait_idle(&app);
+    let bar = app.chrome(hwnd, 1, true).project_bar;
+    let calm = Duration::from_millis(400);
+    let clean = app.wait_stable_capture(hwnd, calm, READ).unwrap();
     // An editor writes a file: nobody told the terminal.
     fs::write(repo.join("src/lib.rs"), "one\nthree\n").unwrap();
     ui_probe::post_focus(hwnd, app.pid).unwrap();
+    // It wakes by itself after the calm, and then draws what it read.
+    wait_reading(&app, before);
+    let limit = Instant::now() + READ;
+    let shot = || ui_probe::capture_client(hwnd, app.pid).unwrap();
+    while !changed_inside(hwnd, &clean, &shot(), bar) {
+        assert!(Instant::now() < limit, "the bar was not drawn again");
+        thread::sleep(Duration::from_millis(50));
+    }
     let changed = "files: 1, lines: Some(Lines { added: 0, removed: 1 })";
     wait_project(&app, hwnd, changed);
+    app.close(hwnd);
+}
+
+#[test]
+fn a_minimised_window_reads_when_it_is_seen_again() {
+    let app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let before = wait_idle(&app);
+    ui_probe::post_syscommand(hwnd, app.pid, SC_MINIMIZE).unwrap();
+    app.type_text(hwnd, "cd .\r");
+    // Ten times the calm.
+    thread::sleep(Duration::from_secs(3));
+    assert_eq!(app.project_readings(), before);
+    ui_probe::post_syscommand(hwnd, app.pid, SC_RESTORE).unwrap();
+    wait_reading(&app, before);
     app.close(hwnd);
 }
