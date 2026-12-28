@@ -80,7 +80,7 @@ fn it_says_only_what_is_known() {
     assert_eq!(said(changes(2, Some((0, 9)))), ["±2", "−9"]);
     // There may be more, also when none was found.
     assert_eq!(said(changes(1000, None)), ["±1000…"]);
-    assert_eq!(said(changes(0, None)), ["±0…"]);
+    assert_eq!(said(changes(0, None)), ["±…"]);
     // Out of a repository.
     let plain = ProjectView {
         folder: r"C:\Windows".to_owned(),

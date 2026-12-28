@@ -64,8 +64,13 @@ impl ChangesView {
     fn parts(self) -> Vec<(String, Color)> {
         let (added, removed) = self.lines.unwrap_or_default();
         let more = if self.lines.is_none() { "…" } else { "" };
+        // «±0…» would read as nothing.
+        let count = match self.files {
+            0 => String::new(),
+            files => files.to_string(),
+        };
         let files = (self.files > 0 || self.lines.is_none())
-            .then(|| (format!("±{}{more}", self.files), CHANGED_FILES));
+            .then(|| (format!("±{count}{more}"), CHANGED_FILES));
         let added = (added > 0).then(|| (format!("+{added}"), ADDED_LINES));
         let removed = (removed > 0).then(|| (format!("−{removed}"), REMOVED_LINES));
         [files, added, removed].into_iter().flatten().collect()

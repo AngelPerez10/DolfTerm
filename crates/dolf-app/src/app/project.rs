@@ -8,8 +8,10 @@
 //! - the window got the focus: the user may come from an editor.
 //!
 //! Nothing is read of a pane that is not seen, until it is, nor while nothing happens: no clock
-//! asks. The thread runs below the normal priority, hands its result over through
-//! [`Shared::project`] and ends. It is detached: a slow disk must not hold up closing the window.
+//! asks. The thread hands its result over through [`Shared::project`] and ends. It is detached: a
+//! slow disk must not hold up closing the window. Its priority is the normal one: below it, next to
+//! a build that keeps every core busy, a small repository would take all the time there is and
+//! come out half read.
 //!
 //! Only counts and milliseconds are logged, never a folder or a branch (D24).
 
@@ -132,7 +134,6 @@ fn spawn(
     let spawned = thread::Builder::new()
         .name("dolf-project".into())
         .spawn(move || {
-            dolf_platform::time::lower_thread_priority();
             let read = || dolf_project::read(&folder, &settings.find(), &Limits::default(), &stop);
             // The panic hook logs where.
             let project = catch_unwind(AssertUnwindSafe(read)).unwrap_or_default();

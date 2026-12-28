@@ -759,7 +759,7 @@ terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `
 - **Dibujo** (`dolf-ui/src/project_bar.rs`): si falta sitio se estrecha primero la rama y después
   la carpeta, que pierde los primeros nombres porque los últimos son los que dicen dónde está; si aún
   no basta, se quitan los cambios y al final la rama. Con un resultado parcial (§4.17) no hay líneas
-  y tras los archivos va «…»: hay al menos esos.
+  y tras los archivos va «…»: hay al menos esos (`±12…`, o `±…` si aún no se halló ninguno).
 - **Cuándo se lee** (D109, `dolf-app/src/app/project.rs`): cuando algo pudo cambiarlo. Es decir, la
   shell mostró un prompt o cambió de carpeta (§4.18), un agente terminó su turno, o la ventana
   recibió el foco, porque el usuario puede venir del editor. Sólo se lee lo del panel que se ve; los
@@ -767,8 +767,10 @@ terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `
 - **Con qué ritmo** (`project/schedule.rs`): 300 ms después del aviso, una lectura a la vez, y tras
   cada una un descanso de cuatro veces lo que tardó. Los avisos que lleguen mientras tanto no la
   retrasan. Si el usuario cambia de carpeta, la lectura en marcha se detiene.
-- **Hilo**: `dolf-project`, uno por lectura, con prioridad baja. Entrega por `Shared::project`, y
-  cerrar la ventana no lo espera. Los paneles de la misma carpeta comparten el resultado.
+- **Hilo**: `dolf-project`, uno por lectura. Entrega por `Shared::project`, y cerrar la ventana no lo
+  espera. Los paneles de la misma carpeta comparten el resultado. Su prioridad es la normal: con
+  todos los núcleos ocupados por una compilación, por debajo de ella agotaba los 2 s en un
+  repositorio pequeño (5 de 10 veces; con la normal, ninguna).
 - **Al cambiar de carpeta** dentro del mismo repositorio se conserva lo que se sabía hasta la lectura
   siguiente; fuera de él se borra al momento, para no mostrar la rama de otro proyecto.
 - **En los tests** la configuración de `git` del usuario no se lee (`UserFiles::in_folders`), y con
