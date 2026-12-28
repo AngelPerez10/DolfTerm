@@ -244,7 +244,7 @@ fn session_row_hit_returns_its_tab() {
     );
     assert_eq!(l.hit(&s, center(parts.folder)), Some(ChromeHit::Folder));
     assert_eq!(l.hit(&s, center(parts.search)), Some(ChromeHit::Search));
-    // The middle segment is Waiting: disabled, but it answers.
+    // The middle segment is Waiting: disabled, but its tooltip says why.
     assert_eq!(
         l.hit(&s, center(parts.segments)),
         Some(ChromeHit::Status(StatusFilter::Waiting))

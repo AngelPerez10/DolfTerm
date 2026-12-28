@@ -21,7 +21,7 @@ mod win32_keys;
 pub use chrome::{
     AGENTS, ChromeHit, ChromeLayout, ChromeState, FilterView, RowFilter, RowStatus, SessionRow,
     SidebarParts, SidebarView, StatusCounts, StatusFilter, TabKind, TabView, display_title,
-    draw_sidebar, draw_title_bar, group_rows, relative_age, tab_label,
+    draw_sidebar, draw_title_bar, draw_tooltip, group_rows, relative_age, tab_label,
 };
 pub use composition::{Composition, overlay_composition};
 pub use highlight::overlay_matches;

@@ -15,6 +15,7 @@ pub mod recorder;
 pub mod sidebar;
 pub mod theme;
 mod titlebar;
+mod tooltip;
 
 pub use filter::{FilterView, RowFilter, StatusCounts, StatusFilter};
 pub use layout::ChromeLayout;
@@ -23,6 +24,7 @@ pub use sidebar::{
     group_rows, relative_age,
 };
 pub use titlebar::{draw_title_bar, tab_label};
+pub use tooltip::draw_tooltip;
 
 use dolf_render::LogoId;
 use dolf_window::CaptionButton;

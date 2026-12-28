@@ -11,8 +11,8 @@
 //!   bounded `SessionManager::close_all` on a closer thread;
 //! - the `dolf-procs` worker ([`procs`]) looks for the agent under each session's shell when the
 //!   session shows activity, and the `dolf-deadline` thread ([`deadline`]) wakes the UI once at
-//!   the next deadline: an agent's (the calm, the check after it, the spinner's next frame) or
-//!   the search bar's next search. With nothing to wait for both block;
+//!   the next deadline: an agent's (the calm, the check after it, the spinner's next frame), a
+//!   tooltip's or the search bar's next search. With nothing to wait for both block;
 //! - the `dolf-search` worker ([`search`]) looks for the search bar's text in a session's history.
 //!   It starts with the first search and blocks when there is none.
 //!
@@ -53,6 +53,7 @@ use gfx::Gfx;
 use procs::ProcWorker;
 use search::{SearchBar, SearchWorker};
 use tabs::{Tab, TabId, Tabs};
+use tooltip::Tooltip;
 
 pub(crate) use shared::Shared;
 use shared::{lock, seen, with_session};
@@ -75,6 +76,8 @@ mod procs;
 mod search;
 
 mod tabs;
+
+mod tooltip;
 
 mod usage;
 
@@ -147,6 +150,8 @@ struct Terminal {
     search: Option<SearchBar>,
     /// The `dolf-search` worker, started on the first search.
     search_worker: Option<SearchWorker>,
+    /// The tooltip of the button under the pointer.
+    tooltip: Tooltip,
     /// The `dolf-procs` worker: which agent runs under each session's shell.
     procs: ProcWorker,
     /// The `dolf-deadline` thread: wakes the UI at `deadline_set`.

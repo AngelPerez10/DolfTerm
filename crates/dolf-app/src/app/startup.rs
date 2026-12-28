@@ -25,6 +25,7 @@ use super::gfx::Gfx;
 use super::procs::ProcWorker;
 use super::shared::{Shared, lock};
 use super::tabs::{Tab, Tabs};
+use super::tooltip::Tooltip;
 use super::{FALLBACK_GRID, Terminal, tabs, usage, views};
 use crate::Options;
 use crate::host::{Host, RealHost};
@@ -155,6 +156,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         fields: Fields::default(),
         search: None,
         search_worker: None,
+        tooltip: Tooltip::default(),
         procs,
         deadlines,
         deadline_set: None,

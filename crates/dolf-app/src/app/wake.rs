@@ -69,6 +69,7 @@ impl Terminal {
         }
         let now = Instant::now();
         control = merge(control, self.on_search_wake(now));
+        agents_changed |= self.tooltip.on_clock(now);
         agents_changed |= self.on_agent_clock(now);
         if agents_changed {
             control = merge(control, self.redraw());

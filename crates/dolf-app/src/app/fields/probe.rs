@@ -1,16 +1,27 @@
-//! The test command of the fields (debug builds with `--test-host-dir` only), for the end-to-end
-//! tests: 13 writes their state.
+//! The test commands of the fields and the tooltips (debug builds with `--test-host-dir` only),
+//! for the end-to-end tests: 13 writes their state and 14 rests the pointer on `+`.
 
+use dolf_ui::ChromeHit;
 use dolf_window::Control;
 use tracing::debug;
 
 use super::FieldId;
 use crate::app::Terminal;
 use crate::app::tabs::Tab;
+use crate::app::tooltip::TipTarget;
 
 impl Terminal {
-    pub(in crate::app) fn on_field_test_command(&mut self) -> Control {
-        self.dump_fields();
+    pub(in crate::app) fn on_field_test_command(&mut self, code: u32) -> Control {
+        match code {
+            13 => self.dump_fields(),
+            // A posted move does not do: Windows answers it with a `WM_MOUSELEAVE`, since the
+            // real pointer is elsewhere.
+            14 => {
+                self.tooltip_move(None, (0, 0));
+                self.tooltip_move(Some(TipTarget::Chrome(ChromeHit::NewTab)), (0, 0));
+            }
+            _ => {}
+        }
         self.pending_frame()
     }
 
@@ -31,13 +42,14 @@ impl Terminal {
         let prompt = self.tabs.active().and_then(Tab::new_session);
         let text = format!(
             "focus={focus} search={} pattern={} current={current} matches={matches} offset={} \
-             sidebar={} rows={} prompt={}\n",
+             sidebar={} rows={} prompt={} tip={}\n",
             u8::from(bar.is_some()),
             bar.map_or(0, |b| b.field.text().chars().count()),
             self.with_terminal(|t| t.display_offset()).unwrap_or(0),
             self.fields.sidebar.text().chars().count(),
             self.chrome_state().sidebar.rows.len(),
             prompt.map_or(0, |v| v.prompt.text().chars().count()),
+            u8::from(self.tip().is_some()),
         );
         // Written whole, then renamed, so a reader never sees half of it.
         let tmp = dir.join("fields.txt.tmp");

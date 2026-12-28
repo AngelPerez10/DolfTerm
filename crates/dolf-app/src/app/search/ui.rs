@@ -11,6 +11,7 @@ use tracing::{debug, warn};
 
 use super::{Reason, SearchBar, SearchWorker, Step};
 use crate::app::fields::{FieldId, Focus};
+use crate::app::tooltip::TipTarget;
 use crate::app::{Terminal, lock, with_session};
 use crate::host::chrome_click_accepted;
 
@@ -241,7 +242,7 @@ impl Terminal {
     ) -> Option<Control> {
         let hit = self.search_layout()?.hit(p);
         match *event {
-            WindowEvent::MouseMove { .. } => self.move_over_bar(hit),
+            WindowEvent::MouseMove { x, y, .. } => self.move_over_bar(hit, (x, y)),
             WindowEvent::MouseDown {
                 button,
                 mods,
@@ -284,9 +285,9 @@ impl Terminal {
         }
     }
 
-    /// The pointer moved over `hit` of the bar: its buttons light up, and nothing under it does.
-    /// Off the bar, `None`, unless one of its buttons is held.
-    fn move_over_bar(&mut self, hit: Option<SearchHit>) -> Option<Control> {
+    /// The pointer moved to `at`, over `hit` of the bar: its buttons light up, and nothing under
+    /// it does. Off the bar, `None`, unless one of its buttons is held.
+    fn move_over_bar(&mut self, hit: Option<SearchHit>, at: (i32, i32)) -> Option<Control> {
         let button = hit.filter(|h| !matches!(h, SearchHit::Field | SearchHit::Bar));
         let bar = self.search.as_mut()?;
         self.needs_frame |= std::mem::replace(&mut bar.hover, button) != button;
@@ -295,6 +296,7 @@ impl Terminal {
         }
         self.needs_frame |= self.chrome.on_move(true, None).redraw;
         self.needs_frame |= self.view_pointer_left();
+        self.tooltip_move(button.map(TipTarget::Search), at);
         Some(self.pending_frame())
     }
 

@@ -1,4 +1,4 @@
-//! The state of the text fields of a launched app, and the shell and capture
+//! The state of the text fields and the tooltip of a launched app, and the shell and capture
 //! helpers of their tests.
 
 use std::collections::HashMap;
@@ -11,9 +11,11 @@ use dolf_uiprobe as ui_probe;
 
 use super::{Dolfterm, VK_RETURN};
 
-/// Test commands: open the search bar, and write the state of the fields.
+/// Test commands: open the search bar, write the state of the fields, and rest the pointer on
+/// the `+` button.
 pub(crate) const FIND: u32 = 12;
 const DUMP_FIELDS: u32 = 13;
+pub(crate) const REST_ON_PLUS: u32 = 14;
 
 pub(crate) const VK_F3: u16 = 0x72;
 

@@ -207,8 +207,8 @@ impl ChromeLayout {
         sidebar::hit(self, state, p)
     }
 
-    /// The rectangle of the button `hit`, while `active` is the active
-    /// tab. Only the buttons that do something or say why not answer.
+    /// The rectangle of the button `hit`, where its tooltip goes, while `active` is the active
+    /// tab. Only the buttons that have a tooltip answer.
     #[must_use]
     pub fn button_rect(&self, hit: ChromeHit, active: usize) -> Option<RectF> {
         match hit {

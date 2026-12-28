@@ -255,14 +255,17 @@ impl Terminal {
         }
     }
 
-    /// Gives the `dolf-deadline` thread the next deadline (an agent's or the search bar's), if
-    /// it changed. After a wake the thread may have fired the one it had, so a pending one is
-    /// given again.
+    /// Gives the `dolf-deadline` thread the next deadline (an agent's, the search bar's or the
+    /// tooltip's), if it changed. After a wake the thread may have fired the one it had, so a
+    /// pending one is given again.
     pub(super) fn sync_deadline(&mut self, woke: bool) {
         let now = Instant::now();
         let agents =
             agents::next_deadline(self.tabs.panes().map(|t| &t.agent), self.spinner_due(now));
-        let next = [agents, self.search_due(now)].into_iter().flatten().min();
+        let next = [agents, self.search_due(now), self.tooltip.due()]
+            .into_iter()
+            .flatten()
+            .min();
         if next != self.deadline_set || (woke && next.is_some()) {
             self.deadlines.set(next);
             self.deadline_set = next;

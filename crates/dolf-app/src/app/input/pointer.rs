@@ -14,6 +14,7 @@ use tracing::debug;
 use crate::app::agents::InputKind;
 use crate::app::chrome::Chrome;
 use crate::app::tabs::{SEPARATOR_PX, Tab, TerminalTab};
+use crate::app::tooltip::TipTarget;
 use crate::app::{Terminal, merge};
 use crate::host::{chrome_click_accepted, right_click_accepted};
 
@@ -132,6 +133,10 @@ impl Terminal {
         if self.separator_drag.is_some() {
             return self.separator_pointer(window, event, (x, y));
         }
+        let moved = matches!(event, WindowEvent::MouseMove { .. });
+        if !moved {
+            self.needs_frame |= self.tooltip.cancel();
+        }
         if let Some(control) = self.on_field_pointer(window, event, (x, y)) {
             return control;
         }
@@ -168,6 +173,9 @@ impl Terminal {
             let state = self.chrome_state();
             self.chrome.hit_at(&state, x, y)
         };
+        if moved {
+            self.tooltip_move(hit.map(TipTarget::Chrome), (x, y));
+        }
         let routed = match *event {
             WindowEvent::MouseDown { button, .. } => self.chrome.on_down(button, in_pane, hit),
             WindowEvent::MouseUp { button, .. } => self.chrome.on_up(button, in_pane, hit),

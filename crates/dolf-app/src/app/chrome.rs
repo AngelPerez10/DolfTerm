@@ -15,8 +15,8 @@
 //! that pane (`ChromeHit::SessionRow` carries the tab and the pane).
 //!
 //! The hover redraws only when it changes, and the disabled targets (activity, globe, folder,
-//! Waiting) and the search box never count as a hover, so passing over them draws nothing.
-//! The Agent usage icon opens or activates the one Agent usage tab.
+//! Waiting) and the search box never count as a hover, so passing over them draws nothing but
+//! their tooltip. The Agent usage icon opens or activates the one Agent usage tab.
 //!
 //! Titles and folder names are drawn, never logged (S17).
 

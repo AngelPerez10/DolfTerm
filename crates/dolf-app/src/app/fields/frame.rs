@@ -1,10 +1,10 @@
-//! What a frame draws of the fields and over the panes (the search bar), and where it
-//! drew them, kept for the pointer and the IME.
+//! What a frame draws of the fields and over the panes (the search bar and the tooltip), and
+//! where it drew them, kept for the pointer and the IME.
 
 use dolf_render::Canvas;
 use dolf_ui::{
     ChromeLayout, ChromeState, FieldLayout, FieldView, SearchBarLayout, SearchBarView, TextField,
-    draw_search_bar, draw_sidebar, draw_title_bar,
+    draw_search_bar, draw_sidebar, draw_title_bar, draw_tooltip,
 };
 use dolf_window::Window;
 
@@ -12,6 +12,7 @@ use super::{FieldId, Fields};
 use crate::app::Terminal;
 use crate::app::search::SearchBar;
 use crate::app::tabs::Tab;
+use crate::app::tooltip::Tip;
 
 /// What is drawn over the panes and which field shows its caret, taken before the frame.
 #[derive(Debug)]
@@ -23,6 +24,7 @@ pub(crate) struct Overlay {
     focused: Option<FieldId>,
     /// The bar's place and its count.
     bar: Option<(SearchBarLayout, String)>,
+    tip: Option<Tip>,
 }
 
 /// The fields as a frame drew them.
@@ -48,7 +50,7 @@ impl Overlay {
         }
     }
 
-    /// Draws what goes over the panes or the view: the search bar and the chrome.
+    /// Draws what goes over the panes or the view: the search bar, the chrome and the tooltip.
     /// The fields drawn are kept in `laid`.
     pub(crate) fn draw(
         &self,
@@ -65,6 +67,9 @@ impl Overlay {
             let last = fields.sidebar_laid.as_ref();
             let filter = self.view(FieldId::Sidebar, &fields.sidebar, last);
             laid.sidebar = draw_sidebar(c, layout, state, &filter);
+        }
+        if let Some(tip) = &self.tip {
+            draw_tooltip(c, layout.client, tip.anchor, tip.name, tip.detail);
         }
     }
 
@@ -88,6 +93,7 @@ impl Terminal {
             pane_focused: self.focused && self.content_focused(),
             focused: self.focused_field().filter(|_| self.focused),
             bar: self.search_layout().zip(self.search.as_ref().map(count)),
+            tip: self.tip(),
         }
     }
 

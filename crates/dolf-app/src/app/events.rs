@@ -293,12 +293,14 @@ impl Terminal {
             WindowEvent::ImeCommit(text) => self.on_ime_commit(&text),
             WindowEvent::ImeEnd => self.end_composition(),
             WindowEvent::MouseLeave => {
+                self.tooltip_leave(false);
                 self.leave_bar();
                 let changed = self.chrome.on_leave().redraw;
                 let view = self.view_pointer_left();
                 self.chrome_changed(changed || view)
             }
             WindowEvent::CaptionHover(button) => {
+                self.tooltip_caption(button);
                 let changed = self.chrome.on_caption_hover(button);
                 self.chrome_changed(changed)
             }

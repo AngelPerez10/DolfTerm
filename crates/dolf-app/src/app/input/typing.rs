@@ -51,6 +51,7 @@ impl Terminal {
     /// A key-down: a shortcut runs first, in both keyboard modes; any other key goes to the
     /// session.
     pub(in crate::app) fn on_key(&mut self, window: &Window, key: &KeyInput) -> Control {
+        self.needs_frame |= self.tooltip.cancel();
         if let Some(control) = self.on_field_key(window, key) {
             return control;
         }

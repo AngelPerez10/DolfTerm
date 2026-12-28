@@ -92,6 +92,7 @@ impl Terminal {
             self.end_separator_drag(window);
             self.cancel_field_press();
             self.end_field_composition();
+            self.tooltip.cancel();
             if let Some(tab) = self.tabs.focused_pane_mut() {
                 tab.keyboard.reset();
             }

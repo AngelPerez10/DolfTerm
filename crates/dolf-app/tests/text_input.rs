@@ -1,4 +1,5 @@
-//! End-to-end tests of the other text fields: New session's prompt and the sidebar's search.
+//! End-to-end tests of the other text fields (New session's prompt and the sidebar's search) and
+//! of the tooltips.
 #![cfg(debug_assertions)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -6,7 +7,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::fields::SHELL_START;
+use common::fields::{REST_ON_PLUS, SHELL_START};
 use common::{Dolfterm, NEW_TAB, VK_ESCAPE, tab_title};
 use dolf_ui::{ChromeHit, StatusFilter};
 use dolf_uiprobe as ui_probe;
@@ -85,5 +86,19 @@ fn the_sidebar_search_filters_and_gives_the_keys_back() {
     app.wait_fields(hwnd, "`/` did not give it the focus", |f| {
         f.focus() == "sidebar" && f.num("sidebar") == 0
     });
+    app.close(hwnd);
+}
+
+#[test]
+fn a_tooltip_shows_after_the_pointer_rests() {
+    let app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.ready_window();
+    let rest = || app.tab_command(hwnd, REST_ON_PLUS);
+    app.act_focused(hwnd, "no tooltip", rest, |f| f.num("tip") == 1);
+    app.keep_capture(hwnd, "tooltip.bmp");
+    // A key hides it.
+    app.type_text(hwnd, "x");
+    ui_probe::post_key(hwnd, app.pid, VK_ESCAPE).unwrap();
+    app.wait_fields(hwnd, "the tooltip stayed", |f| f.num("tip") == 0);
     app.close(hwnd);
 }
