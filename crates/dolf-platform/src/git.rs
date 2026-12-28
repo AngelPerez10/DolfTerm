@@ -1,6 +1,7 @@
 //! Bounded, process-free reader of the current git branch (security rule S23).
 
 use crate::fsutil::read_bounded;
+use crate::links;
 use std::path::{Component, Path, PathBuf, Prefix};
 
 /// Maximum bytes read from `HEAD` or from a `.git` indirection file.
@@ -40,7 +41,8 @@ pub fn is_on_drive(path: &Path) -> bool {
 ///
 /// Other reparse points, such as `OneDrive`'s cloud files, redirect to no other path and are
 /// read as usual. Only the last component is checked: a link among the ancestors of `path` is
-/// still followed, and so is one swapped in between this check and the open (see D61).
+/// still followed (for a `gitdir:` target, [`links::is_free_of_links`] looks at them first), and
+/// so is one swapped in between this check and the open (see D61).
 fn not_link(path: &Path) -> Option<std::fs::Metadata> {
     let meta = std::fs::symlink_metadata(path).ok()?;
     (!meta.file_type().is_symlink()).then_some(meta)
@@ -48,7 +50,8 @@ fn not_link(path: &Path) -> Option<std::fs::Metadata> {
 
 /// Resolves the git directory of `folder`: `.git` itself when it is a folder, or the target of its
 /// `gitdir:` line when it is a file (exactly one indirection, absolute result required). The
-/// folder, `.git` and the `gitdir:` target must not be links.
+/// folder, `.git`, the `gitdir:` target and the folders on the way to it must not be links; those
+/// on the way to `folder` itself are not looked at.
 #[must_use]
 pub fn git_dir(folder: &Path) -> Option<PathBuf> {
     if !not_link(folder)?.is_dir() {
@@ -63,23 +66,23 @@ pub fn git_dir(folder: &Path) -> Option<PathBuf> {
         return None;
     }
     let text = read_bounded(&dot_git, GIT_HEAD_MAX_BYTES).ok()??;
+    let target = target_of(folder, &text)?;
+    if !links::is_free_of_links(&target, folder) {
+        return None;
+    }
+    not_link(&target)?.is_dir().then_some(target)
+}
+
+/// Where the text of the `.git` file of `folder` leads, if that is on a drive. Nothing is opened.
+fn target_of(folder: &Path, text: &str) -> Option<PathBuf> {
     let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
     if target.is_empty() {
         return None;
     }
     // A relative target with `..` reaching another local HEAD is deliberate (worktrees and
     // submodules); it only discloses a sanitised branch name.
-    let target = Path::new(target);
-    let resolved = if target.is_absolute() {
-        target.to_path_buf()
-    } else {
-        folder.join(target)
-    };
-    // Only local drive-letter targets are ever opened.
-    if !is_on_drive(&resolved) {
-        return None;
-    }
-    not_link(&resolved)?.is_dir().then_some(resolved)
+    let target = std::path::absolute(folder.join(target)).ok()?;
+    is_on_drive(&target).then_some(target)
 }
 
 fn sanitise(raw: &str) -> Option<String> {
@@ -188,6 +191,24 @@ mod tests {
     }
 
     #[test]
+    fn a_target_out_of_a_drive_is_refused_before_it_is_looked_at() {
+        let of = |target: &str| target_of(Path::new(r"C:\repo"), &format!("gitdir: {target}\n"));
+        assert_eq!(of("../other/.git"), Some(r"C:\other\.git".into()));
+        assert_eq!(of("D:/other/.git"), Some(r"D:\other\.git".into()));
+        for target in [
+            "",
+            r"\\attacker\share",
+            "//attacker/share",
+            r"\\?\UNC\srv\share",
+            r"\\.\pipe\x",
+            r"\\.\C:\other\.git",
+            r"\\?\GLOBALROOT\Device\X",
+        ] {
+            assert_eq!(of(target), None, "{target}");
+        }
+    }
+
+    #[test]
     fn gitdir_rejects_unc_and_device_targets() {
         for target in [
             r"\\attacker\share",
@@ -246,6 +267,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(branch_of(&wt), None, "gitdir junction followed");
+
+        // A folder on the way to the target is a junction.
+        let through = format!("gitdir: {}\n", linked_folder.join(".git").display());
+        std::fs::write(wt.join(".git"), through).unwrap();
+        assert_eq!(branch_of(&wt), None, "junction on the way followed");
+        // Whoever works below that junction is already past it.
+        std::fs::create_dir(repo.join("sub")).unwrap();
+        std::fs::write(repo.join("sub/.git"), "gitdir: ../.git\n").unwrap();
+        let inside = branch_of(&linked_folder.join("sub"));
+        assert_eq!(inside.as_deref(), Some("main"));
 
         // `HEAD` (or a `.git` file) as a file symlink needs Developer Mode or admin rights:
         // checked only where the system lets the test create one.
