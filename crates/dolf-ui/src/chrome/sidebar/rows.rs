@@ -30,9 +30,12 @@ pub fn group_rows(rows: &[SessionRow]) -> Vec<(String, Vec<usize>)> {
 }
 
 fn same_folder(a: &str, b: &str) -> bool {
-    a.chars()
-        .flat_map(char::to_lowercase)
-        .eq(b.chars().flat_map(char::to_lowercase))
+    folded(a).eq(folded(b))
+}
+
+/// What two names of the same folder have in common: Windows does not mind the case.
+pub(in crate::chrome) fn folded(name: &str) -> impl Iterator<Item = char> {
+    name.chars().flat_map(char::to_lowercase)
 }
 
 /// How long ago something happened: `now` under a minute, then whole minutes, hours and days.
@@ -60,7 +63,7 @@ pub(in crate::chrome) enum ListItem {
 }
 
 /// The groups of the rows whose tab exists in `s`.
-pub(super) fn live_groups(s: &ChromeState) -> Vec<(String, Vec<usize>)> {
+pub(in crate::chrome) fn live_groups(s: &ChromeState) -> Vec<(String, Vec<usize>)> {
     let mut groups = group_rows(&s.sidebar.rows);
     for (_, members) in &mut groups {
         members.retain(|&i| s.sidebar.rows[i].tab < s.tabs.len());

@@ -1,10 +1,13 @@
 //! Agent usage: the data model, the summaries the view shows, number formatting, and the
-//! layout and drawing of the view.
+//! layout, drawing and accessibility tree of the view.
 
+mod access;
+mod cards;
 mod draw;
 mod format;
 mod layout;
 mod model;
+mod texts;
 
 // S24: never compiled into a release build, even with the feature on.
 #[cfg(any(test, all(feature = "usage-fixture", debug_assertions)))]
@@ -12,6 +15,7 @@ mod fixture;
 #[cfg(test)]
 mod tests;
 
+pub use access::UsageAccess;
 pub use draw::draw_usage;
 // S24: never compiled into a release build, even with the feature on.
 #[cfg(any(test, all(feature = "usage-fixture", debug_assertions)))]

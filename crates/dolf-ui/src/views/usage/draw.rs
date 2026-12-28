@@ -14,7 +14,6 @@ mod tokens;
 
 use dolf_render::{Align, Canvas, RectF, TextStyle};
 
-use super::format::format_count;
 use super::layout::{UsageHit, UsageLayout, UsageViewState, visible};
 use super::model::{UsageData, UsageSummary};
 use crate::chrome::theme::{SEARCH_BORDER, TEXT_SECONDARY};
@@ -26,8 +25,6 @@ use kpi::draw_kpis;
 use limits::draw_limits;
 use models::{draw_models, draw_tooltip};
 use tokens::draw_tokens;
-
-const DASH: &str = "\u{2014}";
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> RectF {
     RectF { x, y, w, h }
@@ -46,17 +43,6 @@ fn ratio(v: u64, max: u64) -> f32 {
 #[allow(clippy::cast_precision_loss)]
 fn count(n: usize) -> f32 {
     n as f32
-}
-
-fn plural(n: usize, one: &str, many: &str) -> String {
-    if n == 1 {
-        format!("1 {one}")
-    } else {
-        format!(
-            "{} {many}",
-            format_count(u64::try_from(n).unwrap_or(u64::MAX))
-        )
-    }
 }
 
 fn lit(st: &UsageViewState, h: UsageHit) -> bool {

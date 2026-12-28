@@ -7,13 +7,14 @@ use super::rows::{
     ROW_RADIUS, agent_columns, draw_bar, draw_columns_head, draw_name, draw_skeleton_row,
     draw_values,
 };
-use super::{DASH, draw_head, lit, plural, ratio, rect};
+use super::{draw_head, lit, ratio, rect};
 use crate::chrome::theme::{AGENT_BAR, MINI_BAR, ROW_HOVER, TEXT, TEXT_SECONDARY};
 use crate::views::usage::format::{format_cost, format_duration, format_tokens};
 use crate::views::usage::layout::{
     AGENT_ROW_H, HEAD_H, UsageHit, UsageLayout, UsageViewState, visible,
 };
 use crate::views::usage::model::{UsageData, UsageSummary};
+use crate::views::usage::texts;
 
 pub(super) fn draw_agents(
     c: &mut Clip<'_>,
@@ -23,12 +24,8 @@ pub(super) fn draw_agents(
     st: &UsageViewState,
 ) {
     let pane = lay.pane;
-    let summary = if st.empty {
-        DASH.to_owned()
-    } else {
-        plural(sum.agents.len(), "agent", "agents")
-    };
-    draw_head(c, lay.agents.head, "AGENTS", &summary);
+    let summary = texts::agents_summary(sum, st.empty);
+    draw_head(c, lay.agents.head, texts::AGENTS, &summary);
     let b = lay.agents.body;
     let head_row = rect(b.x, b.y, b.w, HEAD_H);
     draw_columns_head(c, head_row, &agent_columns(head_row), "time");
@@ -70,7 +67,7 @@ pub(super) fn draw_agents(
     if !st.empty && visible(pane, note) {
         c.text(
             rect(note.x + 8.0, note.y, (note.w - 8.0).max(0.0), note.h),
-            "click one to see only its usage",
+            texts::AGENTS_NOTE,
             TextStyle::Small,
             TEXT_SECONDARY,
             Align::Start,

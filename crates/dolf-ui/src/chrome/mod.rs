@@ -7,9 +7,11 @@
 //!
 //! Tab titles are drawn, never logged (S17).
 
+mod access;
 pub(crate) mod draw;
 mod filter;
 mod layout;
+mod names;
 #[cfg(any(test, feature = "test-support"))]
 pub mod recorder;
 pub mod sidebar;
@@ -17,8 +19,10 @@ pub mod theme;
 mod titlebar;
 mod tooltip;
 
+pub use access::ChromeAccess;
 pub use filter::{FilterView, RowFilter, StatusCounts, StatusFilter};
 pub use layout::ChromeLayout;
+pub use names::{ChromeNow, chrome_name};
 pub use sidebar::{
     AGENTS, RowStatus, SessionRow, SidebarParts, SidebarView, display_title, draw_sidebar,
     group_rows, relative_age,

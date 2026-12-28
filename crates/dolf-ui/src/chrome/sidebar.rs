@@ -31,11 +31,13 @@ pub use controls::{CONTROL_RADIUS, SEGMENT_PAD, SEGMENT_RADIUS};
 use controls::{draw_folder_button, draw_footer, draw_new_session};
 use list::draw_list;
 pub use list::{LOGO, ROW_AGE_PAD, ROW_LOGO_X, ROW_RADIUS, ROW_TITLE_GAP, ROW_TITLE_X};
+pub(super) use list::{NOTHING_RUNS, is_active, status_label};
 pub(super) use parts::hit;
 pub use parts::{
     AGENT_STRIDE, ARCHIVED_FROM_BOTTOM, BUTTON_GAP, BUTTON_H, CONTROL_GAP, FIELD_H, FOLDER_W,
     FOOTER_H, SidebarParts, TOP_GAP,
 };
+pub(super) use rows::{ListItem, folded, list_items, live_groups};
 pub use rows::{display_title, group_rows, relative_age};
 pub use status::{SPINNER_DOTS, STATUS, STATUS_OFFSET};
 

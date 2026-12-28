@@ -3,18 +3,19 @@
 use dolf_render::{Align, Canvas, TextStyle};
 
 use super::clip::Clip;
-use super::providers::{draw_providers, provider_color, provider_logo, provider_name};
+use super::providers::{draw_providers, provider_color, provider_logo};
 use super::rows::{
     ROW_RADIUS, draw_bar, draw_columns_head, draw_name, draw_skeleton_row, draw_values,
     model_columns,
 };
-use super::{DASH, draw_head, lit, plural, ratio, rect};
+use super::{draw_head, lit, ratio, rect};
 use crate::chrome::theme::{ROW_HOVER, TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE};
 use crate::views::usage::format::{format_cost, format_count, format_tokens};
 use crate::views::usage::layout::{
     MODEL_COLUMNS_Y, MODEL_ROW_H, UsageHit, UsageLayout, UsageViewState, visible,
 };
 use crate::views::usage::model::{UsageData, UsageSummary};
+use crate::views::usage::texts;
 
 const TOOLTIP_RADIUS: f32 = 8.0;
 
@@ -27,12 +28,8 @@ pub(super) fn draw_models(
 ) {
     let pane = lay.pane;
     let empty = st.empty;
-    let summary = if empty {
-        DASH.to_owned()
-    } else {
-        plural(sum.models.len(), "model", "models")
-    };
-    draw_head(c, lay.models.head, "MODELS", &summary);
+    let summary = texts::models_summary(sum, empty);
+    draw_head(c, lay.models.head, texts::MODELS, &summary);
     let b = lay.models.body;
 
     draw_providers(c, b, sum, empty);
@@ -90,10 +87,7 @@ pub(super) fn draw_models(
         let name = model_columns(lay.more).name;
         c.text(
             rect(name.x + 26.0, name.y, (lay.more.w - 34.0).max(0.0), name.h),
-            &format!(
-                "{} more",
-                format_count(u64::try_from(more).unwrap_or(u64::MAX))
-            ),
+            &texts::more(more),
             TextStyle::Small,
             TEXT_SECONDARY,
             Align::Start,
@@ -127,14 +121,7 @@ pub(super) fn draw_tooltip(
     ) else {
         return;
     };
-    let line1 = format!("{name} \u{b7} {}", provider_name(*provider));
-    let line2 = format!(
-        "input {} \u{b7} output {} \u{b7} {} \u{b7} {} tasks",
-        format_tokens(line.input),
-        format_tokens(line.output),
-        format_cost(line.cost),
-        format_count(line.tasks)
-    );
+    let [line1, line2] = texts::model_lines(name, *provider, line);
     let text_w = c
         .measure(&line1, TextStyle::BodySemi)
         .max(c.measure(&line2, TextStyle::Small));

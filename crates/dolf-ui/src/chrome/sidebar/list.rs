@@ -9,6 +9,12 @@ use super::{RowStatus, SessionRow};
 use crate::chrome::theme::{BG, DONE_GREEN, ICON, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY};
 use crate::chrome::{ChromeHit, ChromeState, filter};
 
+/// What the list says without sessions.
+pub(in crate::chrome) const NOTHING_RUNS: [&str; 2] = [
+    "No agents running",
+    "Start Claude Code, Codex, Gemini\u{2026} in any tab",
+];
+
 /// Corner radius of the row fills.
 pub const ROW_RADIUS: f32 = 8.0;
 
@@ -68,8 +74,17 @@ pub(super) fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeStat
 }
 
 /// Whether `row` is the row of the active tab's focused pane.
-pub(super) fn is_active(s: &ChromeState, row: &SessionRow) -> bool {
+pub(in crate::chrome) fn is_active(s: &ChromeState, row: &SessionRow) -> bool {
     row.tab == s.active && row.focused
+}
+
+/// What a row says under its title.
+pub(in crate::chrome) fn status_label(status: RowStatus) -> Option<&'static str> {
+    match status {
+        RowStatus::None => None,
+        RowStatus::Working { .. } => Some("Working"),
+        RowStatus::Done => Some("Done"),
+    }
 }
 
 fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
@@ -128,13 +143,8 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         w: (age_x - ROW_TITLE_GAP - r.x - ROW_TITLE_X).max(0.0),
         ..r
     };
-    let subtitle = match view.status {
-        RowStatus::None => None,
-        RowStatus::Working { .. } => Some(("Working", TEXT_SECONDARY)),
-        RowStatus::Done => Some(("Done", DONE_GREEN)),
-    };
     let title = display_title(&view.title, view.logo != LogoId::Terminal);
-    let Some((label, label_color)) = subtitle else {
+    let Some(label) = status_label(view.status) else {
         c.text(column, title, TextStyle::Body, fg, Align::Start);
         return;
     };
@@ -157,7 +167,11 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         },
         label,
         TextStyle::Small,
-        label_color,
+        if view.status == RowStatus::Done {
+            DONE_GREEN
+        } else {
+            TEXT_SECONDARY
+        },
         Align::Start,
     );
 }
@@ -172,14 +186,14 @@ fn draw_empty(c: &mut dyn Canvas, list: RectF) {
     };
     c.text(
         line(mid - 10.0),
-        "No agents running",
+        NOTHING_RUNS[0],
         TextStyle::BodyMed,
         TEXT,
         Align::Center,
     );
     c.text(
         line(mid + 10.0),
-        "Start Claude Code, Codex, Gemini\u{2026} in any tab",
+        NOTHING_RUNS[1],
         TextStyle::Small,
         TEXT_SECONDARY,
         Align::Center,

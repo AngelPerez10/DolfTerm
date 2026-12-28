@@ -3,6 +3,7 @@
 //!
 //! Security rule S27: the pattern is drawn, never logged.
 
+mod access;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +15,11 @@ use crate::chrome::theme::{
     SURFACE_3, TEXT, TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
+
+pub use access::search_name;
+
+/// What the text says while it is empty.
+const PLACEHOLDER: &str = "Find";
 
 /// Widest the bar gets, and its height.
 const BAR_W: f32 = 380.0;
@@ -159,7 +165,7 @@ pub fn draw_search_bar(
 ) -> FieldLayout {
     c.fill_round_rect(l.bar, RADIUS, SURFACE_2);
     c.stroke_round_rect(l.bar, RADIUS, 1.0, BAR_BORDER);
-    let laid = v.field.draw(c, l.field, TextStyle::Body, "Find");
+    let laid = v.field.draw(c, l.field, TextStyle::Body, PLACEHOLDER);
     if l.count.w > 0.0 && !v.count.is_empty() {
         c.text(
             l.count,

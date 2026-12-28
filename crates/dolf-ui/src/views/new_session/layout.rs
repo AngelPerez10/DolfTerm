@@ -3,7 +3,10 @@
 use dolf_render::{Canvas, RectF, TextStyle};
 
 use super::menu::{Menu, rows};
-use super::{LOGO, NewSessionHit, NewSessionModel, PROMPT_PAD, Permissions, ROW_H, rect};
+use super::{
+    LOGO, MODEL, NewSessionHit, NewSessionModel, OPEN_TERMINAL, PROMPT_PAD, Permissions, ROW_H,
+    rect,
+};
 
 const MAX_COLUMN_W: f32 = 720.0;
 const SIDE_MARGIN: f32 = 32.0;
@@ -20,6 +23,8 @@ pub(super) const AGENT_CHROME_W: f32 = SELECTOR_CHROME_W + LOGO + 6.0;
 
 #[derive(Debug, Clone)]
 pub struct NewSessionLayout {
+    /// The whole view.
+    pub pane: RectF,
     pub column: RectF,
     pub folder: RectF,
     pub branch: Option<RectF>,
@@ -53,7 +58,7 @@ impl NewSessionLayout {
         let column = rect(left, top, col_w, ROW_H + GAP + PROMPT_H + GAP + ROW_H);
 
         // Top line: Open terminal on the right, folder and branch share the rest.
-        let open_w = (c.measure("Open terminal", TextStyle::BodySemi) + 32.0).min(col_w);
+        let open_w = (c.measure(OPEN_TERMINAL, TextStyle::BodySemi) + 32.0).min(col_w);
         let open_terminal = rect(left + col_w - open_w, top, open_w, ROW_H);
         let room = (open_terminal.x - GAP - left).max(0.0);
         let chrome_w = 8.0 + LOGO + 6.0 + 8.0;
@@ -78,7 +83,7 @@ impl NewSessionLayout {
         // Permissions, then shrink the agent selector (its name is trimmed by `Canvas::text`).
         let name_w = c.measure(m.agent_name(), TextStyle::Body);
         let agent_full = AGENT_CHROME_W + name_w;
-        let model_w = c.measure("Default", TextStyle::Body) + 24.0;
+        let model_w = c.measure(MODEL, TextStyle::Body) + 24.0;
         let perm_w = c.measure(m.permissions.label(), TextStyle::Body) + SELECTOR_CHROME_W;
         let show_perm = agent_full + 8.0 + perm_w <= col_w;
         let show_model = show_perm && agent_full + 8.0 + model_w + 8.0 + perm_w <= col_w;
@@ -103,6 +108,7 @@ impl NewSessionLayout {
         };
 
         NewSessionLayout {
+            pane,
             column,
             folder,
             branch,
@@ -114,6 +120,13 @@ impl NewSessionLayout {
             permissions,
             menu,
         }
+    }
+
+    /// Where the note goes: left of the button that starts the agent, after the logo.
+    pub(super) fn note(&self) -> RectF {
+        let x = self.prompt.inset(PROMPT_PAD).x + LOGO + 8.0;
+        let y = self.send.y + (self.send.h - LOGO) / 2.0;
+        rect(x, y, (self.send.x - 8.0 - x).max(0.0), LOGO)
     }
 
     /// The element under `p`. With a menu open only its rows and its selector answer; the rows

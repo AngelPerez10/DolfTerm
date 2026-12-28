@@ -8,6 +8,7 @@ use super::{draw_head, ratio, rect};
 use crate::chrome::theme::{AGENT_BAR, LIMIT_HIGH, SURFACE_3, TEXT, TEXT_SECONDARY};
 use crate::views::usage::layout::{UsageLayout, visible};
 use crate::views::usage::model::{UsageData, UsageLimit};
+use crate::views::usage::texts;
 
 const LOGO: f32 = 16.0;
 /// What a name takes besides its text.
@@ -30,14 +31,15 @@ pub(super) fn draw_limits(c: &mut Clip<'_>, lay: &UsageLayout, data: &UsageData)
     if lay.limit_rows.is_empty() {
         return;
     }
-    draw_head(c, lay.limits.head, "PLAN LIMITS", "as the agent last said");
+    let (head, note) = texts::LIMITS;
+    draw_head(c, lay.limits.head, head, note);
     let lines = lay.limit_rows.iter().filter_map(|&(i, row)| {
         let limit = data.limits.get(i)?;
-        let (name, logo) = data.agents.get(limit.agent)?;
+        let (_, logo) = data.agents.get(limit.agent)?;
         Some(Line {
             limit,
             logo: *logo,
-            name: format!("{name} \u{b7} {}", limit.window),
+            name: texts::limit_name(data, limit)?,
             row,
         })
     });
@@ -81,15 +83,10 @@ fn draw_limit(c: &mut Clip<'_>, line: &Line<'_>, name_w: f32) {
         draw_bar(c, bar, 1.0, SURFACE_3);
         draw_bar(c, bar, ratio(limit.used_permille.into(), 1000), color);
     }
-    let percent = limit.used_permille.saturating_add(5) / 10;
+    let [used, resets] = texts::limit_state(limit);
     let texts = [
-        (used_x, USED_W, format!("{percent}% used"), TEXT),
-        (
-            right - resets_w,
-            resets_w,
-            format!("resets {}", limit.resets),
-            TEXT_SECONDARY,
-        ),
+        (used_x, USED_W, used, TEXT),
+        (right - resets_w, resets_w, resets, TEXT_SECONDARY),
     ];
     for (x, w, text, color) in texts {
         let at = rect(x, row.y, w, row.h);

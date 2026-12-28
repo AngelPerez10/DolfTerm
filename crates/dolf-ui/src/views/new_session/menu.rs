@@ -14,6 +14,9 @@ pub enum Menu {
     Permissions,
 }
 
+/// What the menu says without any agent.
+pub(super) const NO_AGENTS: &str = "No agents found";
+
 const MENU_ROW_H: f32 = 32.0;
 const MENU_MIN_W: f32 = 180.0;
 const MENU_RADIUS: f32 = 8.0;
@@ -68,8 +71,7 @@ pub(super) fn draw_menu(c: &mut dyn Canvas, rows: &[RectF], m: &NewSessionModel)
     let shade = |chosen| if chosen { TEXT } else { TEXT_SECONDARY };
     match menu {
         Menu::Agent if m.agents.is_empty() => {
-            let text = "No agents found";
-            c.text(*first, text, TextStyle::Body, DISABLED, Align::Center);
+            c.text(*first, NO_AGENTS, TextStyle::Body, DISABLED, Align::Center);
         }
         Menu::Agent => {
             for (i, ((name, logo), r)) in m.agents.iter().zip(rows).enumerate() {

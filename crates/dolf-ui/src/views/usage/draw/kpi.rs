@@ -3,31 +3,16 @@
 use dolf_render::{Align, Canvas, RectF, TextStyle};
 
 use super::clip::Clip;
-use super::{DASH, count, ratio, rect};
+use super::{count, ratio, rect};
 use crate::chrome::theme::{
     CARD_BG, CARD_STROKE, DELTA_BG, DELTA_FG, MINI_BAR, SURFACE_2, SURFACE_3, TEXT, TEXT_SECONDARY,
 };
-use crate::views::usage::format::{
-    format_cost, format_count, format_delta, format_duration, format_tokens,
-};
+use crate::views::usage::cards::{Card, kpi_cards};
+use crate::views::usage::format::format_delta;
 use crate::views::usage::layout::{UsageLayout, visible};
-use crate::views::usage::model::{Cost, KPIS, UsageSummary};
+use crate::views::usage::model::{KPIS, UsageSummary};
 
 const CARD_RADIUS: f32 = 10.0;
-
-/// What a KPI card says.
-struct Card {
-    label: &'static str,
-    /// The label of a narrow card; the sections below use the same words.
-    short: &'static str,
-    value: String,
-    sub: String,
-    /// What a narrow card says instead of `sub`, if that is long.
-    short_sub: Option<String>,
-    delta: Option<i32>,
-    /// Whether more is good news, which makes the variation green.
-    more_is_good: bool,
-}
 
 impl Card {
     fn label_at(&self, spot: PillSpot) -> &'static str {
@@ -39,83 +24,8 @@ impl Card {
     }
 }
 
-fn kpi_cards(sum: &UsageSummary) -> [Card; KPIS] {
-    let x10 = sum.output_per_turn_x10;
-    let per_turn = if x10 < 10_000 {
-        format!("{}.{} per turn", x10 / 10, x10 % 10)
-    } else {
-        format!(
-            "{} per turn",
-            format_tokens(x10 / 10 + u64::from(x10 % 10 >= 5))
-        )
-    };
-    let card = |(label, short), value, sub, delta| Card {
-        label,
-        short,
-        value,
-        sub,
-        short_sub: None,
-        delta,
-        more_is_good: true,
-    };
-    let cost = Cost {
-        nano: sum.cost.value,
-        unpriced: sum.unpriced,
-    };
-    let cost_note = match sum.unpriced {
-        0 => "at API list prices".to_owned(),
-        1 => "1 turn has no price".to_owned(),
-        n => format!("{} turns have no price", format_count(n)),
-    };
-    [
-        card(
-            ("INPUT TOKENS", "INPUT"),
-            format_tokens(sum.input.value),
-            format!("{}% from cache", sum.cache_pct),
-            sum.input.delta_pct,
-        ),
-        card(
-            ("OUTPUT TOKENS", "OUTPUT"),
-            format_tokens(sum.output.value),
-            per_turn,
-            sum.output.delta_pct,
-        ),
-        Card {
-            short_sub: (sum.unpriced > 0)
-                .then(|| format!("{} unpriced", format_count(sum.unpriced))),
-            more_is_good: false,
-            ..card(
-                ("EST. COST", "EST. COST"),
-                format_cost(cost),
-                cost_note,
-                sum.cost.delta_pct,
-            )
-        },
-        card(
-            ("TASKS", "TASKS"),
-            format_count(sum.tasks.value),
-            format!("{} turns", format_count(sum.turns)),
-            sum.tasks.delta_pct,
-        ),
-        card(
-            ("AGENT TIME", "AGENT TIME"),
-            format_duration(sum.agent_ms.value),
-            format!("up to {} at once", sum.max_concurrent),
-            sum.agent_ms.delta_pct,
-        ),
-    ]
-}
-
 pub(super) fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary, empty: bool) {
-    let mut cards = kpi_cards(sum);
-    if empty {
-        for card in &mut cards {
-            DASH.clone_into(&mut card.value);
-            DASH.clone_into(&mut card.sub);
-            card.short_sub = None;
-            card.delta = None;
-        }
-    }
+    let cards = kpi_cards(sum, empty);
     let spot = pill_spot(c, &cards, &lay.kpis);
     let size = value_style(c, &cards, &lay.kpis);
     for ((card, &r), series) in cards.iter().zip(&lay.kpis).zip(&sum.mini) {

@@ -4,6 +4,8 @@
 //! It is always as tall and only shows, so nothing under it moves when a shell enters or leaves a
 //! repository. The folder and the branch are drawn, never logged (D24).
 
+mod access;
+
 use std::fmt;
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};

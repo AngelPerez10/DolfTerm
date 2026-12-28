@@ -3,13 +3,13 @@
 use dolf_render::{Align, Canvas, TextStyle};
 
 use super::clip::Clip;
-use super::{DASH, count, draw_head, rect};
+use super::{count, draw_head, rect};
 use crate::chrome::theme::{HEAT, TEXT_SECONDARY};
-use crate::views::usage::format::WEEKDAYS;
 use crate::views::usage::layout::{
     HEAT_AXIS_Y, HEAT_CELL_H, HEAT_GAP, HEAT_LEGEND_Y, Section, visible,
 };
 use crate::views::usage::model::UsageSummary;
+use crate::views::usage::texts;
 
 /// Width of the weekday letters left of the heat map.
 const HEAT_LABEL_W: f32 = 17.0;
@@ -41,14 +41,7 @@ fn heat_levels(heat: &[[u64; 24]; 7]) -> [[usize; 24]; 7] {
 
 pub(super) fn draw_heat(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empty: bool) {
     let pane = c.pane;
-    let summary = match sum.busiest {
-        Some((w, h)) if !empty => format!(
-            "most active {} {h} h",
-            WEEKDAYS.get(usize::from(w)).copied().unwrap_or(DASH)
-        ),
-        _ => format!("most active {DASH}"),
-    };
-    draw_head(c, sec.head, "WHEN THEY WORK", &summary);
+    draw_head(c, sec.head, texts::HEAT, &texts::heat_summary(sum, empty));
     let b = sec.body;
     let cx = b.x + HEAT_LABEL_W;
     let cell_w = ((b.w - HEAT_LABEL_W - 23.0 * HEAT_GAP) / 24.0).max(0.0);

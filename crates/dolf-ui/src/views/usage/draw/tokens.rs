@@ -3,11 +3,11 @@
 use dolf_render::{Align, Canvas, TextStyle};
 
 use super::clip::Clip;
-use super::{DASH, count, draw_head, ratio, rect};
+use super::{count, draw_head, ratio, rect};
 use crate::chrome::theme::{CHIP_BORDER, INPUT_BAR, OUTPUT_BAR, TEXT, TEXT_SECONDARY};
-use crate::views::usage::format::format_tokens;
 use crate::views::usage::layout::{Section, TOKENS_IN_H, TOKENS_LABEL_Y, TOKENS_OUT_H, visible};
 use crate::views::usage::model::UsageSummary;
+use crate::views::usage::texts;
 
 /// Width of the scale column left of TOKENS BY DAY.
 const TOKENS_AXIS_W: f32 = 60.0;
@@ -16,17 +16,12 @@ const TOKENS_AXIS_GAP: f32 = 16.0;
 pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empty: bool) {
     let pane = c.pane;
     let days = sum.by_day.len();
-    let summary = if empty {
-        DASH.to_owned()
-    } else {
-        format!(
-            "{} of {} days with agents \u{b7} {}/day",
-            sum.days_active,
-            days,
-            format_tokens(sum.per_day_avg)
-        )
-    };
-    draw_head(c, sec.head, "TOKENS BY DAY", &summary);
+    draw_head(
+        c,
+        sec.head,
+        texts::TOKENS,
+        &texts::tokens_summary(sum, empty),
+    );
     let b = sec.body;
     if !visible(pane, b) {
         return;
@@ -34,11 +29,7 @@ pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, em
     let max_in = sum.by_day.iter().map(|d| d.0).max().unwrap_or(0);
     let max_out = sum.by_day.iter().map(|d| d.1).max().unwrap_or(0);
     let axis = |y: f32, h: f32| rect(b.x, b.y + y, TOKENS_AXIS_W.min(b.w), h);
-    let (in_txt, out_txt) = if empty {
-        (DASH.to_owned(), DASH.to_owned())
-    } else {
-        (format_tokens(max_in), format_tokens(max_out))
-    };
+    let [in_txt, out_txt] = texts::peaks(sum, empty);
     c.text(
         axis(4.0, 16.0),
         &in_txt,

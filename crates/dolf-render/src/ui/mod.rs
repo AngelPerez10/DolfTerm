@@ -13,7 +13,7 @@ mod text;
 pub use canvas::UiRenderer;
 
 /// A rectangle in DIPs: top-left corner `(x, y)`, width `w` and height `h`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct RectF {
     /// Left edge.
     pub x: f32,

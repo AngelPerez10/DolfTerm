@@ -2,6 +2,7 @@
 //! model selector. Everything is in DIPs and tested with a recording canvas. Folder names,
 //! branches and the prompt are drawn, never logged (D24, S27).
 
+mod access;
 mod draw;
 mod layout;
 mod menu;
@@ -17,6 +18,12 @@ pub use permissions::Permissions;
 const LOGO: f32 = 16.0;
 const ROW_H: f32 = 32.0;
 const PROMPT_PAD: f32 = 14.0;
+
+const OPEN_TERMINAL: &str = "Open terminal";
+/// What the button that starts the agent is called: it shows an arrow.
+pub const START: &str = "Start agent";
+/// The model selector, which cannot be changed yet.
+const MODEL: &str = "Default";
 
 /// What the view shows; the owner keeps it up to date.
 #[derive(Debug, Clone)]
@@ -104,6 +111,11 @@ impl NewSessionModel {
         self.selected
             .and_then(|i| self.agents.get(i))
             .map_or("No agent", |(name, _)| name.as_str())
+    }
+
+    /// What the prompt says while it is empty.
+    fn placeholder(&self) -> String {
+        format!("What should we build in {}?", self.project)
     }
 
     /// The note under the prompt: why the agent did not start or, with nothing to tell, what Enter

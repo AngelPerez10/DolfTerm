@@ -1,4 +1,4 @@
-//! The companies behind the models: names, colours and their share.
+//! The companies behind the models: colours and their share.
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
@@ -7,17 +7,9 @@ use super::{count, rect};
 use crate::chrome::theme::{
     PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, SURFACE_2, TEXT_SECONDARY,
 };
-use crate::views::usage::layout::{PROVIDER_BAR_H, PROVIDER_LEGEND_Y, visible};
+use crate::views::usage::layout::{PROVIDER_BAR_H, providers_legend, visible};
 use crate::views::usage::model::{Provider, UsageSummary};
-
-pub(super) fn provider_name(p: Provider) -> &'static str {
-    match p {
-        Provider::Anthropic => "Anthropic",
-        Provider::OpenAi => "OpenAI",
-        Provider::Google => "Google",
-        Provider::Other => "Other",
-    }
-}
+use crate::views::usage::texts::provider_share;
 
 pub(super) fn provider_color(p: Provider) -> Color {
     match p {
@@ -69,11 +61,11 @@ pub(super) fn draw_providers(c: &mut Clip<'_>, b: RectF, sum: &UsageSummary, emp
     }
 
     // Legend: a dot and "Provider N%" for each part.
-    let legend = rect(b.x, b.y + PROVIDER_LEGEND_Y, b.w, 16.0);
+    let legend = providers_legend(b);
     if !empty && visible(c.pane, legend) {
         let mut x = legend.x;
         for &(p, share) in &parts {
-            let txt = format!("{} {}%", provider_name(p), (share + 5) / 10);
+            let txt = provider_share(p, share);
             let tw = c.measure(&txt, TextStyle::Small);
             if x + 14.0 + tw > legend.x + legend.w {
                 break;

@@ -5,8 +5,8 @@ use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 use super::layout::{AGENT_CHROME_W, SELECTOR_CHROME_W};
 use super::menu::{Menu, draw_menu};
 use super::{
-    LOGO, NewSessionHit, NewSessionLayout, NewSessionModel, OnEnter, PROMPT_PAD, Permissions,
-    PromptState, ROW_H, rect,
+    LOGO, MODEL, NewSessionHit, NewSessionLayout, NewSessionModel, OPEN_TERMINAL, OnEnter,
+    PROMPT_PAD, Permissions, PromptState, ROW_H, rect,
 };
 use crate::chrome::draw::glyph;
 use crate::chrome::theme::{
@@ -82,7 +82,7 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     c.fill_round_rect(l.open_terminal, BTN_RADIUS, open_fill);
     c.text(
         l.open_terminal,
-        "Open terminal",
+        OPEN_TERMINAL,
         TextStyle::BodySemi,
         TEXT,
         Align::Center,
@@ -104,7 +104,7 @@ fn draw_prompt(
         c,
         rect(inner.x, inner.y, inner.w, PROMPT_TEXT_H),
         TextStyle::Body,
-        &format!("What should we build in {}?", m.project),
+        &m.placeholder(),
     );
     let row_y = l.send.y + (l.send.h - LOGO) / 2.0;
     if let Some((_, logo)) = m.selected.and_then(|i| m.agents.get(i))
@@ -112,18 +112,11 @@ fn draw_prompt(
     {
         c.logo(*logo, rect(inner.x, row_y, LOGO, LOGO));
     }
-    let note_x = inner.x + LOGO + 8.0;
     let note_color = match m.on_enter() {
         OnEnter::StartAgent if m.permissions == Permissions::Full => LIMIT_HIGH,
         _ => TEXT_SECONDARY,
     };
-    c.text(
-        rect(note_x, row_y, (l.send.x - 8.0 - note_x).max(0.0), LOGO),
-        &m.note(),
-        TextStyle::Tiny,
-        note_color,
-        Align::End,
-    );
+    c.text(l.note(), &m.note(), TextStyle::Tiny, note_color, Align::End);
     draw_send(c, l.send, m);
     laid
 }
@@ -157,7 +150,7 @@ fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel
     let room = l.agent.w - AGENT_CHROME_W;
     draw_selected(c, (x + LOGO + 6.0, l.agent.y), room, m.agent_name(), TEXT);
     if l.model.w > 0.0 {
-        c.text(l.model, "Default", TextStyle::Body, DISABLED, Align::Center);
+        c.text(l.model, MODEL, TextStyle::Body, DISABLED, Align::Center);
     }
     if l.permissions.w > 0.0 {
         if lit(m, NewSessionHit::PermissionsSelector) || open(Menu::Permissions) {

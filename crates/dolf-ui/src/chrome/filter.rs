@@ -22,6 +22,10 @@ use super::theme::{
 };
 use crate::text_field::{FieldLayout, FieldView};
 
+/// What the search box says while it is empty, and the list when nothing is left.
+pub(super) const SEARCH_PLACEHOLDER: &str = "Search agents";
+pub(super) const NO_MATCHES: &str = "No sessions match";
+
 /// Space between a segment's label and its count.
 const COUNT_GAP: f32 = 5.0;
 /// Space between the search text and the right edge of the box, and with the `/` chip there.
@@ -171,6 +175,12 @@ pub(super) fn status_rect(r: RectF, status: StatusFilter) -> Option<RectF> {
         .map(|i| segment_rect(r, i))
 }
 
+/// What the segment `status` says.
+pub(super) fn label(status: StatusFilter) -> &'static str {
+    let of = SEGMENTS.iter().find(|(s, _)| *s == status);
+    of.map_or("", |(_, label)| label)
+}
+
 /// Draws the search box in `r`; returns the layout of its text. The `/` chip goes while the
 /// field is in use.
 pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) -> FieldLayout {
@@ -189,7 +199,7 @@ pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) 
         w: (r.w - ROW_TITLE_X - end).max(0.0),
         ..r
     };
-    let laid = search.draw(c, text, TextStyle::Body, "Search agents");
+    let laid = search.draw(c, text, TextStyle::Body, SEARCH_PLACEHOLDER);
     if !used {
         let chip = RectF {
             x: r.x + r.w - 28.0,
@@ -279,7 +289,7 @@ pub(super) fn draw_no_matches(c: &mut dyn Canvas, list: RectF) {
     };
     c.text(
         line,
-        "No sessions match",
+        NO_MATCHES,
         TextStyle::Body,
         TEXT_SECONDARY,
         Align::Center,
@@ -287,7 +297,7 @@ pub(super) fn draw_no_matches(c: &mut dyn Canvas, list: RectF) {
 }
 
 impl StatusCounts {
-    fn of(self, status: StatusFilter) -> usize {
+    pub(super) fn of(self, status: StatusFilter) -> usize {
         match status {
             StatusFilter::All => self.all,
             StatusFilter::Working => self.working,

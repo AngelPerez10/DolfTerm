@@ -3,9 +3,10 @@
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use super::clip::Clip;
-use super::{DASH, rect};
+use super::rect;
 use crate::chrome::theme::TEXT_SECONDARY;
 use crate::views::usage::layout::visible;
+use crate::views::usage::texts::DASH;
 
 pub(super) const ROW_RADIUS: f32 = 6.0;
 
