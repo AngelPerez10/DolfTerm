@@ -237,8 +237,8 @@ otra.
 - Modo de permisos: muestra "Ask before changes" y no cambia nada hasta la Fase 4.
 - En la Fase 3, Enter o Open terminal abre una pestaña de terminal en esa carpeta. El prompt
   **no** se envía a ningún agente hasta la Fase 4.
-- En el 3.4 el campo de prompt no es editable (E8): se dibuja con su *placeholder* y la nota
-  «Agents arrive in Phase 4». La rama sale de `.git/HEAD` sin `gix` (E11).
+- En el 3.4 el campo de prompt no era editable (E8); lo es desde el 3.3b-2 (E13) y conserva la
+  nota «Agents arrive in Phase 4». La rama sale de `.git/HEAD` sin `gix` (E11).
 
 ### 6.5 Agent usage (Fase 3: la vista, sin datos)
 - Diseño fiel a la referencia:
@@ -408,7 +408,7 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
      de logos e icono de la aplicación;
    - **3.3b:** **paneles divididos**, **búsqueda** en el scrollback (`Ctrl+Shift+F`, E2), campo
      de texto del buscador de la sidebar y *tooltips*. Los paneles divididos son el plan
-     **3.3b-1 (completado, E12)**; el resto sigue en planes posteriores.
+     **3.3b-1 (completado, E12)** y el resto, el **3.3b-2 (completado, E13)**.
 4. **3.4 Vistas (completado, antes que el 3.3b por E7):** New session (carpeta con el selector
    de Windows, rama, Open terminal, prompt de sólo lectura y selector de agente; el último
    agente y las carpetas recientes en `state.toml`) y Agent usage (estado vacío en la app real
@@ -485,6 +485,20 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
     del panel con foco de la pestaña activa. Arquitectura: §4.14 y D75-D80.
   - **Presupuestos:** sin presupuestos nuevos; un panel cuesta como mucho lo que una pestaña
     (≈ 5,5 MiB) y las pestañas de un panel se comportan y miden como antes.
+
+- **E13 — Búsqueda, campos de texto y *tooltips* (plan 3.3b-2).** Termina E2 y E8.
+  - **Búsqueda:** `Ctrl+Shift+F` abre una barra en el panel con foco; texto literal, sin
+    distinguir mayúsculas. Intro o `F3` van hacia atrás en el historial; `Mayús+Intro` o
+    `Mayús+F3`, hacia delante; Esc la cierra.
+  - **Sidebar:** «Search agents» filtra por título, agente y carpeta (`/` en una vista, o un
+    clic); All y Working filtran y cuentan; Waiting sigue deshabilitado.
+  - **Prompt:** editable, con `Mayús+Intro` para un salto de línea. Tiene el foco al abrir la
+    vista, así que ahí `/` es texto. No se envía a nadie hasta la Fase 4.
+  - ***Tooltips*:** en inglés, como el resto de la interfaz (E10), y sólo en los botones del
+    chrome y de la barra de búsqueda: «Available in Phase 4» en Waiting y «Not available yet» en
+    los que aún no tienen fase (carpeta, actividad y globo, éste como «To be defined»). Archived y
+    los selectores de modelo y de permisos no son botones y no tienen.
+  - Arquitectura: §4.15, S27 y D90-D95.
 
 ## 11. Decisiones del arquitecto (para revisar)
 

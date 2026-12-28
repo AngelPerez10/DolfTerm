@@ -69,14 +69,14 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 |---|---|---|---|
 | `dolf-platform` | Descubrimiento de shells, resolución segura de ejecutables, quoting de argumentos Windows, rutas de usuario, métricas de proceso (memoria, handles, CPU), hardening de proceso. Desde el 3.2a, `clipboard::read_text(owner_hwnd, max_bytes)` y `clipboard::write_text(owner_hwnd, text)`: exigen una ventana propietaria (abrir con propietario NULL permitiría secuestrar la sesión de portapapeles de otra aplicación), reintentan como mucho 10 veces con 5 ms de espera y escriben con CRLF. Desde el 3.4, `paths::data_dir` (`%LOCALAPPDATA%\DolfTerm`), `fsutil` (`read_bounded`, lectura acotada; `write_atomic`, temporal en la misma carpeta y `rename`) y `git::branch_of` (rama desde `.git/HEAD`, S23). Desde el estado de agentes, `process` (`snapshot_processes`, `find_descendant`, `process_creation_time`; S25, §4.13). | Sí | 1-2, 3.2a, 3.4, estado de agentes |
 | `dolf-conpty` | Wrapper seguro de ConPTY: crear pseudoconsola, lanzar proceso, pipes, resize, espera de salida, cierre ordenado. | Sí | 2 |
-| `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). Desde el estado de agentes, `Progress`, `ProgressReport` y el análisis de `OSC 9;4` en el `OscGuard` (§4.13). | No | 2, 3.2a, estado de agentes |
+| `dolf-term` | Emulación VT sobre `alacritty_terminal`: alimentar bytes, grid, scrollback, búsqueda, selección, codificación de teclado y pegado, protección contra secuencias abusivas, política OSC 52. Sin dependencias de Windows: se prueba en cualquier SO. Desde el 3.2a, la selección vive en el motor (`Side`, `SelectionKind::Word`, `viewport_point`, `start_selection`/`update_selection`/`clear_selection`/`has_selection`; `CellFlags::SELECTED`, que comparten las dos mitades de un carácter ancho) y expone el reporte de ratón y de foco (`MouseModes`, `MouseReport`, `encode_mouse`, `encode_focus`, `Terminal::mouse_modes`). Desde el estado de agentes, `Progress`, `ProgressReport` y el análisis de `OSC 9;4` en el `OscGuard` (§4.13). Desde el 3.3b-2, `search`: búsqueda literal por porciones (`LiteralPattern`, `SearchScan`, `visible_matches`, `show_match`; §4.15). | No | 2, 3.2a, estado de agentes, 3.3b-2 |
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. Desde el estado de agentes, `SessionEvent::Progress` (`OSC 9;4`, coalescido en un `ProgressReport`: el último valor y si alguno era de trabajo) y `Session::take_progress` (§4.13). | No | 2, estado de agentes |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. Desde el 3.4, `state` (`State`: último agente y carpetas recientes de `state.toml`, S21) y `validate_starting_directory` público; depende de `dolf-platform` para la E/S acotada y atómica. | No | 1, 3.4 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
 | `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). Desde el 3.3b-1, `GridRenderer::draw_panes` (varios paneles en un *frame*, cada uno recortado a su rectángulo, D76) y su propio `RectPx`. | Sí | 3.1, 3.3a, 3.4, 3.3b-1 |
-| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). Desde el 3.3b-1, cursores de redimensionado sobre los separadores de paneles (`ChromeRegions.resize` y `drag_cursor`, §4.14). | Sí | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1 |
-| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. Desde el 3.3b-1, `panes` (`PaneTree`, `PaneId`, `Separator`, `PaneLayout`: el árbol de paneles en píxeles, D75) y los atajos de paneles (`pane_chord`). | No | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1 |
-| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1 |
+| `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). Desde el 3.3b-1, cursores de redimensionado sobre los separadores de paneles (`ChromeRegions.resize` y `drag_cursor`, §4.14). Desde el 3.3b-2, cursor en I sobre los campos de texto y flecha sobre la barra de búsqueda (`ChromeRegions.text_fields` y `over_text`). | Sí | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
+| `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. Desde el 3.3b-1, `panes` (`PaneTree`, `PaneId`, `Separator`, `PaneLayout`: el árbol de paneles en píxeles, D75) y los atajos de paneles (`pane_chord`). Desde el 3.3b-2, `text_field`, `search_bar`, `highlight`, `chrome::filter` y `chrome::tooltip` (§4.15); usa `unicode-segmentation` (D90). | No | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
+| `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). Desde el 3.3b-2, `fields` (foco y enrutado de los campos de texto), `search` (barra e hilo `dolf-search`) y `tooltip` (§4.15). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1, 3.3b-2 |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
@@ -327,7 +327,8 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   key-up en la terminal que queda activa: una terminal nunca recibe un key-up sin su key-down.
 - **Puntero**: el enrutador del chrome no cambia; lo que iría «al panel» va a la vista. Un clic
   actúa al soltar sobre el mismo elemento y pasa por la puerta de foco S20; el *hover* no la
-  necesita y la rueda de Agent usage tampoco (D62). Prompt, Model y Permissions no son destinos.
+  necesita y la rueda de Agent usage tampoco (D62). Model y Permissions no son destinos; el
+  prompt atiende sus propias pulsaciones (§4.15).
 - **New session**:
   - carpeta inicial: el directorio de la última pestaña de terminal activa; si no,
     `starting_directory`; si no, el perfil. Sin acceso al sistema de archivos en el hilo de UI
@@ -341,7 +342,7 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
     si sigue detectado. Su menú se abre debajo si cabe en el panel, si no encima, y si no lo
     más abajo que permita el panel (sobre el selector), con filas de 32 DIP, así que en la
     ventana mínima los ocho agentes conocidos siguen visibles. Model y Permissions se dibujan deshabilitados y no inventan opciones; el
-    prompt no es editable (E8);
+    prompt se edita desde el 3.3b-2 (§4.15);
   - Open terminal guarda la carpeta (si es válida) y el agente (si está detectado) en
     `state.toml` y después lanza la shell en la carpeta elegida si sigue siendo usable y, si no,
     en `starting_directory` o el perfil.
@@ -479,6 +480,68 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
   release). Medido a mano en debug con el comando de prueba 6 (2026-11-27): 56,1 MiB con un
   panel, 58,2 con dos y 60,4 con tres (+2,0 y +2,2 MiB, menos que una pestaña; es una medida de
   debug y no se ha desglosado). Sin presupuesto nuevo.
+
+### 4.15 Búsqueda, campos de texto y *tooltips* (hito 3.3b-2)
+
+Spec: §6.1-§6.4 y la enmienda E13. No hay marco de UI: el campo de texto es propio, uno solo, y
+lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New session.
+
+- **Campo de texto** (`dolf-ui::text_field`, D90): `TextField` es lógica pura, sin ventana ni
+  GPU: texto, cursor, selección, composición y tope de caracteres; toda posición cae en un límite
+  de grafema (`unicode-segmentation`), así que nunca parte un carácter. `on_key` devuelve un
+  `FieldKey` (`Moved`, `Edited`, `Copy`, `Cut`, `Paste` o `Ignored`): el campo no conoce el
+  portapapeles ni quién lo usa, y lo que ignora (Intro, Esc, F3, los atajos) es de su dueño.
+  `FieldLayout` lo coloca y lo dibuja sobre `Canvas` con desplazamiento (horizontal en una línea,
+  vertical con ajuste en varias) y da el cursor para el IME y el índice bajo el ratón. El cursor
+  no parpadea: en reposo no hay frames.
+- **Foco de los campos** (`dolf-app::fields`, D91): `Focus::{Content, Search, Sidebar}` dice quién
+  recibe las teclas; el prompt lo tiene dentro de `Content`, mientras New session es la pestaña
+  activa. `keys` enruta teclas, texto, portapapeles (por `Host`) e IME; `pointer`, las
+  pulsaciones y el arrastre que selecciona; `frame`, el dibujo. Una tecla que baja en un campo es
+  suya hasta que se suelta: ni su repetición ni su `WM_KEYUP` ni su `WM_CHAR` llegan a la shell,
+  aunque Esc haya devuelto el foco; una que bajó en la shell se suelta en la shell. Todo comando de
+  pestañas o paneles devuelve el foco al contenido. Con el foco en un campo, el panel dibuja el
+  cursor hueco.
+- **Motor de búsqueda** (`dolf-term::search`, D92): texto literal, sin distinguir mayúsculas,
+  sobre las celdas (sigue las líneas partidas por el ajuste). `SearchScan` recorre el historial de
+  lo nuevo a lo viejo en porciones de 65 536 celdas (`Terminal::search_step`), en tiempo lineal
+  (KMP) sea cual sea el patrón. Topes: 256 caracteres de patrón y 10 000 coincidencias (el
+  contador muestra «+» si hay más). La búsqueda por expresión regular de la Fase 2 sigue igual y
+  no la usa la interfaz.
+- **Hilo `dolf-search`** (D92): se crea con la primera búsqueda y se bloquea sin trabajo. Toma el
+  mutex de la sesión sólo durante una porción y descansa 200 µs entre dos, para que ni la salida
+  ni la UI se queden esperando (el bloqueo no es justo). Cada petición lleva un número: una nueva
+  deja a medias la anterior y un resultado viejo se descarta.
+- **Barra de búsqueda** (`dolf-app::search`, `dolf-ui::search_bar`): `Ctrl+Shift+F` la abre
+  arriba a la derecha del panel con foco, o vuelve a ella con el texto seleccionado. Intro o `F3`
+  van a la siguiente coincidencia hacia atrás en el historial y `Mayús+Intro` o `Mayús+F3` a la
+  anterior, dando la vuelta en los extremos; la primera es la más cercana hacia atrás desde lo que
+  se veía. El historial se desplaza lo justo para enseñarla fuera de la barra. Se cierra con Esc,
+  con su botón o cuando otro panel o pestaña toma el foco; la vista se queda donde está.
+- **Resaltado**: las coincidencias visibles se buscan en la propia pantalla al pintar el panel,
+  bajo el mismo bloqueo que copia sus celdas (`Terminal::visible_matches`), así que nunca quedan
+  desplazadas aunque el resultado del hilo sea de antes; `overlay_matches` cambia los colores de
+  las celdas y la actual lleva otro.
+- **Salida nueva**: marca la búsqueda como atrasada y se repite como mucho cada 250 ms desde que
+  empezó la anterior, sólo con la barra abierta y la ventana sin minimizar. La coincidencia
+  actual se mantiene y la vista no se mueve.
+- **Buscador y segmentado de la sidebar** (`dolf-ui::chrome::filter`, D93): `RowFilter` deja las
+  filas cuyo título, agente o carpeta contiene el texto, sin distinguir mayúsculas; `All` y
+  `Working` filtran además por estado y cuentan las filas que deja el texto. `Waiting` sigue
+  deshabilitado: ninguna fuente lo da todavía. El texto se escribe con un clic o con `/` en una
+  vista sin un campo con foco (en el prompt, `/` es texto). Esc lo limpia y después lo suelta. El
+  *spinner* sólo pide frames si el filtro deja ver alguna fila Working.
+- **Prompt de New session** (D94): editable, de varias líneas (`Mayús+Intro` inserta un salto) y
+  hasta 4000 caracteres. Tiene el foco al abrir la vista; Intro sigue siendo Open terminal y Esc
+  cierra la vista. No se envía a nadie ni se guarda: se pierde con la vista.
+- ***Tooltips*** (`dolf-app::tooltip`, D95): nombre y atajo del botón tras 500 ms de reposo del
+  ratón, con el hilo `dolf-deadline`. Una pulsación, una tecla o la rueda lo quitan hasta que el
+  ratón cambie de botón. Los botones sin comportamiento lo dicen («Not available yet», «Available
+  in Phase 4»). Maximizar no tiene: ahí salen los Snap Layouts.
+- **Pruebas**: comandos de prueba 12 (`Find`), 13 (escribe `fields.txt`: qué campo tiene el foco,
+  longitudes y recuentos, nunca texto) y 14 (el ratón reposa en `+`: a un movimiento enviado
+  Windows responde con un `WM_MOUSELEAVE`, porque el ratón real está en otro sitio). E2E en
+  `tests/search.rs` y `tests/text_input.rs`.
 
 ### 4.16 Consumo real de los agentes
 
@@ -1085,6 +1148,16 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     ajeno: el nombre del modelo se acota a 64 caracteres ASCII visibles y las sumas saturan. El
     texto de los mensajes no se guarda ni se muestra, y la clave de la caché es un hash porque la
     ruta contiene el nombre del proyecto. Los logs llevan recuentos, bytes y milisegundos (D24).
+- **Búsqueda y campos de texto (hito 3.3b-2)**:
+  - **S27 — Texto de los campos**: lo que se escribe en un campo (patrón, filtro o prompt) no se
+    registra nunca, sólo su longitud y los recuentos; el `Debug` de `TextField`, `LiteralPattern`
+    y los tipos que los contienen está redactado (D45). No se guarda en disco y no llega a ninguna
+    sesión: el campo con foco consume teclas, texto, composición y pegado, con sus repeticiones y
+    sus `WM_KEYUP`. Lo que entra pierde los controles y los caracteres bidi y se corta en el tope
+    (256, 100 y 4000 caracteres). Copiar y pegar sólo salen de una tecla y pasan por el `Host`.
+    Los clics en un campo, en la barra y en los segmentos pasan por la puerta de foco S20. Tests:
+    `debug_never_shows_the_text`, los e2e `the_bar_finds_shows_and_gives_the_keys_back` y
+    `the_prompt_is_edited_and_sent_to_nobody`.
   - **S30 — La carpeta que dice la shell**: cualquier programa puede escribir esos avisos, también
     uno remoto. Sólo se acepta una ruta con letra de unidad (nunca UNC ni de dispositivo, que
     enviaría las credenciales a un servidor), sin flujos (`:`), sin controles ni caracteres que
@@ -1112,8 +1185,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
   módulo que crece se divide en submódulos con nombre propio, nunca en «parte 1» y «parte 2».
 - `dolf-app` separa por módulos lo que hace `Terminal`: `app/startup` arranca, `app/events`
   reparte los eventos de la ventana, `app/wake` los de los hilos, `app/frame` dibuja, y `app/tabs`,
-  `app/input`, `app/views`, `app/chrome` y `app/usage` llevan cada uno su parte. Son hijos de
-  `app`, así que ven el estado privado de `Terminal` sin hacerlo público.
+  `app/input`, `app/fields`, `app/search`, `app/tooltip`, `app/views`, `app/chrome` y `app/usage`
+  llevan cada uno su parte. Son hijos de `app`, así que ven el estado privado de `Terminal` sin
+  hacerlo público.
 - Commits convencionales (`feat:`, `fix:`, `test:`, `chore:`, `docs:`, `perf:`, `refactor:`), en
   español desde el 2026-12-28.
 - Ejecución: cada tarea del plan la implementa un subagente Claude y otro la revisa. Nunca
@@ -1225,3 +1299,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D87 | 2026-12-28 | Ningún `.rs` de más de 500 líneas, comprobado por el CI; los módulos de `dolf-app` son hijos reales de `app` | Había archivos de más de 2000 líneas; la regla sin comprobación no se mantiene |
 | D88 | 2026-12-28 | Relevo de programas en la misma pseudoconsola (`Pty::relaunch`) en vez de escribir la orden en una shell | El encargo de un agente es texto libre: como argumento de un `.exe` nadie lo interpreta, y al terminar queda la shell con todo lo escrito |
 | D89 | 2026-12-28 | El gancho de la shell viaja en una variable o en un argumento, no en un script en disco | Sin archivos que verificar ni que limpiar, y la política de ejecución de PowerShell no lo bloquea |
+| D90 | 2026-12-28 | Campo de texto propio en `dolf-ui`, lógica pura con posiciones en límites de grafema; dependencia nueva `unicode-segmentation` (MIT/Apache-2.0, sin dependencias) | No hay marco de UI y un `EDIT` de Win32 no se dibuja sobre el *swap chain*. Se prueba sin ventana. Los emoji compuestos y los acentos combinados se mueven y borran enteros, y las tablas de Unicode no se escriben a mano |
+| D91 | 2026-12-28 | Un único `Focus` en la app; el campo con foco atiende la tecla antes que nadie y es su dueño hasta soltarla (`ViewHeld`, el mismo registro que las vistas) | Un solo sitio decide a dónde va una tecla: lo escrito en un campo no puede acabar en la shell, ni una tecla quedarse pulsada en ella |
+| D92 | 2026-12-28 | Búsqueda literal por porciones en un hilo `dolf-search` perezoso, con un descanso de 200 µs entre porciones, en vez de la `Terminal::search` con regex de la Fase 2 | La spec (§6.1) pide que no corra en el hilo de UI. Recorrer 100 000 líneas con el mutex tomado pararía la salida; el mutex no es justo y sin descanso el hilo lo recuperaría siempre |
+| D93 | 2026-12-28 | El filtro de la sidebar se aplica al construir el modelo del chrome; los recuentos son de lo que deja el texto, y `Waiting` sigue deshabilitado | El *hit testing* y el dibujo ven las mismas filas sin cambios. Nunca se inventa un estado (§4.13) |
+| D94 | 2026-12-28 | El prompt tiene el foco al abrir New session, por lo que `/` se escribe en él; un clic en la zona libre lo suelta | Es la vista donde se escribe, y `/` empieza los comandos de los agentes. En Agent usage `/` va directo al buscador |
+| D95 | 2026-12-28 | *Tooltips* con el hilo `dolf-deadline` y un solo plazo pendiente (el menor entre agentes, búsqueda y *tooltip*) | Cero trabajo en reposo: sin `WM_TIMER` ni un hilo más |

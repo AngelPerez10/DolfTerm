@@ -5,11 +5,11 @@ trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copil
 y con analítica de uso local.
 
 > Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b,
-> 3.3a, 3.4 y 3.3b-1 de la Fase 3 completados**, además del **consumo real de los agentes**:
+> 3.3a, 3.3b y 3.4 de la Fase 3 completados**, además del **consumo real de los agentes**:
 > ventana con barra de título propia, pestañas, paneles divididos, sidebar con las sesiones y los
-> agentes instalados, vistas New session y Agent usage, selección con ratón, portapapeles,
-> scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Sigue la búsqueda (3.3b).
-> Ver el [roadmap](docs/roadmap.md).
+> agentes instalados, vistas New session y Agent usage, búsqueda en el historial, selección con
+> ratón, portapapeles, scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Ver el
+> [roadmap](docs/roadmap.md).
 
 ## Requisitos
 
@@ -50,6 +50,9 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
 | Cerrar pestaña | `Ctrl+Shift+W` o su `×` (`Ctrl+W` sigue yendo a la shell) |
 | Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab`, o clic en la pestaña |
 | Sidebar | Botón de la izquierda de la barra: la muestra u oculta |
+| Buscar en el historial | `Ctrl+Shift+F`; Intro o `F3` va a la siguiente coincidencia (hacia atrás), `Mayús+Intro` o `Mayús+F3` a la anterior; Esc cierra la barra |
+| Filtrar la sidebar | Clic en «Search agents», o `/` en Agent usage; Esc limpia el texto y después suelta el campo. All y Working filtran por estado |
+| Editar un campo de texto | Flechas, Inicio/Fin y `Ctrl`+flechas (con `Mayús`, seleccionan); `Ctrl+A`; doble clic = palabra; `Ctrl+Retroceso` borra la palabra; `Ctrl+C`/`X`/`V` |
 | Copiar | `Ctrl+C` **con** selección; `Ctrl+Shift+C`; `Ctrl+Insert` |
 | Interrumpir (`^C`) | `Ctrl+C` **sin** selección |
 | Pegar | `Ctrl+V`; `Ctrl+Shift+V`; `Shift+Insert` |
@@ -70,15 +73,17 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
   recorta con «…». Se cierran con su `×` o con `Ctrl+Shift+W`.
 - **Sidebar**: lista las sesiones abiertas agrupadas por carpeta, con su título y su tiempo, y al
   pie los logos de los agentes cuyo CLI está en el `PATH` (no se ejecuta nada para detectarlos).
-  Actividad, el globo, la carpeta y la búsqueda se dibujan pero aún no hacen nada.
+  «Search agents» la filtra por título, agente o carpeta, y All y Working por estado. Waiting,
+  actividad, el globo y la carpeta se dibujan pero aún no hacen nada.
+- ***Tooltips***: con el ratón medio segundo quieto sobre un botón aparece su nombre y su atajo.
 - **Icono** de DolfTerm en la ventana, la barra de tareas y el `.exe`.
 
 **Vistas New session y Agent usage** (hito 3.4):
 
 - **New session** (`+`, `Ctrl+Shift+T` o New session en la sidebar): la carpeta (el botón abre
   el selector de carpetas de Windows), la rama git leída de `.git/HEAD`, **Open terminal** (o
-  Intro) para abrir la shell en esa carpeta, el prompt (aún no editable: los agentes llegan en
-  la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
+  Intro) para abrir la shell en esa carpeta, el prompt (`Mayús+Intro` inserta un salto; aún no se
+  envía a nadie: los agentes llegan en la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
 - El último agente elegido y las carpetas recientes se guardan en
   `%LOCALAPPDATA%\DolfTerm\state.toml` (validado al leer; nunca contenido del terminal).
 - **Agent usage** (icono de barras): lo que consumen **Claude Code** y **Codex** en este equipo.

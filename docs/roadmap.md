@@ -54,6 +54,12 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   fila por panel. Enmienda E12 de la spec, §4.14 y D75-D80 en la arquitectura; auditoría en
   [`audits/2026-fase-3-3b-1.md`](audits/2026-fase-3-3b-1.md). Sin presupuestos nuevos: el bench
   sigue en verde y un segundo panel añade ~2 MiB (medido a mano en debug).
+- **3.3b-2 Búsqueda, campos de texto y *tooltips* — completado.** `Ctrl+Shift+F` busca en el
+  historial del panel con foco (texto literal, en un hilo aparte y por porciones), «Search agents»
+  y los segmentos All/Working filtran la sidebar, el prompt de New session se edita (aún no se
+  envía a nadie) y los botones del chrome tienen *tooltip*. Campo de texto propio con IME,
+  selección y portapapeles. Enmienda E13 de la spec, §4.15, S27 y D90-D95 en la arquitectura. Una
+  dependencia nueva: `unicode-segmentation`.
 - **Consumo real de los agentes — completado** (fases 4 y 5, adelantadas). Agent usage lee los
   registros locales de Claude Code y Codex: tokens, tareas, tiempo, coste estimado a precio de
   lista y los límites del plan que Codex deja escritos. Sin red ni credenciales (S26), nada en
@@ -61,9 +67,6 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   [`audits/2026-consumo-de-agentes.md`](audits/2026-consumo-de-agentes.md).
 - **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
   comprueba (D87, §10).
-- **3.3b Búsqueda, campos de texto y *tooltips* — siguiente.** **Búsqueda** en el scrollback
-  (`Ctrl+Shift+F`, enmienda E2: necesita caja de texto), campo de texto del buscador de la sidebar
-  (y el del prompt de New session, E8) y *tooltips*.
 
 ## Entradas pendientes del usuario
 
