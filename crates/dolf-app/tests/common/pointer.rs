@@ -44,7 +44,7 @@ impl Dolfterm {
     pub(crate) fn first_cell_with(hwnd: isize, sidebar_open: bool) -> (i32, i32) {
         let scale = scale(hwnd);
         // The pane origin does not depend on the client size or the tab count.
-        let pane = ChromeLayout::compute((1280.0, 800.0), 1, sidebar_open).pane;
+        let pane = ChromeLayout::compute((1280.0, 800.0), 1, sidebar_open).terminal;
         let pad = 10.0 * scale;
         let x = (pane.x * scale).round() + pad;
         let y = (pane.y * scale).round() + pad;

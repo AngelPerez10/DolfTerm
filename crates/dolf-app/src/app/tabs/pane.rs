@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use dolf_render::CellMetrics;
 use dolf_session::{Session, SessionId};
-use dolf_term::{GridSize, KeyEvent};
+use dolf_term::{GridSize, KeyEvent, ShellReport};
 use dolf_ui::{
     Composition, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerAction, PointerController, Separator,
     TerminalPane, grid_for,
@@ -18,6 +18,7 @@ use super::tab::TerminalTab;
 use super::unread::Unread;
 use crate::app::agents::{AgentTrack, InputKind};
 use crate::app::input::Keyboard;
+use crate::app::project::PaneProject;
 use crate::app::views::{NewSessionState, VK_RETURN};
 
 /// The cell size in whole pixels, rounded up: what [`PaneTree`] checks its minimum with.
@@ -133,6 +134,8 @@ pub(crate) struct Pane {
     /// The folder the shell is in: where it started, until it says another (`None` until
     /// started, or when it inherited the app's). Never logged.
     pub(crate) cwd: Option<PathBuf>,
+    /// What is known of the project of that folder.
+    pub(crate) project: PaneProject,
     /// Output arrived while the pane was in the background: its frame is rendered again when
     /// it is shown.
     pub(crate) dirty: bool,
@@ -164,6 +167,7 @@ impl Pane {
             shell_name: String::new(),
             folder: String::new(),
             cwd: None,
+            project: PaneProject::default(),
             dirty: false,
             spawn_grid: grid,
             agent: AgentTrack::default(),
@@ -186,8 +190,8 @@ impl Pane {
         if let Some(progress) = session.take_progress() {
             self.agent.on_progress(progress, now);
         }
-        if let Some(folder) = session.take_shell().and_then(|report| report.folder) {
-            self.enter_folder(folder);
+        if let Some(report) = session.take_shell() {
+            self.on_shell(report);
         }
         // Reading the terminal acknowledges its output, its title and its bell.
         let title = session.with_terminal(|t| t.title().map(str::to_owned));
@@ -196,12 +200,15 @@ impl Pane {
         self.changed_at = now;
     }
 
-    /// The shell said it is in `folder`; `true` if it was in another.
-    pub(crate) fn enter_folder(&mut self, folder: PathBuf) -> bool {
-        if self.cwd.as_ref() == Some(&folder) {
+    /// The shell reported; `true` if it is in another folder.
+    pub(crate) fn on_shell(&mut self, report: ShellReport) -> bool {
+        // With each prompt: the command before it may have changed the project.
+        self.project.touch();
+        let Some(folder) = report.folder.filter(|dir| self.cwd.as_ref() != Some(dir)) else {
             return false;
-        }
+        };
         self.folder = folder_name(Some(&folder));
+        self.project.enter(&folder);
         self.cwd = Some(folder);
         true
     }

@@ -14,7 +14,7 @@ use super::procs::ProcWorker;
 use super::startup::StartError;
 use super::tabs::{Launched, Pane};
 use super::views::BranchRead;
-use super::{procs, search, usage};
+use super::{procs, project, search, usage};
 use crate::agent_cli::FoundAgents;
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -40,6 +40,8 @@ pub(crate) struct Shared {
     pub(super) procs: Mutex<procs::Found>,
     /// What the `dolf-search` worker found last, for the search bar.
     pub(super) found: Mutex<Option<search::Found>>,
+    /// What the last `dolf-project` thread read, for the bar over the terminal.
+    pub(super) project: Mutex<Option<project::Reading>>,
     /// What the last `dolf-usage` thread read for Agent usage.
     pub(super) usage: Mutex<Option<usage::Reading>>,
     /// The window closed: a `dolf-usage` thread still reading gives up.

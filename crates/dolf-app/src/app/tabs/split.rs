@@ -59,7 +59,7 @@ impl Terminal {
         let Some(cell) = self.metrics() else {
             return Control::Idle;
         };
-        let (area, pad) = (self.chrome.pane_rect(), padding_px(self.dpi));
+        let (area, pad) = (self.chrome.terminal_rect(), padding_px(self.dpi));
         let Some(tab) = self.tabs.active().filter(|t| t.is_terminal()).map(|t| t.id) else {
             return Control::Idle;
         };
@@ -114,7 +114,7 @@ impl Terminal {
     /// `FocusPane` (`Alt+arrows`, E12): focuses the active tab's pane next to the focused one in
     /// `dir`, if there is one.
     pub(in crate::app) fn move_focus(&mut self, window: &Window, dir: FocusDir) -> Control {
-        let area = self.chrome.pane_rect();
+        let area = self.chrome.terminal_rect();
         let next =
             self.tabs.active().and_then(Tab::terminal).and_then(|t| {
                 PaneTree::neighbour(&t.tree.layout(area, SEPARATOR_PX), t.focused, dir)

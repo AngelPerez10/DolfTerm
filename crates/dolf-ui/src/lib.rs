@@ -12,6 +12,7 @@ mod pane;
 mod panes;
 mod paste;
 mod pointer;
+mod project_bar;
 mod search_bar;
 mod shortcuts;
 mod text_field;
@@ -34,6 +35,7 @@ pub use panes::{
 };
 pub use paste::{MAX_PASTE_BYTES, PREVIEW_CHARS, PREVIEW_LINES, PastePlan, plan_paste};
 pub use pointer::{PointerAction, PointerContext, PointerController};
+pub use project_bar::{ChangesView, ProjectView, draw_project_bar};
 pub use search_bar::{SearchBarLayout, SearchBarView, SearchHit, draw_search_bar};
 pub use shortcuts::{Command, pane_chord, shortcut, tab_chord};
 pub use text_field::{FieldKey, FieldLayout, FieldPaint, FieldView, TextField};

@@ -132,7 +132,7 @@ impl Terminal {
         let Some(cell) = self.metrics() else {
             return self.pending_frame();
         };
-        let (area, pad) = (self.chrome.pane_rect(), padding_px(self.dpi));
+        let (area, pad) = (self.chrome.terminal_rect(), padding_px(self.dpi));
         let Some(term) = self
             .tabs
             .active_mut()
@@ -173,7 +173,7 @@ impl Terminal {
         let Some(drag) = self.separator_drag else {
             return;
         };
-        let area = self.chrome.pane_rect();
+        let area = self.chrome.terminal_rect();
         let alive = self
             .tabs
             .active()
@@ -198,7 +198,7 @@ impl Terminal {
             .and_then(Tab::terminal)
             .map_or_else(Vec::new, |term| {
                 term.tree
-                    .layout(self.chrome.pane_rect(), SEPARATOR_PX)
+                    .layout(self.chrome.terminal_rect(), SEPARATOR_PX)
                     .separators
                     .iter()
                     .map(|s| (grab_zone(s, self.grab_px()), resize_cursor(s.dir)))

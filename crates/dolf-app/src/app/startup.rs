@@ -25,7 +25,7 @@ use super::procs::ProcWorker;
 use super::shared::{Shared, lock};
 use super::tabs::{Tab, Tabs};
 use super::tooltip::Tooltip;
-use super::{FALLBACK_GRID, Terminal, tabs, usage, views};
+use super::{FALLBACK_GRID, Terminal, project, tabs, usage, views};
 use crate::Options;
 use crate::agent_cli::FoundAgents;
 use crate::host::{Host, RealHost};
@@ -74,7 +74,7 @@ pub(super) fn thread_error(err: &std::io::Error) -> Fatal {
 /// The grid of the first shell. It needs only the metrics of `DirectWrite`, which are cheap.
 fn first_grid(text: &TextSystem, dpi: u32, chrome: &Chrome) -> GridSize {
     let cell = text.cell_metrics(&FontSpec::terminal(dpi)).ok();
-    cell.and_then(|cell| grid_for(chrome.pane_size(), cell, padding_px(dpi)))
+    cell.and_then(|cell| grid_for(chrome.terminal_size(), cell, padding_px(dpi)))
         .unwrap_or_else(|| GridSize::new(FALLBACK_GRID.0, FALLBACK_GRID.1))
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     let text = TextSystem::new().map_err(Fatal::Graphics)?;
     let mut chrome = Chrome::new();
     chrome.maximized = window.is_maximized();
-    window.set_chrome_regions(chrome.relayout(client, dpi, 1));
+    window.set_chrome_regions(chrome.relayout(client, dpi, 1, false));
     // The GPU device is slow, and is created while the shell starts.
     let grid = first_grid(&text, dpi, &chrome);
 
@@ -169,6 +169,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         deadline_set: None,
         spinner_at: Instant::now(),
         spinner_frames: 0,
+        projects: project::Projects::new(options),
         usage: usage::Reader::new(usage::logs(config, options)),
         #[cfg(debug_assertions)]
         usage_fixture: options.dev_usage_fixture,

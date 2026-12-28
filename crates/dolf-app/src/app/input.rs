@@ -89,7 +89,10 @@ impl Terminal {
         // The application may redraw on a focus report: that output is not the agent working.
         self.note_input(InputKind::Focus);
         let mut control = Control::Idle;
-        if !focused {
+        if focused {
+            // The user may come from an editor.
+            self.touch_projects();
+        } else {
             // The window reports a cancel with buttons held; a drag never outlives the focus.
             self.end_separator_drag(window);
             self.cancel_field_press();

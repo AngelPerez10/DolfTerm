@@ -17,6 +17,7 @@ anyhow.workspace = true
 dolf-config = { path = "../dolf-config" }
 dolf-diag = { path = "../dolf-diag" }
 dolf-platform = { path = "../dolf-platform" }
+dolf-project = { path = "../dolf-project" }
 dolf-render = { path = "../dolf-render" }
 dolf-session = { path = "../dolf-session" }
 dolf-term = { path = "../dolf-term" }

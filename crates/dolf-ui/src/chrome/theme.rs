@@ -46,6 +46,10 @@ pub const BAR_BORDER: Color = Color(0x0033_3333);
 pub const FIELD_SELECTION: Color = Color(0x0026_4f78);
 /// Accent: the bell dot of a tab.
 pub const ACCENT: Color = Color(0x004c_9ffe);
+/// What changed in a repository: files, added lines and removed lines.
+pub const CHANGED_FILES: Color = Color(0x00fa_cc15);
+pub const ADDED_LINES: Color = Color(0x004a_de80);
+pub const REMOVED_LINES: Color = Color(0x00f8_7171);
 /// A session whose agent finished: the dot on its logo and its `Done` subtitle (#4ADE80).
 pub const DONE_GREEN: Color = Color(0x004a_de80);
 
@@ -88,6 +92,8 @@ pub const PROVIDER_OTHER: Color = Color(0x008a_8a8a);
 
 /// Height of the title bar.
 pub const TITLE_BAR_H: f32 = 44.0;
+/// Height of the project bar over a terminal, with the hairline under it.
+pub const PROJECT_BAR_H: f32 = 33.0;
 /// Width of the open sidebar; a 1 DIP separator follows it.
 pub const SIDEBAR_W: f32 = 280.0;
 /// Width of a caption button (its height is [`TITLE_BAR_H`]).

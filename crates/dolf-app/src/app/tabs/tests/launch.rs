@@ -11,7 +11,7 @@ use dolf_session::SessionError;
 use dolf_session::SessionEvent;
 use dolf_session::SessionManager;
 use dolf_session::SessionSpec;
-use dolf_term::TerminalConfig;
+use dolf_term::{ShellReport, TerminalConfig};
 
 use super::{add_pane, grid, pane, three};
 use crate::app::tabs::launch::{StartOutcome, start_outcome};
@@ -197,9 +197,10 @@ fn a_pane_catches_up_with_what_was_said_before_it_had_the_session() {
     lose_one();
     pane.catch_up(&session, Instant::now());
     assert_eq!(pane.cwd.as_deref(), Some(dir.path()));
-    assert!(
-        !pane.enter_folder(dir.path().into()),
-        "it was there already"
-    );
+    let again = ShellReport {
+        folder: Some(dir.path().into()),
+        prompt: true,
+    };
+    assert!(!pane.on_shell(again), "it was there already");
     let _ = session.close();
 }

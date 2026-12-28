@@ -298,13 +298,32 @@ fn a_press_in_the_pane_during_a_chrome_press_does_nothing() {
 #[test]
 fn the_pane_comes_from_the_layout() {
     let mut c = Chrome::new();
-    let regions = c.relayout((1920, 1200), 144, 1);
-    // 281 DIP x 1.5, 44 DIP x 1.5.
-    assert_eq!(c.pane_origin(), (422.0, 66.0));
-    assert_eq!(c.pane_size(), (1920 - 422, 1200 - 66));
-    assert_eq!(regions.text_area, Some(c.pane_px));
-    assert!(c.in_pane(422, 66) && !c.in_pane(421, 66) && !c.in_pane(500, 65));
+    let regions = c.relayout((1920, 1200), 144, 1, false);
+    // 281 DIP x 1.5, and 44 DIP and the 33 of the project bar x 1.5.
+    assert_eq!(c.terminal_corner(), (422.0, 116.0));
+    assert_eq!(c.terminal_size(), (1920 - 422, 1200 - 116));
+    assert_eq!(regions.text_area, Some(c.terminal_rect()));
+    assert!(c.in_content(422, 116) && !c.in_content(421, 116));
+    // The bar is not of the terminal.
+    assert!(!c.in_content(500, 115));
     c.sidebar_open = false;
-    c.relayout((1920, 1200), 144, 1);
-    assert_eq!(c.pane_origin(), (0.0, 66.0));
+    c.relayout((1920, 1200), 144, 1, false);
+    assert_eq!(c.terminal_corner(), (0.0, 116.0));
+}
+
+#[test]
+fn a_view_takes_the_place_of_the_bar_and_the_terminals_stay() {
+    for dpi in [96, 120, 144, 168, 192] {
+        let mut c = Chrome::new();
+        c.relayout((1920, 1200), dpi, 2, false);
+        let (terminal, bar) = (c.terminal_rect(), c.project_bar());
+        let px = |dip: f32| dip * c.scale;
+        assert!((px(bar.y + bar.h) - c.terminal_corner().1).abs() < 0.01);
+        c.relayout((1920, 1200), dpi, 2, true);
+        assert_eq!(c.terminal_rect(), terminal);
+        assert!(c.in_content(terminal.x, terminal.y - 1));
+        let top = c.content_px.y;
+        assert!(c.in_content(terminal.x, top) && !c.in_content(terminal.x, top - 1));
+        assert!(c.in_content(1919, 1199) && !c.in_content(1919, 1200));
+    }
 }

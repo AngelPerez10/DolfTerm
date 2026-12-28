@@ -2,12 +2,12 @@
 
 use std::time::Instant;
 
-use dolf_render::{PaneDraw, RectF, RenderError};
-use dolf_ui::{PaneId, overlay_composition};
+use dolf_render::{Canvas, PaneDraw, RectF, RenderError};
+use dolf_ui::chrome::theme::PANE_SEPARATOR;
+use dolf_ui::{PaneId, ProjectView, draw_project_bar, overlay_composition};
 use dolf_window::{Control, Window};
 use tracing::{info, warn};
 
-use super::chrome::Chrome;
 use super::gfx::Gfx;
 use super::shared::with_session;
 use super::startup::Fatal;
@@ -99,14 +99,21 @@ pub(super) fn pane_draws(term: &tabs::TerminalTab, focused: bool, pad: f32) -> V
         .collect()
 }
 
-/// The lines between the panes of `term`, in DIPs, laid out in the chrome's pane area.
-pub(super) fn separator_rects(term: &tabs::TerminalTab, chrome: &Chrome) -> Vec<RectF> {
-    term.tree
-        .layout(chrome.pane_rect(), tabs::SEPARATOR_PX)
-        .separators
-        .iter()
-        .map(|s| chrome.rect_to_dip(s.rect))
-        .collect()
+/// What the UI layer draws around the panes of a terminal tab.
+pub(super) struct OverTerminal {
+    /// The lines between the panes, in DIPs.
+    separators: Vec<RectF>,
+    bar: RectF,
+    project: ProjectView,
+}
+
+impl OverTerminal {
+    pub(super) fn draw(&self, c: &mut dyn Canvas) {
+        for &line in &self.separators {
+            c.fill_rect(line, PANE_SEPARATOR);
+        }
+        draw_project_bar(c, self.bar, &self.project);
+    }
 }
 
 /// `r` as the renderer's clip rectangle.
@@ -120,6 +127,20 @@ fn clip_rect(r: dolf_window::RectPx) -> dolf_render::RectPx {
 }
 
 impl Terminal {
+    /// What goes around the panes of the active tab; `None` in a view.
+    pub(super) fn over_terminal(&self) -> Option<OverTerminal> {
+        let term = self.tabs.active().and_then(Tab::terminal)?;
+        let layout = term
+            .tree
+            .layout(self.chrome.terminal_rect(), tabs::SEPARATOR_PX);
+        let lines = layout.separators.iter();
+        Some(OverTerminal {
+            separators: lines.map(|s| self.chrome.rect_to_dip(s.rect)).collect(),
+            bar: self.chrome.project_bar(),
+            project: self.project_view()?,
+        })
+    }
+
     pub(super) fn redraw(&mut self) -> Control {
         self.needs_frame = true;
         Control::Redraw
@@ -258,17 +279,22 @@ impl Terminal {
         }
     }
 
-    /// Gives the `dolf-deadline` thread the next deadline (an agent's, the search bar's or the
-    /// tooltip's), if it changed. After a wake the thread may have fired the one it had, so a
+    /// Gives the `dolf-deadline` thread the next deadline (an agent's, the search bar's, the
+    /// tooltip's or a project's), if it changed. After a wake the thread may have fired the one it had, so a
     /// pending one is given again.
     pub(super) fn sync_deadline(&mut self, woke: bool) {
         let now = Instant::now();
         let agents =
             agents::next_deadline(self.tabs.panes().map(|t| &t.agent), self.spinner_due(now));
-        let next = [agents, self.search_due(now), self.tooltip.due()]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = [
+            agents,
+            self.search_due(now),
+            self.tooltip.due(),
+            self.projects.due(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if next != self.deadline_set || (woke && next.is_some()) {
             self.deadlines.set(next);
             self.deadline_set = next;

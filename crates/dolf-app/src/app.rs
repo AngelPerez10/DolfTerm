@@ -73,6 +73,8 @@ mod input;
 
 mod procs;
 
+mod project;
+
 mod search;
 
 mod tabs;
@@ -163,6 +165,8 @@ struct Terminal {
     /// When the spinner of the Working rows last moved, and how many frames it has moved.
     spinner_at: Instant,
     spinner_frames: u64,
+    /// The readings of the project of each pane, for the bar over the terminal.
+    projects: project::Projects,
     /// The readings of the agents' logs, for Agent usage.
     usage: usage::Reader,
     /// Debug builds only (`--dev-usage-fixture`, S24): Agent usage shows the sample data.
@@ -188,7 +192,7 @@ impl Terminal {
         let (x, y) = self
             .tabs
             .focused_pane()
-            .map_or_else(|| self.chrome.pane_origin(), |p| rect_origin(p.rect));
+            .map_or_else(|| self.chrome.terminal_corner(), |p| rect_origin(p.rect));
         (x + pad, y + pad)
     }
 
@@ -201,8 +205,11 @@ impl Terminal {
             return;
         }
         let composing = self.tabs.composing_origin();
-        let mut regions = self.chrome.relayout(client_px, self.dpi, self.tabs.len());
-        if !self.terminal_active() {
+        let in_view = !self.terminal_active();
+        let mut regions = self
+            .chrome
+            .relayout(client_px, self.dpi, self.tabs.len(), in_view);
+        if in_view {
             // A view's pane holds buttons, not text: the arrow cursor there.
             regions.text_area = None;
         }
@@ -217,7 +224,7 @@ impl Terminal {
         if let Some(usage) = self.tabs.active_mut().and_then(Tab::usage_mut) {
             let _ = usage.layout(pane);
         }
-        let area = self.chrome.pane_rect();
+        let area = self.chrome.terminal_rect();
         if let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) {
             term.place(area);
         }

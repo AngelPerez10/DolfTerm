@@ -92,7 +92,8 @@ impl Terminal {
     /// 4 = `PrevTab`, 5 = write the sidebar rows to the test host's folder (debug builds only,
     /// `Terminal::dump_rows`), 6 = `SplitRight`, 7 = `SplitDown`, 8 to 11 = `FocusPane` left,
     /// right, up and down, 12 = `Find`, 13 and 14 = the text fields' (debug builds only,
-    /// `Terminal::on_field_test_command`); anything else is ignored.
+    /// `Terminal::on_field_test_command`), 15 = write what is known of the project (debug builds
+    /// only, `Terminal::dump_project`); anything else is ignored.
     pub(super) fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -114,6 +115,11 @@ impl Terminal {
             10 => Command::FocusPane(FocusDir::Up),
             11 => Command::FocusPane(FocusDir::Down),
             12 => return self.open_search(window),
+            #[cfg(debug_assertions)]
+            15 => {
+                self.dump_project();
+                return Control::Idle;
+            }
             #[cfg(debug_assertions)]
             13 | 14 => return self.on_field_test_command(code),
             _ => {

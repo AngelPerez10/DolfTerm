@@ -14,7 +14,7 @@ pub(super) fn vline(c: &mut dyn Canvas, x: f32, y0: f32, y1: f32, color: Color) 
 }
 
 /// A 1 DIP horizontal hairline covering the row `y..y + 1` from `x0` to `x1`.
-pub(super) fn hline(c: &mut dyn Canvas, x0: f32, x1: f32, y: f32, color: Color) {
+pub(crate) fn hline(c: &mut dyn Canvas, x0: f32, x1: f32, y: f32, color: Color) {
     c.line((x0, y + 0.5), (x1, y + 0.5), 1.0, color);
 }
 

@@ -49,7 +49,7 @@ impl Terminal {
             });
         }
         let Some(id) = id else {
-            if self.chrome.in_pane(at.0, at.1) {
+            if self.chrome.in_content(at.0, at.1) {
                 self.press_content(p);
             }
             return None;

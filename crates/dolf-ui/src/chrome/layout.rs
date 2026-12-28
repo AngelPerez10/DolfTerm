@@ -15,8 +15,9 @@ use dolf_window::{CaptionButton, ChromeRegions, RectPx};
 
 use super::sidebar::{self, SidebarParts};
 use super::theme::{
-    AFTER_TOGGLE_X, CAPTION_BTN_W, PLUS_W, RIGHT_GAP, RIGHT_ICON, RIGHT_ICON_STRIDE, SEPARATOR_W,
-    SIDEBAR_TOGGLE_X, SIDEBAR_W, TAB_CLOSE, TAB_CLOSE_PAD, TAB_MAX_W, TAB_MIN_W, TITLE_BAR_H,
+    AFTER_TOGGLE_X, CAPTION_BTN_W, PLUS_W, PROJECT_BAR_H, RIGHT_GAP, RIGHT_ICON, RIGHT_ICON_STRIDE,
+    SEPARATOR_W, SIDEBAR_TOGGLE_X, SIDEBAR_W, TAB_CLOSE, TAB_CLOSE_PAD, TAB_MAX_W, TAB_MIN_W,
+    TITLE_BAR_H,
 };
 use super::{ChromeHit, ChromeState, filter};
 
@@ -50,8 +51,12 @@ pub struct ChromeLayout {
     /// the sidebar, when it is open. The rows depend on the sessions, so they are placed when
     /// hit testing and drawing (see [`sidebar`]).
     pub sidebar_parts: Option<SidebarParts>,
-    /// Everything below the title bar and right of the sidebar: where the terminal goes.
+    /// Everything below the title bar and right of the sidebar: where a view goes.
     pub pane: RectF,
+    /// The top of `pane` over a terminal: what it says is in [`crate::project_bar`].
+    pub project_bar: RectF,
+    /// The rest of `pane`, where the panes of a terminal go.
+    pub terminal: RectF,
     /// The visible tab slots.
     pub tabs: Vec<RectF>,
     /// The close square of each visible tab slot.
@@ -123,6 +128,13 @@ impl ChromeLayout {
             w: SIDEBAR_W,
             h: body_h,
         });
+        let pane = RectF {
+            x: pane_x,
+            y: TITLE_BAR_H,
+            w: w - pane_x,
+            h: body_h,
+        };
+        let project_h = PROJECT_BAR_H.min(body_h);
         ChromeLayout {
             client: RectF {
                 x: 0.0,
@@ -133,11 +145,15 @@ impl ChromeLayout {
             title_bar: bar(0.0, w),
             sidebar: sidebar_rect,
             sidebar_parts: sidebar_rect.map(SidebarParts::compute),
-            pane: RectF {
-                x: pane_x,
-                y: TITLE_BAR_H,
-                w: w - pane_x,
-                h: body_h,
+            pane,
+            project_bar: RectF {
+                h: project_h,
+                ..pane
+            },
+            terminal: RectF {
+                y: pane.y + project_h,
+                h: body_h - project_h,
+                ..pane
             },
             tabs,
             tab_close,
@@ -254,7 +270,7 @@ impl ChromeLayout {
             maximize: px(self.caption[1]),
             close: px(self.caption[2]),
             interactive,
-            text_area: Some(px(self.pane)),
+            text_area: Some(px(self.terminal)),
             text_fields: self.sidebar_parts.iter().map(|p| px(p.search)).collect(),
             ..ChromeRegions::default()
         }

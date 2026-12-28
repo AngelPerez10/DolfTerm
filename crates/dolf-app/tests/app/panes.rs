@@ -172,7 +172,7 @@ fn unfocused_visible_pane_renders_its_output() {
     let before = app
         .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(2))
         .expect("the window did not settle");
-    let pane = app.chrome(hwnd, 1, true).pane;
+    let pane = app.chrome(hwnd, 1, true).terminal;
     let right = RectF {
         x: pane.x + pane.w / 2.0 + 2.0,
         w: pane.w / 2.0 - 2.0,

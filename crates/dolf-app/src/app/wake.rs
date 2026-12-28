@@ -54,6 +54,7 @@ impl Terminal {
         }
         control = merge(control, self.on_branches());
         control = merge(control, self.on_usage());
+        control = merge(control, self.on_project());
         let working = self.working();
         let mut agents_changed = self.on_agent_results(Instant::now());
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
@@ -76,6 +77,8 @@ impl Terminal {
         }
         if self.working() < working {
             self.refresh_usage();
+            // It may have changed files.
+            self.touch_projects();
         }
         if self.needs_frame {
             control = merge(control, Control::Redraw);
@@ -236,8 +239,7 @@ impl Terminal {
             SessionEvent::Progress(..) => Control::Idle,
             SessionEvent::Shell(_) => {
                 let report = with_session(shared, Some(id), Session::take_shell).flatten();
-                let folder = report.and_then(|report| report.folder);
-                if !folder.is_some_and(|folder| pane.enter_folder(folder)) {
+                if !report.is_some_and(|report| pane.on_shell(report)) {
                     return Control::Idle;
                 }
                 // Its row in the sidebar goes to the group of the folder.

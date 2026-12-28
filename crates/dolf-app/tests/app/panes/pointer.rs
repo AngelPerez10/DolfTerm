@@ -225,7 +225,7 @@ fn wheel_over_an_unfocused_pane_scrolls_it() {
     let scale = crate::common::scale(hwnd);
     #[allow(clippy::cast_precision_loss)]
     let (x, w) = (left.rect.0 as f32 / scale, left.rect.2 as f32 / scale);
-    let pane = app.chrome(hwnd, 1, true).pane;
+    let pane = app.chrome(hwnd, 1, true).terminal;
     let left_dip = RectF { x, w, ..pane };
     assert!(
         changed_inside(hwnd, &live, &scrolled, left_dip),

@@ -110,7 +110,7 @@ impl Terminal {
     /// The pane or separator of the active terminal tab under the client point (`x`, `y`).
     fn under(&self, x: i32, y: i32) -> Option<Under> {
         let term = self.tabs.active().and_then(Tab::terminal)?;
-        under_pointer(term, self.chrome.pane_rect(), (x, y), self.grab_px())
+        under_pointer(term, self.chrome.terminal_rect(), (x, y), self.grab_px())
     }
 
     /// Handles a mouse button, move or wheel event: a separator drag takes every event until it
@@ -140,7 +140,7 @@ impl Terminal {
         if let Some(control) = self.on_field_pointer(window, event, (x, y)) {
             return control;
         }
-        let in_pane = self.chrome.in_pane(x, y);
+        let in_pane = self.chrome.in_content(x, y);
         // What is under the pointer in the pane area, while no button is held there.
         let under = if in_pane && self.chrome.is_free() {
             self.under(x, y)
@@ -228,7 +228,7 @@ impl Terminal {
         match *event {
             WindowEvent::Wheel { .. } => {
                 let term = self.tabs.active().and_then(Tab::terminal)?;
-                wheel_target(term, self.chrome.pane_rect(), at, self.grab_px())
+                wheel_target(term, self.chrome.terminal_rect(), at, self.grab_px())
                     .or(Some(term.focused))
             }
             WindowEvent::MouseMove { .. } if !self.chrome.terminal_held() => match under {

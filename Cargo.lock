@@ -451,6 +451,7 @@ dependencies = [
  "dolf-config",
  "dolf-diag",
  "dolf-platform",
+ "dolf-project",
  "dolf-render",
  "dolf-session",
  "dolf-term",

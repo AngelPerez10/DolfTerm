@@ -8,6 +8,7 @@ mod chrome;
 mod input;
 mod launch;
 mod new_session;
+mod project;
 mod support;
 mod tabs;
 mod usage;

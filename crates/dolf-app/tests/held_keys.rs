@@ -46,7 +46,7 @@ fn a_letter_held_in_a_field_never_reaches_the_shell() {
     app.click_focused(
         hwnd,
         "the click did not leave the field",
-        layout.pane,
+        layout.terminal,
         |f| f.focus() == "none",
     );
     repeat(&app, hwnd, 5);

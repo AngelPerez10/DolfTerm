@@ -57,7 +57,7 @@ impl Terminal {
     fn new_tab_grid(&self) -> GridSize {
         let full = self
             .metrics()
-            .and_then(|cell| grid_for(self.chrome.pane_size(), cell, padding_px(self.dpi)));
+            .and_then(|cell| grid_for(self.chrome.terminal_size(), cell, padding_px(self.dpi)));
         full.or_else(|| self.tabs.focused_pane().map(|pane| pane.screen.grid()))
             .unwrap_or(self.spawn_grid)
     }

@@ -41,8 +41,11 @@ pub(crate) struct Chrome {
     layout: ChromeLayout,
     /// Pixels per DIP of the last layout.
     scale: f32,
-    /// The pane of the last layout, in client pixels (the window's text area).
-    pane_px: RectPx,
+    /// Where the panes of a terminal tab go, in client pixels, from the last layout.
+    terminal_px: RectPx,
+    /// The content of the active tab: `terminal_px`, or for a view also the place of the project
+    /// bar.
+    content_px: RectPx,
     pub(crate) sidebar_open: bool,
     pub(crate) maximized: bool,
     /// The element under the pointer, never a disabled one.
@@ -62,7 +65,8 @@ impl Chrome {
         Chrome {
             layout: ChromeLayout::compute((0.0, 0.0), 0, true),
             scale: 1.0,
-            pane_px: RectPx::default(),
+            terminal_px: RectPx::default(),
+            content_px: RectPx::default(),
             sidebar_open: true,
             maximized: false,
             hover: None,
@@ -73,13 +77,15 @@ impl Chrome {
         }
     }
 
-    /// Lays the chrome out for a client area of `client_px` at `dpi` with `tabs` tabs; returns
-    /// the regions the window hit-tests with.
+    /// Lays the chrome out for a client area of `client_px` at `dpi` with `tabs` tabs, the active
+    /// one a view if `in_view`; returns the regions the window hit-tests with. The place of the
+    /// terminals is the same behind a view: they do not change size.
     pub(crate) fn relayout(
         &mut self,
         client_px: (u32, u32),
         dpi: u32,
         tabs: usize,
+        in_view: bool,
     ) -> ChromeRegions {
         #[allow(clippy::cast_precision_loss)]
         let scale = dpi.max(1) as f32 / 96.0;
@@ -89,14 +95,19 @@ impl Chrome {
         self.layout = ChromeLayout::compute(client_dip, tabs, self.sidebar_open);
         let regions = self.layout.regions(scale);
         // Clamped to the client area: the DIP round trip may add a pixel.
-        let pane = regions.text_area.unwrap_or_default();
+        let terminal = regions.text_area.unwrap_or_default();
         let right = i32::try_from(client_px.0).unwrap_or(i32::MAX);
         let bottom = i32::try_from(client_px.1).unwrap_or(i32::MAX);
-        self.pane_px = RectPx {
-            w: pane.w.min(right - pane.x).max(0),
-            h: pane.h.min(bottom - pane.y).max(0),
-            ..pane
+        self.terminal_px = RectPx {
+            w: terminal.w.min(right - terminal.x).max(0),
+            h: terminal.h.min(bottom - terminal.y).max(0),
+            ..terminal
         };
+        self.content_px = self.terminal_px;
+        if in_view {
+            self.content_px.y = regions.caption_h;
+            self.content_px.h = (bottom - regions.caption_h).max(0);
+        }
         regions
     }
 
@@ -104,17 +115,27 @@ impl Chrome {
         &self.layout
     }
 
-    /// The pane's size in pixels (where the terminal grid goes).
-    pub(crate) fn pane_size(&self) -> (u32, u32) {
+    /// The size in pixels of [`Chrome::terminal_rect`].
+    pub(crate) fn terminal_size(&self) -> (u32, u32) {
         (
-            u32::try_from(self.pane_px.w).unwrap_or(0),
-            u32::try_from(self.pane_px.h).unwrap_or(0),
+            u32::try_from(self.terminal_px.w).unwrap_or(0),
+            u32::try_from(self.terminal_px.h).unwrap_or(0),
         )
     }
 
-    /// The pane area in client pixels: where a terminal tab lays out its panes.
-    pub(crate) fn pane_rect(&self) -> RectPx {
-        self.pane_px
+    /// Where a terminal tab lays out its panes, in client pixels.
+    pub(crate) fn terminal_rect(&self) -> RectPx {
+        self.terminal_px
+    }
+
+    /// The project bar in DIPs, down to the first pixel of the terminal at any scale.
+    pub(crate) fn project_bar(&self) -> dolf_render::RectF {
+        let bar = self.layout.project_bar;
+        let bottom = self.rect_to_dip(self.terminal_px).y;
+        dolf_render::RectF {
+            h: bottom - bar.y,
+            ..bar
+        }
     }
 
     /// The client pixel rectangle `r` in DIPs.
@@ -129,15 +150,16 @@ impl Chrome {
         rect
     }
 
-    /// The pane's top-left corner in client pixels.
-    pub(crate) fn pane_origin(&self) -> (f32, f32) {
+    /// The top-left corner of [`Chrome::terminal_rect`].
+    pub(crate) fn terminal_corner(&self) -> (f32, f32) {
         #[allow(clippy::cast_precision_loss)]
-        let origin = (self.pane_px.x as f32, self.pane_px.y as f32);
+        let origin = (self.terminal_px.x as f32, self.terminal_px.y as f32);
         origin
     }
 
-    pub(crate) fn in_pane(&self, x: i32, y: i32) -> bool {
-        self.pane_px.contains((x, y))
+    /// Whether the client pixel (`x`, `y`) is of the active tab's content, not of the chrome.
+    pub(crate) fn in_content(&self, x: i32, y: i32) -> bool {
+        self.content_px.contains((x, y))
     }
 
     /// Whether the terminal owns a button (a press inside the pane not yet released).

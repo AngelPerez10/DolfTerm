@@ -8,7 +8,6 @@ use std::time::Instant;
 use dolf_render::FontSpec;
 use dolf_session::Session;
 use dolf_ui::chrome::theme::BG;
-use dolf_ui::chrome::theme::PANE_SEPARATOR;
 use dolf_ui::views::usage::{UsageLayout, draw_usage};
 use dolf_ui::{NewSessionLayout, draw_new_session, padding_px};
 use dolf_window::{App, Control, Window, WindowEvent};
@@ -16,7 +15,7 @@ use tracing::{info, warn};
 
 use super::Terminal;
 use super::fields::{FieldId, Laid};
-use super::frame::{draw_and_present, merge, pane_draws, separator_rects, ui_layer_result};
+use super::frame::{draw_and_present, merge, pane_draws, ui_layer_result};
 use super::shared::{lock, with_session};
 use super::tabs::Tab;
 
@@ -32,6 +31,8 @@ impl App for Terminal {
         if self.key_target() != typing_in {
             window.cancel_composition();
         }
+        // Any event may leave another pane in front, or change what its folder has.
+        self.check_project();
         // Any event may have changed an agent deadline or the spinner (a key, a minimize, the
         // sidebar toggled, a wake with output).
         self.sync_deadline(woke);
@@ -55,6 +56,7 @@ impl App for Terminal {
         let (dpi, focused) = (self.dpi, self.focused);
         let state = self.chrome_state();
         let overlay = self.overlay();
+        let over = self.over_terminal();
         // New session's model; its layout is computed while drawing (it measures text).
         let view = self
             .tabs
@@ -79,8 +81,6 @@ impl App for Terminal {
         // A terminal's panes, or nothing for a view (its pane is drawn by the UI layer).
         let term = tab.terminal();
         let panes = term.map_or_else(Vec::new, |t| pane_draws(t, overlay.pane_focused, pad));
-        // The lines between the panes, drawn by the UI layer.
-        let separators = term.map_or_else(Vec::new, |t| separator_rects(t, &self.chrome));
         let grid_drawn = !panes.is_empty();
         let layout = self.chrome.layout();
         let mut laid: Option<NewSessionLayout> = None;
@@ -97,8 +97,8 @@ impl App for Terminal {
                 }
                 // The chrome over the grid; the target is never cleared in between.
                 let ui = gfx.ui.draw(&gfx.gpu, &gfx.surface, dpi, |c| {
-                    for &line in &separators {
-                        c.fill_rect(line, PANE_SEPARATOR);
+                    if let Some(over) = &over {
+                        over.draw(c);
                     }
                     if !grid_drawn {
                         // A view: no grid was drawn, so the UI layer covers the whole target.
@@ -197,6 +197,7 @@ impl Terminal {
             return Control::Idle;
         }
         self.closing = true;
+        self.projects.stop();
         if let Some(metrics) = self.metrics.as_mut()
             && let Err(err) = metrics.finish()
         {
