@@ -5,9 +5,9 @@
 //! ([`Terminal::search_step`]), from the newest line to the oldest, and its caller unlocks the
 //! terminal between two of them. The pattern and the matches kept are bounded too.
 //!
-//! A match is placed by lines counted from the oldest line held ([`MatchPoint`]): new output
-//! does not move it while the history still grows. Once the history is full every new line drops
-//! the oldest one and the places slip by as many lines, until the next scan.
+//! A match is placed by the numbers of its lines ([`MatchPoint`]), which new output does not
+//! change, not even when it drops the oldest lines of a full history (see `numbering`). In here,
+//! an index counts from the oldest line held now.
 //!
 //! Security rule S27: the pattern is the user's text, so its `Debug` output shows only its length.
 
@@ -26,10 +26,12 @@ pub const MAX_SEARCH_MATCHES: usize = 10_000;
 /// with, at most as many again.
 const STEP_CELLS: usize = 65_536;
 
-/// A cell: `line` 0 is the oldest line of the history.
+/// A cell. The lines are numbered from the first one of the terminal, counting those that the
+/// history no longer holds: the number of a line never changes and is never another line's.
+/// Only a new width, which wraps the lines again, may move the text to other numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MatchPoint {
-    pub line: u32,
+    pub line: u64,
     pub col: u16,
 }
 
@@ -151,9 +153,9 @@ impl Matcher<'_> {
 #[derive(Debug, Clone)]
 pub struct SearchScan {
     pattern: LiteralPattern,
-    /// Every line from this one down (counted as in [`MatchPoint`]) was searched; `None`
-    /// before the first step.
-    searched_from: Option<usize>,
+    /// Every line from the one with this number down was searched; `None` before the first
+    /// step.
+    searched_from: Option<u64>,
     matches: Vec<TextMatch>,
     done: bool,
     truncated: bool,
@@ -195,27 +197,34 @@ impl SearchScan {
     }
 }
 
-fn to_u32(v: usize) -> u32 {
-    u32::try_from(v).unwrap_or(u32::MAX)
-}
-
 impl Terminal {
-    /// The grid line of the line `line` counted from the oldest.
+    /// The number of the line at the index `line`.
+    fn number(&self, line: usize) -> u64 {
+        self.numbering().first().saturating_add(line as u64)
+    }
+
+    /// The index of the line numbered `number`; `None` if the history dropped it.
+    fn index(&self, number: u64) -> Option<usize> {
+        let index = number.checked_sub(self.numbering().first())?;
+        usize::try_from(index).ok()
+    }
+
+    /// The grid line of the line at the index `line`.
     fn engine_line(&self, line: usize) -> Line {
         let above = i64::try_from(line).unwrap_or(i64::MAX)
             - i64::try_from(self.scrollback_len()).unwrap_or(i64::MAX);
         Line(i32::try_from(above).unwrap_or(0))
     }
 
-    /// Whether the text of the line `line` (from the oldest) goes on in the next one.
+    /// Whether the text of the line at the index `line` goes on in the next one.
     fn wraps(&self, line: usize) -> bool {
         self.engine().grid()[self.engine_line(line)]
             .last()
             .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))
     }
 
-    /// Where the wrapped line that holds the start of the line `line` begins, looking at most
-    /// down to `limit`.
+    /// The index where the wrapped line that holds the start of the one at `line` begins,
+    /// looking at most down to `limit`.
     fn unwrapped_start(&self, line: usize, limit: usize) -> usize {
         let mut from = line;
         while from > limit && self.wraps(from - 1) {
@@ -224,9 +233,12 @@ impl Terminal {
         from
     }
 
-    /// Every match that starts in the lines `from..to` (from the oldest), in order; the text is
-    /// read on past `to` while a wrapped line goes on, as far as a match reaches.
+    /// Every match that starts in the lines at the indices `from..to`, in order; the text is read
+    /// on past `to` while a wrapped line goes on, as far as a match reaches.
     fn matches_in(&self, pattern: &LiteralPattern, from: usize, to: usize) -> Vec<TextMatch> {
+        if from == to {
+            return Vec::new();
+        }
         let grid = self.engine().grid();
         let last = (to + pattern.reach(grid.columns())).min(grid.total_lines());
         let mut matcher = Matcher::new(pattern);
@@ -243,7 +255,7 @@ impl Terminal {
                     continue;
                 }
                 let at = MatchPoint {
-                    line: to_u32(line),
+                    line: self.number(line),
                     col,
                 };
                 // As it is shown: the engine marks the cells a tab skips with a tab.
@@ -253,7 +265,7 @@ impl Terminal {
                     let Some(start) = matcher.push(c, at) else {
                         continue;
                     };
-                    if start.line >= to_u32(to) {
+                    if start.line >= self.number(to) {
                         return found;
                     }
                     let wide = u16::from(cell.flags.contains(Flags::WIDE_CHAR));
@@ -276,29 +288,36 @@ impl Terminal {
     /// Goes through the next piece of `scan`, about 65,536 cells: it starts where a wrapped
     /// line does, unless that line alone is longer than the piece. Nothing once it is done.
     ///
-    /// The terminal may have changed since the last step: the lines are counted from the oldest,
-    /// so new output only adds lines the scan does not see.
+    /// The terminal may have changed since the last step: new output only adds lines the scan
+    /// does not see, and the matches in the lines it dropped are dropped too.
     pub fn search_step(&self, scan: &mut SearchScan) {
         if scan.done {
             return;
         }
         let grid = self.engine().grid();
         let total = grid.total_lines();
-        let to = scan.searched_from.map_or(total, |line| line.min(total));
+        // What was left to search may be gone, whole or in part.
+        let to = scan
+            .searched_from
+            .map_or(total, |line| self.index(line).unwrap_or(0).min(total));
         let lines = (STEP_CELLS / grid.columns().max(1)).max(1);
         let from = self.unwrapped_start(to.saturating_sub(lines), to.saturating_sub(2 * lines));
         let found = self.matches_in(&scan.pattern, from, to);
         let room = MAX_SEARCH_MATCHES - scan.matches.len();
         scan.matches.extend(found.iter().rev().take(room));
         scan.truncated = found.len() > room;
-        scan.searched_from = Some(from);
+        let gone = |m: &TextMatch| self.index(m.start.line).is_none();
+        while scan.matches.last().is_some_and(gone) {
+            scan.matches.pop();
+        }
+        scan.searched_from = Some(self.number(from));
         scan.done = from == 0 || scan.truncated;
     }
 
-    /// The line of the first visible row, counted from the oldest line (as in [`MatchPoint`]).
+    /// The number of the line in the first visible row (as in [`MatchPoint`]).
     #[must_use]
-    pub fn first_visible_line(&self) -> u32 {
-        to_u32(self.scrollback_len() - self.display_offset())
+    pub fn first_visible_line(&self) -> u64 {
+        self.number(self.scrollback_len() - self.display_offset())
     }
 
     /// The matches of `pattern` with a cell on the visible screen, from top to bottom. Bounded by
@@ -314,18 +333,20 @@ impl Terminal {
         let above = rows.max(pattern.reach(grid.columns()));
         let from = self.unwrapped_start(top, top.saturating_sub(above));
         let mut found = self.matches_in(pattern, from, top + rows);
-        found.retain(|m| m.end.line >= to_u32(top));
+        found.retain(|m| m.end.line >= self.number(top));
         found
     }
 
     /// Scrolls the view so that `m` is on the screen, below its first `covered` rows: not at all
-    /// if it already is, else to the middle, or lower if that is covered. `true` if the view
-    /// moved.
+    /// if it already is or the history dropped it, else to the middle, or lower if that is
+    /// covered. `true` if the view moved.
     pub fn show_match(&mut self, m: TextMatch, covered: u16) -> bool {
         let rows = self.engine().grid().screen_lines();
         let (history, offset) = (self.scrollback_len(), self.display_offset());
         let top = history - offset;
-        let (start, end) = (m.start.line as usize, m.end.line as usize);
+        let (Some(start), Some(end)) = (self.index(m.start.line), self.index(m.end.line)) else {
+            return false;
+        };
         if start >= top + usize::from(covered) && end < top + rows {
             return false;
         }

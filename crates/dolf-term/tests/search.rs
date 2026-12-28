@@ -35,11 +35,11 @@ fn scan(t: &Terminal, text: &str) -> (SearchScan, usize) {
 }
 
 /// The cells of every match as `(line, col, line, col)`, from the newest.
-fn found(t: &Terminal, text: &str) -> Vec<(u32, u16, u32, u16)> {
+fn found(t: &Terminal, text: &str) -> Vec<(u64, u16, u64, u16)> {
     scan(t, text).0.matches().iter().map(cells).collect()
 }
 
-fn cells(m: &TextMatch) -> (u32, u16, u32, u16) {
+fn cells(m: &TextMatch) -> (u64, u16, u64, u16) {
     (m.start.line, m.start.col, m.end.line, m.end.col)
 }
 
@@ -140,7 +140,7 @@ fn a_long_history_takes_several_steps() {
     assert_eq!(scan.matches().len(), 1_111);
     assert_eq!(steps, 5);
     assert!(!scan.is_truncated());
-    let lines: Vec<u32> = scan.matches().iter().map(|m| m.start.line).collect();
+    let lines: Vec<u64> = scan.matches().iter().map(|m| m.start.line).collect();
     assert!(lines.windows(2).all(|w| w[0] > w[1]), "newest first");
 }
 
@@ -216,7 +216,7 @@ fn visible_matches_are_those_on_the_screen() {
     for i in 0..10 {
         t.advance(format!("row {i}\r\n").as_bytes());
     }
-    let shown = |t: &Terminal| -> Vec<u32> {
+    let shown = |t: &Terminal| -> Vec<u64> {
         t.visible_matches(&pattern("row"))
             .iter()
             .map(|m| m.start.line)
@@ -278,7 +278,7 @@ fn a_match_is_never_left_under_the_bar_of_a_short_pane() {
         t.scroll(Scroll::Bottom);
         assert!(t.show_match(newest, covered));
         let row = newest.start.line - t.first_visible_line();
-        assert!((u32::from(covered)..5).contains(&row), "{covered}: {row}");
+        assert!((u64::from(covered)..5).contains(&row), "{covered}: {row}");
         assert!(!t.show_match(newest, covered), "it is already shown");
     }
 }

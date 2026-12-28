@@ -32,11 +32,11 @@ const CURRENT: Paint = Paint {
     },
 };
 
-/// Paints `matches` in `frame`, whose first row shows the line `top` (counted as in
+/// Paints `matches` in `frame`, whose first row shows the line `top` (numbered as in
 /// [`TextMatch`]); `current` gets its own colours. What is off the frame is not painted.
 pub fn overlay_matches(
     frame: &mut RenderFrame,
-    top: u32,
+    top: u64,
     matches: &[TextMatch],
     current: Option<TextMatch>,
 ) {
@@ -44,7 +44,7 @@ pub fn overlay_matches(
     if cols == 0 {
         return;
     }
-    let bottom = top.saturating_add(u32::from(frame.rows));
+    let bottom = top.saturating_add(u64::from(frame.rows));
     for m in matches {
         let paint = if current == Some(*m) { CURRENT } else { MATCH };
         for line in m.start.line.max(top)..m.end.line.saturating_add(1).min(bottom) {
@@ -58,7 +58,9 @@ pub fn overlay_matches(
             } else {
                 cols - 1
             };
-            let base = (line - top) as usize * cols;
+            // Less than the rows of the frame.
+            let row = usize::try_from(line - top).unwrap_or_default();
+            let base = row * cols;
             let cells = frame.cells.get_mut(base + from..=base + to);
             for cell in cells.unwrap_or_default() {
                 // Concealed text stays concealed.
@@ -91,7 +93,7 @@ mod tests {
         }
     }
 
-    fn found(from: (u32, u16), to: (u32, u16)) -> TextMatch {
+    fn found(from: (u64, u16), to: (u64, u16)) -> TextMatch {
         let point = |(line, col)| MatchPoint { line, col };
         TextMatch {
             start: point(from),

@@ -11,12 +11,12 @@ fn bar(text: &str) -> SearchBar {
     bar
 }
 
-fn at(line: u32) -> TextMatch {
+fn at(line: u64) -> TextMatch {
     let start = MatchPoint { line, col: 0 };
     TextMatch { start, end: start }
 }
 
-fn found(generation: u64, lines: &[u32]) -> Found {
+fn found(generation: u64, lines: &[u64]) -> Found {
     Found {
         generation,
         matches: lines.iter().map(|&l| at(l)).collect(),
@@ -144,4 +144,49 @@ fn debug_never_shows_the_text() {
     let mut b = bar("secret");
     b.edited();
     assert!(!format!("{b:?}").contains("secret"));
+}
+
+/// The text of the row the match `m` starts in, once the view shows it.
+fn shown_row(t: &mut Terminal, m: Option<TextMatch>) -> String {
+    let m = m.expect("a current match");
+    t.show_match(m, 0);
+    let row = usize::try_from(m.start.line - t.first_visible_line()).unwrap();
+    let text = t.screen_text();
+    text.lines().nth(row).unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_current_match_stays_once_the_history_is_full() {
+    let print = |t: &mut Terminal, rows: std::ops::Range<u32>| {
+        for i in rows {
+            t.advance(format!("row {i:03}\r\n").as_bytes());
+        }
+    };
+    let search = |t: &Terminal| {
+        let mut scan = dolf_term::SearchScan::new(LiteralPattern::new("row").unwrap());
+        while !scan.is_done() {
+            t.search_step(&mut scan);
+        }
+        scan.into_matches()
+    };
+    let config = TerminalConfig {
+        scrollback_lines: 50,
+        ..Default::default()
+    };
+    let mut t = Terminal::new(GridSize::new(20, 5), &config);
+    print(&mut t, 0..200);
+    let mut m = Matches::new(search(&t)[0].start);
+    m.found(search(&t), false);
+    for _ in 0..10 {
+        m.step(Step::Older);
+    }
+    assert_eq!(shown_row(&mut t, m.current()), "row 189");
+    // Seven lines more, and the seven oldest ones are gone.
+    print(&mut t, 200..207);
+    m.refreshed(search(&t), false);
+    assert_eq!(shown_row(&mut t, m.current()), "row 189");
+    assert_eq!(shown_row(&mut t, m.step(Step::Older)), "row 188");
+    // Before the next search ends, Enter goes on from what the last one found.
+    print(&mut t, 207..210);
+    assert_eq!(shown_row(&mut t, m.step(Step::Older)), "row 187");
 }

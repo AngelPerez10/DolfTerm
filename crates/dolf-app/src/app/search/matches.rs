@@ -123,7 +123,7 @@ impl Matches {
 mod tests {
     use super::*;
 
-    fn at(line: u32) -> TextMatch {
+    fn at(line: u64) -> TextMatch {
         let start = MatchPoint { line, col: 2 };
         TextMatch {
             start,
@@ -131,18 +131,18 @@ mod tests {
         }
     }
 
-    fn list(lines: &[u32]) -> Vec<TextMatch> {
+    fn list(lines: &[u64]) -> Vec<TextMatch> {
         lines.iter().map(|&l| at(l)).collect()
     }
 
-    fn bottom(line: u32) -> MatchPoint {
+    fn bottom(line: u64) -> MatchPoint {
         MatchPoint {
             line,
             col: u16::MAX,
         }
     }
 
-    fn line(m: &Matches) -> Option<u32> {
+    fn line(m: &Matches) -> Option<u64> {
         m.current().map(|m| m.start.line)
     }
 

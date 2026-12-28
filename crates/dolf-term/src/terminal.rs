@@ -5,6 +5,7 @@ use crate::history::{
 use crate::input::InputModes;
 use crate::listener::{COLOR_REPLY_RESERVE, EventProxy, Outbox, lock};
 use crate::mouse::{MouseEncoding, MouseModes, MouseTracking};
+use crate::numbering::Numbering;
 use crate::osc_guard::{OscGuard, ProgressReport, ShellReport};
 use crate::palette;
 use crate::win32_input::ModeScanner;
@@ -155,6 +156,7 @@ pub struct Terminal {
     outbox: Arc<Mutex<Outbox>>,
     size: GridSize,
     title: Option<String>,
+    numbering: Numbering,
 }
 
 impl fmt::Debug for Terminal {
@@ -172,8 +174,9 @@ impl Terminal {
     pub fn new(size: GridSize, config: &TerminalConfig) -> Terminal {
         let size = clamp(size);
         let (proxy, outbox) = EventProxy::new(window_size(size), config.clipboard);
+        let history = config.scrollback_lines.min(MAX_SCROLLBACK_LINES) as usize;
         let engine_config = Config {
-            scrolling_history: config.scrollback_lines.min(MAX_SCROLLBACK_LINES) as usize,
+            scrolling_history: history,
             osc52: match config.clipboard {
                 ClipboardPolicy::Disabled => Osc52::Disabled,
                 ClipboardPolicy::CopyOnly => Osc52::OnlyCopy,
@@ -188,6 +191,7 @@ impl Terminal {
             outbox,
             size,
             title: None,
+            numbering: Numbering::new(history),
         }
     }
 
@@ -199,10 +203,11 @@ impl Terminal {
             term,
             guard,
             scanner,
+            numbering,
             ..
         } = self;
         scanner.scan(bytes);
-        guard.filter(bytes, &mut |chunk| processor.advance(term, chunk));
+        guard.filter(bytes, &mut |chunk| numbering.feed(processor, term, chunk));
         if let Some(progress) = guard.take_progress() {
             ProgressReport::merge_into(&mut lock(&self.outbox).progress, progress);
         }
@@ -222,6 +227,7 @@ impl Terminal {
     pub fn resize(&mut self, size: GridSize) {
         let size = clamp(size);
         self.term.resize(dims(size));
+        self.numbering.resized(&self.term);
         self.size = size;
         lock(&self.outbox).window = window_size(size);
     }
@@ -229,6 +235,11 @@ impl Terminal {
     /// Engine access for the sibling `render` module.
     pub(crate) fn engine(&self) -> &Term<EventProxy> {
         &self.term
+    }
+
+    /// The numbers of the lines, for the sibling `search` module.
+    pub(crate) fn numbering(&self) -> &Numbering {
+        &self.numbering
     }
 
     #[must_use]
@@ -441,6 +452,7 @@ impl Terminal {
         if self.sync_deadline().is_some_and(|d| now >= d) {
             lock(&self.outbox).begin_advance();
             self.processor.stop_sync(&mut self.term);
+            self.numbering.settle(&self.term);
             self.absorb();
         }
     }

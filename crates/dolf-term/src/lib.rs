@@ -6,6 +6,7 @@ mod history;
 mod input;
 mod listener;
 mod mouse;
+mod numbering;
 mod osc_guard;
 mod palette;
 mod paste;

@@ -54,10 +54,10 @@ impl Terminal {
             // The first match is the last one the view shows, or the nearest one above it.
             let line = self.with_terminal(|t| {
                 t.first_visible_line()
-                    .saturating_add(u32::from(t.size().rows).saturating_sub(1))
+                    .saturating_add(u64::from(t.size().rows).saturating_sub(1))
             });
             let anchor = MatchPoint {
-                line: line.unwrap_or(u32::MAX),
+                line: line.unwrap_or(u64::MAX),
                 col: u16::MAX,
             };
             self.search = Some(SearchBar::new(pane, session, anchor));
