@@ -26,7 +26,7 @@ pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, em
             format_tokens(sum.per_day_avg)
         )
     };
-    draw_head(c, pane, sec.head, "TOKENS BY DAY", &summary);
+    draw_head(c, sec.head, "TOKENS BY DAY", &summary);
     let b = sec.body;
     if !visible(pane, b) {
         return;

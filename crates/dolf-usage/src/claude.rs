@@ -73,13 +73,15 @@ pub(crate) fn read<R: BufRead>(
         let side = subagent || line.sidechain.0;
         let m = &line.message;
         match &*m.role.0 {
-            "user" if !side => match m.content {
-                Content::ToolResult => {}
-                content => {
-                    asked = content == Content::Typed && !line.meta.0 && !line.summary.0;
-                    last = Some(at_ms);
+            "user" if !side && m.content != Content::ToolResult => {
+                match m.content {
+                    Content::Typed if !line.meta.0 && !line.summary.0 => asked = true,
+                    Content::Settled => asked = false,
+                    // What the user asked before it still waits for its answer.
+                    _ => {}
                 }
-            },
+                last = Some(at_ms);
+            }
             "assistant" if !m.model.0.is_empty() && m.model.0 != SYNTHETIC => {
                 // Without an id every line is its own response.
                 let id = (!m.id.0.is_empty()).then(|| stable_hash(&[&m.id.0, &line.request.0]));

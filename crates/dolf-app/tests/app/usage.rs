@@ -109,18 +109,7 @@ fn claude_log(id: &str, output: u64) -> String {
     // The start of the current UTC day: always past, and within the 7 days the view starts with.
     let now = std::time::SystemTime::now();
     let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    let mut day = i32::try_from(secs / 86_400).unwrap();
-    let (month, of_month) = dolf_usage::month_and_day(day);
-    let mut year = 1970;
-    loop {
-        // Right until 2100.
-        let length = if year % 4 == 0 { 366 } else { 365 };
-        if day < length {
-            break;
-        }
-        day -= length;
-        year += 1;
-    }
+    let (year, month, of_month) = dolf_usage::date_of(i32::try_from(secs / 86_400).unwrap());
     format!(
         r#"{{"message":{{"model":"claude-opus-5-6","id":"{id}","role":"assistant","content":[],"usage":{{"input_tokens":1000,"output_tokens":{output}}}}},"requestId":"r","type":"assistant","timestamp":"{year}-{month:02}-{of_month:02}T00:00:01Z"}}"#
     )

@@ -62,7 +62,7 @@ Raíz: `CLAUDE_CONFIG_DIR` si es una ruta absoluta con letra de unidad y, ademá
 Raíz: `CODEX_HOME` con la misma regla o, si no, `~\.codex`.
 
 - `token_usage_record` trae el consumo de cada respuesta; su suma coincide con el total del
-  propio Codex (comprobado: 34 547 124 = 34 547 124). Las versiones antiguas sólo tienen
+  propio Codex (comprobado). Las versiones antiguas sólo tienen
   `token_count`: se usa `last_token_usage` cuando el total cambia, y nunca las dos fuentes.
 - `input_tokens` **sí** incluye la caché.
 - Un hilo bifurcado (`forked_from_id`) empieza con una copia del historial del padre, que no se
@@ -104,11 +104,13 @@ El tiempo de Claude es una **estimación**: el registro no lo da.
 
 - **S26 — Lectura de registros de agentes.** Sólo lectura, sólo local, nunca red, nunca las
   credenciales (`.credentials.json`, `auth.json` no se abren). Sólo raíces con letra de unidad;
-  los enlaces no se siguen; profundidad máxima 6; 20 000 archivos; líneas de más de 8 MiB se
-  saltan. El identificador del modelo es texto ajeno: sólo ASCII visible y 64 caracteres. Los logs
+  por debajo de la carpeta del agente no se sigue ningún enlace; profundidad máxima 6; los 20 000
+  registros más recientes; líneas de más de 8 MiB se saltan. Los límites exactos y los que quedan
+  están en S26 de la arquitectura. El identificador del modelo es texto ajeno: sólo ASCII visible y 64 caracteres. Los logs
   llevan recuentos, bytes y milisegundos.
 - `agent_usage = false` en `config.toml` apaga la lectura.
 - Con `--metrics-dir` y en los tests nunca se leen los registros del usuario.
 - Un hilo `dolf-usage` de prioridad baja, sólo a petición, que termina al acabar. Nada en reposo.
   Un pánico del lector deja la vista como estaba.
-- Presupuesto: releer sin cambios ≤ 50 ms; memoria adicional tras leer ≤ 5 MiB.
+- Presupuesto: releer sin cambios ≤ 50 ms; memoria adicional tras leer ≤ 5 MiB. Medido: 31-35 ms
+  con 5 040 registros y +1 MiB.

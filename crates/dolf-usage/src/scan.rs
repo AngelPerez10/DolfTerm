@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::cache::{self, Cache, Entry, READING};
-use crate::codex::merge_limit;
+use crate::limits::Limits;
 use crate::tally::Counts;
 use crate::walk::{Log, Roots, logs};
 use crate::{Agent, LocalClock, PlanLimit, claude, codex};
@@ -55,8 +55,8 @@ pub struct Stats {
     pub bytes: u64,
     /// The ones that could not be read.
     pub failed: usize,
-    /// Whether the result could not be saved.
-    pub unsaved: bool,
+    /// Whether some were left out: too many or too long.
+    pub partial: bool,
 }
 
 /// Everything the agents left written.
@@ -83,25 +83,28 @@ pub fn scan(
     clock: &mut LocalClock,
     stop: &AtomicBool,
 ) -> Option<Usage> {
-    let mut cache = cache_path.map_or_default(cache::load);
-    let found = logs(roots, stop);
+    let (mut cache, writable) = cache_path.map_or_default(cache::load);
+    let (found, partial) = logs(roots, stop);
     let mut stats = Stats {
         logs: found.len(),
+        partial,
         ..Stats::default()
     };
+    let changed: Vec<&Log> = found
+        .iter()
+        .filter(|log| !is_current(&cache, log))
+        .collect();
+    // Which log counts each response. Only to read: most times nothing changed.
     let mut owners: HashMap<u64, (Agent, u64)> = HashMap::new();
-    for (key, entry) in &cache {
-        for id in &entry.ids {
-            owners.entry(*id).or_insert(*key);
+    if !changed.is_empty() {
+        for (key, entry) in &cache {
+            for id in &entry.ids {
+                owners.entry(*id).or_insert(*key);
+            }
         }
     }
-    for log in &found {
+    for log in changed {
         let key = (log.agent, log.key);
-        let current =
-            |e: &Entry| (e.size, e.modified, e.reading) == (log.size, log.modified, READING);
-        if cache.get(&key).is_some_and(current) {
-            continue;
-        }
         let taken = |id: u64| owners.get(&id).is_some_and(|owner| *owner != key);
         // A defect in a reader loses one log, never the scan.
         let read = catch_unwind(AssertUnwindSafe(|| read(log, clock, stop, &taken)));
@@ -122,13 +125,20 @@ pub fn scan(
         return None;
     }
     if stats.read > 0
+        && writable
         && let Some(path) = cache_path
         && let Err(e) = cache::save(path, &cache)
     {
         tracing::warn!(kind = ?e.kind(), "usage cache not saved");
-        stats.unsaved = true;
     }
     Some(add_up(&cache, stats))
+}
+
+/// Whether the cache has `log` as it is on disk now.
+fn is_current(cache: &Cache, log: &Log) -> bool {
+    cache
+        .get(&(log.agent, log.key))
+        .is_some_and(|e| (e.size, e.modified, e.reading) == (log.size, log.modified, READING))
 }
 
 fn read(
@@ -160,7 +170,7 @@ fn read(
 
 fn add_up(cache: &Cache, stats: Stats) -> Usage {
     let mut rows: BTreeMap<(Agent, i32, u8, &str), Counts> = BTreeMap::new();
-    let mut limits = Vec::new();
+    let mut limits = Limits::default();
     for ((agent, _), entry) in cache {
         for (&(slot, model), counts) in &entry.sums.hours {
             let Some(model) = entry.sums.models.get(model) else {
@@ -171,12 +181,9 @@ fn add_up(cache: &Cache, stats: Stats) -> Usage {
                 .add(counts);
         }
         for limit in &entry.limits {
-            merge_limit(&mut limits, limit.clone());
+            limits.add(limit.clone());
         }
     }
-    limits.sort_by(|a, b| {
-        (a.agent, &a.id, a.window_minutes).cmp(&(b.agent, &b.id, b.window_minutes))
-    });
     let rows = rows
         .into_iter()
         .map(|((agent, day, hour, model), c)| Row {
@@ -196,7 +203,7 @@ fn add_up(cache: &Cache, stats: Stats) -> Usage {
         .collect();
     Usage {
         rows,
-        limits,
+        limits: limits.into_vec(),
         stats,
     }
 }

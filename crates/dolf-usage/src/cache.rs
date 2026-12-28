@@ -12,16 +12,19 @@ use dolf_platform::fsutil::{read_bounded, write_atomic};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::Slot;
-use crate::tally::{Counts, Sums, model_name};
+use crate::limits::MAX_LIMITS;
+use crate::tally::{Counts, MAX_MODELS, Sums, model_name};
 use crate::{Agent, PlanLimit};
 
-/// The format of the file. Another one is not read, and the past it held is lost: change it only
-/// with a way to convert the old one.
+/// The format of the file. An older one is not read, and the past it held is lost: change it
+/// only with a way to convert the old one.
 const FORMAT: u32 = 1;
 /// Bump it with any change of the prices or of what the readers count: the logs still on disk
 /// are read again.
-pub(crate) const READING: u32 = 1;
+pub(crate) const READING: u32 = 3;
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// The most that is read from a log.
+const MAX_PERMILLE: u32 = 10_000;
 
 /// What one log added up to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,50 +67,57 @@ struct LogLine {
 #[derive(Serialize, Deserialize)]
 struct HourLine(i32, u8, usize, u64, u64, u64, u32, u32, u64, u64, u32);
 
-/// Id, window, spent, reset, seen.
+/// Model (empty for the whole plan), window, spent, reset, seen.
 #[derive(Serialize, Deserialize)]
 struct LimitLine(String, u32, u32, i64, i64);
 
-fn agent_name(a: Agent) -> &'static str {
-    match a {
-        Agent::Claude => "claude",
-        Agent::Codex => "codex",
+/// All that is read of a file of another version.
+#[derive(Deserialize)]
+struct Header {
+    format: u32,
+}
+
+/// Reads the cache: what it remembers, or nothing if it cannot be used, and whether it may be
+/// written over. It is the only memory of the logs the agent deleted, so a file that cannot be
+/// read now, or that a newer version wrote, is left as it is, and a damaged one is set aside.
+pub(crate) fn load(path: &Path) -> (Cache, bool) {
+    let text = match read_bounded(path, MAX_BYTES) {
+        Ok(Some(text)) => text,
+        Ok(None) => return (Cache::new(), true),
+        Err(e) => {
+            tracing::warn!(kind = ?e.kind(), "usage cache not read");
+            let damaged = e.kind() == io::ErrorKind::InvalidData;
+            return (Cache::new(), damaged && set_aside(path));
+        }
+    };
+    match serde_json::from_str::<File>(&text) {
+        Ok(f) if f.format == FORMAT => (f.logs.into_iter().filter_map(parse).collect(), true),
+        other => {
+            let format = serde_json::from_str::<Header>(&text).map_or(FORMAT, |h| h.format);
+            // Where, never what: the text of the error can quote the file.
+            let at = other.err().map_or((0, 0), |e| (e.line(), e.column()));
+            tracing::warn!(format, line = at.0, column = at.1, "usage cache not usable");
+            (Cache::new(), format <= FORMAT && set_aside(path))
+        }
     }
 }
 
-/// Reads the cache; an empty one if there is none or it cannot be used.
-pub(crate) fn load(path: &Path) -> Cache {
-    let text = match read_bounded(path, MAX_BYTES) {
-        Ok(Some(text)) => text,
-        Ok(None) => return Cache::new(),
-        Err(e) => {
-            tracing::warn!(kind = ?e.kind(), "usage cache not read");
-            return Cache::new();
-        }
-    };
-    let file = match serde_json::from_str::<File>(&text) {
-        Ok(f) if f.format == FORMAT => f,
-        Ok(f) => {
-            tracing::warn!(format = f.format, "usage cache of another version");
-            return Cache::new();
-        }
-        Err(e) => {
-            // Where, never what: the text of the error can quote the file.
-            tracing::warn!(line = e.line(), column = e.column(), "usage cache damaged");
-            return Cache::new();
-        }
-    };
-    file.logs.into_iter().filter_map(parse).collect()
+/// Moves a damaged cache out of the way, over an older one.
+fn set_aside(path: &Path) -> bool {
+    std::fs::rename(path, path.with_extension("json.damaged")).is_ok()
 }
 
 fn parse(l: LogLine) -> Option<((Agent, u64), Entry)> {
-    let agent = [Agent::Claude, Agent::Codex]
-        .into_iter()
-        .find(|a| agent_name(*a) == l.agent)?;
+    let agent = Agent::ALL.into_iter().find(|a| a.slug() == l.agent)?;
     let key = u64::from_str_radix(&l.key, 16).ok()?;
     let mut sums = Sums {
         // The names are drawn: they are checked again, whoever wrote the file.
-        models: l.models.iter().map(|m| model_name(m)).collect(),
+        models: l
+            .models
+            .iter()
+            .take(MAX_MODELS + 1)
+            .map(|m| model_name(m))
+            .collect(),
         hours: BTreeMap::new(),
     };
     for h in l.hours {
@@ -139,11 +149,12 @@ fn parse(l: LogLine) -> Option<((Agent, u64), Entry)> {
     let limits = l
         .limits
         .into_iter()
+        .take(MAX_LIMITS)
         .map(|x| PlanLimit {
             agent,
-            id: model_name(&x.0),
+            model: (!x.0.is_empty()).then(|| model_name(&x.0)),
             window_minutes: x.1,
-            used_permille: x.2,
+            used_permille: x.2.min(MAX_PERMILLE),
             resets_at: x.3,
             seen_ms: x.4,
         })
@@ -168,7 +179,7 @@ pub(crate) fn save(path: &Path, cache: &Cache) -> io::Result<()> {
     let logs = cache
         .iter()
         .map(|((agent, key), e)| LogLine {
-            agent: agent_name(*agent).to_owned(),
+            agent: agent.slug().to_owned(),
             key: format!("{key:016x}"),
             size: e.size,
             modified: e.modified,
@@ -203,7 +214,7 @@ pub(crate) fn save(path: &Path, cache: &Cache) -> io::Result<()> {
                 .iter()
                 .map(|l| {
                     LimitLine(
-                        l.id.clone(),
+                        l.model.clone().unwrap_or_default(),
                         l.window_minutes,
                         l.used_permille,
                         l.resets_at,
@@ -248,7 +259,7 @@ mod tests {
         sums.hours.insert((slot, m), counts);
         let limit = PlanLimit {
             agent: Agent::Codex,
-            id: "codex".into(),
+            model: Some("gpt-6-codex-spark".into()),
             window_minutes: 300,
             used_permille: 75,
             resets_at: 1_799_000_000,
@@ -277,29 +288,37 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("usage.json");
         save(&path, &sample()).unwrap();
-        assert_eq!(load(&path), sample());
+        assert_eq!(load(&path), (sample(), true));
     }
 
     #[test]
     fn a_useless_cache_is_an_empty_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("usage.json");
-        assert!(load(&path).is_empty());
+        assert_eq!(load(&path), (Cache::new(), true));
         for bad in [
             "",
             "{",
             "[]",
             r#"{"format":1}"#,
-            r#"{"format":2,"logs":[]}"#,
+            r#"{"format":0,"logs":[]}"#,
         ] {
             std::fs::write(&path, bad).unwrap();
-            assert!(load(&path).is_empty(), "{bad}");
+            assert_eq!(load(&path), (Cache::new(), true), "{bad}");
+            assert!(!path.exists(), "set aside");
         }
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
-        assert!(load(&path).is_empty());
+        assert_eq!(load(&path), (Cache::new(), true));
         let big = std::fs::File::create(&path).unwrap();
         big.set_len(MAX_BYTES + 1).unwrap();
-        assert!(load(&path).is_empty());
+        drop(big);
+        assert_eq!(load(&path), (Cache::new(), true));
+        // A newer version's, whatever else it says, stays where it is.
+        for newer in [r#"{"format":2,"logs":[]}"#, r#"{"format":2,"logs":7}"#] {
+            std::fs::write(&path, newer).unwrap();
+            assert_eq!(load(&path), (Cache::new(), false), "{newer}");
+            assert!(path.exists());
+        }
     }
 
     #[test]
@@ -321,7 +340,7 @@ mod tests {
         ];
         let text = format!(r#"{{"format":1,"logs":[{}]}}"#, logs.join(","));
         std::fs::write(&path, text).unwrap();
-        let cache = load(&path);
+        let (cache, _) = load(&path);
         assert_eq!(cache.len(), 1);
         let e = &cache[&(Agent::Claude, 1)];
         assert_eq!(e.sums.models, ["other"]);

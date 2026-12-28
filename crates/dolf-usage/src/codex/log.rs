@@ -63,8 +63,8 @@ impl<'de> Deserialize<'de> for IsObject {
             fn visit_unit<E>(self) -> Result<IsObject, E> {
                 Ok(IsObject(false))
             }
-            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<IsObject, A::Error> {
-                while a.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            fn visit_map<A: MapAccess<'de>>(self, a: A) -> Result<IsObject, A::Error> {
+                IgnoredAny.visit_map(a)?;
                 Ok(IsObject(true))
             }
         }

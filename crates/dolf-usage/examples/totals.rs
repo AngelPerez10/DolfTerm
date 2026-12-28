@@ -16,11 +16,7 @@ fn main() {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(0));
-    let roots = Roots::new(
-        &home,
-        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
-        std::env::var_os("CODEX_HOME").as_deref(),
-    );
+    let roots = Roots::from_env(&home);
     let start = Instant::now();
     let usage = scan(
         &roots,

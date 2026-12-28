@@ -10,8 +10,8 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 | **1. Base técnica** | Workspace, toolchain fijado, lints, `cargo-deny`, `xtask ci`, configuración, logging, hardening, utilidades de plataforma | `cargo xtask ci` en verde; quoting y resolución de ejecutables probados | `2026-11-24-fase-1-2-nucleo-terminal.md` (tareas 1-6) — **completada** |
 | **2. Núcleo del terminal** | ConPTY, sesiones, emulación VT, teclado/pegado, scrollback/búsqueda/selección, multisesión, `dolf-probe`, benchmarks de sistema | cmd, PowerShell 5.1, PowerShell 7, Git Bash y WSL (los instalados) funcionan en `dolf-probe`; presupuestos de Fase 2 (§6) cumplidos; auditoría superada | mismo plan (tareas 7-18) — **completada** (tag `fase-2`, auditoría en `docs/audits/2026-fase-1-2.md`). Presupuestos revisados en D13/D14 |
 | **3. Interfaz** | Spike y decisión de framework UI (con la referencia visual), renderer GPU del grid, ventana, pestañas/paneles, selección con ratón, portapapeles, `win32-input-mode`, fidelidad a la referencia | Presupuestos de Fase 3 (arranque, latencia, memoria GUI); revisión visual contra la referencia aprobada por el usuario | `2026-11-25-fase-3-1-terminal-en-ventana.md` (hito 3.1) — **hito 3.1 completado**: terminal usable de una pestaña (D25). 3.2a, 3.2b, 3.3a, 3.4 y 3.3b-1 (paneles) hechos; sigue el resto del 3.3b (abajo) |
-| **4. Agentes** | Inventario verificado de fuentes de datos por proveedor (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode), detección por árbol de procesos, adaptadores aislados, modelo de métricas con `source`/`confidence` | Cada adaptador con fixtures reales; sobrecoste ≤ 1 % CPU / 5 MiB; la app funciona igual sin agentes | por escribir |
-| **5. Analítica** | `dolf-store` (SQLite WAL), agregados diarios/mensuales, heatmap, estimación de costes con tabla de precios versionada, vistas de la UI | Exactitud verificada contra fixtures; la base de datos no se crea sin agentes | por escribir |
+| **4. Agentes** | Inventario verificado de fuentes de datos por proveedor, detección por árbol de procesos, adaptadores aislados | Cada adaptador comprobado con registros reales; sobrecoste ≤ 5 MiB y nada en reposo; la app funciona igual sin agentes | `2026-12-28-consumo-real-de-agentes.md` — **hecho para Claude Code y Codex**; Gemini, Copilot y OpenCode esperan a tener registros con los que comprobarlos |
+| **5. Analítica** | Agregados por día y hora, mapa de calor, estimación de costes con tabla de precios versionada, vistas de la UI | Exactitud comprobada contra un recuento independiente; sin agentes no se crea la caché | mismo plan — **hecho** con una caché JSON en lugar de SQLite (D84) |
 | **6. Optimización y release** | Perfilado de memoria/CPU, auditoría de seguridad (incl. `unsafe`), matriz de compatibilidad (Windows 11 22H2, 23H2, 24H2 y 25H2; apps TUI: vim, htop vía WSL, ssh, python REPL, node, git), evaluación de `conpty.dll`/`OpenConsole.exe` redistribuible, empaquetado (MSIX o instalador), firma | Todos los presupuestos; sin hallazgos críticos; instalador probado en máquina limpia | por escribir |
 
 ## Fase 3: estado y siguientes hitos
@@ -54,6 +54,13 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   fila por panel. Enmienda E12 de la spec, §4.14 y D75-D80 en la arquitectura; auditoría en
   [`audits/2026-fase-3-3b-1.md`](audits/2026-fase-3-3b-1.md). Sin presupuestos nuevos: el bench
   sigue en verde y un segundo panel añade ~2 MiB (medido a mano en debug).
+- **Consumo real de los agentes — completado** (fases 4 y 5, adelantadas). Agent usage lee los
+  registros locales de Claude Code y Codex: tokens, tareas, tiempo, coste estimado a precio de
+  lista y los límites del plan que Codex deja escritos. Sin red ni credenciales (S26), nada en
+  reposo. §4.16 y D81-D86 en la arquitectura; auditoría en
+  [`audits/2026-consumo-de-agentes.md`](audits/2026-consumo-de-agentes.md).
+- **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
+  comprueba (D87, §10).
 - **3.3b Búsqueda, campos de texto y *tooltips* — siguiente.** **Búsqueda** en el scrollback
   (`Ctrl+Shift+F`, enmienda E2: necesita caja de texto), campo de texto del buscador de la sidebar
   (y el del prompt de New session, E8) y *tooltips*.

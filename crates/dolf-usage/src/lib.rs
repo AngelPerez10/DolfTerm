@@ -11,13 +11,15 @@ mod claude;
 mod clock;
 mod codex;
 mod lenient;
+mod limits;
 mod lines;
 mod prices;
 mod scan;
 mod tally;
 mod walk;
 
-pub use clock::{LocalClock, LocalTime, month_and_day, weekday_of};
+pub use clock::{LocalClock, LocalTime, date_of, weekday_of};
+pub use limits::PlanLimit;
 pub use scan::{Row, Stats, Usage, scan};
 pub use tally::model_name;
 pub use walk::Roots;
@@ -31,21 +33,17 @@ pub enum Agent {
     Codex,
 }
 
-/// How much of the user's plan is spent, as the agent last wrote it down.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlanLimit {
-    /// Who said it.
-    pub agent: Agent,
-    /// Which limit (`codex`, or a model with its own), normalised as a model name.
-    pub id: String,
-    /// The length of the window, in minutes: 300 or 10 080.
-    pub window_minutes: u32,
-    /// Spent, in thousandths. It can go over 1000.
-    pub used_permille: u32,
-    /// When the window starts again, in Unix seconds.
-    pub resets_at: i64,
-    /// When the agent wrote it, in Unix milliseconds.
-    pub seen_ms: i64,
+impl Agent {
+    /// Every agent, in the order they are declared.
+    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+    /// Its name in what is saved on disk: it must never change.
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Agent::Claude => "claude",
+            Agent::Codex => "codex",
+        }
+    }
 }
 
 /// FNV-1a: a hash that is the same in every version, for what is saved on disk.

@@ -107,8 +107,8 @@ pub(super) fn draw_all(
 }
 
 /// "LABEL ──── summary": the label on the left, a hairline, the summary on the right.
-fn draw_head(c: &mut Clip<'_>, pane: RectF, r: RectF, label: &str, summary: &str) {
-    if !visible(pane, r) {
+fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
+    if !visible(c.pane, r) {
         return;
     }
     let lw = c.measure(label, TextStyle::Label).min(r.w);

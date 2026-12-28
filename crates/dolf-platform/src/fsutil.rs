@@ -1,10 +1,13 @@
 //! Bounded reads and atomic writes for small per-user files.
 
+use std::fs::File;
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+/// Temporary names tried after one that is taken.
+const MAX_TMP_TRIES: u32 = 100;
 
 /// Reads a UTF-8 file of at most `max_bytes` bytes.
 ///
@@ -14,7 +17,7 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// # Errors
 /// Any I/O error other than "not found", plus `InvalidData` as described above.
 pub fn read_bounded(path: &Path, max_bytes: u64) -> io::Result<Option<String>> {
-    let file = match std::fs::File::open(path) {
+    let file = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -33,27 +36,40 @@ pub fn read_bounded(path: &Path, max_bytes: u64) -> io::Result<Option<String>> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "file is not valid UTF-8"))
 }
 
-/// Writes `contents` to `path` atomically: a sibling `<name>.tmp-<pid>` file is written and
-/// synced, then renamed over the destination. The parent folder is created when missing and the
-/// temporary file is removed if anything fails.
+/// Creates `<name>.tmp-<pid>-<n>` beside `path`. It is always a new file: one that is already
+/// there may be a link that someone left to have another file written over.
+fn create_temporary(path: &Path) -> io::Result<(PathBuf, File)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let mut tries = 0;
+    loop {
+        let mut tmp_name = name.to_os_string();
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        tmp_name.push(format!(".tmp-{}-{n}", std::process::id()));
+        let tmp = path.with_file_name(tmp_name);
+        match File::create_new(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < MAX_TMP_TRIES => {
+                tries += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Writes `contents` to `path` atomically: a new file beside it is written and synced, then
+/// renamed over the destination. The parent folder is created when missing and the temporary
+/// file is removed if anything fails.
 ///
 /// # Errors
 /// Any I/O error from creating the folder, writing, syncing or renaming.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    std::fs::create_dir_all(parent)?;
-    let mut tmp_name = name.to_os_string();
-    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    tmp_name.push(format!(".tmp-{}-{n}", std::process::id()));
-    let tmp = parent.join(tmp_name);
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let (tmp, mut f) = create_temporary(path)?;
     let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
         f.write_all(contents)?;
         f.sync_all()?;
         drop(f);
@@ -121,6 +137,23 @@ mod tests {
             })
             .count();
         assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn write_atomic_never_writes_through_what_is_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("state.toml");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "precious").unwrap();
+        // Whichever name comes next, it is taken by a link to the victim.
+        let next = TMP_COUNTER.load(Ordering::Relaxed);
+        for n in next..next + 20 {
+            let planted = format!("state.toml.tmp-{}-{n}", std::process::id());
+            std::fs::hard_link(&victim, dir.path().join(planted)).unwrap();
+        }
+        write_atomic(&dest, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "new");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::fmt;
 
 use serde::Deserialize;
-use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::lenient::{Flag, Num, Text};
 use crate::prices::{Extras, Tokens};
@@ -115,27 +115,36 @@ impl Usage {
 /// What a message's content says about who wrote it. The text itself is never kept.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Content {
-    /// Nothing the user typed: a notice, a command's output, an empty message.
+    /// Nothing the user typed: a notice, an empty message.
     #[default]
     Injected,
+    /// What the user asked before needs no answer: it was interrupted, or it was a command that
+    /// Claude Code runs itself.
+    Settled,
     /// Results of the tools the agent used: the turn goes on.
     ToolResult,
     Typed,
 }
 
-/// Whether `text`, the start of a user message, was typed by the user.
-fn is_typed(text: &str) -> bool {
-    const INJECTED: [&str; 7] = [
-        "<local-command",
+/// Who wrote `text`, the start of a user message.
+fn who_wrote(text: &str) -> Content {
+    const SETTLED: [&str; 2] = ["<local-command", "[Request interrupted by user"];
+    const INJECTED: [&str; 5] = [
         "<bash-",
         "<system-reminder>",
         "<task-notification",
         "<user-prompt-submit-hook",
-        "[Request interrupted by user",
         "Caveat: ",
     ];
     let text = text.trim_start();
-    !text.is_empty() && !INJECTED.iter().any(|p| text.starts_with(p))
+    let starts = |with: &[&str]| with.iter().any(|p| text.starts_with(p));
+    if starts(&SETTLED) {
+        Content::Settled
+    } else if text.is_empty() || starts(&INJECTED) {
+        Content::Injected
+    } else {
+        Content::Typed
+    }
 }
 
 impl<'de> Deserialize<'de> for Content {
@@ -154,18 +163,14 @@ impl<'de> Deserialize<'de> for Content {
                 f.write_str("a string or a list of blocks")
             }
             fn visit_str<E>(self, v: &str) -> Result<Content, E> {
-                Ok(if is_typed(v) {
-                    Content::Typed
-                } else {
-                    Content::Injected
-                })
+                Ok(who_wrote(v))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Content, A::Error> {
                 let mut content = Content::Injected;
                 while let Some(block) = a.next_element::<Block<'_>>()? {
                     let this = match &*block.kind.0 {
                         "tool_result" => Content::ToolResult,
-                        "text" if is_typed(&block.text.0) => Content::Typed,
+                        "text" => who_wrote(&block.text.0),
                         "image" | "document" => Content::Typed,
                         _ => Content::Injected,
                     };
@@ -175,9 +180,8 @@ impl<'de> Deserialize<'de> for Content {
                 }
                 Ok(content)
             }
-            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Content, A::Error> {
-                use serde::de::IgnoredAny;
-                while a.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            fn visit_map<A: MapAccess<'de>>(self, a: A) -> Result<Content, A::Error> {
+                IgnoredAny.visit_map(a)?;
                 Ok(Content::Injected)
             }
             fn visit_unit<E>(self) -> Result<Content, E> {

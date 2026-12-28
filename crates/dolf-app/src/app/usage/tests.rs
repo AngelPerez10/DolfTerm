@@ -77,9 +77,9 @@ fn both_agents_are_listed_without_any_data() {
 
 #[test]
 fn limits_are_told_in_local_time_until_they_reset() {
-    let limit = |id: &str, window_minutes, resets_at| PlanLimit {
+    let limit = |model: Option<&str>, window_minutes, resets_at| PlanLimit {
         agent: Agent::Codex,
-        id: id.to_owned(),
+        model: model.map(str::to_owned),
         window_minutes,
         used_permille: 20,
         resets_at,
@@ -89,14 +89,14 @@ fn limits_are_told_in_local_time_until_they_reset() {
     let shown = |l: PlanLimit| view_limit(&l, &mut clock()).map(|l| (l.window, l.resets));
     let some = |w: &str, r: &str| Some((w.to_owned(), r.to_owned()));
     // 17:53 UTC is 11:53 there.
-    let soon = limit("codex", 300, now + 3600);
+    let soon = limit(None, 300, now + 3600);
     assert_eq!(shown(soon), some("5 hours", "12:53"));
-    let week = limit("codex", 10_080, now + 6 * 86_400);
+    let week = limit(None, 10_080, now + 6 * 86_400);
     assert_eq!(shown(week), some("weekly", "Sun 3 Jan 11:53"));
-    let other = limit("gpt-6.3-astra", 90, now + 60);
-    assert_eq!(shown(other), some("gpt-6.3-astra 90 min", "11:54"));
-    assert_eq!(shown(limit("codex", 300, now)), None);
-    assert_eq!(shown(limit("codex", 300, i64::MAX)), None);
+    let other = limit(Some("gpt-6.3-astra"), 90, now + 60);
+    assert_eq!(shown(other), some("90 min \u{b7} gpt-6.3-astra", "11:54"));
+    assert_eq!(shown(limit(None, 300, now)), None);
+    assert_eq!(shown(limit(None, 300, i64::MAX)), None);
 }
 
 #[test]

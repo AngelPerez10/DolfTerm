@@ -8,11 +8,11 @@ use crate::prices::{Extras, Tokens, cost_nano};
 /// Most characters of a model name.
 const MAX_MODEL_CHARS: usize = 64;
 /// Most distinct models counted apart in one log; the rest share [`OTHER_MODEL`].
-const MAX_MODELS: usize = 64;
+pub(crate) const MAX_MODELS: usize = 64;
 const OTHER_MODEL: &str = "other";
 
 /// The name a model is counted and shown under: lower case, without the vendor or region prefix,
-/// the date and the context-size suffix (`us.anthropic.claude-opus-4-1-20250805-v1:0` and
+/// the date, the context-size suffix and the version Bedrock adds (`us.anthropic.claude-opus-4-1-20250805-v1:0` and
 /// `claude-opus-4-1[1m]` are `claude-opus-4-1`).
 ///
 /// The name comes from a file `DolfTerm` does not control and is drawn: a name with anything but
@@ -30,12 +30,15 @@ pub fn model_name(raw: &str) -> String {
     if let Some((_, rest)) = m.split_once("anthropic.") {
         m = rest;
     }
-    m = m.split(':').next().unwrap_or(m);
-    if let Some((rest, version)) = m.rsplit_once("-v")
-        && !version.is_empty()
-        && version.bytes().all(|b| b.is_ascii_digit())
-    {
-        m = rest;
+    // In the names of others both are part of the model: `deepseek-v3`, `qwen3:8b`.
+    if m.starts_with("claude") {
+        m = m.split(':').next().unwrap_or(m);
+        if let Some((rest, version)) = m.rsplit_once("-v")
+            && !version.is_empty()
+            && version.bytes().all(|b| b.is_ascii_digit())
+        {
+            m = rest;
+        }
     }
     m = m.strip_suffix("-latest").unwrap_or(m);
     m = without_date(m);
@@ -207,8 +210,16 @@ mod tests {
             ("gpt-5.1-codex-max", "gpt-5.1-codex-max"),
             ("gemini-pro-latest", "gemini-pro"),
             ("model-vision", "model-vision"),
+            ("claude-3-5-sonnet-v2@20241022", "claude-3-5-sonnet"),
+            // Only Bedrock's names end in a version that is not part of the model's.
+            ("deepseek-v3", "deepseek-v3"),
+            ("deepseek-ai/DeepSeek-V4", "deepseek-v4"),
+            ("qwen3:8b", "qwen3:8b"),
+            ("qwen3:70b", "qwen3:70b"),
         ] {
             assert_eq!(model_name(raw), name, "{raw}");
+            // The cache checks again the names it wrote.
+            assert_eq!(model_name(name), name);
         }
     }
 

@@ -205,7 +205,10 @@ fn the_newest_reading_of_each_limit_is_kept() {
         .map(|l| (l.window_minutes, l.used_permille))
         .collect();
     assert_eq!(got, [(300, 75), (10_080, 403)]);
-    assert!(l.iter().all(|l| l.id == "codex" && l.agent == Agent::Codex));
+    assert!(
+        l.iter()
+            .all(|l| l.model.is_none() && l.agent == Agent::Codex)
+    );
 }
 
 #[test]
@@ -230,4 +233,60 @@ fn cached_never_exceeds_the_input() {
     };
     assert_eq!(u.tokens().input(), 10);
     assert_eq!(u.tokens().cache_read, 10);
+}
+
+fn spent(time: &str, limit_id: &str, percent: f64) -> String {
+    line(
+        time,
+        "event_msg",
+        &format!(
+            r#"{{"type":"token_count","info":null,"rate_limits":{{{limit_id}"primary":{{"used_percent":{percent:?},"window_minutes":300,"resets_at":1799000000}}}}}}"#
+        ),
+    )
+}
+
+#[test]
+fn a_limit_without_a_name_is_the_plans() {
+    for id in ["", r#""limit_id":null,"#, r#""limit_id":"codex","#] {
+        let (_, l) = parse(&[spent("10:00:00.000", id, 40.0)]);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].model, None, "{id}");
+    }
+}
+
+/// Codex stamps the lines of the copy with the time of the fork.
+#[test]
+fn a_fork_does_not_bring_back_old_limits() {
+    let codex = r#""limit_id":"codex","#;
+    let fork = [
+        meta(&format!(r#","forked_from_id":"{OLDER}""#)),
+        started("10:00:00.010", OLDER),
+        spent("10:00:00.020", codex, 20.0),
+    ];
+    assert_eq!(parse(&fork).1, []);
+    let mut went_on = fork.to_vec();
+    went_on.push(started("10:05:00.000", NEWER));
+    went_on.push(spent("10:05:09.000", codex, 66.0));
+    let (_, l) = parse(&went_on);
+    assert_eq!((l.len(), l[0].used_permille), (1, 660));
+}
+
+/// Older versions number the turns, which does not tell whose they are; the time does.
+#[test]
+fn a_fork_with_numbered_turns_counts_its_own() {
+    for turn in ["1", ""] {
+        let (s, _) = parse(&[
+            meta(&format!(r#","forked_from_id":"{OLDER}""#)),
+            started("10:00:00.010", turn),
+            context("gpt-5"),
+            count("10:00:00.020", 5500, &usage(5000, 0, 500)),
+            completed("10:00:00.030", 2000),
+            started("10:10:00.000", turn),
+            count("10:10:02.000", 5607, &usage(100, 0, 7)),
+            completed("10:10:03.000", 3000),
+        ]);
+        let t = total(&s);
+        assert_eq!((t.input, t.output, t.turns, t.tasks), (100, 7, 1, 1));
+        assert_eq!(t.ms, 3000);
+    }
 }

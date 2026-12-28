@@ -173,3 +173,33 @@ fn fast_mode_and_us_inference_change_the_price() {
     let us = line.replace(r#""inference_geo":"global""#, r#""inference_geo":"us""#);
     assert_eq!(total(&sums(&[us], false)).cost_nano, base * 11 / 10);
 }
+
+#[test]
+fn what_is_injected_before_the_answer_does_not_undo_the_task() {
+    let typed = || user("10:00:00.000", r#""look at this""#);
+    let flagged =
+        |flag: &str| user("10:00:00.100", r#""more""#).replacen('{', &format!("{{{flag}:true,"), 1);
+    let answer = || assistant("10:00:05.000", "a", TEXT, 1);
+    for injected in [
+        // The source of a pasted image, or the text of a skill.
+        flagged(r#""isMeta""#),
+        // The conversation was summarised to make room for the answer.
+        flagged(r#""isCompactSummary""#),
+        user("10:00:00.100", r#""<system-reminder>x""#),
+    ] {
+        let s = sums(&[typed(), injected.clone(), answer()], false);
+        assert_eq!(total(&s).tasks, 1, "{injected}");
+    }
+    // Nobody will answer these: the answer that comes later is to something else.
+    for closed in [
+        r#""[Request interrupted by user]""#,
+        r#""<local-command-stdout>ok</local-command-stdout>""#,
+    ] {
+        let notice = user("10:00:03.000", r#""<task-notification>done""#);
+        let s = sums(
+            &[typed(), user("10:00:01.000", closed), notice, answer()],
+            false,
+        );
+        assert_eq!(total(&s).tasks, 0, "{closed}");
+    }
+}

@@ -4,7 +4,10 @@ use dolf_render::{Align, Canvas, TextStyle};
 
 use super::clip::Clip;
 use super::providers::{draw_providers, provider_color, provider_logo, provider_name};
-use super::rows::{ROW_RADIUS, columns, draw_bar, draw_columns_head, draw_name, draw_skeleton_row};
+use super::rows::{
+    ROW_RADIUS, draw_bar, draw_columns_head, draw_name, draw_skeleton_row, draw_values,
+    model_columns,
+};
 use super::{DASH, draw_head, lit, plural, ratio, rect};
 use crate::chrome::theme::{ROW_HOVER, TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE};
 use crate::views::usage::format::{format_cost, format_count, format_tokens};
@@ -29,13 +32,13 @@ pub(super) fn draw_models(
     } else {
         plural(sum.models.len(), "model", "models")
     };
-    draw_head(c, pane, lay.models.head, "MODELS", &summary);
+    draw_head(c, lay.models.head, "MODELS", &summary);
     let b = lay.models.body;
 
-    draw_providers(c, pane, b, sum, empty);
+    draw_providers(c, b, sum, empty);
 
     let head_row = rect(b.x, b.y + MODEL_COLUMNS_Y, b.w, 16.0);
-    draw_columns_head(c, head_row, &columns(head_row, 200.0, 44.0), "tasks");
+    draw_columns_head(c, head_row, &model_columns(head_row), "tasks");
 
     if lay.model_rows.is_empty() {
         let row = rect(
@@ -44,7 +47,7 @@ pub(super) fn draw_models(
             b.w,
             MODEL_ROW_H,
         );
-        draw_skeleton_row(c, row, &columns(row, 200.0, 44.0));
+        draw_skeleton_row(c, row, &model_columns(row));
         return;
     }
     let max_input = sum.models.iter().map(|m| m.input).max().unwrap_or(0);
@@ -58,7 +61,7 @@ pub(super) fn draw_models(
         if lit(st, UsageHit::Model(m)) {
             c.fill_round_rect(row, ROW_RADIUS, ROW_HOVER);
         }
-        let cols = columns(row, 200.0, 44.0);
+        let cols = model_columns(row);
         draw_name(
             c,
             cols.name,
@@ -74,19 +77,17 @@ pub(super) fn draw_models(
             ratio(line.input, max_input),
             provider_color(*provider),
         );
-        let vals = [
+        let values = [
             (format_tokens(line.input), TEXT),
             (format_tokens(line.output), TEXT),
             (format_cost(line.cost), TEXT),
             (format_count(line.tasks), TEXT_SECONDARY),
         ];
-        for (r, (v, color)) in cols.values.iter().zip(vals) {
-            c.text(*r, &v, TextStyle::Body, color, Align::End);
-        }
+        draw_values(c, &cols, values);
     }
     if visible(pane, lay.more) {
         let more = sum.models.len().saturating_sub(lay.model_rows.len());
-        let name = columns(lay.more, 200.0, 44.0).name;
+        let name = model_columns(lay.more).name;
         c.text(
             rect(name.x + 26.0, name.y, (lay.more.w - 34.0).max(0.0), name.h),
             &format!(

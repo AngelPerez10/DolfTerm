@@ -4,22 +4,30 @@ use super::model::Cost;
 
 const HOUR_MS: u128 = 3_600_000;
 
-/// `n / d` rounded to the nearest integer (halves up). `d` must not be 0.
-fn div_round(n: u128, d: u128) -> u128 {
-    (n + d / 2) / d
+/// The days of the week, from Monday.
+pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// `n / d` rounded to the nearest integer (halves up); 0 when `d` is 0.
+pub(super) fn div_round(n: u128, d: u128) -> u128 {
+    (n + d / 2).checked_div(d).unwrap_or(0)
 }
 
 /// Token count with one decimal and a `K`/`M`/`B` suffix: `61_300_000` is `"61.3M"`.
 /// Below 1000 the plain number.
 #[must_use]
 pub fn format_tokens(n: u64) -> String {
+    compact(n, div_round)
+}
+
+/// [`format_tokens`] with its rounding.
+fn compact(n: u64, round: fn(u128, u128) -> u128) -> String {
     const UNITS: [(u128, char); 3] = [(1_000, 'K'), (1_000_000, 'M'), (1_000_000_000, 'B')];
     let n = u128::from(n);
     // The largest unit that fits, then promoted once if rounding reaches 1000 of it.
     let mut idx = UNITS.iter().rposition(|(u, _)| n >= *u);
     if let Some(i) = idx
         && i + 1 < UNITS.len()
-        && div_round(n * 10, UNITS[i].0) >= 10_000
+        && round(n * 10, UNITS[i].0) >= 10_000
     {
         idx = Some(i + 1);
     }
@@ -27,7 +35,7 @@ pub fn format_tokens(n: u64) -> String {
         None => n.to_string(),
         Some(i) => {
             let (unit, suffix) = UNITS[i];
-            let tenths = div_round(n * 10, unit);
+            let tenths = round(n * 10, unit);
             format!("{}.{}{suffix}", tenths / 10, tenths % 10)
         }
     }
@@ -89,7 +97,7 @@ pub fn format_cost(c: Cost) -> String {
     } else if dollars < 1_000_000 {
         format!("{least}${}", format_count(dollars))
     } else {
-        format!("{least}${}", format_tokens(dollars))
+        format!("{least}${}", compact(dollars, round))
     }
 }
 
@@ -150,6 +158,8 @@ mod tests {
         assert_eq!(some(1), "\u{2265}$0.00");
         assert_eq!(some(5_019_999_999), "\u{2265}$5.01");
         assert_eq!(some(1_999_999_999_999), "\u{2265}$1,999");
+        assert_eq!(some(1_290_000 * USD), "\u{2265}$1.2M");
+        assert_eq!(some(999_999_999 * USD), "\u{2265}$999.9M");
     }
 
     #[test]

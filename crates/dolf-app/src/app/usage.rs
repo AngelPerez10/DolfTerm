@@ -64,11 +64,7 @@ pub(crate) fn logs(config: &Config, options: &Options) -> Option<Logs> {
         });
     }
     Some(Logs {
-        roots: Roots::new(
-            &paths::home_dir()?,
-            std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
-            std::env::var_os("CODEX_HOME").as_deref(),
-        ),
+        roots: Roots::from_env(&paths::home_dir()?),
         cache: paths::data_dir().map(|dir| dir.join("usage.json")),
     })
 }
@@ -172,6 +168,7 @@ fn read(logs: &Logs, stop: &AtomicBool) -> Reading {
         read = usage.stats.read,
         bytes = usage.stats.bytes,
         failed = usage.stats.failed,
+        partial = usage.stats.partial,
         ms = started.elapsed().as_millis(),
         "agent logs read"
     );

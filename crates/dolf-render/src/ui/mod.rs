@@ -78,6 +78,8 @@ pub enum TextStyle {
     Tiny,
     /// Inter 32 / 500, with -0.32 DIP of spacing after each character: the Agent usage KPIs.
     Kpi,
+    /// Inter 20 / 500, with -0.2 DIP of spacing after each character: the KPIs of a narrow view.
+    KpiSmall,
     /// Segoe Fluent Icons (fallback Segoe MDL2 Assets) 10: caption button glyphs.
     Glyph,
     /// Segoe Fluent Icons (fallback Segoe MDL2 Assets) 16.
@@ -86,7 +88,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, in declaration order (the index of a style in this array is its format).
-    pub(crate) const ALL: [TextStyle; 10] = [
+    pub(crate) const ALL: [TextStyle; 11] = [
         TextStyle::Title,
         TextStyle::Body,
         TextStyle::BodySemi,
@@ -95,6 +97,7 @@ impl TextStyle {
         TextStyle::Label,
         TextStyle::Tiny,
         TextStyle::Kpi,
+        TextStyle::KpiSmall,
         TextStyle::Glyph,
         TextStyle::GlyphLarge,
     ];
@@ -114,6 +117,7 @@ impl TextStyle {
             TextStyle::Label => 11.5,
             TextStyle::Tiny => 11.0,
             TextStyle::Kpi => 32.0,
+            TextStyle::KpiSmall => 20.0,
             TextStyle::Glyph => 10.0,
             TextStyle::GlyphLarge => 16.0,
         }
@@ -123,7 +127,7 @@ impl TextStyle {
     pub(crate) fn weight(self) -> i32 {
         match self {
             TextStyle::Title | TextStyle::BodySemi | TextStyle::BodyMed => 600,
-            TextStyle::Label | TextStyle::Kpi => 500,
+            TextStyle::Label | TextStyle::Kpi | TextStyle::KpiSmall => 500,
             TextStyle::Body
             | TextStyle::Small
             | TextStyle::Tiny
@@ -137,6 +141,7 @@ impl TextStyle {
         match self {
             TextStyle::Label => 0.6,
             TextStyle::Kpi => -0.32,
+            TextStyle::KpiSmall => -0.2,
             _ => 0.0,
         }
     }

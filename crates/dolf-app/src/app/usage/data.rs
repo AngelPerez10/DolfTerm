@@ -1,34 +1,41 @@
 //! From what the logs say to what the view draws.
 
-use dolf_render::LogoId;
-use dolf_ui::views::usage::{Provider, UsageData, UsageLimit, UsageRecord};
-use dolf_usage::{Agent, LocalClock, LocalTime, PlanLimit, Usage, month_and_day, weekday_of};
+use std::collections::HashMap;
 
-/// The agents in the order [`UsageData::agents`] has them, always both: the filter is an index,
-/// so it means the same after every reading.
-const AGENTS: [(Agent, &str, LogoId); 2] = [
-    (Agent::Claude, "Claude Code", LogoId::Claude),
-    (Agent::Codex, "Codex CLI", LogoId::OpenAi),
-];
+use dolf_render::LogoId;
+use dolf_ui::views::usage::{Provider, UsageData, UsageLimit, UsageRecord, WEEKDAYS};
+use dolf_usage::{Agent, LocalClock, LocalTime, PlanLimit, Usage, date_of, weekday_of};
+
+/// How the view shows an agent.
+fn face(agent: Agent) -> (&'static str, LogoId) {
+    match agent {
+        Agent::Claude => ("Claude Code", LogoId::Claude),
+        Agent::Codex => ("Codex CLI", LogoId::OpenAi),
+    }
+}
+
+/// Where [`UsageData::agents`] has `agent`. It always has them all, as [`Agent::ALL`] does: the
+/// filter is an index, so it means the same after every reading.
+fn agent_index(agent: Agent) -> usize {
+    agent as usize
+}
 
 /// What the view shows of `usage`.
 pub(super) fn view_data(usage: &Usage, clock: &mut LocalClock) -> UsageData {
     let now_ms = clock.now_ms();
     let today = clock.local(now_ms).day;
     let mut models: Vec<(String, Provider)> = Vec::new();
+    let mut indexes: HashMap<&str, usize> = HashMap::new();
     let mut records = Vec::with_capacity(usage.rows.len());
     for row in &usage.rows {
         // A clock that was ahead: those hours are today's.
         let Ok(days_ago) = u16::try_from(today.saturating_sub(row.day).max(0)) else {
             continue;
         };
-        let model = models
-            .iter()
-            .position(|(m, _)| *m == row.model)
-            .unwrap_or_else(|| {
-                models.push((row.model.clone(), provider(&row.model)));
-                models.len() - 1
-            });
+        let model = *indexes.entry(&row.model).or_insert_with(|| {
+            models.push((row.model.clone(), provider(&row.model)));
+            models.len() - 1
+        });
         records.push(UsageRecord {
             days_ago,
             weekday: weekday_of(row.day),
@@ -46,10 +53,12 @@ pub(super) fn view_data(usage: &Usage, clock: &mut LocalClock) -> UsageData {
         });
     }
     UsageData {
-        agents: AGENTS
-            .iter()
-            .map(|&(_, name, logo)| (name.to_owned(), logo))
-            .collect(),
+        agents: Agent::ALL
+            .map(|agent| {
+                let (name, logo) = face(agent);
+                (name.to_owned(), logo)
+            })
+            .to_vec(),
         models,
         records,
         limits: usage
@@ -58,10 +67,6 @@ pub(super) fn view_data(usage: &Usage, clock: &mut LocalClock) -> UsageData {
             .filter_map(|l| view_limit(l, clock))
             .collect(),
     }
-}
-
-fn agent_index(agent: Agent) -> usize {
-    AGENTS.iter().position(|a| a.0 == agent).unwrap_or(0)
 }
 
 /// The company of a model, by the way it names them.
@@ -96,11 +101,10 @@ pub(super) fn view_limit(limit: &PlanLimit, clock: &mut LocalClock) -> Option<Us
     let (today, at) = (clock.local(now), clock.local(resets_ms));
     Some(UsageLimit {
         agent: agent_index(limit.agent),
-        // The plan's main limit goes by the agent's own name.
-        window: if limit.id == "codex" {
-            window
-        } else {
-            format!("{} {window}", limit.id)
+        window: match &limit.model {
+            // The window first: a long name is what a narrow view cuts.
+            Some(model) => format!("{window} \u{b7} {model}"),
+            None => window,
         },
         used_permille: limit.used_permille,
         resets: if at.day == today.day {
@@ -117,15 +121,14 @@ pub(super) fn time(t: LocalTime) -> String {
 
 /// "Sun 4 Jan".
 fn date(day: i32) -> String {
-    const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let (month, of_month) = month_and_day(day);
+    let (_, month, of_month) = date_of(day);
     let name = |names: &[&'static str], i: u8| names.get(usize::from(i)).copied().unwrap_or("");
     format!(
         "{} {of_month} {}",
-        name(&DAYS, weekday_of(day)),
+        name(&WEEKDAYS, weekday_of(day)),
         name(&MONTHS, month.saturating_sub(1))
     )
 }

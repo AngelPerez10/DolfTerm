@@ -35,7 +35,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | Arquitectura | x86_64 (ARM64 evaluado en Fase 6) |
 | Toolchain | Rust stable 1.100.0, target `x86_64-pc-windows-msvc` |
 | Edición Rust | 2024 |
-| Idioma | Documentación en español; identificadores, comentarios y commits en inglés |
+| Idioma | Documentación y commits en español (los commits, desde el 2026-12-28); identificadores y comentarios en inglés |
 | Licencias de dependencias | Sólo permisivas (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, MPL-2.0 con revisión). Prohibido GPL/LGPL/AGPL. Verificado por `cargo-deny`. |
 
 ## 3. Vista de módulos
@@ -46,14 +46,14 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
                        └──┬──────────┬─────────────┬──────────────┘
                           │          │             │
              ┌────────────▼──┐  ┌────▼─────────┐  ┌▼─────────────────┐
-             │ dolf-render   │  │ dolf-session │  │ dolf-agents (F4) │
-             │ (F3, GPU)     │  │              │  │ dolf-analytics   │
-             └──────┬────────┘  └──┬───────┬───┘  │ dolf-store (F5)  │
+             │ dolf-render   │  │ dolf-session │  │ dolf-usage       │
+             │ (F3, GPU)     │  │              │  │ (registros de    │
+             └──────┬────────┘  └──┬───────┬───┘  │ los agentes)     │
                     │ snapshot     │       │      └──┬───────────────┘
-                    │              │       │         │ sólo metadatos de
-             ┌──────▼──────────────▼─┐  ┌──▼───────┐ │ sesión (pid, cwd,
-             │ dolf-term             │  │dolf-conpty│ │ tiempos), nunca
-             │ (emulador, sin OS)    │  │ (unsafe) │ │ contenido
+                    │              │       │         │ sólo rutas y E/S
+             ┌──────▼──────────────▼─┐  ┌──▼───────┐ │ acotada; nunca
+             │ dolf-term             │  │dolf-conpty│ │ contenido del
+             │ (emulador, sin OS)    │  │ (unsafe) │ │ terminal
              └───────────────────────┘  └──┬───────┘ │
                                            │         │
              ┌─────────────────────────────▼─────────▼──┐
@@ -79,8 +79,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1 |
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
-| `dolf-agents` | Detección de agentes y adaptadores por proveedor. | No | 4 |
-| `dolf-analytics`, `dolf-store` | Normalización, agregación, SQLite. | No | 5 |
+| `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
 | `xtask` | Automatización: `ci`, `bench`, `shaders` e `icons` (genera el `.ico` y el `.res` del icono, §4.11). | No | 1, 3.3a |
@@ -211,10 +210,10 @@ API de lectura `Terminal::render_into(&self, &mut RenderFrame)`, que copia las c
 con los colores ya resueltos (16 B por celda) y marca las filas sucias; el renderer sube sólo
 lo que cambió.
 
-### 4.9 Persistencia (Fase 5): `rusqlite` con feature `bundled` (MIT; SQLite dominio público)
+### 4.9 Persistencia
 
-Un único hilo escritor, modo WAL, inserciones por lotes, migraciones con `PRAGMA user_version`.
-La base de datos sólo se abre si hay datos de agentes que guardar.
+Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben enteros con
+`write_atomic`. El plan inicial era `rusqlite` con WAL; se descartó en D84.
 
 ### 4.10 Teclado, IME y emoji (hito 3.2b)
 
@@ -354,8 +353,8 @@ La base de datos sólo se abre si hay datos de agentes que guardar.
   el agente, nunca en *hover*, rueda ni frame; el frame pasa el mismo resumen al layout y al
   dibujo. Rango inicial de 7 días (D63). La rueda desplaza 20 DIP por línea del sistema
   (`WheelLines::Page` = alto del panel; los deltas parciales se acumulan) y el desplazamiento se
-  acota antes del layout. En la app real no hay datos: «No agent data yet» y el esqueleto con
-  «—». Los datos de ejemplo sólo existen en debug con `--dev-usage-fixture` (D65, S24).
+  acota antes del layout. Los datos reales llegan en §4.16; sin ellos, «No agent data yet» y el
+  esqueleto con «—». Los datos de ejemplo sólo existen en debug con `--dev-usage-fixture` (D65, S24).
 - **Medida del texto** (D64): `Canvas::measure` redondea el ancho hacia arriba a DIP enteros y
   `text` sigue recortando al ancho del rectángulo redondeado hacia abajo, así que un rectángulo
   tan ancho como su medida dibuja el texto entero («No ag…» ya no aparece) y un título nunca
@@ -478,6 +477,48 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
   release). Medido a mano en debug con el comando de prueba 6 (2026-11-27): 56,1 MiB con un
   panel, 58,2 con dos y 60,4 con tres (+2,0 y +2,2 MiB, menos que una pestaña; es una medida de
   debug y no se ha desglosado). Sin presupuesto nuevo.
+
+### 4.16 Consumo real de los agentes
+
+Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2026-12-28-consumo-real-de-agentes-design.md).
+
+- **Fuentes** (D81): sólo los JSONL que Claude Code (`~\.claude\projects`) y Codex
+  (`~\.codex\sessions` y `archived_sessions`) dejan en el equipo. Un agente sin adaptador
+  verificado no aparece; no se estima lo que no se ha leído.
+- **`dolf-usage`** (D82): `walk` encuentra los archivos, `claude` y `codex` leen cada uno línea a
+  línea con memoria acotada (`lines`), `tally` suma por (día, hora, modelo) en hora local
+  (`clock`), `prices` calcula el coste por respuesta, `cache` guarda las sumas y `scan` lo une.
+  Cada respuesta pertenece a un único registro, así que una copia (hilo bifurcado, línea
+  repetida) no se cuenta dos veces.
+- **Coste** (D83): tabla de precios de lista en el código, por identificador exacto de modelo.
+  Un modelo sin precio muestra «—», un total con turnos sin precio lleva «≥», y la tarjeta dice
+  cuántos son. Al cambiar un precio o un lector se sube `cache::READING` y todo se vuelve a leer.
+- **Caché** (D84): `%LOCALAPPDATA%\DolfTerm\usage.json`, con `write_atomic`. Sólo hashes, tamaños,
+  fechas y sumas. Un archivo sin cambios no se abre: su tamaño y su fecha salen del listado de la
+  carpeta (con 5 040 registros, 33 ms en vez de 309). A los de Codex se les pregunta uno a uno,
+  porque los mantiene abiertos y el listado no se actualiza hasta que los cierra.
+- **La caché es la única memoria de lo que el agente ya borró** (Claude Code, a los 30 días). Si no
+  se puede leer en ese momento o la escribió una versión posterior, no se toca; si está dañada, se
+  aparta como `usage.json.damaged`.
+- **Copias**: con `CLAUDE_CONFIG_DIR` se leen esa carpeta y `~\.claude`, cada una con sus claves, y
+  los identificadores de las respuestas dicen qué es copia. En Codex, un hilo bifurcado empieza
+  con la historia del padre: sus turnos propios se reconocen por el UUIDv7 o, en versiones que los
+  numeran, por la hora, y los límites que trae la copia no cuentan.
+- **Cuándo se lee** (D85): al abrir o activar la vista, con `F5` y cuando un agente termina de
+  trabajar con la vista delante. Un hilo `dolf-usage` de prioridad baja por lectura, uno a la
+  vez, con `catch_unwind`; deja el resultado en `Shared::usage`, despierta la UI y termina. No se
+  une al cerrar: `Shared::shutdown` le pide que pare. En reposo no queda nada.
+- **Vista** (D86): tarjeta EST. COST y columna `est. cost`; en una lista estrecha se quita
+  `output` antes que el coste. PLAN LIMITS sólo sale si un agente dejó escrito un límite que no ha
+  caducado, y cambia de color a partir del 90 %. La variación va en el mismo sitio en todas las
+  tarjetas: junto a la etiqueta, junto a su forma corta o en una línea propia, lo primero que
+  quepa en todas. Un número nunca se corta: si alguno no cabe, los cinco usan el tamaño pequeño
+  (`TextStyle::KpiSmall`). En PLAN LIMITS la ventana va antes que el modelo, que es lo que se
+  recorta.
+- **Apagarlo**: `agent_usage = false` en `config.toml`. Las ejecuciones con `--metrics-dir` y los
+  tests nunca leen los registros del usuario.
+- **Límites conocidos**: Claude Code no escribe los límites del plan en sus registros, así que no
+  se muestran; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
 
 ## 5. Núcleo del terminal (Fase 2)
 
@@ -795,6 +836,7 @@ Un segundo panel, medido a mano en debug con el comando de prueba 6, añade ~2,0
 
 ## 7. Integración de agentes (Fase 4) — diseño preliminar
 
+- **Adelantado** (§4.16, D81-D86): los adaptadores de registros locales de Claude Code y Codex.
 - Los agentes son **procesos reales** dentro de una sesión. DolfTerm no los simula ni los envuelve.
 - **Adelantado al hito 3.x** (§4.13, D68): la detección por árbol de procesos de `claude.exe` y
   `codex.exe` para el logo y el estado de la sidebar. La identificación por línea de comandos y
@@ -821,9 +863,8 @@ Un segundo panel, medido a mano en debug con el comando de prueba 6, añade ~2,0
 
 ## 8. Analítica (Fase 5) — diseño preliminar
 
-Local-first, SQLite, opcional. Tablas: `agent_runs`, `token_usage`, `projects`, `daily_rollups`.
-Agregados diarios/mensuales materializados por el hilo escritor (no al consultar). Heatmap a
-partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquiera se crea.
+Local-first y opcional. Los agregados por día y hora ya existen en `usage.json` (§4.16); la base
+de datos SQLite que preveía este apartado se descarta mientras la vista lea todo de una vez (D84).
 
 ## 9. Seguridad y fiabilidad
 
@@ -989,6 +1030,21 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
     o agente ni títulos. El comando de prueba 5 sólo existe en debug con `--test-host-dir` y
     escribe sólo índices y estados. Tests: `real_snapshot_finds_no_agent_under_the_test_process`,
     `invalid_osc_9_4_is_dropped`, los e2e `fake_claude_*`.
+  - **S26 — Registros de los agentes**: sólo lectura y sólo local. Las credenciales
+    (`.credentials.json`, `auth.json`) no se abren: sólo se leen `*.jsonl` bajo las carpetas de
+    sesiones. Raíces con letra de unidad (nunca UNC ni de dispositivo). La carpeta del agente
+    puede ser un enlace (hay quien guarda ahí su configuración): se lee adónde apunta sin abrirlo
+    y sólo se sigue a otra unidad con letra; por debajo no se sigue ninguno. Lo que está sólo en
+    la nube (OneDrive y similares) no se abre, porque se descargaría. Profundidad máxima 6,
+    500 000 entradas por carpeta, los 20 000 registros más recientes de cada agente, 4 GiB por
+    registro y 8 MiB por línea. Límites que quedan, como en D61: una unidad con letra puede ser de
+    red si el usuario la asignó así, y un enlace cambiado entre mirarlo y abrirlo se sigue.
+    `usage.json` se trata como ajeno al leerlo: nombres, topes y porcentajes se comprueban otra
+    vez. `write_atomic` crea siempre un archivo nuevo, así que no escribe a través de un enlace
+    dejado con el nombre del temporal. El contenido es
+    ajeno: el nombre del modelo se acota a 64 caracteres ASCII visibles y las sumas saturan. El
+    texto de los mensajes no se guarda ni se muestra, y la clave de la caché es un hash porque la
+    ruta contiene el nombre del proyecto. Los logs llevan recuentos, bytes y milisegundos (D24).
 - **Aislamiento de fallos**: un pánico en los hilos de una sesión termina esa sesión con
   `ExitStatus::Failed`, nunca la aplicación (`panic = "unwind"` en todos los perfiles).
 - **Configuración y datos**: bajo `%APPDATA%`/`%LOCALAPPDATA%` del usuario (ACL privadas por
@@ -1110,3 +1166,10 @@ partir de `daily_rollups`. Sin agentes instalados ⇒ la base de datos ni siquie
 | D78 | 2026-11-27 | El mínimo de 20 × 5 celdas se comprueba con el relleno (`grid_for`) al dividir y al arrastrar; el arrastre busca por bisección la posición válida más cercana a la pedida | El árbol sólo ve celdas enteras sin relleno y aceptaría paneles de 18 columnas reales. La bisección deja el separador pegado al límite aunque el ratón vaya más lejos o rápido |
 | D79 | 2026-11-27 | Ratón por panel: la pulsación enfoca el panel bajo el ratón (puerta S20) y es dueña del botón hasta soltar; rueda y movimientos sin botón van al panel bajo el ratón sin mover el foco; copiar y pegar sólo en el panel con foco. El arrastre del separador es de la app y publica `drag_cursor`, que la app quita al soltar, con `MouseCancel`, al perder el foco o si el separador desaparece | Como Windows Terminal: el clic que enfoca también selecciona, y la rueda desplaza lo que está bajo el ratón. Un clic falsificado a una ventana de fondo no cambia a dónde van las teclas. La ventana no sabe cuándo acaba un arrastre, así que nunca quita el cursor por su cuenta |
 | D80 | 2026-11-27 | Una fila de la sidebar por panel: `ChromeHit::SessionRow { tab, pane }` con *hover* por fila; el clic activa la pestaña y enfoca el panel; sólo se resalta la fila del panel con foco de la pestaña activa (`SessionRow::focused`) | Con dos filas resaltadas no se sabría qué panel recibe las teclas; el índice de pestaña solo no distingue las filas de una misma pestaña |
+| D81 | 2026-12-28 | El consumo sale sólo de los registros locales de Claude Code y Codex; ni red ni credenciales | Es lo que el agente ya escribió: exacto y sin permisos nuevos. Pedir los límites al proveedor exigiría usar sus credenciales |
+| D82 | 2026-12-28 | Lector propio (`dolf-usage`) en vez de ejecutar yearin.ai | No exige Node ni ejecuta código de terceros sobre los registros del usuario |
+| D83 | 2026-12-28 | Precio por identificador exacto y por respuesta; lo desconocido se dice | Hay precios por tamaño de petición y por modo; deducir por familia inventaría cifras |
+| D84 | 2026-12-28 | Caché de sumas en JSON; se descarta SQLite | La vista lee todo de una vez: SQLite sólo añadiría C, tamaño y memoria |
+| D85 | 2026-12-28 | Lectura a petición en un hilo que termina, sin vigilar carpetas | Cero trabajo en reposo |
+| D86 | 2026-12-28 | La variación usa el mismo sitio en todas las tarjetas y las etiquetas tienen forma corta | Elegido tarjeta a tarjeta saltaba de un lugar a otro y aplastaba las barras |
+| D87 | 2026-12-28 | Ningún `.rs` de más de 500 líneas, comprobado por el CI; los módulos de `dolf-app` son hijos reales de `app` | Había archivos de más de 2000 líneas; la regla sin comprobación no se mantiene |

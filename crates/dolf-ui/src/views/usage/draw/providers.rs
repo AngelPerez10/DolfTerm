@@ -38,13 +38,7 @@ pub(super) fn provider_logo(p: Provider) -> Option<LogoId> {
 }
 
 /// The bar of the token share by provider and its legend, at the top of the MODELS body `b`.
-pub(super) fn draw_providers(
-    c: &mut Clip<'_>,
-    pane: RectF,
-    b: RectF,
-    sum: &UsageSummary,
-    empty: bool,
-) {
+pub(super) fn draw_providers(c: &mut Clip<'_>, b: RectF, sum: &UsageSummary, empty: bool) {
     // Share of the tokens by provider; the last part reaches the end, so the bar is always
     // full even though the per-mille shares are rounded down.
     let bar_row = rect(b.x, b.y, b.w, PROVIDER_BAR_H);
@@ -54,7 +48,7 @@ pub(super) fn draw_providers(
         .copied()
         .filter(|&(_, share)| share > 0)
         .collect();
-    if visible(pane, bar_row) {
+    if visible(c.pane, bar_row) {
         if empty || parts.is_empty() {
             c.fill_round_rect(bar_row, 2.0, SURFACE_2);
         } else {
@@ -76,7 +70,7 @@ pub(super) fn draw_providers(
 
     // Legend: a dot and "Provider N%" for each part.
     let legend = rect(b.x, b.y + PROVIDER_LEGEND_Y, b.w, 16.0);
-    if !empty && visible(pane, legend) {
+    if !empty && visible(c.pane, legend) {
         let mut x = legend.x;
         for &(p, share) in &parts {
             let txt = format!("{} {}%", provider_name(p), (share + 5) / 10);

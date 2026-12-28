@@ -1,6 +1,6 @@
 //! The cards, the plan limits and the empty state.
 
-use dolf_render::{Canvas, TextStyle};
+use dolf_render::{Canvas, RectF, TextStyle};
 
 use super::{NARROW, WIDE, assert_all_inside, draw_checked, record, rect_inside, state};
 use crate::chrome::recorder::{Op, RecordingCanvas};
@@ -156,13 +156,8 @@ fn narrow_kpi_labels_are_whole_next_to_their_pill() {
     assert!(s.input.delta_pct.is_some() && s.output.delta_pct.is_some());
     let l = UsageLayout::compute(NARROW, &s, &st);
     let mut c = draw_checked(&l, &s, &d, &st);
-    let labels = [
-        "INPUT TOKENS",
-        "OUTPUT TOKENS",
-        "EST. COST",
-        "TASKS",
-        "AGENT TIME",
-    ];
+    // In a card this narrow the long labels give way to their short form.
+    let labels = ["INPUT", "OUTPUT", "EST. COST", "TASKS", "AGENT TIME"];
     let kpis = [s.input, s.output, s.cost, s.tasks, s.agent_ms];
     for ((label, kpi), card) in labels.iter().zip(kpis).zip(l.kpis) {
         let full = c.measure(label, TextStyle::Label);
@@ -188,6 +183,42 @@ fn narrow_kpi_labels_are_whole_next_to_their_pill() {
             .unwrap_or_else(|| panic!("no pill for {label}"));
         let apart = pr.x >= lr.x + lr.w || pr.y >= lr.y + lr.h;
         assert!(apart, "{label}: pill {pr:?} over label {lr:?}");
+    }
+}
+
+/// Where the pill of each card is, from the corner of its card.
+fn pill_offsets(pane: RectF) -> Vec<(f32, f32)> {
+    let data = fixture();
+    let st = state(Range::Days7);
+    let sum = view_summary(&data, &st);
+    let lay = UsageLayout::compute(pane, &sum, &st);
+    let canvas = draw_checked(&lay, &sum, &data, &st);
+    let offset = |delta: i32, card: RectF| {
+        let txt = crate::views::usage::format_delta(delta);
+        let pill = canvas.ops.iter().find_map(|op| match op {
+            Op::Text { r, s, .. } if *s == txt && rect_inside(*r, card) => Some(*r),
+            _ => None,
+        });
+        let pill = pill.expect("a pill in every card");
+        // From the right edge beside the label, from the left one on its own line.
+        let right = card.x + card.w - pill.x - pill.w;
+        (right.min(pill.x - card.x), pill.y - card.y)
+    };
+    let kpis = [sum.input, sum.output, sum.cost, sum.tasks, sum.agent_ms];
+    let cards = kpis.iter().zip(lay.kpis);
+    cards
+        .map(|(kpi, card)| offset(kpi.delta_pct.unwrap(), card))
+        .collect()
+}
+
+#[test]
+fn the_pill_sits_in_the_same_spot_in_every_card() {
+    for w in [359.0, 700.0, 940.0, 1000.0, 1280.0, 1900.0] {
+        let offsets = pill_offsets(RectF { w, ..WIDE });
+        for at in &offsets {
+            assert!((at.0 - offsets[0].0).abs() < 0.01, "{w}: {offsets:?}");
+            assert!((at.1 - offsets[0].1).abs() < 0.01, "{w}: {offsets:?}");
+        }
     }
 }
 
@@ -263,5 +294,97 @@ fn the_empty_state_says_why() {
         st.source = source;
         let c = record(WIDE, &s, &d, &st);
         assert!(c.has_text(title) && c.has_text(subtitle), "{title}");
+    }
+}
+
+/// The texts drawn inside `r`, with whether each is whole.
+fn texts_in(c: &mut RecordingCanvas, r: RectF) -> Vec<(String, TextStyle, bool)> {
+    let texts: Vec<_> = c
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Text {
+                r: at,
+                s,
+                style,
+                drawn,
+                ..
+            } if rect_inside(*at, r) => Some((s.clone(), *style, *drawn)),
+            _ => None,
+        })
+        .collect();
+    texts
+        .into_iter()
+        .map(|(s, style, drawn)| {
+            let whole = drawn + 0.01 >= c.measure(&s, style);
+            (s, style, whole)
+        })
+        .collect()
+}
+
+/// An amount cut short reads as another one.
+#[test]
+fn no_card_ever_cuts_a_number() {
+    let d = fixture();
+    let st = state(Range::Days7);
+    let mut s = view_summary(&d, &st);
+    s.unpriced = 1234;
+    s.tasks.value = 1_234_567;
+    for (nano, cost) in [
+        (123_450_000_000, "\u{2265}$123.45"),
+        (12_345_000_000_000, "\u{2265}$12,345"),
+        (999_999_000_000_000, "\u{2265}$999,999"),
+    ] {
+        s.cost.value = nano;
+        for w in [359.0, 480.0, 700.0, 940.0, 1280.0, 1900.0] {
+            let lay = UsageLayout::compute(RectF { w, ..WIDE }, &s, &st);
+            let mut c = draw_checked(&lay, &s, &d, &st);
+            let mut styles = Vec::new();
+            for (i, card) in lay.kpis.into_iter().enumerate() {
+                let texts = texts_in(&mut c, card);
+                assert!(texts.iter().all(|t| t.2), "{w}: {texts:?}");
+                assert!(
+                    i != 2 || texts.iter().any(|t| t.0 == cost),
+                    "{w}: {texts:?}"
+                );
+                let value = |t: &&(String, TextStyle, bool)| {
+                    matches!(t.1, TextStyle::Kpi | TextStyle::KpiSmall)
+                };
+                styles.extend(texts.iter().find(value).map(|t| t.1));
+            }
+            assert_eq!(styles, [styles[0]; 5], "{w}: one size for the row");
+        }
+    }
+}
+
+#[test]
+fn two_windows_of_one_model_are_told_apart_at_any_width() {
+    let mut d = fixture();
+    let model = "gpt-6-codex-spark-with-a-name-as-long-as-they-are-allowed-to-be0";
+    let windows = ["5 hours", "weekly"].map(|w| format!("{w} \u{b7} {model}"));
+    for (limit, window) in d.limits.iter_mut().zip(&windows) {
+        limit.window.clone_from(window);
+    }
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    for (w, whole) in [(359.0, false), (700.0, false), (1280.0, true)] {
+        let lay = UsageLayout::compute(RectF { w, ..WIDE }, &s, &st);
+        let mut c = draw_checked(&lay, &s, &d, &st);
+        for ((_, row), window) in lay.limit_rows.iter().zip(["5 hours", "weekly"]) {
+            let agent = &d.agents[1].0;
+            let start = c.measure(
+                &format!("{agent} \u{b7} {window} \u{2026}"),
+                TextStyle::Body,
+            );
+            let name = c.ops.iter().find_map(|op| match op {
+                Op::Text { r, s, drawn, .. } if rect_inside(*r, *row) && s.contains(model) => {
+                    Some((s.clone(), *drawn))
+                }
+                _ => None,
+            });
+            let (name, drawn) = name.unwrap();
+            assert!(drawn >= start, "{w}: only {drawn} of {name}");
+            assert!(!whole || drawn >= c.measure(&name, TextStyle::Body), "{w}");
+        }
     }
 }

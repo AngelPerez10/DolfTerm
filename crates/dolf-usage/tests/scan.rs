@@ -32,10 +32,13 @@ impl Home {
     }
 
     fn scan(&self) -> Usage {
+        self.scan_in(&Roots::new(self.dir.path(), None, None))
+    }
+
+    fn scan_in(&self, roots: &Roots) -> Usage {
         let mut clock = LocalClock::with_offset(NOW, |_| Some(0));
-        let roots = Roots::new(self.dir.path(), None, None);
         let stop = AtomicBool::new(false);
-        scan(&roots, Some(&self.cache()), &mut clock, &stop).unwrap()
+        scan(roots, Some(&self.cache()), &mut clock, &stop).unwrap()
     }
 }
 
@@ -48,6 +51,12 @@ fn asked(at: &str) -> String {
 fn answered(at: &str, id: &str, output: u64) -> String {
     format!(
         r#"{{"message":{{"model":"claude-opus-5-6","id":"{id}","role":"assistant","content":[],"usage":{{"input_tokens":10,"output_tokens":{output}}}}},"requestId":"r","type":"assistant","timestamp":"2026-12-28T{at}Z"}}"#
+    )
+}
+
+fn recorded(id: &str, output: u64) -> String {
+    format!(
+        r#"{{"timestamp":"2026-12-28T10:30:00Z","type":"token_usage_record","payload":{{"response_id":"{id}","model":"gpt-6.3-astra","usage":{{"input_tokens":9,"output_tokens":{output}}}}}}}"#
     )
 }
 
@@ -123,11 +132,11 @@ fn a_copied_conversation_counts_once() {
 fn both_agents_are_added_up_apart() {
     let home = Home::new();
     home.write(ONE, &answered("10:00:05", "a", 7));
-    let record = r#"{"timestamp":"2026-12-28T10:30:00Z","type":"token_usage_record","payload":{"response_id":"x","model":"gpt-6.3-astra","usage":{"input_tokens":9,"output_tokens":2}}}"#;
+    let record = recorded("x", 2);
     let limit = r#"{"timestamp":"2026-12-28T10:30:01Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","primary":{"used_percent":12.5,"window_minutes":300,"resets_at":1798490000}}}}"#;
     home.write(
         r".codex\sessions\2026\12\28\rollout-x.jsonl",
-        &[record, limit].join("\n"),
+        &[&record, limit].join("\n"),
     );
     for u in [home.scan(), home.scan()] {
         let agents: Vec<(Agent, &str, u8)> = u
@@ -145,6 +154,23 @@ fn both_agents_are_added_up_apart() {
         assert_eq!(u.limits.len(), 1);
         assert_eq!(u.limits[0].used_permille, 125);
     }
+}
+
+/// Codex writes on without closing its file, and the folder tells the old size until it does.
+#[test]
+fn a_rollout_still_open_is_read_to_its_end() {
+    use std::io::Write as _;
+    let home = Home::new();
+    let path = home.write(
+        r".codex\sessions\2026\12\28\rollout-x.jsonl",
+        &(recorded("x", 2) + "\n"),
+    );
+    assert_eq!(total(&home.scan()), (1, 0, 2));
+    let mut open = fs::OpenOptions::new().append(true).open(path).unwrap();
+    for (id, output) in [("y", 5), ("z", 40)] {
+        writeln!(open, "{}", recorded(id, output)).unwrap();
+    }
+    assert_eq!(total(&home.scan()), (3, 0, 47));
 }
 
 #[test]
@@ -195,4 +221,100 @@ fn a_home_without_agents_is_empty_and_leaves_no_file() {
     let u = home.scan();
     assert_eq!(u, Usage::default());
     assert!(!Path::new(&home.cache()).exists());
+}
+
+/// `CLAUDE_CONFIG_DIR` on a copy of the folder, where the conversation went on.
+#[test]
+fn a_copied_config_folder_counts_once_and_always_the_same() {
+    let home = Home::new();
+    let first = answered("10:00:05", "a", 7);
+    home.write(ONE, &first);
+    let moved = home.dir.path().join("moved");
+    let roots = Roots::new(home.dir.path(), Some(moved.as_os_str()), None);
+    assert_eq!(total(&home.scan_in(&roots)), (1, 0, 7));
+    let went_on = [first, answered("11:00:00", "b", 30)].join("\n");
+    let copy = ONE.replacen(".claude", "moved", 1);
+    home.write(&copy, &went_on);
+    for _ in 0..3 {
+        assert_eq!(total(&home.scan_in(&roots)), (2, 0, 37));
+    }
+    // Nor is anything lost if both go on.
+    home.write(&copy, &[went_on, answered("11:05:00", "c", 100)].join("\n"));
+    home.write(
+        ONE,
+        &[
+            answered("10:00:05", "a", 7),
+            answered("12:00:00", "d", 1000),
+        ]
+        .join("\n"),
+    );
+    for _ in 0..2 {
+        assert_eq!(total(&home.scan_in(&roots)), (4, 0, 1137));
+    }
+}
+
+thread_local! {
+    /// A file held until the scan starts reading logs, which is after it read the cache.
+    static HELD: std::cell::RefCell<Option<fs::File>> = const { std::cell::RefCell::new(None) };
+}
+
+/// An antivirus or a backup can hold the file for a moment: what only it remembers must survive.
+#[test]
+fn a_cache_that_cannot_be_read_now_is_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let home = Home::new();
+    let gone = home.write(ONE, &answered("10:00:05", "a", 7));
+    home.scan();
+    fs::remove_file(gone).unwrap();
+    home.write(TWO, &answered("11:00:00", "b", 30));
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(home.cache())
+        .unwrap();
+    HELD.set(Some(held));
+    let mut clock = LocalClock::with_offset(NOW, |_| {
+        HELD.take();
+        Some(0)
+    });
+    let roots = Roots::new(home.dir.path(), None, None);
+    let stop = AtomicBool::new(false);
+    let u = scan(&roots, Some(&home.cache()), &mut clock, &stop).unwrap();
+    assert_eq!(total(&u), (1, 0, 30), "only what is on disk");
+    assert_eq!(total(&home.scan()), (2, 0, 37));
+}
+
+#[test]
+fn the_cache_of_a_newer_version_is_left_alone() {
+    let home = Home::new();
+    let newer = r#"{"format":2,"logs":"another shape"}"#;
+    home.write(r"data\usage.json", newer);
+    home.write(ONE, &answered("10:00:05", "a", 7));
+    assert_eq!(total(&home.scan()), (1, 0, 7));
+    assert_eq!(fs::read_to_string(home.cache()).unwrap(), newer);
+}
+
+#[test]
+fn a_damaged_cache_is_set_aside() {
+    let home = Home::new();
+    home.write(r"data\usage.json", r#"{"format":1,"logs":[{"ag"#);
+    home.write(ONE, &answered("10:00:05", "a", 7));
+    home.scan();
+    assert_eq!(home.scan().stats.read, 0, "the new one is good");
+    let aside = home.cache().with_extension("json.damaged");
+    assert!(fs::read_to_string(aside).unwrap().ends_with(r#""ag"#));
+}
+
+#[test]
+fn a_damaged_cache_cannot_break_the_numbers() {
+    let home = Home::new();
+    let limit = format!(r#"["",300,{},1799000000,1]"#, u32::MAX);
+    let many = vec![limit; 1000].join(",");
+    home.write(
+        r"data\usage.json",
+        &format!(r#"{{"format":1,"logs":[{{"agent":"codex","key":"1","size":1,"modified":1,"reading":1,"models":[],"hours":[],"limits":[{many}]}}]}}"#),
+    );
+    let u = home.scan();
+    assert_eq!(u.limits.len(), 1);
+    assert_eq!(u.limits[0].used_permille, 10_000);
 }

@@ -5,10 +5,11 @@ trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copil
 y con analítica de uso local.
 
 > Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b,
-> 3.3a y 3.4 de la Fase 3 completados**: ventana con barra de título propia, pestañas, sidebar
-> con las sesiones y los agentes instalados, vistas New session y Agent usage, selección con
-> ratón, portapapeles, scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Siguen
-> los paneles divididos y la búsqueda (3.3b). Ver el [roadmap](docs/roadmap.md).
+> 3.3a, 3.4 y 3.3b-1 de la Fase 3 completados**, además del **consumo real de los agentes**:
+> ventana con barra de título propia, pestañas, paneles divididos, sidebar con las sesiones y los
+> agentes instalados, vistas New session y Agent usage, selección con ratón, portapapeles,
+> scrollback, ratón para TUIs, teclado completo, IME y emoji en color. Sigue la búsqueda (3.3b).
+> Ver el [roadmap](docs/roadmap.md).
 
 ## Requisitos
 
@@ -76,10 +77,20 @@ cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
   la Fase 4) y el selector con los agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
 - El último agente elegido y las carpetas recientes se guardan en
   `%LOCALAPPDATA%\DolfTerm\state.toml` (validado al leer; nunca contenido del terminal).
-- **Agent usage** (icono de barras): KPI, tokens por día, mapa de calor, modelos y agentes. En la
-  app real muestra «No agent data yet» hasta que haya datos de agentes (Fase 5). En una
-  compilación de depuración, `cargo run -p dolf-app -- --dev-usage-fixture` la llena con datos de
-  ejemplo (rango 7/30/90/All, clic en un agente para filtrar, *tooltip* de modelos y rueda).
+- **Agent usage** (icono de barras): lo que consumen **Claude Code** y **Codex** en este equipo.
+  Tokens de entrada y salida, tareas, tiempo, tokens por día, mapa de calor, modelos y agentes,
+  con rango de 7, 30 o 90 días o todo; un clic en un agente filtra por él.
+  - Sale de los registros que esos agentes ya guardan en tu carpeta de usuario. DolfTerm sólo los
+    lee: no usa la red, no abre credenciales y no guarda el texto de las conversaciones.
+  - **Est. cost** es lo que costarían esos tokens a precio de lista de la API, no lo que paga una
+    suscripción. Un modelo sin precio conocido muestra «—» y el total lleva «≥».
+  - **Plan limits** sólo aparece con Codex, que deja escrito el porcentaje usado. Claude Code no
+    lo escribe en sus registros.
+  - Se actualiza al abrir la pestaña, con `F5` y cuando un agente termina con la vista delante.
+  - Las sumas se guardan en `%LOCALAPPDATA%\DolfTerm\usage.json`. `agent_usage = false` en
+    `config.toml` apaga la lectura. Ese archivo recuerda también lo que el agente ya borró.
+  - En una compilación de depuración, `cargo run -p dolf-app -- --dev-usage-fixture` la llena con
+    datos de ejemplo.
 
 **Teclado, IME y emoji** (hito 3.2b):
 
@@ -111,4 +122,5 @@ cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r
 - [Roadmap](docs/roadmap.md)
 - [Referencia visual](docs/design/REFERENCIA-VISUAL.md)
 - [Auditoría de las Fases 1-2](docs/audits/2026-fase-1-2.md)
-- Auditorías de los hitos [3.3a](docs/audits/2026-fase-3-3a.md) y [3.4](docs/audits/2026-fase-3-4.md)
+- Auditorías: [3.3a](docs/audits/2026-fase-3-3a.md), [3.4](docs/audits/2026-fase-3-4.md),
+  [3.3b-1](docs/audits/2026-fase-3-3b-1.md) y [consumo de los agentes](docs/audits/2026-consumo-de-agentes.md)

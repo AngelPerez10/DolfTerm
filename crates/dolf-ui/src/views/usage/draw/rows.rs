@@ -20,9 +20,19 @@ pub(super) struct Cols {
 /// A row whose name would get less than this gives up its output column.
 const NAME_MIN_W: f32 = 120.0;
 
+/// The columns of a MODELS row.
+pub(super) fn model_columns(row: RectF) -> Cols {
+    columns(row, 200.0, 44.0)
+}
+
+/// The columns of an AGENTS row.
+pub(super) fn agent_columns(row: RectF) -> Cols {
+    columns(row, 170.0, 52.0)
+}
+
 /// The columns of `row`; `name_max` is the widest the name area gets and `last` the width of
 /// the last value column. The bar goes when there is no room for it.
-pub(super) fn columns(row: RectF, name_max: f32, last: f32) -> Cols {
+fn columns(row: RectF, name_max: f32, last: f32) -> Cols {
     let right = row.x + row.w - 8.0;
     let name_x = row.x + 8.0;
     let mut widths = [64.0, 64.0, 64.0, last];
@@ -67,6 +77,13 @@ pub(super) fn draw_columns_head(c: &mut Clip<'_>, row: RectF, cols: &Cols, last:
         .zip(["input", "output", "est. cost", last])
     {
         c.text(*r, s, TextStyle::Small, TEXT_SECONDARY, Align::End);
+    }
+}
+
+/// The values of a row, each in its column.
+pub(super) fn draw_values(c: &mut Clip<'_>, cols: &Cols, values: [(String, Color); 4]) {
+    for (r, (value, color)) in cols.values.iter().zip(values) {
+        c.text(*r, &value, TextStyle::Body, color, Align::End);
     }
 }
 

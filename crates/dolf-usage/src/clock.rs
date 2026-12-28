@@ -34,17 +34,24 @@ pub fn weekday_of(day: i32) -> u8 {
     u8::try_from((i64::from(day) + 3).rem_euclid(7)).unwrap_or(0)
 }
 
-/// Month (1 to 12) and day of the month of a day since 1970-01-01.
+/// Year, month (1 to 12) and day of the month of a day since 1970-01-01.
 #[must_use]
-pub fn month_and_day(day: i32) -> (u8, u8) {
+pub fn date_of(day: i32) -> (i32, u8, u8) {
     // The inverse of `days_from_civil`, by the same author.
-    let doe = (i64::from(day) + 719_468).rem_euclid(146_097);
+    let z = i64::from(day) + 719_468;
+    let doe = z.rem_euclid(146_097);
     let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (u8::try_from(m).unwrap_or(1), u8::try_from(d).unwrap_or(1))
+    // Its years start in March.
+    let y = yoe + z.div_euclid(146_097) * 400 + i64::from(m <= 2);
+    (
+        i32::try_from(y).unwrap_or(1970),
+        u8::try_from(m).unwrap_or(1),
+        u8::try_from(d).unwrap_or(1),
+    )
 }
 
 /// Days from 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
@@ -263,11 +270,19 @@ mod tests {
 
     #[test]
     fn days_go_back_to_their_date() {
-        assert_eq!(month_and_day(0), (1, 1));
-        assert_eq!(month_and_day(-1), (12, 31));
-        for (y, m, d) in [(2024, 2, 29), (2026, 3, 1), (2026, 12, 28), (2100, 2, 28)] {
-            let day = i32::try_from(days_from_civil(y, i64::from(m), i64::from(d))).unwrap();
-            assert_eq!(month_and_day(day), (m, d));
+        assert_eq!(date_of(0), (1970, 1, 1));
+        assert_eq!(date_of(-1), (1969, 12, 31));
+        for (y, m, d) in [
+            (2000, 2, 29),
+            (2024, 2, 29),
+            (2026, 1, 1),
+            (2026, 3, 1),
+            (2026, 12, 31),
+            (2100, 2, 28),
+            (2100, 3, 1),
+        ] {
+            let day = days_from_civil(i64::from(y), i64::from(m), i64::from(d));
+            assert_eq!(date_of(i32::try_from(day).unwrap()), (y, m, d));
         }
     }
 
