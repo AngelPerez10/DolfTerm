@@ -166,7 +166,8 @@ pub enum Align {
 /// The logos the chrome can draw.
 ///
 /// `Terminal` is the terminal glyph of the prototype, built from primitives; the others are the
-/// agent logos, rasterised on the CPU into an atlas the first time they are drawn at a size.
+/// logos of agents and languages, rasterised on the CPU into an atlas the first time they are
+/// drawn at a size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LogoId {
     /// Claude Code.
@@ -185,6 +186,12 @@ pub enum LogoId {
     Opencode,
     /// Junie.
     Junie,
+    /// The languages of a project.
+    Rust,
+    Go,
+    Python,
+    TypeScript,
+    JavaScript,
     /// A plain terminal: a rounded rectangle with a `>` prompt.
     Terminal,
 }

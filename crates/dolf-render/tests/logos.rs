@@ -1,4 +1,4 @@
-//! Agent logo tests on WARP: every logo is drawn inside its square only, a row of all of them
+//! Logo tests on WARP: every logo is drawn inside its square only, a row of all of them
 //! matches a golden, and the atlas survives a DPI change.
 //!
 //! `DOLF_UPDATE_GOLDENS=1` rewrites the golden (see `common/golden.rs`).
@@ -24,6 +24,14 @@ const ALL: [LogoId; 9] = [
     LogoId::Opencode,
     LogoId::Junie,
     LogoId::Terminal,
+];
+
+const LANGUAGES: [LogoId; 5] = [
+    LogoId::Rust,
+    LogoId::Go,
+    LogoId::Python,
+    LogoId::TypeScript,
+    LogoId::JavaScript,
 ];
 
 fn render(width: u32, height: u32, dpi: u32, f: impl FnOnce(&mut dyn Canvas)) -> Image {
@@ -64,7 +72,7 @@ fn lit_in_out(img: &Image, x0: u32, y0: u32, n: u32) -> (usize, usize) {
 
 #[test]
 fn every_logo_renders_non_empty() {
-    for id in ALL {
+    for id in ALL.into_iter().chain(LANGUAGES) {
         for size in [16.0_f32, 24.0] {
             let img = render(64, 64, 96, |c| {
                 c.logo(
@@ -86,8 +94,8 @@ fn every_logo_renders_non_empty() {
     }
 }
 
-fn row(c: &mut dyn Canvas) {
-    for (i, id) in ALL.iter().enumerate() {
+fn row(c: &mut dyn Canvas, logos: &[LogoId]) {
+    for (i, id) in logos.iter().enumerate() {
         #[expect(clippy::cast_precision_loss)]
         let x = 8.0 + i as f32 * 28.0;
         c.logo(
@@ -104,13 +112,19 @@ fn row(c: &mut dyn Canvas) {
 
 #[test]
 fn logos_match_golden() {
-    let img = render(264, 32, 96, row);
+    let img = render(264, 32, 96, |c| row(c, &ALL));
     // Each of the nine slots has something in it, and the gaps between them are empty.
     for i in 0..9 {
         let (inside, _) = lit_in_out(&img, 8 + i * 28, 8, 16);
         assert!(inside >= 20, "slot {i}: {inside} lit pixels");
     }
     check_golden("logos_row", &img);
+}
+
+#[test]
+fn languages_match_golden() {
+    let img = render(152, 32, 96, |c| row(c, &LANGUAGES));
+    check_golden("logos_languages", &img);
 }
 
 #[test]

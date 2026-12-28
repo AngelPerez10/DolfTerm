@@ -41,3 +41,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------------------------
+
+rust.svg, go.svg, python.svg, typescript.svg and javascript.svg are from Simple Icons 15.0.0
+(https://github.com/simple-icons/simple-icons), released under CC0 1.0 Universal
+(https://creativecommons.org/publicdomain/zero/1.0/). Only their path is kept, with a fill colour.
+The marks belong to their respective owners (the Rust Foundation, Google, the Python Software
+Foundation, Microsoft and Oracle) and are used only to identify the language of a project.
