@@ -1,0 +1,307 @@
+//! The Agent usage view.
+
+use std::thread;
+use std::time::Duration;
+
+use dolf_render::RectF;
+use dolf_ui::chrome::theme::OUTPUT_BAR;
+use dolf_uiprobe as ui_probe;
+
+use super::common;
+use super::common::{CLOSE_TAB, Dolfterm, PREV_TAB};
+use super::support::{changed_inside, near_color, pixel, wait_shell_ready};
+
+// Agent usage: the title bar's chart icon opens the one Agent usage tab. Real runs show the
+// empty state; the sample data exists only in debug builds with `--dev-usage-fixture` (S24).
+
+/// How many 3 x 3 blocks of solid `OUTPUT_BAR` colour `shot` has inside the DIP rectangle `r`:
+/// the output bars of TOKENS BY DAY (text in that colour is too thin for a solid block).
+fn output_bar_blocks(hwnd: isize, shot: &ui_probe::Capture, r: RectF) -> usize {
+    let s = common::scale(hwnd);
+    let (x0, y0) = (common::px(r.x * s), common::px(r.y * s));
+    let x1 = common::px((r.x + r.w) * s).min(i32::try_from(shot.width).unwrap()) - 2;
+    let y1 = common::px((r.y + r.h) * s).min(i32::try_from(shot.height).unwrap()) - 2;
+    let bar = |p| near_color(pixel(shot, p), OUTPUT_BAR.0);
+    (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| (0..3).all(|dy| (0..3).all(|dx| bar((x + dx, y + dy)))))
+        .count()
+}
+
+/// Clicks the title bar's Agent usage icon (`tabs` tabs open) and waits for its tab; returns the
+/// settled capture.
+#[cfg(debug_assertions)]
+fn open_usage_view(app: &Dolfterm, hwnd: isize, tabs: usize) -> ui_probe::Capture {
+    let icon = app.chrome(hwnd, tabs, true).right_icons[0];
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, icon));
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "Agent usage");
+    assert!(title.is_ok(), "the Agent usage tab did not open: {title:?}");
+    app.wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
+        .expect("the Agent usage view did not settle")
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_view_shows_the_empty_state_in_real_runs() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let terminal = app
+        .wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
+        .expect("the window did not settle");
+    let icon = app.chrome(hwnd, 1, true).right_icons[0];
+    // As if the window were in the background (S20): the click opens nothing.
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, icon));
+    thread::sleep(Duration::from_millis(1000));
+    assert_eq!(
+        common::tab_title(&ui_probe::window_text(hwnd)),
+        "DOLFREADY",
+        "an unfocused click opened Agent usage"
+    );
+    let usage = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    assert!(
+        changed_inside(hwnd, &terminal, &usage, pane),
+        "the pane still shows the terminal"
+    );
+    assert_eq!(
+        output_bar_blocks(hwnd, &usage, pane),
+        0,
+        "the empty state drew output bars"
+    );
+    // Clicking the icon again activates the same tab: still two tabs, so closing one leaves the
+    // window open.
+    app.tab_command(hwnd, PREV_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    open_usage_view(&app, hwnd, 2);
+    app.tab_command(hwnd, CLOSE_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    assert!(app.is_running(), "a second Agent usage tab was opened");
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert!(
+        app.wait_exit(Duration::from_secs(8)).is_some(),
+        "more than one tab was left"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_view_with_fixture_draws_data() {
+    let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let usage = open_usage_view(&app, hwnd, 1);
+    let l = app.chrome(hwnd, 2, true);
+    assert!(
+        output_bar_blocks(hwnd, &usage, l.pane) > 20,
+        "no output bars in the pane"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}
+
+/// A Claude Code response of now, as its log has it, with `output` tokens written.
+#[cfg(debug_assertions)]
+fn claude_log(id: &str, output: u64) -> String {
+    // The start of the current UTC day: always past, and within the 7 days the view starts with.
+    let now = std::time::SystemTime::now();
+    let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let mut day = i32::try_from(secs / 86_400).unwrap();
+    let (month, of_month) = dolf_usage::month_and_day(day);
+    let mut year = 1970;
+    loop {
+        // Right until 2100.
+        let length = if year % 4 == 0 { 366 } else { 365 };
+        if day < length {
+            break;
+        }
+        day -= length;
+        year += 1;
+    }
+    format!(
+        r#"{{"message":{{"model":"claude-opus-5-6","id":"{id}","role":"assistant","content":[],"usage":{{"input_tokens":1000,"output_tokens":{output}}}}},"requestId":"r","type":"assistant","timestamp":"{year}-{month:02}-{of_month:02}T00:00:01Z"}}"#
+    )
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_view_shows_what_the_agents_logs_say() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    // The home of the test, never the user's.
+    let project = app.host_dir().join(r"home\.claude\projects\secret-project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("one.jsonl"), claude_log("a", 500)).unwrap();
+    let usage = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    assert!(
+        output_bar_blocks(hwnd, &usage, pane) > 20,
+        "no output bars in the pane"
+    );
+    // F5 reads what was written since.
+    std::fs::write(project.join("two.jsonl"), claude_log("b", 90_000)).unwrap();
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_F5).unwrap();
+    assert!(
+        app.wait_capture_change(hwnd, &usage, Duration::from_secs(5)),
+        "F5 did not read the logs again"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    // The sums are kept beside the test's state, and neither they nor the log tell the project,
+    // the file or the model.
+    let kept = std::fs::read_to_string(app.host_dir().join("usage.json")).unwrap();
+    assert!(!kept.contains("secret") && !kept.contains("one.jsonl"));
+    let log = app.log_text();
+    assert!(
+        log.contains("agent logs read"),
+        "the reading was not logged"
+    );
+    assert!(!log.contains("secret-project") && !log.contains("claude-opus"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn agent_usage_can_be_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = dir.path().join("host");
+    let project = host.join(r"home\.claude\projects\p");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("one.jsonl"), claude_log("a", 500)).unwrap();
+    let host = host.to_str().unwrap().to_owned();
+    let mut app = Dolfterm::launch_in(
+        dir,
+        "agent_usage = false\n",
+        &["--test-host-dir", host.as_str()],
+    );
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let usage = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    assert_eq!(output_bar_blocks(hwnd, &usage, pane), 0);
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+    assert!(!app.host_dir().join("usage.json").exists());
+    assert!(!app.log_text().contains("agent logs read"));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn escape_closes_the_usage_tab() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    open_usage_view(&app, hwnd, 1);
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_ESCAPE).unwrap();
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "Esc did not close Agent usage: {title:?}");
+    // One tab is left: closing it closes the window.
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert!(
+        app.wait_exit(Duration::from_secs(8)).is_some(),
+        "the Agent usage tab is still open"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn escape_on_a_lone_view_keeps_the_window() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    open_usage_view(&app, hwnd, 1);
+    // Close the terminal tab: Agent usage is the only tab left.
+    app.tab_command(hwnd, PREV_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "DOLFREADY");
+    assert!(title.is_ok(), "{title:?}");
+    app.tab_command(hwnd, CLOSE_TAB);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "Agent usage");
+    assert!(title.is_ok(), "{title:?}");
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    ui_probe::post_key(hwnd, app.pid, common::VK_ESCAPE).unwrap();
+    assert!(
+        app.wait_exit(Duration::from_millis(1500)).is_none(),
+        "Esc on the only tab quit DolfTerm"
+    );
+    assert_eq!(
+        common::tab_title(&ui_probe::window_text(hwnd)),
+        "Agent usage"
+    );
+    // Closing the tab itself still closes the window.
+    app.tab_command(hwnd, CLOSE_TAB);
+    assert!(
+        app.wait_exit(Duration::from_secs(8)).is_some(),
+        "closing the only tab left the window open"
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn usage_range_click_and_wheel_change_the_view() {
+    use dolf_ui::views::usage::{
+        Range, UsageLayout, UsageSource, UsageViewState, fixture, view_summary,
+    };
+    let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let before = open_usage_view(&app, hwnd, 1);
+    let pane = app.chrome(hwnd, 2, true).pane;
+    let st = UsageViewState {
+        range: Range::Days7,
+        agent: None,
+        hover: None,
+        pressed: None,
+        scroll: 0.0,
+        empty: false,
+        source: UsageSource::Read(String::new()),
+    };
+    let lay = UsageLayout::compute(pane, &view_summary(&fixture(), &st), &st);
+    let (_, days30) = lay.segments[1];
+    // An unfocused click on the segment changes nothing (S20)...
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, days30));
+    thread::sleep(Duration::from_millis(800));
+    let unfocused = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap();
+    // (the press shows; only the range text and data would differ, so compare the KPI row)
+    assert!(
+        !changed_inside(hwnd, &before, &unfocused, lay.kpis[0]),
+        "an unfocused click changed the range"
+    );
+    // ...a focused one shows 30 days.
+    app.chrome_click(hwnd, Dolfterm::center_px(hwnd, days30));
+    let ranged = app
+        .wait_capture_other_than(hwnd, &unfocused, Duration::from_secs(5))
+        .expect("the range click changed nothing");
+    let ranged = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap_or(ranged);
+    assert!(changed_inside(hwnd, &before, &ranged, lay.kpis[0]));
+    // The wheel over the pane scrolls the view, even in the background: it is exempt from the
+    // focus gate (it only moves the scroll offset; Windows 11 scrolls inactive windows).
+    // In the background a click on "All" still does nothing (S20)...
+    ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
+    app.left_click(hwnd, Dolfterm::center_px(hwnd, lay.segments[3].1));
+    thread::sleep(Duration::from_millis(800));
+    let unfocused = app
+        .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
+        .unwrap();
+    assert!(
+        !changed_inside(hwnd, &ranged, &unfocused, lay.kpis[0]),
+        "an unfocused click changed the range"
+    );
+    // ...but the wheel scrolls.
+    app.wheel(hwnd, -120);
+    assert!(
+        app.wait_capture_change(hwnd, &unfocused, Duration::from_secs(5)),
+        "an unfocused wheel did not scroll"
+    );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit(Duration::from_secs(8)).is_some());
+}

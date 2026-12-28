@@ -1,0 +1,119 @@
+//! Commands of the test host (debug builds only).
+
+use std::time::Instant;
+
+use dolf_ui::{AGENTS, Command, FocusDir, SplitDir};
+use dolf_window::{Control, Window};
+use tracing::debug;
+
+use super::tabs::Tab;
+use super::{Terminal, chrome};
+
+impl Terminal {
+    /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
+    /// `rows.txt` in the test host's folder, one `tab=<i> logo=<agent index|terminal>
+    /// status=<idle|working|done> pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>
+    /// drag=<0|1>` line each (the pane's grid and its rectangle in client pixels, and whether a
+    /// separator drag is active in the window; no titles or folders).
+    #[cfg(debug_assertions)]
+    fn dump_rows(&self) {
+        use std::fmt::Write as _;
+
+        use dolf_ui::RowStatus;
+        let Some(dir) = &self.rows_dir else {
+            return;
+        };
+        let mut text = String::new();
+        for row in chrome::session_rows(&self.tabs, Instant::now(), 0) {
+            let logo = AGENTS
+                .iter()
+                .position(|&(_, logo)| logo == row.logo)
+                .map_or_else(|| "terminal".to_owned(), |i| i.to_string());
+            let status = match row.status {
+                RowStatus::None => "idle",
+                RowStatus::Working { .. } => "working",
+                RowStatus::Done => "done",
+            };
+            let pane = self
+                .tabs
+                .iter()
+                .nth(row.tab)
+                .and_then(Tab::terminal)
+                .and_then(|t| t.pane(row.pane));
+            let (grid, r) = pane.map_or((self.spawn_grid, dolf_window::RectPx::default()), |p| {
+                (p.screen.grid(), p.rect)
+            });
+            let _ = writeln!(
+                text,
+                "tab={} logo={logo} status={status} pane={} focused={} cols={} rows={} rect={},{},{},{} drag={}",
+                row.tab,
+                row.pane.0,
+                u8::from(row.focused),
+                grid.cols,
+                grid.rows,
+                r.x,
+                r.y,
+                r.w,
+                r.h,
+                u8::from(self.separator_drag.is_some())
+            );
+        }
+        // Written whole, then renamed, so a reader never sees half of it.
+        let tmp = dir.join("rows.txt.tmp");
+        let written =
+            std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, dir.join("rows.txt")));
+        if let Err(err) = written {
+            debug!(kind = ?err.kind(), "rows not written");
+        }
+    }
+
+    /// A tab command from a shortcut or the test hook.
+    pub(super) fn run_tab_command(&mut self, window: &Window, command: Command) -> Control {
+        match command {
+            Command::NewTab => self.open_new_session(window),
+            // The focused pane; a tab's last pane closes the tab (E12).
+            Command::CloseTab => self.close_focused_pane(window),
+            Command::NextTab => self.cycle_tab(window, true),
+            Command::PrevTab => self.cycle_tab(window, false),
+            Command::SplitAuto => self.split_pane(window, None),
+            Command::SplitDown => self.split_pane(window, Some(SplitDir::Down)),
+            Command::SplitRight => self.split_pane(window, Some(SplitDir::Right)),
+            Command::FocusPane(dir) => self.move_focus(window, dir),
+            Command::Copy | Command::Paste | Command::Scroll(_) => Control::Idle,
+        }
+    }
+
+    /// `"DolfTerm.TestCommand"` (debug builds with `--test-host-dir` only): wParam 1 =
+    /// `NewTab` (the New session view, like `Ctrl+Shift+T`), 2 = `CloseTab`, 3 = `NextTab`,
+    /// 4 = `PrevTab`, 5 = write the sidebar rows to the test host's folder (debug builds only,
+    /// `Terminal::dump_rows`), 6 = `SplitRight`, 7 = `SplitDown`, 8 to 11 = `FocusPane` left,
+    /// right, up and down; anything else is ignored.
+    pub(super) fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
+        if !self.test_commands {
+            return Control::Idle;
+        }
+        let command = match code {
+            1 => Command::NewTab,
+            2 => Command::CloseTab,
+            3 => Command::NextTab,
+            4 => Command::PrevTab,
+            #[cfg(debug_assertions)]
+            5 => {
+                self.dump_rows();
+                return Control::Idle;
+            }
+            6 => Command::SplitRight,
+            7 => Command::SplitDown,
+            8 => Command::FocusPane(FocusDir::Left),
+            9 => Command::FocusPane(FocusDir::Right),
+            10 => Command::FocusPane(FocusDir::Up),
+            11 => Command::FocusPane(FocusDir::Down),
+            _ => {
+                debug!(code, "unknown test command ignored");
+                return Control::Idle;
+            }
+        };
+        debug!(code, "test command");
+        self.run_tab_command(window, command)
+    }
+}
