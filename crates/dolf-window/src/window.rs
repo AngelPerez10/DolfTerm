@@ -122,20 +122,17 @@ mod pointer;
 mod procedure;
 mod state;
 
+use crate::Waker;
 use crate::chrome::ChromeRegions;
-use crate::events::{EventQueue, Utf16Decoder};
-use crate::mouse::{ClickCounter, DragTimer};
 use crate::waker::WakeShared;
-use crate::{MouseButtons, Waker};
 use class::{CLASS_NAME, globals, test_command_message};
 use geometry::{MAX_CLIENT_DIP, outer_size, set_dwm_attributes, window_dpi};
-use icon::{Icons, set_icons};
+use icon::set_icons;
 
 pub use options::{WindowError, WindowOptions};
 pub use pointer::wheel_scroll_lines;
-use state::Pointer;
 pub(crate) use state::{Driver, State};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::fmt;
 use std::ptr::{self, NonNull};
@@ -196,35 +193,12 @@ impl Window {
         let test_command = test_command_message(opts.test_commands)?;
         let title: Vec<u16> = opts.title.encode_utf16().chain(Some(0)).collect();
         let wake = Arc::new(WakeShared::default());
-        let state = NonNull::from(Box::leak(Box::new(State {
-            events: RefCell::new(EventQueue::default()),
-            utf16: RefCell::new(Utf16Decoder::default()),
-            destroyed: Cell::new(false),
-            wake: Arc::clone(&wake),
-            marker: globals.marker,
+        let state = NonNull::from(Box::leak(Box::new(State::new(
+            opts,
+            globals,
             test_command,
-            driver: Cell::new(None),
-            delivering: Cell::new(false),
-            modal_depth: Cell::new(0),
-            panic: RefCell::new(None),
-            ibeam: globals.ibeam,
-            size_cursors: (globals.size_we, globals.size_ns),
-            buttons: Cell::new(MouseButtons::default()),
-            clicks: Cell::new(ClickCounter::default()),
-            drag: Cell::new(DragTimer::default()),
-            pointer: Cell::new(Pointer::default()),
-            last_move: Cell::new(None),
-            custom_frame: opts.custom_frame,
-            regions: RefCell::new(ChromeRegions::default()),
-            dpi: Cell::new(0),
-            hover: Cell::new(None),
-            pressed: Cell::new(None),
-            nc_tracking: Cell::new(false),
-            client_tracking: Cell::new(false),
-            maximized: Cell::new(false),
-            icon_resource: opts.icon_resource,
-            icons: RefCell::new(Icons::default()),
-        })));
+            Arc::clone(&wake),
+        ))));
 
         // SAFETY: plain query.
         let system_dpi = unsafe { GetDpiForSystem() };
@@ -353,6 +327,16 @@ impl Window {
     /// gone.
     pub fn set_ime_area(&self, x: i32, y: i32, line_height: i32) {
         crate::ime::set_area(self.hwnd, x, y, line_height);
+    }
+
+    /// Drops what the IME is composing, for when what it was being written in loses the keys:
+    /// confirmed later, the text would go elsewhere. The caller forgets the provisional text it
+    /// has: this queues no `ImeComposition`, `ImeCommit` nor `ImeEnd`.
+    pub fn cancel_composition(&self) {
+        let cancelling = &self.state().ime_cancelling;
+        cancelling.set(true);
+        crate::ime::cancel(self.hwnd);
+        cancelling.set(false);
     }
 
     /// A handle that wakes this window's run loop from any thread.

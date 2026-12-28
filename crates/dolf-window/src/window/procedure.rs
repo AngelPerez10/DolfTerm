@@ -81,6 +81,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         }
         // No system composition window: the app draws the provisional text itself.
         WM_IME_STARTCOMPOSITION => {}
+        WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION if state.ime_cancelling.get() => {}
         WM_IME_COMPOSITION => {
             // lParam carries only the GCS_* flags (low 32 bits); the strings are read from the
             // window's own input context. Not passed to DefWindowProcW, so the confirmed text

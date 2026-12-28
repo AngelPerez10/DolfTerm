@@ -7,8 +7,10 @@ use std::sync::Arc;
 
 use windows::Win32::Foundation::HWND;
 
+use super::class::Globals;
 use super::geometry::window_dpi;
 use super::icon::Icons;
+use super::options::WindowOptions;
 use crate::chrome::{CaptionButton, ChromeRegions};
 use crate::events::{EventQueue, Utf16Decoder};
 use crate::mouse::{ClickCounter, DragTimer};
@@ -67,6 +69,8 @@ pub(crate) struct State {
     /// The icon resource id and the icons loaded from it.
     pub(super) icon_resource: Option<u16>,
     pub(super) icons: RefCell<Icons>,
+    /// `Window::cancel_composition` is running: what the IME answers to it is not reported.
+    pub(crate) ime_cancelling: Cell<bool>,
 }
 
 /// The fields of a `MouseMove` event.
@@ -110,6 +114,45 @@ pub(crate) struct Driver {
 }
 
 impl State {
+    /// The state of a window about to be created with `opts`.
+    pub(super) fn new(
+        opts: &WindowOptions,
+        globals: &Globals,
+        test_command: Option<u32>,
+        wake: Arc<WakeShared>,
+    ) -> State {
+        State {
+            events: RefCell::new(EventQueue::default()),
+            utf16: RefCell::new(Utf16Decoder::default()),
+            destroyed: Cell::new(false),
+            wake,
+            marker: globals.marker,
+            test_command,
+            driver: Cell::new(None),
+            delivering: Cell::new(false),
+            modal_depth: Cell::new(0),
+            panic: RefCell::new(None),
+            ibeam: globals.ibeam,
+            size_cursors: (globals.size_we, globals.size_ns),
+            buttons: Cell::new(MouseButtons::default()),
+            clicks: Cell::new(ClickCounter::default()),
+            drag: Cell::new(DragTimer::default()),
+            pointer: Cell::new(Pointer::default()),
+            last_move: Cell::new(None),
+            custom_frame: opts.custom_frame,
+            regions: RefCell::new(ChromeRegions::default()),
+            dpi: Cell::new(0),
+            hover: Cell::new(None),
+            pressed: Cell::new(None),
+            nc_tracking: Cell::new(false),
+            client_tracking: Cell::new(false),
+            maximized: Cell::new(false),
+            icon_resource: opts.icon_resource,
+            icons: RefCell::new(Icons::default()),
+            ime_cancelling: Cell::new(false),
+        }
+    }
+
     pub(super) fn push(&self, event: WindowEvent) {
         self.events.borrow_mut().push(event);
     }

@@ -11,9 +11,10 @@
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::UI::Input::Ime::{
-    CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_CURSORPOS,
+    CANDIDATEFORM, CFS_EXCLUDE, CFS_POINT, COMPOSITIONFORM, CPS_CANCEL, GCS_COMPSTR, GCS_CURSORPOS,
     GCS_RESULTSTR, HIMC, IME_COMPOSITION_STRING, ImmGetCompositionStringW, ImmGetContext,
-    ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+    ImmNotifyIME, ImmReleaseContext, ImmSetCandidateWindow, ImmSetCompositionWindow,
+    NI_COMPOSITIONSTR,
 };
 
 use crate::WindowEvent;
@@ -134,6 +135,17 @@ pub(crate) fn composition_events(hwnd: HWND, flags: u32) -> Vec<WindowEvent> {
     events
 }
 
+/// Drops what the IME of `hwnd` is composing. Without a composition, or without an input context
+/// (no IME), it does nothing.
+pub(crate) fn cancel(hwnd: HWND) {
+    let Some(context) = Context::of(hwnd) else {
+        return;
+    };
+    // SAFETY: a live context of this thread; the call takes no pointers. The IME may send this
+    // window its composition messages before it returns. A failure means nothing was composed.
+    let _ = unsafe { ImmNotifyIME(context.himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0) };
+}
+
 /// Places the composition at (`x`, `y`) and keeps the candidate list off the line below it, in
 /// physical client pixels. Without an input context (no IME) it does nothing.
 pub(crate) fn set_area(hwnd: HWND, x: i32, y: i32, line_height: i32) {
@@ -168,6 +180,12 @@ pub(crate) fn set_area(hwnd: HWND, x: i32, y: i32, line_height: i32) {
 #[cfg(test)]
 mod tests {
     use super::{MAX_COMPOSITION_CHARS, composition_from_utf16_units, result_from_utf16_units};
+    use crate::{Window, WindowOptions};
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::Input::Ime::GCS_COMPSTR;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SendMessageW, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    };
 
     fn units(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -206,5 +224,35 @@ mod tests {
     fn result_is_not_cut_at_the_composition_bound() {
         let long = "か".repeat(300);
         assert_eq!(result_from_utf16_units(&units(&long)), long);
+    }
+    /// What an IME sends the window from inside the cancel.
+    #[test]
+    fn what_a_cancelled_composition_says_is_not_reported() {
+        let window = Window::create(&WindowOptions {
+            title: "dolf-window test".into(),
+            client_dip: (100, 100),
+            visible: false,
+            custom_frame: false,
+            icon_resource: None,
+            test_commands: false,
+        })
+        .expect("create window");
+        let answer = || {
+            for (msg, flags) in [
+                (WM_IME_COMPOSITION, GCS_COMPSTR.0),
+                (WM_IME_ENDCOMPOSITION, 0),
+            ] {
+                let hwnd = HWND(window.hwnd() as *mut _);
+                let flags = LPARAM(isize::try_from(flags).expect("a flag"));
+                // SAFETY: a window of this thread; the messages carry no pointers.
+                unsafe { SendMessageW(hwnd, msg, Some(WPARAM(0)), Some(flags)) };
+            }
+        };
+        answer();
+        assert!(window.state().pop().is_some(), "reported otherwise");
+        while window.state().pop().is_some() {}
+        window.state().ime_cancelling.set(true);
+        answer();
+        assert_eq!(window.state().pop(), None);
     }
 }

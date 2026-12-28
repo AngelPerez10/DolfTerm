@@ -98,7 +98,7 @@ impl Terminal {
 
     /// Before the active tab stops being active: its focused pane's pointer press is cancelled
     /// (releasing the buttons the application saw pressed) and its composition is cleared; a
-    /// view forgets its hover and press.
+    /// view forgets its hover, its press and what is composed in its prompt.
     fn leave_active(&mut self, window: &Window) -> Control {
         let releases = match self.tabs.focused_pane_mut() {
             Some(pane) => pane.pointer.cancel(),
@@ -107,6 +107,7 @@ impl Terminal {
         if let Some(tab) = self.tabs.active_mut() {
             if let Some(view) = tab.new_session_mut() {
                 view.forget_pointer();
+                view.prompt.set_composition(None);
             }
             if let Some(usage) = tab.usage_mut() {
                 usage.forget_pointer();

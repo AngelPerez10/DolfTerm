@@ -23,9 +23,15 @@ use super::tabs::Tab;
 impl App for Terminal {
     fn event(&mut self, window: &Window, event: WindowEvent) -> Control {
         let woke = matches!(event, WindowEvent::Wake);
+        let typing_in = self.key_target();
         let control = self.dispatch(window, event);
         // The search bar closes if its pane lost the focus.
         let control = merge(control, self.check_search(window));
+        // Whatever changed it (a click, a shortcut, the end of a shell), what the IME composes
+        // was meant for the target left: confirmed later, it would go to the new one (S27).
+        if self.key_target() != typing_in {
+            window.cancel_composition();
+        }
         // Any event may have changed an agent deadline or the spinner (a key, a minimize, the
         // sidebar toggled, a wake with output).
         self.sync_deadline(woke);

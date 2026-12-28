@@ -58,3 +58,16 @@ fn set_ime_area_does_not_fail_without_ime() {
     window.close();
     window.set_ime_area(1, 1, 1);
 }
+
+#[test]
+fn cancelling_without_a_composition_does_nothing() {
+    let events = record(|w| {
+        w.cancel_composition();
+        // What the IME reports later on its own still arrives.
+        send(w.hwnd(), WM_IME_ENDCOMPOSITION, 0, 0);
+    });
+    assert_eq!(events, [WindowEvent::ImeEnd]);
+    let window = hidden_window();
+    window.close();
+    window.cancel_composition();
+}
