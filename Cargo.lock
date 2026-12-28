@@ -538,6 +538,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolf-usage"
+version = "0.1.0"
+dependencies = [
+ "dolf-platform",
+ "memchr",
+ "proptest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "dolf-window"
 version = "0.1.0"
 dependencies = [

@@ -17,6 +17,7 @@ pub mod paths;
 pub mod process;
 pub mod shells;
 pub mod system;
+pub mod time;
 
 pub use command::{CommandError, build_command_line, is_on_path, quote_arg, resolve_executable};
 pub use harden::{harden_gui_process, harden_process};
