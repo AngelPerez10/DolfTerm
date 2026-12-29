@@ -80,10 +80,13 @@ pub(super) fn draw_all(
     if st.empty {
         draw_empty_note(c, lay, &st.source);
     }
-    draw_kpis(c, lay, sum, st.empty);
+    // A plan window can be cached before any local token history exists.
+    // No history is different from an observed zero in a selected range.
+    let no_history = st.empty || (data.records.is_empty() && !data.limits.is_empty());
+    draw_kpis(c, lay, sum, no_history);
     draw_limits(c, lay, data);
-    draw_tokens(c, lay.tokens, sum, st.empty);
-    draw_heat(c, lay.heat, sum, st.empty);
+    draw_tokens(c, lay.tokens, sum, no_history);
+    draw_heat(c, lay.heat, sum, no_history);
     draw_models(c, lay, sum, data, st);
     draw_agents(c, lay, sum, data, st);
     if !st.empty {

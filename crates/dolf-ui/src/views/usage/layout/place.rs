@@ -274,10 +274,17 @@ impl UsageLayout {
         };
         let header = flow.header();
         let empty_note = flow.empty_note(st.empty);
-        let kpis = flow.kpis();
         let shown_limits: &[usize] = if st.empty { &[] } else { &s.limits };
         let placeholder = st.agent.is_none() && matches!(st.source, super::UsageSource::Read(_));
-        let (limits, limit_rows) = flow.limits(shown_limits, placeholder);
+        // Keep limits above the fold when three rows of cards or an empty
+        // history would otherwise bury the only current account information.
+        let limits_first = st.empty || s.turns == 0 || pane.w < KPI_TWO_ROWS_MIN_W;
+        let (kpis, (limits, limit_rows)) = if limits_first {
+            let limits = flow.limits(shown_limits, placeholder);
+            (flow.kpis(), limits)
+        } else {
+            (flow.kpis(), flow.limits(shown_limits, placeholder))
+        };
         let (tokens, heat) = flow.charts();
         let (models, agents) = flow.lists(s, st.empty);
         UsageLayout {

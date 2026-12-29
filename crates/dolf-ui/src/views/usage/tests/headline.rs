@@ -411,3 +411,40 @@ fn plan_section_remains_available_without_a_running_agent_or_recent_turns() {
     assert!(c.has_text("PLAN LIMITS") && c.has_text("No current plan limits reported"));
     assert!(!c.has_text("0% used"));
 }
+
+#[test]
+fn a_small_window_exposes_both_accounts_before_the_first_scroll() {
+    let pane = RectF {
+        x: 281.0,
+        y: 44.0,
+        w: 519.0,
+        h: 496.0,
+    };
+    let mut st = state(Range::Days7);
+    st.source = UsageSource::Read("10:35".into());
+    let mut d = fixture();
+    for with_history in [true, false] {
+        if !with_history {
+            d.records.clear();
+        }
+        let s = view_summary(&d, &st);
+        let l = UsageLayout::compute(pane, &s, &st);
+        let c = draw_checked(&l, &s, &d, &st);
+        assert_eq!(l.limit_rows.len(), 4);
+        assert!(l.limit_rows.iter().all(|&(_, r)| rect_inside(r, pane)));
+        assert!(l.limits.body.y + l.limits.body.h < l.kpis[0].y);
+        for label in ["PLAN LIMITS", "64% used", "92% used"] {
+            assert!(c.has_text(label), "{label}");
+        }
+        if !with_history {
+            assert!(c.has_text("—"));
+            assert!(!c.has_text("$0.00"));
+        }
+    }
+    d.limits.clear();
+    st.empty = true;
+    let s = view_summary(&d, &st);
+    let c = record(pane, &s, &d, &st);
+    assert!(c.has_text("PLAN LIMITS"));
+    assert!(c.has_text("No current plan limits reported"));
+}

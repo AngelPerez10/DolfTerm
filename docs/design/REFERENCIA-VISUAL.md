@@ -64,7 +64,9 @@ La sección 6 describe el dibujo actual de DolfTerm para Windows 11 con Direct3D
 - Cabecera: título + rango de fechas; segmentado **7 days / 30 days / 90 days / All**; tecla **esc** para cerrar.
 - Cinco tarjetas con **INPUT TOKENS**, **OUTPUT TOKENS**, **EST. COST**, **TASKS** y
   **AGENT TIME**. Según los datos disponibles, muestran la variación y las barras por día.
-- **PLAN LIMITS** muestra los límites comunicados por el agente cuando existen.
+- **PLAN LIMITS** sigue visible sin agentes abiertos. Si el panel mide menos de 600 DIP
+  de ancho o no hay actividad, los límites se colocan antes de las tarjetas. Cuando se
+  conocen las cuotas pero falta el historial, los totales se muestran con una raya.
 - **TOKENS BY DAY**: barras divergentes por día, input (gris) hacia arriba y output (azul) hacia
   abajo desde una línea base; escalas a la izquierda; resumen "N of M days with agents · X/day".
 - **WHEN THEY WORK**: heatmap 7 filas (L–D) × 24 horas en escala de grises; "most active <día> <h>".
