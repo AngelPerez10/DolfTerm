@@ -15,8 +15,9 @@ use dolf_session::{Session, SessionEvent, SessionId};
 use crate::{Report, cmd_exe, session_spec};
 
 const FILE_BYTES: usize = 10 << 20;
-/// Each variant runs this many times; the fastest run is kept (least disturbed).
-const ROUNDS: usize = 2;
+/// Each variant runs this many times; the fastest run is kept (least disturbed). With 2, the
+/// overhead of the same code went from -11 to 16 % in a busy computer.
+const ROUNDS: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// One line of printable characters plus `\r\n`.
 const LINE: &str =
