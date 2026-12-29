@@ -62,7 +62,7 @@ pub const MAX_SEARCH_PATTERN_BYTES: usize = 1_024;
 use crate::listener::EventProxy;
 use alacritty_terminal::grid::{Dimensions, Scroll as EngineScroll};
 use alacritty_terminal::index::{Column, Direction, Line, Point, Side as EngineSide};
-use alacritty_terminal::selection::{Selection, SelectionType};
+use alacritty_terminal::selection::{Selection, SelectionRange, SelectionType};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::search::RegexSearch;
 
@@ -198,11 +198,16 @@ pub(crate) fn keep_view_inside(term: &mut Engine) {
     }
 }
 
+/// The cells of the selection; `None` if there are none. A block between the two halves of the
+/// last column begins past it for the engine, which panics when asked for its text.
+pub(crate) fn selected(term: &Engine) -> Option<SelectionRange> {
+    let range = term.selection.as_ref()?.to_range(term)?;
+    (range.start.column < term.columns()).then_some(range)
+}
+
 /// True when the selection covers at least one cell.
 pub(crate) fn has_selection(term: &Engine) -> bool {
-    term.selection
-        .as_ref()
-        .is_some_and(|s| s.to_range(term).is_some())
+    selected(term).is_some()
 }
 
 pub(crate) fn selection(term: &Engine, r: TextRange, kind: SelectionKind) -> Selection {
@@ -213,6 +218,7 @@ pub(crate) fn selection(term: &Engine, r: TextRange, kind: SelectionKind) -> Sel
 }
 
 pub(crate) fn selection_text(term: &Engine) -> Option<String> {
+    selected(term)?;
     let mut text = term.selection_to_string()?;
     if matches!(
         term.selection,

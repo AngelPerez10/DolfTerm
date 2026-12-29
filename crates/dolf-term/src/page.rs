@@ -155,7 +155,7 @@ impl Terminal {
     /// The part of the selection that is in view, whose first line is `first`.
     fn visible_selection(&self, first: u64) -> Vec<(MatchPoint, MatchPoint)> {
         let term = self.engine();
-        let Some(range) = term.selection.as_ref().and_then(|s| s.to_range(term)) else {
+        let Some(range) = crate::history::selected(term) else {
             return Vec::new();
         };
         let grid = term.grid();

@@ -173,7 +173,7 @@ impl Terminal {
         let rows = grid.screen_lines();
         let cols = grid.columns();
         let offset = grid.display_offset();
-        let selected = term.selection.as_ref().and_then(|s| s.to_range(term));
+        let selected = crate::history::selected(term);
         out.cells.clear();
         out.cells.reserve(rows * cols);
         out.cols = u16::try_from(cols).unwrap_or(u16::MAX);

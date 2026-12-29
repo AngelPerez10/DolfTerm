@@ -192,3 +192,22 @@ fn selecting_the_wide_cell_marks_its_spacer() {
     t.update_selection(pt(0, 1), Side::Right);
     assert_eq!(selected_cols(&t, 4), [false, true, true, false]);
 }
+
+/// From the right half of the last column to its left half in another row: no column is whole.
+#[test]
+fn a_block_past_the_last_column_selects_nothing() {
+    for cols in [2, 20] {
+        let mut t = Terminal::new(GridSize::new(cols, 5), &TerminalConfig::default());
+        t.advance(b"\x1b[1;1Hab\x1b[2;1Hcd");
+        let last = cols - 1;
+        for (from, to) in [
+            ((1, Side::Left), (0, Side::Right)),
+            ((0, Side::Right), (1, Side::Left)),
+        ] {
+            t.start_selection(t.viewport_point(from.0, last), from.1, SelectionKind::Block);
+            t.update_selection(t.viewport_point(to.0, last), to.1);
+            assert_eq!(t.selection_text(), None);
+            assert!(!t.has_selection());
+        }
+    }
+}
