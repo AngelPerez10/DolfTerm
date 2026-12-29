@@ -50,7 +50,7 @@ DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de prog
 | **Barra lateral** | Agrupa las sesiones por carpeta y marca los agentes con *Working* o *Done*. |
 | **New session** | Escribe qué quieres y abre Claude Code o Codex con esa petición, en la carpeta y con los permisos que elijas. |
 | **Agent usage** | Tokens, coste estimado, tareas y tiempo de Claude Code y Codex, por día, modelo y agente. |
-| **Límites del plan** | Cuánto llevas gastado de tu límite de 5 horas y del semanal, y cuándo se renuevan, debajo de cada panel. |
+| **Límites del plan** | Cuánto te queda del límite de 5 horas y del semanal, y cuándo se renuevan. Al pasar el cursor por un agente, una tarjeta enseña cómo va la semana y si alcanza a este ritmo. |
 | **Barra del proyecto** | Carpeta, rama, lenguaje y lo que cambió desde el último commit (`±3 +18 −2`). |
 
 ### Ventana
@@ -174,7 +174,7 @@ default_shell = "Git Bash"
 - **Integración de shell**: no toca tu perfil ni cambia tu prompt. En `cmd`, la salida de un `.bat` con el eco puesto lleva esos avisos aunque vaya a un archivo.
 - **`%LOCALAPPDATA%\DolfTerm\state.toml`**: el último agente elegido y las carpetas recientes. Nunca contenido de la terminal.
 - **`%LOCALAPPDATA%\DolfTerm\usage.json`**: las sumas de Agent usage. Recuerda también lo que el agente ya borró de sus registros.
-- **`%LOCALAPPDATA%\DolfTerm\claude-quota.json`** y **`plan-pace.json`**: los últimos límites de Claude Code y cómo va el gasto de la semana. Sólo porcentajes y fechas.
+- **`%LOCALAPPDATA%\DolfTerm\claude-quota.json`** y **`plan-pace.json`**: los últimos límites de Claude Code y cómo va el gasto de la semana. Sólo porcentajes y fechas. Si una versión de Claude Code no sabe responder, **`claude-quota.skip`** guarda cuál es, para no volver a preguntarle.
 - **`--config <ruta>`** usa otro archivo de configuración y **`--log-dir <carpeta>`** escribe los logs en otra carpeta. Las dos rutas son absolutas.
 
 </details>
