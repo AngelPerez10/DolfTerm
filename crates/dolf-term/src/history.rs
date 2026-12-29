@@ -187,6 +187,17 @@ pub(crate) fn update_selection(term: &mut Engine, to: GridPoint, side: Side) {
     }
 }
 
+/// Brings the view back to the history. The engine moves it up with every line that leaves a
+/// region of the screen, also when the line goes nowhere, and may leave it above the oldest one.
+pub(crate) fn keep_view_inside(term: &mut Engine) {
+    let grid = term.grid();
+    let above = grid.display_offset().saturating_sub(grid.history_size());
+    if above > 0 {
+        let down = i32::try_from(above).unwrap_or(i32::MAX);
+        term.scroll_display(EngineScroll::Delta(-down));
+    }
+}
+
 /// True when the selection covers at least one cell.
 pub(crate) fn has_selection(term: &Engine) -> bool {
     term.selection

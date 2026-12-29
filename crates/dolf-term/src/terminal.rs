@@ -208,6 +208,7 @@ impl Terminal {
         } = self;
         scanner.scan(bytes);
         guard.filter(bytes, &mut |chunk| numbering.feed(processor, term, chunk));
+        history::keep_view_inside(term);
         if let Some(progress) = guard.take_progress() {
             ProgressReport::merge_into(&mut lock(&self.outbox).progress, progress);
         }

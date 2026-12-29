@@ -1,7 +1,7 @@
 //! Hostile VT streams: bounded memory, OSC 52 policy, capped responses, sanitised titles.
 #![allow(clippy::assert_is_empty)]
 use dolf_term::{
-    ClipboardPolicy, GridSize, MAX_RESPONSE_BYTES_PER_ADVANCE, Terminal, TerminalConfig,
+    ClipboardPolicy, GridSize, MAX_RESPONSE_BYTES_PER_ADVANCE, Scroll, Terminal, TerminalConfig,
     TerminalEvent,
 };
 
@@ -195,4 +195,20 @@ fn widest_color_reply_fits_the_reserved_budget() {
     t.advance(b"\x1b]4;255;?\x1b\\");
     let r = t.take_pty_responses();
     assert!(r.starts_with(b"\x1b]4;255;rgb:"), "{r:?}");
+}
+
+/// Deleting lines below the first row moves the view of the engine up, with nothing more in the
+/// history: seen from the top of it, the view ended above the oldest line.
+#[test]
+fn a_view_at_the_top_of_the_history_stays_in_it() {
+    let mut t = term(20, 6);
+    for n in 0..10 {
+        t.advance(format!("line {n}\r\n").as_bytes());
+    }
+    t.scroll(Scroll::Lines(1_000));
+    assert_eq!(t.display_offset(), t.scrollback_len());
+    t.advance(b"\x1b[3;1H\x1b[M\x1b[M\x1b[M");
+    assert_eq!(t.display_offset(), t.scrollback_len());
+    assert_eq!(t.first_visible_line(), 0);
+    assert_eq!(t.page().lines[0].text, "line 0");
 }
