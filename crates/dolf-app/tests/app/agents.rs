@@ -167,18 +167,17 @@ fn activating_the_tab_clears_done() {
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
     install_fake_claude(&app);
-    // The agent of the first tab works while the second tab is active.
-    app.type_text(
-        hwnd,
-        &run_fake(&app, "banner wait:5000 text:1500 wait:30000"),
-    );
+    // The agent of the first tab works while the second tab is active. It writes several times:
+    // on a busy computer the first one may come before its task.
+    let bursts = "wait:5000 text:1500 ".repeat(4);
+    app.type_text(hwnd, &run_fake(&app, &format!("banner {bursts}wait:30000")));
     let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
     assert!(seen.is_ok(), "never seen: {seen:?}");
     app.type_text(hwnd, "rem task\r");
     app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     wait_tab_ready(&app, hwnd, "DOLFTWO");
-    let done = wait_rows(&app, hwnd, Duration::from_secs(12), |r| {
+    let done = wait_rows(&app, hwnd, Duration::from_secs(30), |r| {
         has_row(r, 0, CLAUDE, "done")
     });
     assert!(done.is_ok(), "never done in the background: {done:?}");

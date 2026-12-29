@@ -394,8 +394,8 @@ ni salida) y no hay adaptadores.
     Working y luego Done (D74);
   - sin `OSC 9;4`, la salida pasa a Working y 3 s sin salida a Done, pero sólo si se le ha mandado
     algo: un prompt desde New session, o un Enter con texto escrito o pegado antes. Así una sesión
-    recién abierta no sale como terminada. Sólo se cuentan los caracteres, no se guardan. Límite: un
-    Enter sin texto delante (repetir con la flecha arriba, aceptar un permiso) no cuenta;
+    recién abierta no sale como terminada. Sólo se cuentan los caracteres, no se guardan. Tras
+    la primera tarea basta un Enter, porque acepta un permiso o repite un prompt del historial;
   - la salida de los 500 ms siguientes a una tecla, un pegado, un cambio de tamaño, un cambio de
     foco, un reporte de ratón, la rueda convertida en flechas en la pantalla alternativa o la
     activación de la pestaña es eco, no trabajo. Mientras la salida manda, esa entrada también

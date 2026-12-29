@@ -12,20 +12,25 @@ use super::AgentTrack;
 pub(super) struct Turn {
     draft: usize,
     launch: Option<usize>,
+    /// It was given a task before in this run. From then on an Enter alone may be another one: it
+    /// accepts a permission or repeats a prompt of the history.
+    known: bool,
     pub(super) submitted: bool,
 }
 
 impl Turn {
     pub(super) fn detected(&mut self, agent: Option<usize>) {
         self.submitted = agent.is_some() && self.launch.take() == agent;
+        self.known = self.submitted;
         self.draft = 0;
     }
 
     fn key(&mut self, key: Key, plain: bool) {
         match key {
             Key::Enter | Key::Char('\r' | '\n') if plain => {
-                if std::mem::take(&mut self.draft) != 0 {
+                if std::mem::take(&mut self.draft) != 0 || self.known {
                     self.submitted = true;
+                    self.known = true;
                 }
             }
             Key::Escape | Key::Char('\u{3}' | '\u{15}' | '\u{1b}') => self.draft = 0,

@@ -101,3 +101,29 @@ fn initial_prompt_belongs_only_to_the_launched_agent() {
     b.on_output(t + s(1));
     assert_eq!(b.activity(), Activity::Idle);
 }
+
+/// A permission is accepted, and the last prompt repeated from the history, without typing.
+#[test]
+fn after_its_first_task_an_enter_alone_goes_on() {
+    use dolf_term::Key;
+    let t = Instant::now();
+    let mut a = AgentTrack::default();
+    a.on_agent(CLAUDE, t);
+    submit(&mut a);
+    a.on_output(t + s(1));
+    a.on_deadline(t + s(4));
+    assert_eq!(a.activity(), Activity::Done);
+    a.on_user_input(t + s(10), InputKind::Key);
+    send(&mut a, Key::Enter);
+    // What it draws at once is the answer to the key.
+    a.on_output(t + s(10));
+    assert_eq!(a.activity(), Activity::Idle);
+    a.on_output(t + s(11));
+    assert_eq!(a.activity(), Activity::Working);
+    // Another agent in the same pane starts again.
+    a.on_agent(None, t + s(12));
+    a.on_agent(CLAUDE, t + s(13));
+    send(&mut a, Key::Enter);
+    a.on_output(t + s(14));
+    assert_eq!(a.activity(), Activity::Idle);
+}
