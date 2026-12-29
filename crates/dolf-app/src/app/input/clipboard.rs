@@ -102,11 +102,11 @@ impl Terminal {
         let modes = self.with_terminal(|t| t.input_modes()).unwrap_or_default();
         let (plan, bytes) = prepare_paste(&text, modes);
         match plan {
-            PastePlan::Send => self.send_paste(bytes),
+            PastePlan::Send => self.send_paste(bytes, &text),
             PastePlan::Confirm { lines, preview } => {
                 let body = confirm_body(lines, &preview);
                 if self.host.confirm(window, PASTE_TITLE, &body) {
-                    self.send_paste(bytes)
+                    self.send_paste(bytes, &text)
                 } else {
                     debug!(lines, "paste cancelled");
                     Control::Idle
@@ -125,12 +125,17 @@ impl Terminal {
     }
 
     /// Writes an encoded paste (from [`prepare_paste`]) after returning to the live screen.
-    fn send_paste(&mut self, bytes: Vec<u8>) -> Control {
+    fn send_paste(&mut self, bytes: Vec<u8>, text: &str) -> Control {
         self.note_input(InputKind::Paste);
         self.snap_to_input();
         let len = bytes.len();
         match with_session(&self.shared, self.session(), |s| s.write(bytes)) {
-            Some(Ok(())) => debug!(len, "pasted"),
+            Some(Ok(())) => {
+                if let Some(pane) = self.tabs.focused_pane_mut() {
+                    pane.agent.pasted(text.trim().chars().count());
+                }
+                debug!(len, "pasted");
+            }
             Some(Err(err)) => debug!(error = %err, len, "paste not sent"),
             None => {}
         }

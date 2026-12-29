@@ -6,6 +6,8 @@
 
 use std::time::{Duration, Instant};
 
+mod turn;
+
 use dolf_term::ProgressReport;
 use dolf_ui::AGENTS;
 
@@ -63,6 +65,7 @@ pub(crate) enum InputKind {
 pub(crate) struct AgentTrack {
     /// The agent detected in the session, as an index in [`AGENTS`].
     agent: Option<usize>,
+    turn: turn::Turn,
     /// Working or Done; None is Idle.
     activity: Option<Activity>,
     /// An `OSC 9;4` arrived during this run of the agent: from then on only it decides.
@@ -84,7 +87,7 @@ impl AgentTrack {
         }
         // Any output, echo included, postpones the post-calm check.
         self.check_at = Some(now + CALM);
-        if self.latched || self.quiet_until.is_some_and(|q| now < q) {
+        if !self.turn.submitted || self.latched || self.quiet_until.is_some_and(|q| now < q) {
             return;
         }
         self.activity = Some(Activity::Working);
@@ -125,12 +128,18 @@ impl AgentTrack {
             return;
         }
         let p = p.into();
+        // A startup reset is not evidence of progress support. It must not silence
+        // later output from a submitted turn.
+        if !p.worked && self.activity != Some(Activity::Working) {
+            return;
+        }
         self.latched = true;
         self.calm_at = None;
         if p.worked {
             self.activity = Some(Activity::Working);
         }
         if !p.last.is_working() && self.activity == Some(Activity::Working) {
+            self.turn.submitted = false;
             self.activity = Some(Activity::Done);
         }
     }
@@ -142,6 +151,7 @@ impl AgentTrack {
             return;
         }
         self.agent = agent;
+        self.turn.detected(agent);
         self.activity = None;
         self.latched = false;
         self.calm_at = None;
@@ -170,6 +180,7 @@ impl AgentTrack {
     pub(crate) fn on_deadline(&mut self, now: Instant) -> bool {
         if self.calm_at.is_some_and(|at| now >= at) {
             self.calm_at = None;
+            self.turn.submitted = false;
             self.activity = Some(Activity::Done);
         }
         let check = self.check_at.is_some_and(|at| now >= at);

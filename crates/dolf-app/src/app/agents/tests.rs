@@ -6,6 +6,20 @@ use super::*;
 
 const CLAUDE: Option<usize> = Some(0);
 
+fn send(a: &mut AgentTrack, key: dolf_term::Key) {
+    a.sent_key(&dolf_term::KeyEvent {
+        key,
+        mods: dolf_term::Modifiers::default(),
+        vk: 0,
+        scan: 0,
+    });
+}
+
+fn submit(a: &mut AgentTrack) {
+    send(a, dolf_term::Key::Char('x'));
+    send(a, dolf_term::Key::Enter);
+}
+
 fn ms(n: u64) -> Duration {
     Duration::from_millis(n)
 }
@@ -14,6 +28,7 @@ fn ms(n: u64) -> Duration {
 fn done_at(t0: Instant) -> AgentTrack {
     let mut a = AgentTrack::default();
     a.on_agent(CLAUDE, t0);
+    submit(&mut a);
     a.on_output(t0);
     a.on_deadline(t0 + CALM);
     assert_eq!(a.activity(), Activity::Done);
@@ -28,6 +43,7 @@ fn output_then_calm_is_working_then_done() {
     assert_eq!(a.agent(), CLAUDE);
     assert_eq!(a.activity(), Activity::Idle);
     assert_eq!(a.deadline(), None);
+    submit(&mut a);
     a.on_output(t0);
     assert_eq!(a.activity(), Activity::Working);
     assert_eq!(a.deadline(), Some(t0 + Duration::from_secs(3)));
@@ -49,6 +65,9 @@ fn echo_after_input_is_not_activity() {
     a.on_user_input(t, InputKind::Resize);
     a.on_output(t + ms(200));
     assert_eq!(a.activity(), Activity::Done);
+    a.on_output(t + ms(550));
+    assert_eq!(a.activity(), Activity::Done);
+    submit(&mut a);
     a.on_output(t + ms(600));
     assert_eq!(a.activity(), Activity::Working);
     // Focus and activation open the same window.
@@ -80,6 +99,7 @@ fn key_or_activation_clears_done() {
     // A key while Working does not stop it.
     let mut w = AgentTrack::default();
     w.on_agent(CLAUDE, t0);
+    submit(&mut w);
     w.on_output(t0);
     w.on_user_input(t0 + ms(100), InputKind::Key);
     assert_eq!(w.activity(), Activity::Working);
@@ -95,6 +115,9 @@ fn pointer_input_opens_the_echo_window_and_keeps_done() {
     assert_eq!(a.activity(), Activity::Done);
     a.on_output(t + ms(300));
     assert_eq!(a.activity(), Activity::Done);
+    a.on_output(t + ms(550));
+    assert_eq!(a.activity(), Activity::Done);
+    submit(&mut a);
     a.on_output(t + ms(600));
     assert_eq!(a.activity(), Activity::Working);
 }
@@ -105,6 +128,7 @@ fn osc_latch_overrides_output_until_the_agent_changes() {
     let s = Duration::from_secs;
     let mut a = AgentTrack::default();
     a.on_agent(CLAUDE, t0);
+    submit(&mut a);
     a.on_output(t0);
     a.on_progress(Progress::Indeterminate, t0 + ms(100));
     assert_eq!(a.activity(), Activity::Working);
@@ -136,6 +160,7 @@ fn osc_latch_overrides_output_until_the_agent_changes() {
     // A new run without OSC: output rules again.
     let t1 = t0 + s(30);
     a.on_agent(CLAUDE, t1);
+    submit(&mut a);
     a.on_output(t1);
     assert_eq!(a.activity(), Activity::Working);
     assert_eq!(a.deadline(), Some(t1 + CALM));
@@ -147,6 +172,7 @@ fn osc_latch_overrides_output_until_the_agent_changes() {
     b.on_progress(Progress::Indeterminate, t0);
     b.on_agent(Some(1), t0 + ms(10));
     assert_eq!(b.activity(), Activity::Idle);
+    submit(&mut b);
     b.on_output(t0 + ms(20));
     assert_eq!(b.activity(), Activity::Working);
     assert_eq!(b.deadline(), Some(t0 + ms(20) + CALM));
@@ -157,6 +183,7 @@ fn typing_while_working_never_shows_done() {
     let t0 = Instant::now();
     let mut a = AgentTrack::default();
     a.on_agent(CLAUDE, t0);
+    submit(&mut a);
     a.on_output(t0);
     // A key every 300 ms for 6 s; the agent's output in between falls in the echo window.
     let mut t = t0;
@@ -212,6 +239,7 @@ fn calm_check_runs_in_both_modes_and_once() {
     // Output mode: the check comes due with the calm.
     let mut b = AgentTrack::default();
     b.on_agent(CLAUDE, t0);
+    submit(&mut b);
     b.on_output(t0);
     assert_eq!(b.snapshot_check_at(), Some(t0 + CALM));
     assert!(b.on_deadline(t0 + CALM));
@@ -265,6 +293,7 @@ fn a_run_coalesced_into_one_report_still_ends_in_done() {
 fn no_agent_means_idle_whatever_happens() {
     let t0 = Instant::now();
     let mut a = AgentTrack::default();
+    submit(&mut a);
     a.on_output(t0);
     a.on_progress(Progress::Indeterminate, t0);
     a.on_progress(Progress::Clear, t0 + ms(10));
@@ -274,6 +303,7 @@ fn no_agent_means_idle_whatever_happens() {
     assert_eq!(a.deadline(), None);
     // An OSC from the shell before the agent does not latch its run.
     a.on_agent(CLAUDE, t0 + ms(20));
+    submit(&mut a);
     a.on_output(t0 + Duration::from_secs(20));
     assert_eq!(a.activity(), Activity::Working);
     assert!(a.deadline().is_some());
@@ -336,6 +366,7 @@ fn idle_app_without_agents_schedules_nothing() {
     assert_eq!(next_deadline(&[], None), None);
     // With an agent at work: its calm, and the spinner's next frame if it is sooner.
     tracks[1].on_agent(CLAUDE, t0);
+    submit(&mut tracks[1]);
     tracks[1].on_output(t0 + s(1));
     assert_eq!(next_deadline(&tracks, None), Some(t0 + s(1) + CALM));
     let frame = spinner_due(true, false, t0 + s(1), t0 + s(1));
@@ -344,3 +375,5 @@ fn idle_app_without_agents_schedules_nothing() {
         Some(t0 + s(1) + SPINNER_FRAME)
     );
 }
+
+mod turns;

@@ -162,6 +162,11 @@ es #969699, también en filas seleccionadas. Los textos normales mantienen al me
 
 La barra de título y la lateral comparten el fondo #0d0d0d. El buscador y los filtros
 usan #080809. La acción New session lleva un lápiz y una superficie #19191a.
+Al abrir un agente sin tarea, la fila conserva el logo y queda en reposo. Los mensajes
+de inicio, los cambios de título y las pulsaciones sin enviar no bastan para marcarla
+como Working o Done. Se respeta el progreso explícito del agente. En su ausencia,
+la actividad se deduce de la salida posterior al envío de una tarea.
+
 Un separador divide los logos de agentes de la fila Archived. Los indicadores de trabajo
 reutilizan el estado del fotograma y no necesitan relojes ni repintados adicionales.
 

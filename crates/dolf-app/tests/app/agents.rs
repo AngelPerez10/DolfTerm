@@ -117,6 +117,7 @@ fn fake_claude_without_osc_uses_output_activity() {
     // Seen while silent: the agent's logo, nothing to say yet.
     let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
     assert!(seen.is_ok(), "never seen: {seen:?}");
+    app.type_text(hwnd, "rem task\r");
     let working = wait_rows(&app, hwnd, Duration::from_secs(5), |r| {
         has_row(r, 0, CLAUDE, "working")
     });
@@ -144,7 +145,10 @@ fn agent_exit_restores_the_terminal_logo() {
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
     install_fake_claude(&app);
-    app.type_text(hwnd, &run_fake(&app, "banner wait:3000 text:2000"));
+    app.type_text(hwnd, &run_fake(&app, "banner wait:4000 text:2000"));
+    let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
+    assert!(seen.is_ok(), "never seen: {seen:?}");
+    app.type_text(hwnd, "rem task\r");
     let working = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "working"));
     assert!(working.is_ok(), "never working: {working:?}");
     // The fake ends with the text; the shell's prompt asks for a snapshot, which finds none.
@@ -170,6 +174,7 @@ fn activating_the_tab_clears_done() {
     );
     let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
     assert!(seen.is_ok(), "never seen: {seen:?}");
+    app.type_text(hwnd, "rem task\r");
     app.open_terminal_tab(hwnd);
     assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
     wait_tab_ready(&app, hwnd, "DOLFTWO");
@@ -215,6 +220,29 @@ fn result_for_a_closed_tab_is_dropped() {
         left.len() == 1 && has_row(&left, 0, "terminal", "idle"),
         "{left:?}"
     );
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit().is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn an_idle_agent_that_prints_delayed_startup_messages_stays_idle() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    install_fake_claude(&app);
+    app.type_text(
+        hwnd,
+        &run_fake(&app, "banner wait:4000 text:2000 wait:15000"),
+    );
+    let seen = wait_rows(&app, hwnd, AGENT_SEEN, |r| has_row(r, 0, CLAUDE, "idle"));
+    assert!(seen.is_ok(), "never seen: {seen:?}");
+    // Covers the delayed output and a full calm interval after it.
+    for _ in 0..20 {
+        thread::sleep(Duration::from_millis(500));
+        let current = rows(&app, hwnd).unwrap();
+        assert!(has_row(&current, 0, CLAUDE, "idle"), "{current:?}");
+    }
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit().is_some());
 }
