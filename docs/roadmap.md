@@ -88,6 +88,8 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 - **Compatibilidad — en curso** (fase 6). `vim`, `nano`, `less`, `git log`, Python, Node y `Ctrl+C` se
   prueban con los programas de verdad. §5.6 en la arquitectura. Faltan `htop` en WSL, una sesión de
   `ssh` y otras versiones de Windows 11.
+- **Auditoría de la fase 6 — en curso.** Lo hecho hasta el 2026-12-29 está revisado y corregido:
+  [`audits/2026-fase-6.md`](audits/2026-fase-6.md), con lo que queda.
 - **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
   comprueba (D87, §10).
 
