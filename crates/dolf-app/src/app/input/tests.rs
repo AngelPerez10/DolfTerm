@@ -171,30 +171,3 @@ fn mouse_reports_count_the_cells_of_their_own_pane() {
     };
     assert_eq!((report.row, report.col), (2, 3));
 }
-
-#[cfg(debug_assertions)]
-#[test]
-fn an_agent_meter_is_outside_the_pty_for_clicks_and_the_wheel() {
-    use dolf_ui::chrome::sidebar::quota::Meters;
-    use dolf_ui::views::usage::{UsageSource, fixture};
-    let space = area(1000, 500);
-    let (mut tabs, a, left, right) = side_by_side(space);
-    let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
-    let p = term.pane_mut(left).unwrap();
-    let meters = Meters::new(&fixture(), UsageSource::Read("12:00".into()), |_, _| {
-        Some(50)
-    });
-    p.agent.on_agent(Some(0), std::time::Instant::now());
-    p.reserve_usage(&meters, 1, false, cell(), 96);
-    let strip = p.usage_strip.unwrap().0;
-    assert_eq!(
-        under_pointer(term, space, (60, strip.y), 6),
-        Some(Under::Meter)
-    );
-    assert_eq!(wheel_target(term, space, (60, strip.y + 20), 6), None);
-    assert_eq!(wheel_target(term, space, (60, strip.y - 1), 6), Some(left));
-    assert_eq!(
-        wheel_target(term, space, (650, strip.y + 20), 6),
-        Some(right)
-    );
-}

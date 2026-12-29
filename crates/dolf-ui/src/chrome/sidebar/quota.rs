@@ -1,10 +1,9 @@
-//! A small immutable summary shared by the footer and the terminal panes. No log
+//! A small immutable summary of the footer and its card. No log
 //! reads, clock queries or full-history scans during drawing.
 
 mod card;
 mod draw;
 mod pace;
-mod pane;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -16,7 +15,6 @@ use crate::views::usage::{UsageData, UsageLimit, UsageSource};
 pub(super) use draw::center;
 pub use draw::{draw_meters, meter_at};
 pub use pace::Pace;
-pub use pane::{PANE_HEIGHT, PANE_WIDTH, PaneUsage};
 
 /// The colour of what is spent of `limit`.
 fn spent_color(limit: &UsageLimit) -> Color {

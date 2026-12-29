@@ -197,14 +197,6 @@ Codex aporta las cuotas que haya publicado en su registro local. Las de Claude C
 contesta él mismo a `/usage` (§4.16 de la arquitectura). Los tokens de los registros
 no se usan para inferir porcentajes.
 
-La franja de consumo reserva 34 DIP bajo la última fila. En una terminal sin
-agente se ven los límites vigentes de ambas cuentas si están disponibles. Al
-trabajar con un agente, cada panel muestra lo que queda de la ventana más gastada
-de ese agente, con el reinicio si cabe. Sin cuota vigente se muestran los tokens
-de entrada y salida de sus últimos siete días. Son totales por agente y cuenta,
-no cifras atribuidas al panel.
-
-En espacios estrechos se acortan primero los detalles. La franja se omite cuando
-no hay datos útiles o si dejaría la cuadrícula por debajo de su tamaño mínimo.
+Los límites sólo salen en el pie de la barra lateral, en su tarjeta y en Agent usage: la
+terminal ocupa todo su panel (la franja que había debajo se quitó, D118).
 Los indicadores de la barra lateral siguen disponibles sin sesiones de agente.
-La franja queda fuera del área interactiva del terminal y no tapa el cursor.

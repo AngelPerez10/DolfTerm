@@ -242,12 +242,9 @@ impl Terminal {
         };
         let (dpi, shared) = (self.dpi, &self.shared);
         let now = Instant::now();
-        let seconds = usage::now_seconds();
         for (id, tab) in self.tabs.terminals_mut() {
             tab.place(area);
-            let single = tab.panes.len() == 1;
             for term in &mut tab.panes {
-                term.reserve_usage(&self.usage.meters, seconds, single, cell, dpi);
                 let Some(grid) = term.screen.on_layout(tabs::rect_size(term.rect), cell, dpi)
                 else {
                     continue;

@@ -1,5 +1,3 @@
-use dolf_render::RectF;
-
 use super::*;
 use crate::chrome::ChromeLayout;
 use crate::chrome::recorder::{Op, RecordingCanvas};
@@ -43,7 +41,7 @@ fn ring_shows_the_most_used_unexpired_plan_window() {
     );
 }
 
-/// The same rule for the ring, the card and the strip.
+/// The same rule for the ring and the card.
 #[test]
 fn what_is_spent_turns_orange_at_90_percent() {
     let mut data = fixture();
@@ -55,14 +53,6 @@ fn what_is_spent_turns_orange_at_90_percent() {
         let l = ChromeLayout::compute((900.0, 640.0), 1, true);
         let mut c = RecordingCanvas::new(1.0);
         draw_meters(&mut c, &l, &LOGOS[..1], &m, Some(LogoId::Claude), 0);
-        let strip = RectF {
-            x: 0.0,
-            y: 0.0,
-            w: 700.0,
-            h: 34.0,
-        };
-        let mut pane = RecordingCanvas::new(1.0);
-        PaneUsage::Agent(LogoId::Claude).draw(&mut pane, strip, &m, 0);
         let other = if color == LIMIT_HIGH {
             DONE_GREEN
         } else {
@@ -77,10 +67,8 @@ fn what_is_spent_turns_orange_at_90_percent() {
                 _ => false,
             })
         };
-        for (place, drawn) in [("card and ring", &c), ("strip", &pane)] {
-            assert!(uses(drawn, color), "{place} at {permille}");
-            assert!(!uses(drawn, other), "{place} at {permille}");
-        }
+        assert!(uses(&c, color), "at {permille}");
+        assert!(!uses(&c, other), "at {permille}");
     }
 }
 
@@ -276,82 +264,22 @@ fn both_plan_meters_are_present_before_an_agent_has_started() {
 }
 
 #[test]
-fn a_plain_shell_shows_both_plans_but_a_split_only_shows_its_agent() {
-    use dolf_render::{Canvas, RectF};
-    let meters = demo(&fixture());
-    for width in [224.0, 320.0, 375.0, 376.0, 420.0, 600.0, 840.0, 1320.0] {
-        let area = RectF {
-            x: 20.0,
-            y: 650.0,
-            w: width,
-            h: 34.0,
-        };
-        let mut c = RecordingCanvas::new(1.0);
-        PaneUsage::Plan.draw(&mut c, area, &meters, 1);
-        let mut texts = Vec::new();
-        for op in &c.ops {
-            if let Op::Text {
-                r, s, style, drawn, ..
-            } = op
-            {
-                assert!(r.x >= area.x && r.x + r.w <= area.x + width + 0.01);
-                assert!(r.y >= area.y && r.y + r.h <= area.y + area.h);
-                assert!(
-                    r.w >= *drawn && *drawn >= RecordingCanvas::new(1.0).measure(s, *style),
-                    "{width} {s} {r:?}"
-                );
-                texts.push(s.as_str());
-            }
-        }
-        let row = texts.join(" ");
-        for text in ["36%", "8%"] {
-            assert!(row.contains(text), "{row}");
-        }
-        if width >= 600.0 {
-            for text in ["Claude Code", "Codex CLI", "5 hours", "weekly"] {
-                assert!(row.contains(text), "{row}");
-            }
-        }
-        let mut c = RecordingCanvas::new(1.0);
-        PaneUsage::Agent(LogoId::Claude).draw(&mut c, area, &meters, 1);
-        assert!(
-            c.ops
-                .iter()
-                .any(|op| matches!(op,Op::Text{s,..} if s=="36% left"))
-        );
-        assert!(
-            !c.ops
-                .iter()
-                .any(|op| matches!(op,Op::Text{s,..} if s.contains("8%")))
-        );
-    }
-}
-
-#[test]
 fn expired_limits_leave_real_tokens_but_never_imply_a_quota() {
-    use dolf_render::RectF;
     let meters = demo(&fixture());
-    let area = RectF {
-        x: 20.0,
-        y: 650.0,
-        w: 500.0,
-        h: 34.0,
+    let l = ChromeLayout::compute((900.0, 640.0), 1, true);
+    let texts = |now| {
+        let mut c = RecordingCanvas::new(1.0);
+        draw_meters(&mut c, &l, &LOGOS, &meters, Some(LogoId::Claude), now);
+        let ops = c.ops.into_iter().filter_map(|op| match op {
+            Op::Text { s, .. } => Some(s),
+            _ => None,
+        });
+        ops.collect::<Vec<_>>().join("|")
     };
-    let mut c = RecordingCanvas::new(1.0);
-    assert!(!meters.has_plan(7));
-    PaneUsage::Plan.draw(&mut c, area, &meters, 7);
-    assert_eq!(c.ops, [] as [Op; 0]);
-    PaneUsage::Agent(LogoId::Claude).draw(&mut c, area, &meters, 7);
-    assert!(
-        c.ops
-            .iter()
-            .any(|op| matches!(op,Op::Text{s,..} if s.starts_with("7 days")))
-    );
-    assert!(
-        !c.ops
-            .iter()
-            .any(|op| matches!(op,Op::Text{s,..} if s.contains('%')))
-    );
+    assert!(texts(1).contains('%'));
+    let over = texts(7);
+    assert!(over.contains("Tokens · Last 7 days"), "{over}");
+    assert!(!over.contains('%'), "{over}");
 }
 
 /// Without a weekly plan there is no week to draw: the tokens take its place.

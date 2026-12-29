@@ -125,7 +125,6 @@ impl TerminalTab {
         for (id, rect) in self.tree.layout(area, SEPARATOR_PX).panes {
             if let Some(pane) = self.pane_mut(id) {
                 pane.rect = rect;
-                pane.usage_strip = None;
             }
         }
     }

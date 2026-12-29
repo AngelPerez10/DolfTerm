@@ -344,16 +344,10 @@ fn footer_hover_shows_the_agent_card_without_switching_tabs() {
     for bar in [claude_bar, codex_bar] {
         assert_eq!(blocks_of(hwnd, &before, chart, bar), 0);
     }
-    // Each provider has a progress bar in the account strip even in an empty shell.
+    // The limits are in the footer alone: the terminal has all of its area.
     let terminal = app.chrome(hwnd, 1, true).terminal;
-    let scale = common::scale(hwnd);
-    let y = common::px((terminal.y + terminal.h - 17.0) * scale);
-    assert!(terminal.w >= 420.0);
-    for (offset, color) in [(0.0, claude_bar), (terminal.w / 2.0, codex_bar)] {
-        let start = common::px((terminal.x + offset) * scale);
-        let end = common::px((terminal.x + offset + terminal.w / 2.0) * scale);
-        let bar = (start..end).filter(|&x| near_color(pixel(&before, (x, y)), color.0));
-        assert!(bar.count() > 4, "missing plan strip at {offset}");
+    for bar in [claude_bar, codex_bar] {
+        assert_eq!(blocks_of(hwnd, &before, terminal, bar), 0);
     }
     app.tab_command(hwnd, REST_ON_CLAUDE);
     let claude = wait_for_chart(&before, claude_bar);

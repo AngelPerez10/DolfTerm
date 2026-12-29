@@ -26,7 +26,7 @@ Pestañas, paneles, el estado de tu repositorio y lo que consumen Claude Code y 
 
 DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de programación abiertos a la vez. La barra lateral dice cuál trabaja y cuál terminó, la barra del proyecto muestra la rama y los cambios, y Agent usage suma los tokens a partir de los registros que ya hay en tu equipo, sin usar la red.
 
-<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, la barra del proyecto con la rama y los cambios, una terminal con el historial y las diferencias de git, y una franja con el uso de los límites de Claude Code y de Codex" width="100%">
+<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, la barra del proyecto con la rama y los cambios y una terminal con el historial y las diferencias de git; abajo a la izquierda, los logos de Claude Code y Codex con un anillo que dice cuánto queda de su límite" width="100%">
 
 <sub>Capturas de la aplicación con proyectos y datos de ejemplo.</sub>
 
