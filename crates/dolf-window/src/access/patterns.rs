@@ -6,9 +6,10 @@ use windows::Win32::UI::Accessibility::{
     ExpandCollapseState, ExpandCollapseState_Collapsed, ExpandCollapseState_Expanded,
     IExpandCollapseProvider, IExpandCollapseProvider_Impl, IInvokeProvider, IInvokeProvider_Impl,
     IRawElementProviderSimple, ISelectionItemProvider, ISelectionItemProvider_Impl,
-    ISelectionProvider, ISelectionProvider_Impl, IValueProvider, IValueProvider_Impl,
-    UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_PATTERN_ID, UIA_SelectionItemPatternId,
-    UIA_SelectionPatternId, UIA_ValuePatternId,
+    ISelectionProvider, ISelectionProvider_Impl, ITextProvider2, IValueProvider,
+    IValueProvider_Impl, UIA_ExpandCollapsePatternId, UIA_InvokePatternId, UIA_PATTERN_ID,
+    UIA_SelectionItemPatternId, UIA_SelectionPatternId, UIA_TextPattern2Id, UIA_TextPatternId,
+    UIA_ValuePatternId,
 };
 use windows::core::{BOOL, BSTR, IUnknown, IUnknownImpl, Interface, PCWSTR, Result};
 
@@ -28,6 +29,7 @@ fn supports(pattern: UIA_PATTERN_ID, n: &AccessNode, tree: &Tree) -> bool {
         UIA_SelectionPatternId => tree.choices(n.id).next().is_some(),
         UIA_ValuePatternId => n.value.is_some(),
         UIA_ExpandCollapsePatternId => n.expanded.is_some(),
+        UIA_TextPatternId | UIA_TextPattern2Id => n.text.is_some(),
         _ => false,
     }
 }
@@ -45,6 +47,8 @@ impl Element_Impl {
             UIA_SelectionPatternId => self.to_interface::<ISelectionProvider>().cast(),
             UIA_ValuePatternId => self.to_interface::<IValueProvider>().cast(),
             UIA_ExpandCollapsePatternId => self.to_interface::<IExpandCollapseProvider>().cast(),
+            // The second one is the first with more in it.
+            UIA_TextPatternId | UIA_TextPattern2Id => self.to_interface::<ITextProvider2>().cast(),
             _ => nothing(),
         }
     }

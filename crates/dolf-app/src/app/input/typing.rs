@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use dolf_session::SessionError;
-use dolf_term::{KeyEvent, Scroll, Win32Key, encode_win32_key};
+use dolf_term::{Key, KeyEvent, Scroll, Win32Key, encode_win32_key};
 use dolf_ui::{Command, PaneId, shortcut};
 use dolf_window::Control;
 use dolf_window::{KeyInput, Window};
@@ -17,15 +17,44 @@ use crate::app::{Terminal, with_session};
 /// typed key does: only a key-down that is not a lone modifier or lock key (pressing Ctrl and
 /// Shift before Ctrl+Shift+C must keep the selection to copy).
 pub(super) fn snaps_to_input(records: &[Win32Key]) -> bool {
-    records.iter().any(|r| {
-        r.down
-            && !matches!(
-                r.vk,
-                // SHIFT, CONTROL, MENU, PAUSE, CAPITAL, LWIN, RWIN, NUMLOCK, SCROLL and the
-                // left/right SHIFT, CONTROL and MENU keys.
-                0x10..=0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5
-            )
-    })
+    records.iter().any(|r| r.down && !is_modifier(r.vk))
+}
+
+/// SHIFT, CONTROL, MENU, PAUSE, CAPITAL, LWIN, RWIN, NUMLOCK, SCROLL and the left/right SHIFT,
+/// CONTROL and MENU keys.
+fn is_modifier(vk: u16) -> bool {
+    matches!(vk, 0x10..=0x14 | 0x5B | 0x5C | 0x90 | 0x91 | 0xA0..=0xA5)
+}
+
+/// How many keys `encoded` presses, repeats included and modifiers not.
+pub(super) fn pressed_keys(encoded: &Encoded) -> u64 {
+    match encoded {
+        Encoded::Vt(keys) => keys.len() as u64,
+        Encoded::Win32(records) => {
+            let pressed = records.iter().filter(|r| r.down && !is_modifier(r.vk));
+            pressed.map(|r| u64::from(r.repeat)).sum()
+        }
+    }
+}
+
+/// How many characters `encoded` types: not the control ones, which do not show.
+pub(super) fn typed_chars(encoded: &Encoded) -> u64 {
+    let char_of = |r: &Win32Key| {
+        // Of a character in two units, the first one.
+        let shows = r.unicode >= 0x20 && r.unicode != 0x7f && !matches!(r.unicode, 0xdc00..=0xdfff);
+        if r.down && shows {
+            u64::from(r.repeat)
+        } else {
+            0
+        }
+    };
+    match encoded {
+        Encoded::Vt(keys) => {
+            let types = |k: &&KeyEvent| matches!(k.key, Key::Char(_)) && !k.mods.ctrl;
+            keys.iter().filter(types).count() as u64
+        }
+        Encoded::Win32(records) => records.iter().map(char_of).sum(),
+    }
 }
 
 impl Terminal {
@@ -126,6 +155,10 @@ impl Terminal {
 
     /// Sends what a keyboard event produced.
     pub(super) fn send_encoded(&mut self, encoded: Encoded, typed: Option<Instant>) {
+        if let Some(pane) = self.tabs.focused_pane_mut() {
+            pane.typed = pane.typed.saturating_add(typed_chars(&encoded));
+            pane.keys = pane.keys.saturating_add(pressed_keys(&encoded));
+        }
         match encoded {
             Encoded::Vt(keys) => {
                 for key in keys {

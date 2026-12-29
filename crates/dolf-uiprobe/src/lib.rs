@@ -20,7 +20,9 @@ mod post;
 mod process;
 mod window;
 
-pub use access::{AccessChange, AccessClient, AccessElement, AccessListener};
+pub use access::{
+    AccessChange, AccessClient, AccessElement, AccessListener, TextBy, TextCursor, TextFound,
+};
 pub use capture::{Capture, capture_client};
 pub use dolf_platform::PlatformError;
 pub use post::{

@@ -9,19 +9,23 @@
 //! element runs. The element is looked up again when the request arrives, so one that is gone,
 //! or disabled since, does nothing (S31). Names and values are never logged (D24, S27).
 
+mod text;
+
 use dolf_ui::views::usage::{UsageAccess, UsageLayout};
 use dolf_ui::{
     AccessTarget, AccessTree, ChromeAccess, ChromeHit, ChromeState, NewSessionHit, PaneAccess,
-    SearchHit, display_title,
+    SearchHit, display_title, padding_px,
 };
 use dolf_window::{
-    AccessAction, AccessFocus, AccessNode, AccessRequest, Control, MouseButton, Window,
+    AccessAction, AccessFocus, AccessNode, AccessRequest, AccessText, Control, MouseButton, Window,
 };
 use tracing::debug;
 
+use self::text::Place;
 use super::fields::{FieldId, Focus, Overlay};
-use super::tabs::{Tab, TerminalTab};
-use super::{Terminal, chrome, merge, views};
+use super::frame::rect_origin;
+use super::tabs::{Pane, Tab, TerminalTab};
+use super::{Terminal, chrome, merge, views, with_session};
 use crate::host::chrome_click_accepted;
 
 impl Terminal {
@@ -86,13 +90,39 @@ impl Terminal {
     fn access_panes(&self, tree: &mut AccessTree, term: &TerminalTab, overlay: &Overlay) {
         let leaves = term.tree.leaves();
         let panes = leaves.into_iter().filter_map(|id| term.pane(id));
-        tree.add_panes(panes.map(|pane| PaneAccess {
-            id: pane.id,
-            title: display_title(views::pane_label(pane), pane.agent.agent().is_some()),
-            folder: &pane.folder,
-            rect: self.chrome.rect_to_dip(pane.rect),
-            focused: overlay.pane_focused && pane.id == term.focused,
+        tree.add_panes(panes.map(|pane| {
+            let shown = PaneAccess {
+                id: pane.id,
+                title: display_title(views::pane_label(pane), pane.agent.agent().is_some()),
+                folder: &pane.folder,
+                rect: self.chrome.rect_to_dip(pane.rect),
+                focused: overlay.pane_focused && pane.id == term.focused,
+            };
+            (shown, self.pane_text(pane))
         }));
+    }
+
+    /// What `pane` shows. Read from its session and not from the frame: this only runs with a
+    /// client, and a frame has no lines nor marks. Its next output draws another frame.
+    fn pane_text(&self, pane: &Pane) -> AccessText {
+        let scale = self.scale();
+        let (x, y) = rect_origin(pane.rect);
+        let pad = padding_px(self.dpi);
+        let cell = self
+            .metrics()
+            .map_or((0.0, 0.0), |m| (m.width_px, m.height_px));
+        let shown = with_session(&self.shared, pane.session, |s| {
+            s.read_terminal(|t| (t.page(), t.size().cols))
+        });
+        let (shown, columns) = shown.unzip();
+        let place = Place {
+            origin: ((x + pad) / scale, (y + pad) / scale),
+            cell: (cell.0 / scale, cell.1 / scale),
+            columns: columns.unwrap_or_default(),
+            typed: pane.typed,
+            keys: pane.keys,
+        };
+        text::text(shown, place)
     }
 
     /// Carries out what a client asks of an element, if it can still be done.

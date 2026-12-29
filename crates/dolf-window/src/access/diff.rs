@@ -29,6 +29,10 @@ pub(super) enum Change {
     },
     /// This choice is the selected one now.
     Selected(AccessId),
+    /// This pane shows another text.
+    Text(AccessId),
+    /// The cursor of this pane is in another place, or its selection is another.
+    Cursor(AccessId),
     /// This node has the keyboard focus now.
     Focus(AccessId),
 }
@@ -43,6 +47,8 @@ impl std::fmt::Debug for Change {
             Self::Enabled { id, now } => f.debug_tuple("Enabled").field(id).field(now).finish(),
             Self::Expanded { id, now } => f.debug_tuple("Expanded").field(id).field(now).finish(),
             Self::Selected(id) => f.debug_tuple("Selected").field(id).finish(),
+            Self::Text(id) => f.debug_tuple("Text").field(id).finish(),
+            Self::Cursor(id) => f.debug_tuple("Cursor").field(id).finish(),
             Self::Focus(id) => f.debug_tuple("Focus").field(id).finish(),
         }
     }
@@ -114,6 +120,14 @@ fn of_node(old: &AccessNode, new: &AccessNode, out: &mut Vec<Change>) {
     }
     if new.selected == Some(true) && old.selected != new.selected {
         out.push(Change::Selected(id));
+    }
+    if let (Some(a), Some(b)) = (&old.text, &new.text) {
+        if a.lines != b.lines {
+            out.push(Change::Text(id));
+        }
+        if (a.cursor, &a.selection) != (b.cursor, &b.selection) {
+            out.push(Change::Cursor(id));
+        }
     }
 }
 

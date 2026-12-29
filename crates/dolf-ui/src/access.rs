@@ -7,14 +7,18 @@
 //! the target of a click on it ([`AccessTarget`]), so a request of a client runs what the click
 //! runs.
 //!
-//! The text of a terminal is not here: only its title and folder. Names and values are never
-//! logged (D24, S27).
+//! The text of a terminal comes from the terminal itself: here it is only handed on with its pane.
+//! Names, values and texts are never logged (D24, S27).
 
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::sync::Arc;
+
 use dolf_render::RectF;
-use dolf_window::{AccessFocus, AccessId, AccessNode, AccessRect, AccessRole, AccessValue};
+use dolf_window::{
+    AccessFocus, AccessId, AccessNode, AccessRect, AccessRole, AccessText, AccessValue,
+};
 
 use crate::text_field::FieldView;
 use crate::views::usage::UsageHit;
@@ -87,8 +91,8 @@ impl AccessTree {
     }
 
     /// Adds the panes of a terminal tab.
-    pub fn add_panes<'a>(&mut self, panes: impl Iterator<Item = PaneAccess<'a>>) {
-        for pane in panes {
+    pub fn add_panes<'a>(&mut self, panes: impl Iterator<Item = (PaneAccess<'a>, AccessText)>) {
+        for (pane, text) in panes {
             let name = if pane.folder.is_empty() {
                 pane.title.to_owned()
             } else {
@@ -97,7 +101,8 @@ impl AccessTree {
             let item = Item::new(AccessRole::Terminal, "terminal", &name, pane.rect)
                 .key(pane.id.0)
                 .on(AccessTarget::Pane(pane.id))
-                .focusable(pane.focused);
+                .focusable(pane.focused)
+                .reads(text);
             self.add(None, item);
         }
     }
@@ -188,6 +193,12 @@ impl Item {
             text: value.to_owned(),
             editable: false,
         });
+        self
+    }
+
+    /// It shows `text`, to be read by lines, words or characters.
+    fn reads(mut self, text: AccessText) -> Item {
+        self.node.text = Some(Arc::new(text));
         self
     }
 

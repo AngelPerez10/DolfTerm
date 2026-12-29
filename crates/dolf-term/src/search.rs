@@ -219,14 +219,14 @@ impl Terminal {
     }
 
     /// The grid line of the line at the index `line`.
-    fn engine_line(&self, line: usize) -> Line {
+    pub(crate) fn engine_line(&self, line: usize) -> Line {
         let above = i64::try_from(line).unwrap_or(i64::MAX)
             - i64::try_from(self.scrollback_len()).unwrap_or(i64::MAX);
         Line(i32::try_from(above).unwrap_or(0))
     }
 
     /// Whether the text of the line at the index `line` goes on in the next one.
-    fn wraps(&self, line: usize) -> bool {
+    pub(crate) fn wraps(&self, line: usize) -> bool {
         self.engine().grid()[self.engine_line(line)]
             .last()
             .is_some_and(|cell| cell.flags.contains(Flags::WRAPLINE))

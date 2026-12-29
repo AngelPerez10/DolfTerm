@@ -19,9 +19,11 @@ use windows::core::{BSTR, Interface, Result};
 
 mod element;
 mod listen;
+mod text;
 
 pub use element::AccessElement;
 pub use listen::{AccessChange, AccessListener};
+pub use text::{TextBy, TextCursor, TextFound};
 
 use super::post::ensure_owned;
 

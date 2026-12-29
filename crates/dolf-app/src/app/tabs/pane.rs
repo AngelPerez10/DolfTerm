@@ -127,6 +127,11 @@ pub(crate) struct Pane {
     /// The IME's provisional text, drawn over every rendered frame while it lasts (S13: never
     /// sent, never logged).
     pub(crate) composition: Option<Composition>,
+    /// How many characters the user has typed here: a screen reader says each one, so it is not
+    /// told again when they appear.
+    pub(crate) typed: u64,
+    /// And how many keys, whatever they do.
+    pub(crate) keys: u64,
     /// Keys typed before the session existed.
     pub(crate) pending_keys: Vec<KeyEvent>,
     /// The shell's program name without extension (`cmd`, `pwsh`); empty until started.
@@ -167,6 +172,8 @@ impl Pane {
             keyboard: Keyboard::default(),
             pointer: PointerController::new(wheel_scroll_lines()),
             composition: None,
+            typed: 0,
+            keys: 0,
             pending_keys: Vec::new(),
             shell_name: String::new(),
             folder: String::new(),

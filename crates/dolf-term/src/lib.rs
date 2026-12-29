@@ -8,6 +8,7 @@ mod listener;
 mod mouse;
 mod numbering;
 mod osc_guard;
+mod page;
 mod palette;
 mod paste;
 mod render;
@@ -26,6 +27,7 @@ pub use mouse::{
     encode_focus, encode_mouse,
 };
 pub use osc_guard::{MAX_OSC_BYTES, Progress, ProgressReport, ShellReport};
+pub use page::{Page, PageLine};
 pub use paste::encode_paste;
 pub use render::{CellFlags, CursorShape, RenderCell, RenderCursor, RenderFrame, Rgb};
 pub use sanitize::{MAX_TITLE_CHARS, is_hidden};

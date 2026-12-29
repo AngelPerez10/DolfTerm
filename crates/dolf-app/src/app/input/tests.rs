@@ -1,9 +1,58 @@
-//! What the pointer finds in a tab of two panes.
+//! What the pointer finds in a tab of two panes, and which keys type something.
 
+use dolf_term::{Key, KeyEvent, Modifiers, Win32Key};
+
+use super::keyboard::Encoded;
 use super::pointer::{Under, pane_hit, under_pointer, wheel_target};
 use super::separator::grab_zone;
+use super::typing::{pressed_keys, typed_chars};
 use crate::app::tabs::tests::{area, cell, side_by_side};
 use crate::app::tabs::{SEPARATOR_PX, rect_size};
+
+#[test]
+fn only_what_shows_counts_as_typed() {
+    let record = |unicode, down, repeat| Win32Key {
+        vk: 0,
+        scan: 0,
+        unicode,
+        down,
+        repeat,
+        control: 0,
+    };
+    let win32 = |records: &[Win32Key]| typed_chars(&Encoded::Win32(records.to_vec()));
+    assert_eq!(win32(&[record(0x61, true, 1), record(0x61, false, 1)]), 1);
+    assert_eq!(win32(&[record(0x61, true, 3)]), 3);
+    // Enter, Backspace as Delete, an arrow and Ctrl+C.
+    for unicode in [0x0d, 0x7f, 0, 3] {
+        assert_eq!(win32(&[record(unicode, true, 1)]), 0, "{unicode}");
+    }
+    // A face is one character in two units.
+    assert_eq!(
+        win32(&[record(0xd83d, true, 1), record(0xde00, true, 1)]),
+        1
+    );
+    let key = |key, ctrl| KeyEvent {
+        key,
+        mods: Modifiers {
+            ctrl,
+            ..Modifiers::default()
+        },
+        vk: 0,
+        scan: 0,
+    };
+    let keys = vec![
+        key(Key::Char('a'), false),
+        key(Key::Char('c'), true),
+        key(Key::Enter, false),
+    ];
+    let keys = Encoded::Vt(keys);
+    assert_eq!((typed_chars(&keys), pressed_keys(&keys)), (1, 3));
+    // Shift alone presses nothing; Enter held down, as many times as it repeats.
+    let mut shift = record(0, true, 1);
+    shift.vk = 0x10;
+    let pressed = [shift, record(0x0d, true, 4), record(0x0d, false, 1)];
+    assert_eq!(pressed_keys(&Encoded::Win32(pressed.to_vec())), 4);
+}
 
 #[test]
 fn a_press_finds_the_pane_or_the_separator_under_it() {

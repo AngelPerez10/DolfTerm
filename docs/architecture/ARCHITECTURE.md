@@ -779,16 +779,16 @@ vista. Al terminar el agente, el mismo panel sigue con la shell por defecto (`Se
 
 Un lector de pantalla (Narrador, NVDA) u otro cliente de UI Automation ve la ventana como un árbol:
 los botones de la barra de título, las pestañas, la sidebar, la barra de búsqueda, New session,
-Agent usage y cada panel. Puede activarlos y se entera de los cambios. De un panel dice el título y
-la carpeta, no el texto: `ITextProvider` es de la Fase 6. La barra del proyecto (§4.22) es un solo
-texto, con palabras en lugar de colores: `~\dev\app, Rust, branch main, 1 changed file, 4 lines
-added, 0 removed`.
+Agent usage y cada panel. Puede activarlos y se entera de los cambios. De un panel dice el título, la
+carpeta y el texto que se ve. La barra del proyecto (§4.22) es un solo texto, con palabras en lugar
+de colores: `~\dev\app, Rust, branch main, 1 changed file, 4 lines added, 0 removed`.
 
 - **Reparto** (D104):
 
   | Crate | Qué hace |
   |---|---|
   | `dolf-ui` (`access` y los `access.rs` de cada zona) | Describe lo dibujado como una lista plana de nodos: identificador, padre, papel, nombre, rectángulo en DIP, estados y valor. Sale de los mismos *layouts* y modelos con los que se dibuja, sin Win32 |
+  | `dolf-term` (`page`) | El texto que se ve de una terminal, con números de línea que no cambian |
   | `dolf-window` (`access`) | Los proveedores COM sobre una instantánea de esa lista, `WM_GETOBJECT` y los eventos |
   | `dolf-app` (`app/access.rs`) | Construye la lista tras cada frame y ejecuta lo que piden los clientes |
 
@@ -803,7 +803,7 @@ added, 0 removed`.
   `WM_GETOBJECT` de UI Automation la app describe la ventana antes de responder, y desde entonces lo
   hace tras cada `Present`. En reposo no hay frames, así que tampoco hay trabajo. La ventana compara
   la lista con la anterior y sólo avisa de lo que cambió (foco, hijos, nombre, valor, habilitado,
-  expandido, seleccionado), y sólo si `UiaClientsAreListening`.
+  expandido, seleccionado, texto, cursor o selección de un panel), y sólo si `UiaClientsAreListening`.
 - **Hilos** (D105): los proveedores no usan `UseComThreading`, y UI Automation los llama desde sus
   hilos. Leen la instantánea, que se cambia entera: el candado sólo cubre copiar un `Arc` y nunca
   se tiene al llamar a UI Automation ni al enviar un mensaje. Los avisos salen de un hilo propio,
@@ -817,15 +817,47 @@ added, 0 removed`.
   Van a una cola de 64 y la ventana las entrega como `WindowEvent::Access`. La app vuelve a buscar
   el elemento en lo que hay en ese momento y hace lo mismo que un clic en él, con la puerta de foco
   S20 (S31). El cliente no espera: el resultado le llega como un cambio.
+- **El texto de un panel** (D113) son las líneas que se ven, el cursor y la selección
+  (`dolf_term::Page`). Se lee por caracteres, palabras, filas o líneas de la salida
+  (`ITextProvider2`), se busca en él y se sabe dónde está dibujado cada trozo. Un carácter ancho es
+  uno, y lo oculto (SGR 8) se lee como los espacios que se ven. Una selección en bloque
+  (`Alt` + arrastrar) son varios tramos, uno por fila. Un rango guarda números de línea, que
+  no cambian cuando la salida la empuja (los de §4.15), así que sigue con su texto; si la línea ya no
+  se ve, queda en el sitio más cercano.
+- **Lo que se dice solo** (`access/spoken.rs`): ni el Narrador ni NVDA leen lo que aparece en un texto
+  que no conocen como terminal, pero sí lo que un programa les pide (`UiaRaiseNotificationEvent`). Se
+  compara el texto con el anterior y se dice:
+  - cada línea que no estaba, la ponga donde la ponga el programa: un agente escribe encima de su
+    recuadro y lo vuelve a dibujar más abajo;
+  - lo que ganó una línea, menos lo que tecleó el usuario, que ya se oye tecla a tecla;
+  - la línea que se sustituyó si cambiaron sus letras, u otra orden del historial del shell;
+  - la opción de un menú que queda marcada (`❯`, `(*)`, `[x]`) tras pulsar una tecla;
+  - la línea en la que sólo cambian las cifras (un reloj, un contador), cuando lleva 1,5 s quieta. En
+    un programa de pantalla completa, nunca.
+
+  Se compara cuando el programa deja de escribir 60 ms, o a los 300 ms si no para: una pantalla a
+  medio dibujar no dice nada. NVDA no descarta lo que ya tiene en cola, así que tampoco se habla
+  mientras la voz debe de seguir ocupada (25 ms por carácter, 10 s como mucho; una tecla la da por
+  callada). Lo que se acumula se resume en sus últimos 400 caracteres, y un aviso normal tiene 4 000
+  como máximo: se conserva el final, donde están los errores. El hilo se despierta sólo si queda algo
+  por decir.
+  No se dice nada de un panel sin el foco ni al cambiar de ancho. Lo que llega mientras se mira el
+  historial, o al salir de un programa de pantalla completa, se dice al volver.
+- **Coste**: con un cliente, sacar el texto lleva unos 33 µs por frame con 120x30 celdas y 145 µs con
+  250x70, lo mismo que preparar el frame. Sin cliente, nada.
 - **Al cerrar**: los proveedores que alguien conserve responden que ya no están disponibles, y se
   llama a `UiaDisconnectProvider` y a `UiaReturnRawElementProvider(hwnd, 0, 0, NULL)`.
-- **Lo que no se dice**: el texto del terminal; el tiempo de cada sesión y los logos del pie de la
+- **Lo que no se dice**: el historial que no se ve, al que se llega desplazándose; los colores y
+  estilos del texto; el tiempo de cada sesión y los logos del pie de la
   sidebar; y los ejes de las gráficas, de las que se dan las cifras. La lista se queda como está
   mientras la ventana está minimizada. No hay `ScrollItem`: lo que queda fuera de la vista en Agent
   usage se lee y se pulsa, pero un cliente no puede desplazarse hasta ello.
-- **Límites conocidos**: con un cliente conectado, cada aviso deja unos 2 KB ocupados hasta que ese
-  cliente termina (medido con 20 000 avisos; sin aclarar si es propio de UI Automation). Una
-  pulsación que la puerta S20 ignora se anuncia igual como hecha.
+- **Límites conocidos**: una pulsación que la puerta S20 ignora se anuncia igual como hecha. Un
+  cliente no puede seleccionar texto del terminal. Sin probar con el Narrador ni con NVDA de verdad.
+  La sugerencia en gris de un shell se dice como si fuera texto suyo. En una contraseña, el lector
+  puede decir cada tecla según su configuración: nada le indica que el campo es secreto.
+  La memoria casi no crece con los avisos: 18 700 dejaron 0,5 MB en la app. Los 2 KB por aviso que
+  se midieron antes, con el cliente en el mismo proceso, serían entonces suyos.
 - **Pruebas**: `dolf-uiprobe::AccessClient` es un cliente real (`IUIAutomation`). Con él se prueban
   la ventana sola (`dolf-window/tests/window/access.rs`) y la app (`dolf-app/tests/access/`): el
   árbol, los botones, las pestañas, los paneles, los campos, los menús, el cierre con un cliente
@@ -1511,8 +1543,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     un enlace a otra máquina dentro de una unidad con letra se sigue, como en D61. Tests:
     `what_is_not_a_folder_of_this_computer_is_ignored`, `a_report_must_end_well_and_be_short`.
   - **S31 — Clientes de UI Automation**: cualquier programa del usuario puede ser uno. Lee lo que se
-    ve (títulos, carpetas y lo escrito en los campos), nunca el texto del terminal, y puede pulsar
-    los botones, también el que lanza un agente (S28) y el que abre el selector de carpeta (S22). No
+    ve (títulos, carpetas, lo escrito en los campos y, desde D113, el texto visible de los paneles) y
+    oye lo que aparece en el que tiene el foco. Una contraseña que el programa no muestra no está en
+    ese texto. Puede pulsar los botones, también el que lanza un agente (S28) y el que abre el selector de carpeta (S22). No
     gana nada que no pudiera hacer ya con `SendInput` o una captura, y según la documentación de
     Windows un proceso de menor integridad necesita `uiAccess`. Cada petición pasa por la puerta de
     foco S20: con la ventana en segundo plano no hace nada. No es una
@@ -1710,4 +1743,5 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D110 | 2026-12-28 | Cada tecla que sigue abajo se recuerda con el panel donde bajó, no sólo si fue en una vista o un campo; una que nadie vio bajar es del primer panel donde se repite | Al terminar una shell, el foco pasa al panel de al lado con la tecla todavía abajo, y su repetición era una orden que nadie dio. Una tecla abajo desde antes de que la ventana tuviera el foco no viene de ningún otro panel |
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
 | D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |
+| D113 | 2026-12-28 | El texto visible de cada panel se publica con la lista de accesibilidad, y lo nuevo se anuncia con una notificación | Leer la sesión desde los hilos de UI Automation: esperarían al candado del emulador y verían un texto distinto del dibujado. Publicar también el historial: hasta 100 000 líneas por frame. Avisar sólo de que el texto cambió: ningún lector lo diría en voz alta |
 | D114 | 2026-12-29 | Los límites de Claude Code se reciben por su línea de estado, sólo en las sesiones que abre New session | Pedirlos por la red: haría falta la credencial del usuario. Escribir la línea de estado en `settings.json`: cambiaría Claude Code también fuera de DolfTerm |

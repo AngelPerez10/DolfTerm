@@ -10,9 +10,10 @@ use windows::Win32::UI::Accessibility::{
     IRawElementProviderSimple, UiaDisconnectProvider, UiaReturnRawElementProvider, UiaRootObjectId,
 };
 
-use super::events;
+use super::events::{self, Told};
 use super::provider::Root;
 use super::shared::Shared;
+use super::spoken::Speaker;
 use super::teller::Teller;
 use super::tree::{AccessAction, AccessNode, AccessRequest};
 
@@ -57,7 +58,11 @@ impl Access {
         }
         let shared = Arc::new(Shared::new(hwnd));
         let root = Root::new(&shared).into();
-        let (theirs, mut told) = (Arc::clone(&shared), shared.snapshot());
+        let theirs = Arc::clone(&shared);
+        let mut told = Told {
+            now: shared.snapshot(),
+            speaker: Speaker::default(),
+        };
         let teller = Teller::start(move |news| events::tell(&theirs, &mut told, news));
         *state = Stage::Active {
             shared,

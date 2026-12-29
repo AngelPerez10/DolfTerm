@@ -6,8 +6,6 @@
 
 use std::sync::Arc;
 
-use windows::Win32::Foundation::POINT;
-use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
@@ -113,20 +111,9 @@ impl IRawElementProviderFragment_Impl for Root_Impl {
 }
 
 impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
-    #[allow(clippy::cast_possible_truncation)] // screen coordinates
     fn ElementProviderFromPoint(&self, x: f64, y: f64) -> Result<IRawElementProviderFragment> {
-        let hwnd = self.shared.window()?;
-        let mut p = POINT {
-            x: x as i32,
-            y: y as i32,
-        };
-        // SAFETY: valid in/out pointer; a stale handle only makes the call fail.
-        if !unsafe { ScreenToClient(hwnd, &raw mut p) }.as_bool() {
-            return nothing();
-        }
-        let snapshot = self.shared.snapshot();
-        let dip = |v: i32| (f64::from(v) / snapshot.scale) as f32;
-        match snapshot.tree.at((dip(p.x), dip(p.y))) {
+        let point = self.shared.dips((x, y))?;
+        match self.shared.snapshot().tree.at(point) {
             Some(n) => Ok(Element::new(&self.shared, n.id).into()),
             None => Ok(self.to_interface()),
         }

@@ -9,16 +9,19 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    IUIAutomation, IUIAutomationCacheRequest, IUIAutomationElement, IUIAutomationEventHandler,
-    IUIAutomationEventHandler_Impl, IUIAutomationFocusChangedEventHandler,
-    IUIAutomationFocusChangedEventHandler_Impl, IUIAutomationPropertyChangedEventHandler,
-    IUIAutomationPropertyChangedEventHandler_Impl, IUIAutomationStructureChangedEventHandler,
-    IUIAutomationStructureChangedEventHandler_Impl, StructureChangeType, TreeScope_Subtree,
+    IUIAutomation, IUIAutomation5, IUIAutomationCacheRequest, IUIAutomationElement,
+    IUIAutomationEventHandler, IUIAutomationEventHandler_Impl,
+    IUIAutomationFocusChangedEventHandler, IUIAutomationFocusChangedEventHandler_Impl,
+    IUIAutomationNotificationEventHandler, IUIAutomationNotificationEventHandler_Impl,
+    IUIAutomationPropertyChangedEventHandler, IUIAutomationPropertyChangedEventHandler_Impl,
+    IUIAutomationStructureChangedEventHandler, IUIAutomationStructureChangedEventHandler_Impl,
+    NotificationKind, NotificationProcessing, StructureChangeType, TreeScope_Subtree,
     UIA_AutomationIdPropertyId, UIA_EVENT_ID, UIA_ExpandCollapseExpandCollapseStatePropertyId,
     UIA_Invoke_InvokedEventId, UIA_IsEnabledPropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
-    UIA_ProcessIdPropertyId, UIA_SelectionItem_ElementSelectedEventId, UIA_ValueValuePropertyId,
+    UIA_ProcessIdPropertyId, UIA_SelectionItem_ElementSelectedEventId, UIA_Text_TextChangedEventId,
+    UIA_Text_TextSelectionChangedEventId, UIA_ValueValuePropertyId,
 };
-use windows::core::{Ref, Result, implement};
+use windows::core::{BSTR, Interface, Ref, Result, implement};
 
 /// Something that changed, and the tag of the element it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +37,12 @@ pub enum AccessChange {
     /// It is the selected one now.
     Selected(String),
     Pressed(String),
+    /// It shows another text.
+    Text(String),
+    /// Its cursor is in another place, or its selection is another.
+    Cursor(String),
+    /// What a screen reader is asked to say aloud.
+    Said(String),
 }
 
 /// Runs in the threads of UI Automation.
@@ -41,7 +50,8 @@ pub enum AccessChange {
     IUIAutomationFocusChangedEventHandler,
     IUIAutomationStructureChangedEventHandler,
     IUIAutomationPropertyChangedEventHandler,
-    IUIAutomationEventHandler
+    IUIAutomationEventHandler,
+    IUIAutomationNotificationEventHandler
 )]
 struct Handler {
     changes: Sender<AccessChange>,
@@ -118,18 +128,43 @@ impl IUIAutomationEventHandler_Impl for Handler_Impl {
         sender: Ref<'_, IUIAutomationElement>,
         event: UIA_EVENT_ID,
     ) -> Result<()> {
-        if event == UIA_Invoke_InvokedEventId {
-            self.tell(&sender, AccessChange::Pressed);
-        } else {
-            self.tell(&sender, AccessChange::Selected);
+        #[allow(non_upper_case_globals)] // the names of the API
+        let what = match event {
+            UIA_Invoke_InvokedEventId => AccessChange::Pressed,
+            UIA_Text_TextChangedEventId => AccessChange::Text,
+            UIA_Text_TextSelectionChangedEventId => AccessChange::Cursor,
+            _ => AccessChange::Selected,
+        };
+        self.tell(&sender, what);
+        Ok(())
+    }
+}
+
+impl IUIAutomationNotificationEventHandler_Impl for Handler_Impl {
+    fn HandleNotificationEvent(
+        &self,
+        sender: Ref<'_, IUIAutomationElement>,
+        _kind: NotificationKind,
+        _processing: NotificationProcessing,
+        said: &BSTR,
+        _activity: &BSTR,
+    ) -> Result<()> {
+        // SAFETY: a live element with the property in its cache.
+        let owner = sender
+            .as_ref()
+            .and_then(|s| unsafe { s.CachedProcessId() }.ok());
+        if owner == Some(self.owner_pid.cast_signed()) {
+            let _ = self.changes.send(AccessChange::Said(said.to_string()));
         }
         Ok(())
     }
 }
 
-const EVENTS: [UIA_EVENT_ID; 2] = [
+const EVENTS: [UIA_EVENT_ID; 4] = [
     UIA_SelectionItem_ElementSelectedEventId,
     UIA_Invoke_InvokedEventId,
+    UIA_Text_TextChangedEventId,
+    UIA_Text_TextSelectionChangedEventId,
 ];
 
 /// Collects what changes in a window until it is dropped.
@@ -141,6 +176,7 @@ pub struct AccessListener {
     structure: IUIAutomationStructureChangedEventHandler,
     property: IUIAutomationPropertyChangedEventHandler,
     event: IUIAutomationEventHandler,
+    said: IUIAutomationNotificationEventHandler,
     changes: Receiver<AccessChange>,
 }
 
@@ -162,6 +198,7 @@ impl AccessListener {
             structure: handler().into(),
             property: handler().into(),
             event: handler().into(),
+            said: handler().into(),
             changes,
         };
         me.start()?;
@@ -189,6 +226,9 @@ impl AccessListener {
                 &self.property,
                 &WATCHED,
             )?;
+            automation
+                .cast::<IUIAutomation5>()?
+                .AddNotificationEventHandler(root, TreeScope_Subtree, &cache, &self.said)?;
             for event in EVENTS {
                 automation.AddAutomationEventHandler(
                     event,
@@ -228,6 +268,10 @@ impl Drop for AccessListener {
         // added only fails.
         unsafe {
             let _ = self.automation.RemoveFocusChangedEventHandler(&self.focus);
+            let _ = self
+                .automation
+                .cast::<IUIAutomation5>()
+                .and_then(|a| a.RemoveNotificationEventHandler(&self.root, &self.said));
             let _ = self
                 .automation
                 .RemoveStructureChangedEventHandler(&self.root, &self.structure);

@@ -44,7 +44,7 @@ fn address<L>(term: &Term<L>, line: i32) -> usize {
 }
 
 /// Lines are counted by the hundred thousand at most (`MAX_SCROLLBACK_LINES`).
-fn signed(lines: usize) -> i32 {
+pub(crate) fn signed(lines: usize) -> i32 {
     i32::try_from(lines).unwrap_or(i32::MAX)
 }
 

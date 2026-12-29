@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Instant;
 
 use tracing::warn;
 
@@ -31,15 +32,19 @@ impl Desk {
         self.news.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Waits for something to tell; `None` at the end.
-    fn next(&self) -> Option<News> {
+    /// Waits for something to tell, or until `due`, with nothing new; `None` at the end.
+    fn next(&self, due: Option<Instant>) -> Option<News> {
         let quiet = |(news, ended): &mut (News, bool)| {
             !*ended && news.pressed.is_empty() && news.now.is_none()
         };
-        let mut news = self
-            .arrived
-            .wait_while(self.news(), quiet)
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut news = if let Some(due) = due {
+            let wait = due.saturating_duration_since(Instant::now());
+            let woken = self.arrived.wait_timeout_while(self.news(), wait, quiet);
+            woken.unwrap_or_else(PoisonError::into_inner).0
+        } else {
+            let woken = self.arrived.wait_while(self.news(), quiet);
+            woken.unwrap_or_else(PoisonError::into_inner)
+        };
         (!news.1).then(|| std::mem::take(&mut news.0))
     }
 }
@@ -49,15 +54,17 @@ impl Desk {
 pub(super) struct Teller(Arc<Desk>);
 
 impl Teller {
-    /// Starts the thread, which calls `tell` with what there is each time.
-    pub(super) fn start(mut tell: impl FnMut(News) + Send + 'static) -> Teller {
+    /// Starts the thread, which calls `tell` with what there is each time, and again, if nothing
+    /// else comes before, when it asked to.
+    pub(super) fn start(mut tell: impl FnMut(News) -> Option<Instant> + Send + 'static) -> Teller {
         let desk = Arc::<Desk>::default();
         let theirs = Arc::clone(&desk);
         let started = thread::Builder::new()
             .name("dolf-access".into())
             .spawn(move || {
-                while let Some(news) = theirs.next() {
-                    tell(news);
+                let mut due = None;
+                while let Some(news) = theirs.next(due) {
+                    due = tell(news);
                 }
             });
         if let Err(err) = started {
@@ -113,6 +120,7 @@ mod tests {
         let teller = Teller::start(move |news| {
             let _ = told.send((news.pressed.len(), news.now.map(|now| now.scale)));
             let _ = answers.recv_timeout(LONG);
+            None
         });
         teller.changed(snapshot(1.0));
         assert_eq!(hears.recv_timeout(LONG), Ok((0, Some(1.0))));
@@ -132,5 +140,22 @@ mod tests {
         answer.send(()).unwrap();
         let end = Err(mpsc::RecvTimeoutError::Disconnected);
         assert_eq!(hears.recv_timeout(LONG), end);
+    }
+
+    #[test]
+    fn it_is_called_again_when_it_asked_to_and_then_sleeps() {
+        const WAIT: Duration = Duration::from_millis(100);
+        let (told, hears) = mpsc::channel();
+        let teller = Teller::start(move |news| {
+            let news = news.now.is_some();
+            let _ = told.send((news, Instant::now()));
+            news.then(|| Instant::now() + WAIT)
+        });
+        teller.changed(snapshot(1.0));
+        let (news, first) = hears.recv_timeout(LONG).unwrap();
+        assert!(news);
+        let (news, second) = hears.recv_timeout(LONG).unwrap();
+        assert!(!news && second - first >= WAIT);
+        assert!(hears.recv_timeout(3 * WAIT).is_err());
     }
 }

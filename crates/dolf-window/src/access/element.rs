@@ -7,31 +7,28 @@
 
 use std::sync::Arc;
 
-use windows::Win32::Foundation::POINT;
-use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Com::SAFEARRAY;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     IExpandCollapseProvider, IInvokeProvider, IRawElementProviderFragment,
     IRawElementProviderFragment_Impl, IRawElementProviderFragmentRoot, IRawElementProviderSimple,
-    IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionProvider, IValueProvider,
-    NavigateDirection, NavigateDirection_FirstChild, NavigateDirection_LastChild,
+    IRawElementProviderSimple_Impl, ISelectionItemProvider, ISelectionProvider, ITextProvider2,
+    IValueProvider, NavigateDirection, NavigateDirection_FirstChild, NavigateDirection_LastChild,
     NavigateDirection_NextSibling, NavigateDirection_Parent, NavigateDirection_PreviousSibling,
     ProviderOptions, UIA_AutomationIdPropertyId, UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID,
-    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_E_ELEMENTNOTENABLED,
-    UIA_E_INVALIDOPERATION, UIA_EditControlTypeId, UIA_GroupControlTypeId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+    UIA_E_ELEMENTNOTENABLED, UIA_E_INVALIDOPERATION, UIA_EditControlTypeId, UIA_GroupControlTypeId,
     UIA_HasKeyboardFocusPropertyId, UIA_HelpTextPropertyId, UIA_IsEnabledPropertyId,
     UIA_IsKeyboardFocusablePropertyId, UIA_IsOffscreenPropertyId, UIA_ListControlTypeId,
     UIA_ListItemControlTypeId, UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId,
-    UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PaneControlTypeId, UIA_PositionInSetPropertyId,
-    UIA_RadioButtonControlTypeId, UIA_SizeOfSetPropertyId, UIA_TabControlTypeId,
-    UIA_TabItemControlTypeId, UIA_TextControlTypeId, UiaAppendRuntimeId, UiaRect,
+    UIA_PATTERN_ID, UIA_PROPERTY_ID, UIA_PositionInSetPropertyId, UIA_RadioButtonControlTypeId,
+    UIA_SizeOfSetPropertyId, UIA_TabControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
+    UiaAppendRuntimeId, UiaRect,
 };
-use windows::Win32::UI::WindowsAndMessaging::IsIconic;
 use windows::core::{HRESULT, IUnknown, Result, implement};
 
 use super::provider::{Root, nothing, options};
-use super::shared::{NOT_AVAILABLE, Shared};
+use super::shared::Shared;
 use super::tree::{
     AccessAction, AccessFocus, AccessId, AccessNode, AccessRequest, AccessRole, Tree,
 };
@@ -47,11 +44,12 @@ pub(super) const INVALID_OPERATION: HRESULT = HRESULT(UIA_E_INVALIDOPERATION.cas
     ISelectionItemProvider,
     ISelectionProvider,
     IValueProvider,
-    IExpandCollapseProvider
+    IExpandCollapseProvider,
+    ITextProvider2
 )]
 pub(super) struct Element {
     pub(super) shared: Arc<Shared>,
-    id: AccessId,
+    pub(super) id: AccessId,
 }
 
 impl Element {
@@ -65,7 +63,7 @@ impl Element {
     /// Runs `f` with the node as it is now, and the tree it is in.
     pub(super) fn with<R>(&self, f: impl FnOnce(&AccessNode, &Tree) -> Result<R>) -> Result<R> {
         let snapshot = self.shared.snapshot();
-        let node = snapshot.tree.get(self.id).ok_or(NOT_AVAILABLE)?;
+        let node = snapshot.node(self.id)?;
         f(node, &snapshot.tree)
     }
 
@@ -78,15 +76,6 @@ impl Element {
             id: self.id,
             action,
         })
-    }
-
-    /// Whether nothing of the node is on the screen.
-    fn offscreen(&self, node: &AccessNode) -> bool {
-        let minimized = self.shared.window().is_ok_and(|hwnd| {
-            // SAFETY: plain query; a stale handle returns FALSE.
-            unsafe { IsIconic(hwnd) }.as_bool()
-        });
-        minimized || node.rect.is_empty()
     }
 }
 
@@ -102,7 +91,7 @@ fn control_type(role: AccessRole) -> UIA_CONTROLTYPE_ID {
         AccessRole::Edit => UIA_EditControlTypeId,
         AccessRole::ComboBox => UIA_ComboBoxControlTypeId,
         AccessRole::Text => UIA_TextControlTypeId,
-        AccessRole::Terminal => UIA_PaneControlTypeId,
+        AccessRole::Terminal => UIA_DocumentControlTypeId,
     }
 }
 
@@ -132,7 +121,7 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 UIA_AutomationIdPropertyId => n.tag.into(),
                 UIA_HelpTextPropertyId if !n.help.is_empty() => n.help.into(),
                 UIA_IsEnabledPropertyId => n.enabled.into(),
-                UIA_IsOffscreenPropertyId => self.offscreen(n).into(),
+                UIA_IsOffscreenPropertyId => (n.rect.is_empty() || self.shared.minimized()).into(),
                 UIA_IsKeyboardFocusablePropertyId => (n.focus != AccessFocus::Never).into(),
                 UIA_HasKeyboardFocusPropertyId => (n.focus == AccessFocus::Has).into(),
                 UIA_PositionInSetPropertyId => {
@@ -183,24 +172,9 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 
     /// In screen pixels; empty for what is not on the screen.
     fn BoundingRectangle(&self) -> Result<UiaRect> {
-        let hwnd = self.shared.window()?;
-        let snapshot = self.shared.snapshot();
-        let node = snapshot.tree.get(self.id).ok_or(NOT_AVAILABLE)?;
-        let mut origin = POINT::default();
-        // SAFETY: valid in/out pointer; a stale handle only makes the call fail.
-        let placed = unsafe { ClientToScreen(hwnd, &raw mut origin) }.as_bool();
-        if self.offscreen(node) || !placed {
-            return Ok(UiaRect::default());
-        }
-        let px = |v: f32| (f64::from(v) * snapshot.scale).round();
-        let r = node.rect;
-        let (left, top) = (px(r.x), px(r.y));
-        Ok(UiaRect {
-            left: f64::from(origin.x) + left,
-            top: f64::from(origin.y) + top,
-            width: px(r.x + r.w) - left,
-            height: px(r.y + r.h) - top,
-        })
+        let rect = self.with(|n, _| Ok(n.rect))?;
+        let shown = self.shared.on_screen(self.id, &[rect])?;
+        Ok(shown.first().copied().unwrap_or_default())
     }
 
     fn GetEmbeddedFragmentRoots(&self) -> Result<*mut SAFEARRAY> {

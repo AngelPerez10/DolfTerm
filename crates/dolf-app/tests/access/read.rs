@@ -15,8 +15,8 @@ const LIST_ITEM: i32 = 50_007;
 const TAB_ITEM: i32 = 50_019;
 const TEXT: i32 = 50_020;
 const GROUP: i32 = 50_026;
+const DOCUMENT: i32 = 50_030;
 const WINDOW: i32 = 50_032;
-const PANE: i32 = 50_033;
 
 /// Everything on the screen is inside what holds it, in screen pixels.
 #[track_caller]
@@ -58,7 +58,7 @@ fn the_window_reads_as_a_tree_without_the_text_of_the_terminal() {
         ("close", BUTTON),
         ("sidebar-search", EDIT),
         ("session", LIST_ITEM),
-        ("terminal", PANE),
+        ("terminal", DOCUMENT),
         ("project", TEXT),
     ] {
         assert_eq!(seen.one(tag).control_type, kind, "{tag}");

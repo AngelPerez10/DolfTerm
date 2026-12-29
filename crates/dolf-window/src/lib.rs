@@ -16,8 +16,8 @@ mod waker;
 mod window;
 
 pub use access::{
-    AccessAction, AccessFocus, AccessId, AccessNode, AccessRect, AccessRequest, AccessRole,
-    AccessValue,
+    AccessAction, AccessFocus, AccessId, AccessLine, AccessNode, AccessRect, AccessRequest,
+    AccessRole, AccessSpot, AccessText, AccessValue,
 };
 pub use chrome::{CaptionButton, ChromeRegions, RectPx, ResizeCursor};
 pub use dialog::{ask, show_error, show_info};

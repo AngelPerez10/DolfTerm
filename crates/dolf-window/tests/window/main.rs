@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod access;
+mod access_text;
 mod chrome;
 mod frame;
 mod ime;

@@ -6,6 +6,7 @@
 mod life;
 mod read;
 mod terminals;
+mod text;
 mod views;
 
 #[path = "../common/mod.rs"]

@@ -5,12 +5,13 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::Accessibility::{UIA_E_ELEMENTNOTAVAILABLE, UIA_E_TIMEOUT};
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::UI::Accessibility::{UIA_E_ELEMENTNOTAVAILABLE, UIA_E_TIMEOUT, UiaRect};
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, PostMessageW, WM_APP};
 use windows::core::{HRESULT, Result};
 
-use super::tree::{AccessNode, AccessRequest, Tree};
+use super::tree::{AccessId, AccessNode, AccessRect, AccessRequest, Tree};
 
 /// Tells the window that there are requests in the queue. It carries nothing.
 pub(crate) const WM_ACCESS: u32 = WM_APP + 1;
@@ -28,6 +29,12 @@ pub(super) struct Snapshot {
     pub(super) tree: Tree,
     /// Physical pixels per DIP when it was published.
     pub(super) scale: f64,
+}
+
+impl Snapshot {
+    pub(super) fn node(&self, id: AccessId) -> Result<&AccessNode> {
+        Ok(self.tree.get(id).ok_or(NOT_AVAILABLE)?)
+    }
 }
 
 /// Neither lock is ever held during a call that waits for UI Automation or for the window: a
@@ -62,6 +69,58 @@ impl Shared {
             0 => Err(NOT_AVAILABLE.into()),
             hwnd => Ok(HWND(hwnd as *mut c_void)),
         }
+    }
+
+    /// Whether nothing of the window is on the screen.
+    pub(super) fn minimized(&self) -> bool {
+        self.window().is_ok_and(|hwnd| {
+            // SAFETY: plain query; a stale handle returns FALSE.
+            unsafe { IsIconic(hwnd) }.as_bool()
+        })
+    }
+
+    /// What shows of `rects`, which are in the node `id`, in screen pixels. None of them if the
+    /// node is not on the screen.
+    pub(super) fn on_screen(&self, id: AccessId, rects: &[AccessRect]) -> Result<Vec<UiaRect>> {
+        let hwnd = self.window()?;
+        let snapshot = self.snapshot();
+        let node = snapshot.node(id)?;
+        let mut origin = POINT::default();
+        // SAFETY: valid in/out pointer; a stale handle only makes the call fail.
+        let placed = unsafe { ClientToScreen(hwnd, &raw mut origin) }.as_bool();
+        if !placed || self.minimized() {
+            return Ok(Vec::new());
+        }
+        let px = |v: f32| (f64::from(v) * snapshot.scale).round();
+        let shown = rects.iter().map(|r| r.cut(node.rect));
+        Ok(shown
+            .filter(|r| !r.is_empty())
+            .map(|r| {
+                let (left, top) = (px(r.x), px(r.y));
+                UiaRect {
+                    left: f64::from(origin.x) + left,
+                    top: f64::from(origin.y) + top,
+                    width: px(r.x + r.w) - left,
+                    height: px(r.y + r.h) - top,
+                }
+            })
+            .collect())
+    }
+
+    /// A point of the screen, in pixels, as DIPs from the corner of the client area.
+    #[allow(clippy::cast_possible_truncation)] // screen coordinates
+    pub(super) fn dips(&self, (x, y): (f64, f64)) -> Result<(f32, f32)> {
+        let mut p = POINT {
+            x: x as i32,
+            y: y as i32,
+        };
+        // SAFETY: valid in/out pointer; a stale handle only makes the call fail.
+        if !unsafe { ScreenToClient(self.window()?, &raw mut p) }.as_bool() {
+            return Err(NOT_AVAILABLE.into());
+        }
+        let scale = self.snapshot().scale;
+        let dip = |v: i32| (f64::from(v) / scale) as f32;
+        Ok((dip(p.x), dip(p.y)))
     }
 
     pub(super) fn snapshot(&self) -> Arc<Snapshot> {

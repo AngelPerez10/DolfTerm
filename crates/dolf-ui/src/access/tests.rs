@@ -1,3 +1,5 @@
+use dolf_window::AccessLine;
+
 use super::*;
 
 /// What every tree must be: parents before their children and around them, no id twice, and a
@@ -62,6 +64,29 @@ const CLIENT: RectF = RectF {
     h: 600.0,
 };
 
+/// A pane that shows a line.
+fn text() -> AccessText {
+    let line = AccessLine {
+        number: 3,
+        text: "vim".to_owned(),
+        starts: vec![(0, 0), (1, 1), (2, 2)],
+        end: 3,
+        wraps: false,
+    };
+    AccessText {
+        lines: vec![line],
+        cursor: None,
+        selection: Vec::new(),
+        origin: (4.0, 48.0),
+        cell: (8.0, 16.0),
+        columns: 80,
+        typed: 0,
+        keys: 0,
+        alternate: false,
+        live: true,
+    }
+}
+
 #[test]
 fn a_pane_says_its_title_and_folder_and_has_the_focus() {
     let pane = |id, title, folder, x, focused| PaneAccess {
@@ -81,7 +106,7 @@ fn a_pane_says_its_title_and_folder_and_has_the_focus() {
         pane(7, "vim", r"C:\dev", 0.0, false),
         pane(8, "pwsh", "", 400.0, true),
     ];
-    tree.add_panes(panes.into_iter());
+    tree.add_panes(panes.into_iter().map(|pane| (pane, text())));
     check(&tree);
     let shown: Vec<_> = tagged(&tree, "terminal")
         .iter()
@@ -96,6 +121,11 @@ fn a_pane_says_its_title_and_folder_and_has_the_focus() {
         ]
     );
     assert!(tree.nodes().iter().all(|n| n.role == AccessRole::Terminal));
+    assert!(
+        tree.nodes()
+            .iter()
+            .all(|n| n.text.as_deref() == Some(&text()))
+    );
     let shown = format!("{panes:?} {tree:?}");
     assert!(!shown.contains("vim") && !shown.contains("dev"), "{shown}");
 }

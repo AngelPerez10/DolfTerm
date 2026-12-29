@@ -2,6 +2,9 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::sync::Arc;
+
+use super::text::AccessText;
 
 /// The identity of a node, chosen by the app: the same element keeps it from one list to the
 /// next, and it is never given to another one.
@@ -44,6 +47,17 @@ impl AccessRect {
     #[must_use]
     pub fn is_empty(self) -> bool {
         self.w <= 0.0 || self.h <= 0.0
+    }
+
+    /// What of it is inside `within`; empty if nothing is.
+    pub(super) fn cut(self, within: AccessRect) -> AccessRect {
+        let (x, y) = (self.x.max(within.x), self.y.max(within.y));
+        AccessRect {
+            x,
+            y,
+            w: (self.x + self.w).min(within.x + within.w) - x,
+            h: (self.y + self.h).min(within.y + within.h) - y,
+        }
     }
 
     pub(super) fn contains(self, (x, y): (f32, f32)) -> bool {
@@ -101,6 +115,8 @@ pub struct AccessNode {
     /// `None` for what opens nothing.
     pub expanded: Option<bool>,
     pub value: Option<AccessValue>,
+    /// What a terminal pane shows, to be read by lines, words or characters.
+    pub text: Option<Arc<AccessText>>,
 }
 
 impl AccessNode {
@@ -121,6 +137,7 @@ impl AccessNode {
             selected: None,
             expanded: None,
             value: None,
+            text: None,
         }
     }
 }
@@ -140,6 +157,7 @@ impl fmt::Debug for AccessNode {
             .field("selected", &self.selected)
             .field("expanded", &self.expanded)
             .field("value", &self.value)
+            .field("text", &self.text)
             .finish_non_exhaustive()
     }
 }

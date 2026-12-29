@@ -9,7 +9,10 @@
 //!   Win32;
 //! - `shared` is what the window and the providers share: the last snapshot and the requests of
 //!   the clients;
-//! - `provider`, `element` and `patterns` are the COM objects, `variants` their values;
+//! - `text` is what a terminal pane shows, by lines, words and characters, and `spoken` what of
+//!   it is new and to be said aloud, both without Win32;
+//! - `provider`, `element`, `patterns`, `text_provider` and `range` are the COM objects, `variants`
+//!   their values;
 //! - `events` tells the clients what changed, from the thread of `teller`;
 //! - `host` is the window's side: `WM_GETOBJECT`, the requests and the shutdown.
 //!
@@ -34,12 +37,17 @@ mod events;
 mod host;
 mod patterns;
 mod provider;
+mod range;
 mod shared;
+mod spoken;
 mod teller;
+mod text;
+mod text_provider;
 mod tree;
 mod variants;
 
 pub(crate) use host::{Access, MAX_REQUESTS, WM_ACCESS, asks_provider};
+pub use text::{AccessLine, AccessSpot, AccessText};
 pub use tree::{
     AccessAction, AccessFocus, AccessId, AccessNode, AccessRect, AccessRequest, AccessRole,
     AccessValue,

@@ -77,10 +77,13 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   la firma, que necesita un certificado, y probarlo en un equipo limpio.
 - **3.6 Accesibilidad básica — completado.** Un lector de pantalla ve la ventana como un árbol de
   UI Automation: botones, pestañas, sidebar, búsqueda, New session, Agent usage y paneles. Puede
-  activarlos y oye los cambios. Sin un cliente no cuesta nada. El texto del terminal es de la Fase 6.
+  activarlos y oye los cambios. Sin un cliente no cuesta nada.
   §4.20, S31 y D104-D106 en la arquitectura; falta probarlo con el Narrador y NVDA.
 - **Auditoría de la fase 3 — completada.** Sin hallazgos críticos; los importantes, corregidos:
   [`audits/2026-fase-3.md`](audits/2026-fase-3.md). D110 y D111 en la arquitectura.
+- **Texto del terminal para lectores de pantalla — completado** (fase 6). Se lee por líneas, palabras y
+  caracteres, y lo que aparece se dice en voz alta. §4.20, S31 y D113 en la arquitectura; falta
+  probarlo con el Narrador y NVDA.
 - **Compatibilidad — en curso** (fase 6). `vim`, `nano`, `less`, `git log`, Python, Node y `Ctrl+C` se
   prueban con los programas de verdad. §5.6 en la arquitectura. Faltan `htop` en WSL, una sesión de
   `ssh` y otras versiones de Windows 11.
