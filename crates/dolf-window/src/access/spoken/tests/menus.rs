@@ -138,7 +138,6 @@ fn other_marks_of_a_menu_are_marks_too() {
         ("\u{bb}", " "),
         ("->", "  "),
         ("\u{279c}", " "),
-        ("\u{2502}", " "),
         ("\u{276f}\u{25c9}", " \u{25ef}"),
     ] {
         let menu = |npm, pnpm| rows(&format!("{npm} npm"), &format!("{pnpm} pnpm"));
@@ -204,4 +203,36 @@ fn figures_that_stopped_are_said_wherever_the_line_is() {
     ];
     let said = timed(&steps, Duration::from_millis(500));
     assert_eq!(said.last().unwrap().1, "latest: tests: 7 failed");
+}
+
+/// Each frame of a spinner made of pictures is another picture.
+#[test]
+fn a_spinner_of_pictures_says_nothing() {
+    let row = |mark| shown(0, &[&format!("{mark} Loading"), "x"], 0);
+    let steps = ['\u{1f311}', '\u{1f312}', '\u{1f313}', '\u{1f314}'].map(row);
+    assert_eq!(heard(&steps), [""; 3]);
+}
+
+/// The guide of a block of code, or the edge of a panel, comes and goes with the cursor.
+#[test]
+fn a_line_drawn_beside_a_text_does_not_mark_it() {
+    let rows = |mark| {
+        let rows = ["one", "two"].map(|name| format!("{mark} {name}"));
+        hidden(text(0, &[&rows[0], &rows[1]]))
+    };
+    let steps = [rows(' '), after(1, rows('\u{2502}')), after(2, rows(' '))];
+    assert_eq!(heard(&steps), ["", ""]);
+}
+
+/// Arrows that only move the cursor erased nothing.
+#[test]
+fn a_command_cut_from_the_one_before_is_said_after_many_keys() {
+    let long = shown(0, &["$ git log --oneline --graph"], 0);
+    let mut steps = vec![long.clone()];
+    steps.extend((1..20).map(|keys| after(keys, long.clone())));
+    steps.push(after(20, shown(0, &["$ git log"], 0)));
+    for every in [100, 700] {
+        let said = timed(&steps, Duration::from_millis(every));
+        assert_eq!(said.last().unwrap().1, "latest: $ git log", "{every} ms");
+    }
 }

@@ -46,8 +46,16 @@ pub(super) fn plain(text: &str, wraps: bool) -> String {
     if wraps { text } else { text.trim_end() }.to_owned()
 }
 
+/// The pictures that say how something ended.
+fn is_result(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2705}' | '\u{2713}'..='\u{2718}' | '\u{274c}' | '\u{26a0}'
+    )
+}
+
 fn is_picture(c: char) -> bool {
-    matches!(c, '\u{2705}' | '\u{2713}'..='\u{2718}' | '\u{274c}' | '\u{26a0}' | '\u{1f300}'..='\u{1faff}')
+    is_result(c) || matches!(c, '\u{1f300}'..='\u{1faff}')
 }
 
 /// Whether there is something in `text` to be said: a letter, a figure or a picture of its own,
@@ -65,7 +73,6 @@ fn is_mark(c: char) -> bool {
             | 'X'
             | '\u{bb}'
             | '\u{203a}'
-            | '\u{2502}'
             | '\u{276f}'
             | '\u{2192}'
             | '\u{25b6}'
@@ -175,8 +182,9 @@ pub(super) fn changed(
     let count = d.came.len() as u64;
     let echo = match typing {
         Typing::Here => count.min(hands.owed),
-        // Nothing says that it is his: only if it can be all of it.
-        Typing::Maybe if count <= hands.owed => count,
+        // Nothing says that it is his: only if it can be all of it, and not in the place of
+        // something else, as a counter of what he typed does.
+        Typing::Maybe if count <= hands.owed && is_blank(d.gone) => count,
         Typing::Maybe | Typing::No => 0,
     };
     let lost = d.gone.iter().filter(|c| !c.is_whitespace()).count() as u64;
@@ -208,7 +216,7 @@ pub(super) fn changed(
 /// A line of which something was replaced: nothing if that was a drawing.
 fn figures(d: &Difference<'_>, whole: impl Fn() -> String) -> Option<Piece> {
     let differ = |what| only(d.gone, what) != only(d.came, what);
-    if differ(char::is_alphabetic) || differ(is_picture) {
+    if differ(char::is_alphabetic) || differ(is_result) {
         Some(Piece::Replaced(whole()))
     } else {
         differ(char::is_numeric).then(|| Piece::Figures(whole()))

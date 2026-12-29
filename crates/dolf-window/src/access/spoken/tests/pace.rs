@@ -232,3 +232,42 @@ fn what_is_typed_in_a_box_is_not_taken_for_the_output_above_it() {
     let steps = [row("Result:", "$", 0), row("Result: ok", "$ ls", 3)];
     assert_eq!(heard(&steps), ["ok"]);
 }
+
+/// The program counts what is typed, or has a clock, under the box.
+#[test]
+fn what_is_typed_over_a_counter_is_not_said() {
+    let row = |input: &str, n: u64| {
+        let mut t = hidden(text(0, &[input, &format!("{n} chars")]));
+        (t.typed, t.keys) = (n, n);
+        t
+    };
+    let steps = [row("$ a", 1), row("$ ab", 2), row("$ abc", 3)];
+    assert_eq!(timed(&steps, Duration::from_millis(300)).len(), 1);
+    assert_eq!(heard(&steps)[0], "latest: 2 chars");
+}
+
+#[test]
+fn the_same_line_many_times_is_output_and_not_a_screen() {
+    let rows = ["ok", "ok", "ok", ""];
+    let steps = [shown(0, &rows, 0), shown(3, &rows, 0)];
+    assert_eq!(heard(&steps), ["ok\nok\nok"]);
+}
+
+#[test]
+fn figures_that_change_as_they_were_to_be_said_are_said_once() {
+    let row = |n| shown(0, &[&format!("Items: {n}"), "x"], 0);
+    let start = Instant::now();
+    let mut speaker = Speaker::default();
+    let mut said = Vec::new();
+    let see = |speaker: &mut Speaker, n, at| {
+        speaker.see(&tree(&row(n), AccessFocus::Has), start + at);
+    };
+    see(&mut speaker, 0, Duration::ZERO);
+    see(&mut speaker, 1, Duration::ZERO);
+    assert!(speaker.speak(start + QUIET).is_none());
+    see(&mut speaker, 12, SETTLED);
+    while let Some(due) = speaker.due() {
+        said.extend(speaker.speak(due).map(|s| s.text));
+    }
+    assert_eq!(said, ["Items: 12"]);
+}

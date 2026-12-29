@@ -78,8 +78,11 @@ fn still_there(old: &AccessText, new: &AccessText, top: u64) -> (Vec<AccessLine>
     // The screen was cleared and written again, as `watch` does: the same rows, with new numbers.
     let rows = || old.lines.iter().zip(&new.lines);
     let same = rows().filter(|(a, b)| full(a) && a.text.trim_end() == b.text.trim_end());
-    let same = same.count();
-    if same == 0 || same * 2 < old.lines.iter().filter(|l| full(l)).count() {
+    let same: Vec<&str> = same.map(|(a, _)| a.text.trim_end()).collect();
+    // Many times the same line is more output, and not a screen.
+    let repeats = same.len() > 1 && same.iter().all(|text| *text == same[0]);
+    let same = same.len();
+    if same == 0 || repeats || same * 2 < old.lines.iter().filter(|l| full(l)).count() {
         return (left.to_vec(), missed);
     }
     let again = old.lines.iter().zip(top..).map(|(l, number)| AccessLine {

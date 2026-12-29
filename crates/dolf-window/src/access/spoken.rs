@@ -190,6 +190,9 @@ impl Listened {
         let step = self.compare(now);
         let mut out = step.text;
         let only_latest = out.is_empty() || step.replaces || step.missed;
+        // Those that changed now did not stop.
+        let changed = |f: &Figures| step.figures.iter().any(|&(line, _)| line == f.line);
+        self.figures.retain(|f| !changed(f));
         for figures in self.settled(now) {
             if !out.is_empty() {
                 out.push('\n');
@@ -197,7 +200,6 @@ impl Listened {
             out.push_str(&figures);
         }
         for (line, text) in step.figures {
-            self.figures.retain(|f| f.line != line);
             if self.figures.len() < MAX_FIGURES {
                 self.figures.push(Figures {
                     line,
@@ -233,8 +235,9 @@ impl Listened {
         }
         let mut keys = new.keys.saturating_sub(old.keys);
         if now.saturating_duration_since(self.key_at) <= ECHO {
-            // A program may take a moment to do what the key says.
-            keys = keys.max(self.keys);
+            // A program may take a moment to do what the key says. Only one: those that did
+            // nothing did not erase anything either.
+            keys = keys.max(self.keys.min(1));
         }
         if old.lines != new.lines {
             self.keys = 0;
