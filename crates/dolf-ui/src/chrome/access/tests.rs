@@ -132,7 +132,7 @@ fn the_title_bar_has_its_buttons_with_the_names_of_the_tooltips() {
 fn every_group_of_the_sidebar_is_told_from_the_others() {
     let ids = |groups: &[&str]| -> Vec<_> {
         let t = tree(&state(groups, 0));
-        tagged(&t, "session-folder").iter().map(|n| n.id).collect()
+        tagged(&t, "session-group").iter().map(|n| n.id).collect()
     };
     let greek = ids(&["ΟΔΟΣ", "οδος"]);
     assert_eq!(greek.len(), 2);
@@ -181,7 +181,7 @@ fn the_tabs_that_do_not_fit_are_there_without_a_place() {
 #[test]
 fn the_sidebar_says_the_folder_the_agent_and_what_it_does() {
     let t = tree(&state(&["dev", "web", "DEV"], 1));
-    let folders = tagged(&t, "session-folder");
+    let folders = tagged(&t, "session-group");
     assert_eq!(names(&folders), ["dev", "web"]);
     let sessions = tagged(&t, "session");
     assert_eq!(

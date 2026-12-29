@@ -49,7 +49,8 @@ impl std::fmt::Debug for Change {
 }
 
 /// What to tell of the step from `old` to `new`: first the structure, so that a client knows the
-/// nodes the rest is about, and the focus last. A node that is new says nothing else.
+/// nodes the rest is about, and the focus last. A node that is new says nothing else, but for the
+/// one that is now the choice of a list that was there: a tab that opens in view.
 pub(super) fn changes(old: &Tree, new: &Tree) -> Vec<Change> {
     let before: HashMap<AccessId, &AccessNode> = old.nodes().iter().map(|n| (n.id, n)).collect();
     let children = |tree: &Tree| {
@@ -69,6 +70,11 @@ pub(super) fn changes(old: &Tree, new: &Tree) -> Vec<Change> {
     for n in new.nodes() {
         if let Some(b) = before.get(&n.id) {
             of_node(b, n, &mut out);
+        } else if n.selected == Some(true)
+            && let Some(list) = new.container(n)
+            && before.contains_key(&list.id)
+        {
+            out.push(Change::Selected(n.id));
         }
     }
     let focus = new.focused().map(|n| n.id);

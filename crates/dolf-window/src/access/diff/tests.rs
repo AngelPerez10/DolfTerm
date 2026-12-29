@@ -84,6 +84,32 @@ fn a_node_tells_each_thing_that_changed_and_the_focus_goes_last() {
 }
 
 #[test]
+fn a_new_choice_that_is_the_selected_one_is_told_if_its_list_was_there() {
+    let list = |id| AccessNode {
+        role: AccessRole::TabList,
+        ..node(id, None)
+    };
+    let choice = |id, of, selected| AccessNode {
+        selected: Some(selected),
+        ..node(id, Some(of))
+    };
+    let old = [list(1), choice(2, 1, true)];
+    let (parent, new) = (Some(AccessId(1)), AccessId(3));
+    // A tab that opens is the one in view.
+    let opened = [list(1), choice(2, 1, false), choice(3, 1, true)];
+    assert_eq!(
+        step(&old, &opened),
+        [Change::Children(parent), Change::Selected(new)]
+    );
+    // One that opens behind says nothing.
+    let behind = [list(1), choice(2, 1, true), choice(3, 1, false)];
+    assert_eq!(step(&old, &behind), [Change::Children(parent)]);
+    // Nor does the choice of a list that is new too: whoever reads the list finds it.
+    let with_list = [list(1), choice(2, 1, true), list(4), choice(5, 4, true)];
+    assert_eq!(step(&old, &with_list), [Change::Children(None)]);
+}
+
+#[test]
 fn a_moved_or_resized_node_is_no_news() {
     let old = node(1, None);
     let mut new = old.clone();

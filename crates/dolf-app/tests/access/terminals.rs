@@ -37,6 +37,9 @@ fn a_tab_is_chosen_and_closed_and_the_client_hears_it() {
         assert!(heard, "the focus of {tag} was not heard");
     };
     reader.press("new-tab", |s| is_selected(s, "tab", "New session"));
+    let chosen = AccessChange::Selected("tab".to_owned());
+    let (heard, found) = listener.wait_for(&chosen, HEARD);
+    assert!(found, "{heard:?}");
     hears_focus("prompt");
 
     let ready = |client: &AccessClient, s: &Seen| {
@@ -107,8 +110,10 @@ fn the_sidebar_filters_and_hides() {
     reader.wait("the session", |s| s.names("session") == ["READY"]);
     reader.write("sidebar-search", "");
 
-    let seen = reader.press("sidebar-toggle", |s| s.find("sidebar").is_none());
-    assert_eq!(seen.one("sidebar-toggle").name, "Show sidebar");
+    // Both at once: the tree is read in many calls, and may change between two of them.
+    reader.press("sidebar-toggle", |s| {
+        s.find("sidebar").is_none() && s.names("sidebar-toggle") == ["Show sidebar"]
+    });
     app.close(hwnd);
 }
 
