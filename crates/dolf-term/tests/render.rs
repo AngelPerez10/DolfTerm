@@ -28,9 +28,9 @@ fn sgr_colors_are_resolved() {
     assert_eq!(
         r[0].fg,
         Rgb {
-            r: 0xcd,
-            g: 0,
-            b: 0
+            r: 0xf8,
+            g: 0x71,
+            b: 0x71
         }
     );
     assert_eq!(r[1].fg, Rgb { r: 1, g: 2, b: 3 });
@@ -188,9 +188,9 @@ fn sgr_dim_keeps_the_base_colour_and_sets_the_flag() {
     assert_eq!(
         c.fg,
         Rgb {
-            r: 0xcd,
-            g: 0,
-            b: 0
+            r: 0xf8,
+            g: 0x71,
+            b: 0x71
         }
     );
 }

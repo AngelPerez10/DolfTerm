@@ -138,3 +138,12 @@ de 32 DIP, con pistas de fondo para comparar las proporciones. Los límites usan
 El gráfico diario distingue entrada en gris #85888d y salida en azul #4c9ffe. Al desplazar,
 las barras, las celdas de actividad y las tarjetas muestran la fracción visible, manteniendo
 su escala. Las etiquetas solo aparecen cuando caben enteras.
+
+### Terminal
+
+Los 16 colores ANSI predeterminados alcanzan al menos 4.5:1 sobre negro y sobre la
+selección grafito #28282a. El azul normal es #4c9ffe y el intenso #91c5ff. El índice
+ANSI 0 se representa en gris #929295 para poder leerlo sobre negro. También se aplica
+cuando una aplicación solicita ese índice como fondo. El fondo predeterminado sigue
+siendo #000000 y el texto predeterminado #e5e5e5. Los índices 16 a 255, los colores RGB
+explícitos y los colores personalizados por las aplicaciones conservan sus valores.
