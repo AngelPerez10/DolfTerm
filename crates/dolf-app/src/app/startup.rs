@@ -26,7 +26,7 @@ use super::procs::ProcWorker;
 use super::shared::{Shared, lock};
 use super::tabs::{Tab, Tabs};
 use super::tooltip::Tooltip;
-use super::{FALLBACK_GRID, Terminal, project, tabs, usage, views};
+use super::{FALLBACK_GRID, Terminal, project, tabs, usage};
 use crate::Options;
 use crate::agent_cli::FoundAgents;
 use crate::host::{Host, RealHost};
@@ -159,7 +159,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         state,
         state_path,
         state_tx: None,
-        view_keys: views::ViewHeld::default(),
+        held_keys: super::input::HeldKeys::default(),
         text_gate: TextGate::default(),
         separator_drag: None,
         fields: Fields::default(),

@@ -62,46 +62,6 @@ pub(crate) fn view_key(key: &KeyInput) -> Option<ViewKey> {
     }
 }
 
-/// The keys that went down while a view was active and are not released yet (modifiers too:
-/// `Ctrl` of a `Ctrl+Tab` that left the view). The terminal that becomes active never saw them
-/// go down, so their auto-repeats and their releases are dropped: a key-up without its
-/// key-down never reaches a shell.
-#[derive(Debug, Default)]
-pub(crate) struct ViewHeld(Vec<u16>);
-
-impl ViewHeld {
-    /// A key-down a view saw. Each virtual key is kept once, so the set is bounded by the keys
-    /// of the keyboard.
-    pub(crate) fn view_down(&mut self, vk: u16) {
-        if !self.0.contains(&vk) {
-            self.0.push(vk);
-        }
-    }
-
-    /// Whether the key went down in a view or a field and is not released yet.
-    pub(crate) fn holds(&self, vk: u16) -> bool {
-        self.0.contains(&vk)
-    }
-
-    /// A key-down arriving at a terminal: `true` if it is the auto-repeat of a key held since
-    /// a view (Enter held after Open terminal, Esc held after the view closed, Ctrl of a
-    /// `Ctrl+Tab`), which is dropped. A new press is the terminal's own, and so is its release.
-    pub(crate) fn terminal_down(&mut self, key: &KeyInput) -> bool {
-        if key.repeat {
-            return self.0.contains(&key.vk);
-        }
-        self.0.retain(|&vk| vk != key.vk);
-        false
-    }
-
-    /// A key-up: `true` if its key went down in a view (it is dropped, once).
-    pub(crate) fn up(&mut self, vk: u16) -> bool {
-        let before = self.0.len();
-        self.0.retain(|&held| held != vk);
-        self.0.len() != before
-    }
-}
-
 impl Terminal {
     /// A key-down while a view is active: the tab shortcuts work, Enter (New session: Open
     /// terminal, or start the agent) and Esc (New session: close the menu, else the tab; Agent
@@ -110,7 +70,7 @@ impl Terminal {
     /// The key's character and release never reach a session, even when the key made a
     /// terminal tab active (Enter, Esc, `Ctrl+Tab`).
     pub(in crate::app) fn on_view_key(&mut self, window: &Window, key: &KeyInput) -> Control {
-        self.view_keys.view_down(key.vk);
+        self.held_keys.elsewhere_down(key.vk);
         let control = if let Some(command) = dolf_ui::shortcut(key, false, 1) {
             match command {
                 dolf_ui::Command::NewTab
@@ -141,10 +101,11 @@ impl Terminal {
         merge(control, self.pending_frame())
     }
 
-    /// Whether a key-up is the release of a key that went down in a view (or arrives while a
-    /// view is active): then it is dropped.
+    /// Whether a key-up is the release of a key that went down in a view or in another pane (or
+    /// arrives while a view is active): then it is dropped.
     pub(in crate::app) fn view_key_up(&mut self, key: &KeyInput) -> bool {
-        let held = self.view_keys.up(key.vk);
+        let pane = self.tabs.active().and_then(Tab::focused_pane_id);
+        let held = self.held_keys.up(key.vk, pane);
         held || !self.tabs.active().is_some_and(Tab::is_terminal)
     }
 

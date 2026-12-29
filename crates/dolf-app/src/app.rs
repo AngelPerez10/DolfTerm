@@ -146,9 +146,9 @@ struct Terminal {
     state_path: Option<PathBuf>,
     /// The `dolf-state` writer, started on the first save.
     state_tx: Option<Sender<State>>,
-    /// The keys that went down in a view and are not released yet: their repeats and releases
-    /// never reach a terminal.
-    view_keys: views::ViewHeld,
+    /// The keys that are down and where each went down: its repeats and its release reach no other
+    /// place.
+    held_keys: input::HeldKeys,
     /// Whose the characters of the last key-down are.
     text_gate: input::TextGate,
     /// The separator being dragged, if any (E12).

@@ -37,7 +37,6 @@ use super::{Terminal, merge};
 use crate::host::chrome_click_accepted;
 
 pub(super) use keys::VK_RETURN;
-pub(crate) use keys::ViewHeld;
 pub(crate) use new_session::{
     NEW_SESSION_TITLE, NewSessionState, acceptable_folder, action_of, agent_index, initial_folder,
 };
