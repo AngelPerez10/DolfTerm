@@ -85,13 +85,18 @@ impl Objects {
             let Some(place) = folder(place.join(start))? else {
                 continue;
             };
-            // What does not compress takes a little more than its content.
-            if let Some(packed) = read(&place.join(name), max.saturating_add(max / 8 + 4096))? {
+            let max_packed = usize::try_from(max).map_or(usize::MAX, most_packed) as u64;
+            if let Some(packed) = read(&place.join(name), max_packed)? {
                 return inflate(&mut self.inflate, &packed, max).map(Some);
             }
         }
         Ok(None)
     }
+}
+
+/// Most bytes that `len` may take once compressed: a little more, if they do not compress.
+fn most_packed(len: usize) -> usize {
+    len.saturating_add(len / 8 + 4096)
 }
 
 /// The folders of objects that the one at `place` borrows from.

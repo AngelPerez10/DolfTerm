@@ -1,4 +1,4 @@
-//! Packs of objects, read with `gix-pack`.
+//! Packs of objects. `gix-pack` finds them, and [`chain`] builds each one.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -6,8 +6,6 @@ use std::time::SystemTime;
 use dolf_platform::{drives, links};
 use gix_hash::{Kind as Hash, oid};
 use gix_object::Kind;
-use gix_pack::cache::Never;
-use gix_pack::data::decode::entry;
 use gix_pack::{data, index};
 use gix_zlib::Inflate;
 
@@ -16,14 +14,12 @@ use crate::error::{Error, Result};
 use crate::files::{folder, plain};
 
 mod chain;
+mod delta;
 
 /// Packs of a repository. Git joins them long before.
 const MAX_PACKS: usize = 1_000;
 /// Things listed in the folder of the packs.
 const MAX_LISTED: usize = 20_000;
-/// Memory that `gix-pack` may take at once. It needs twice the longest object of a chain and its
-/// differences.
-const MAX_MEMORY: usize = 64 * 1024 * 1024;
 
 pub(super) struct Packs {
     /// The newest first: what was just committed is there.
@@ -89,7 +85,11 @@ impl Packs {
             let Pack::Open(open) = pack else { continue };
             let (index, data) = &**open;
             if let Some(at) = index.lookup(id) {
-                return extract(index, data, at, max, inflate).map(Some);
+                let entry = |at| data.entry(index.pack_offset_at_index(at)).ok();
+                let first = entry(at).ok_or(Error::Damaged)?;
+                // A difference may name its base by its id, but always in the same pack.
+                let base = |id: &oid| index.lookup(id).and_then(entry);
+                return chain::read(data, first, base, max, inflate, budget).map(Some);
             }
         }
         Ok(None)
@@ -105,45 +105,7 @@ fn open(path: &Path) -> Option<(index::File<gix_pack::MMap>, data::File<gix_pack
     }
     let index = index::File::at(path, Hash::Sha1).ok()?;
     let data = data::File::at(&packed, Hash::Sha1).ok()?;
-    Some((index, data.with_alloc_limit_bytes(Some(MAX_MEMORY))))
-}
-
-fn extract(
-    index: &index::File<gix_pack::MMap>,
-    data: &data::File<gix_pack::MMap>,
-    at: u32,
-    max: u64,
-    inflate: &mut Inflate,
-) -> Result<(Kind, Vec<u8>)> {
-    let damaged = |_| Error::Damaged;
-    let entry = data
-        .entry(index.pack_offset_at_index(at))
-        .map_err(damaged)?;
-    // A difference may name its base by its id, but always in the same pack.
-    let base = |id: &oid| {
-        let at = index.lookup(id).map(|at| index.pack_offset_at_index(at));
-        at.map(|offset| data.entry(offset)).transpose()
-    };
-    let named = |id: &oid| base(id).ok().flatten();
-    if chain::length(data, entry.clone(), named, inflate)? > max {
-        return Err(Error::TooLong);
-    }
-    let mut out = Vec::new();
-    let whole = data
-        .decode_entry(
-            entry,
-            &mut out,
-            inflate,
-            &|id, _| Ok(base(id)?.map(entry::ResolvedBase::InPack)),
-            &mut Never,
-        )
-        .map_err(damaged)?;
-    let size = usize::try_from(whole.object_size).map_err(|_| Error::TooLong)?;
-    if size > out.len() {
-        return Err(Error::Damaged);
-    }
-    out.truncate(size);
-    Ok((whole.kind, out))
+    Some((index, data))
 }
 
 #[cfg(test)]
