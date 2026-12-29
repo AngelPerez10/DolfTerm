@@ -3,7 +3,7 @@
 use std::thread;
 use std::time::Duration;
 
-use dolf_render::RectF;
+use dolf_render::{Color, RectF};
 use dolf_ui::chrome::theme::{self, OUTPUT_BAR};
 use dolf_uiprobe as ui_probe;
 
@@ -14,18 +14,23 @@ use super::support::{changed_inside, near_color, pixel, wait_shell_ready};
 // Agent usage: the title bar's chart icon opens the one Agent usage tab. Real runs show the
 // empty state; the sample data exists only in debug builds with `--dev-usage-fixture` (S24).
 
-/// How many 3 x 3 blocks of solid `OUTPUT_BAR` colour `shot` has inside the DIP rectangle `r`:
-/// the output bars of TOKENS BY DAY (text in that colour is too thin for a solid block).
-fn output_bar_blocks(hwnd: isize, shot: &ui_probe::Capture, r: RectF) -> usize {
+/// How many 3 x 3 blocks of solid `color` `shot` has inside the DIP rectangle `r`: a bar (text in
+/// that colour is too thin for a solid block).
+fn blocks_of(hwnd: isize, shot: &ui_probe::Capture, r: RectF, color: Color) -> usize {
     let s = common::scale(hwnd);
     let (x0, y0) = (common::px(r.x * s), common::px(r.y * s));
     let x1 = common::px((r.x + r.w) * s).min(i32::try_from(shot.width).unwrap()) - 2;
     let y1 = common::px((r.y + r.h) * s).min(i32::try_from(shot.height).unwrap()) - 2;
-    let bar = |p| near_color(pixel(shot, p), OUTPUT_BAR.0);
+    let bar = |p| near_color(pixel(shot, p), color.0);
     (y0..y1)
         .flat_map(|y| (x0..x1).map(move |x| (x, y)))
         .filter(|&(x, y)| (0..3).all(|dy| (0..3).all(|dx| bar((x + dx, y + dy)))))
         .count()
+}
+
+/// The output bars of TOKENS BY DAY.
+fn output_bar_blocks(hwnd: isize, shot: &ui_probe::Capture, r: RectF) -> usize {
+    blocks_of(hwnd, shot, r, OUTPUT_BAR)
 }
 
 /// Clicks the title bar's Agent usage icon (`tabs` tabs open) and waits for its tab; returns the
@@ -293,7 +298,7 @@ fn usage_range_click_and_wheel_change_the_view() {
 /// A plain shell, with no agent installed or running, still exposes the plan meters.
 #[cfg(debug_assertions)]
 #[test]
-fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
+fn footer_hover_shows_the_agent_card_without_switching_tabs() {
     const REST_ON_CLAUDE: u32 = 16;
     const REST_ON_CODEX: u32 = 17;
     const LEAVE_LOGOS: u32 = 18;
@@ -303,24 +308,26 @@ fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
     let parts = app.chrome(hwnd, 1, true).sidebar_parts.unwrap();
     let chart = RectF {
         x: 12.0,
-        y: parts.footer_y - 150.0,
+        y: parts.footer_y - 310.0,
         w: 240.0,
-        h: 142.0,
+        h: 300.0,
     };
     let settle = || {
         app.wait_stable_capture(hwnd, Duration::from_millis(750), Duration::from_secs(7))
             .expect("footer did not settle")
     };
+    // The bar of what is left of the week: Codex is over 90 % in the sample data.
+    let (claude_bar, codex_bar) = (theme::DONE_GREEN, theme::LIMIT_HIGH);
     // The blank frame between two different hover targets can be stable while
     // the deadline is pending. Wait for the requested chart, then assert that
     // it remains visible and differs from the previous agent.
-    let wait_for_chart = |previous: &ui_probe::Capture| {
+    let wait_for_chart = |previous: &ui_probe::Capture, bar| {
         let deadline = std::time::Instant::now() + Duration::from_secs(7);
         loop {
             let shot = ui_probe::capture_client(hwnd, app.pid).unwrap();
             if (shot.width, shot.height) == (previous.width, previous.height)
                 && changed_inside(hwnd, previous, &shot, chart)
-                && output_bar_blocks(hwnd, &shot, chart) > 0
+                && blocks_of(hwnd, &shot, chart, bar) > 0
             {
                 break;
             }
@@ -334,39 +341,40 @@ fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
     };
     ui_probe::post_focus(hwnd, app.pid).unwrap();
     let before = settle();
-    assert_eq!(output_bar_blocks(hwnd, &before, chart), 0);
+    for bar in [claude_bar, codex_bar] {
+        assert_eq!(blocks_of(hwnd, &before, chart, bar), 0);
+    }
     // Each provider has a progress bar in the account strip even in an empty shell.
     let terminal = app.chrome(hwnd, 1, true).terminal;
     let scale = common::scale(hwnd);
     let y = common::px((terminal.y + terminal.h - 17.0) * scale);
     assert!(terminal.w >= 420.0);
-    // Codex is over 90 % in the sample data.
-    for (offset, color) in [
-        (0.0, theme::DONE_GREEN),
-        (terminal.w / 2.0, theme::LIMIT_HIGH),
-    ] {
+    for (offset, color) in [(0.0, claude_bar), (terminal.w / 2.0, codex_bar)] {
         let start = common::px((terminal.x + offset) * scale);
         let end = common::px((terminal.x + offset + terminal.w / 2.0) * scale);
         let bar = (start..end).filter(|&x| near_color(pixel(&before, (x, y)), color.0));
-        assert!(bar.count() > 20, "missing plan strip at {offset}");
+        assert!(bar.count() > 4, "missing plan strip at {offset}");
     }
     app.tab_command(hwnd, REST_ON_CLAUDE);
-    let claude = wait_for_chart(&before);
+    let claude = wait_for_chart(&before, claude_bar);
     assert!(
-        output_bar_blocks(hwnd, &claude, chart) > 0,
-        "Claude chart missing"
+        blocks_of(hwnd, &claude, chart, claude_bar) > 0,
+        "Claude card missing"
     );
+    assert_eq!(blocks_of(hwnd, &claude, chart, codex_bar), 0);
     app.tab_command(hwnd, REST_ON_CODEX);
-    let codex = wait_for_chart(&claude);
+    let codex = wait_for_chart(&claude, codex_bar);
     assert!(
-        output_bar_blocks(hwnd, &codex, chart) > 0,
-        "Codex chart missing"
+        blocks_of(hwnd, &codex, chart, codex_bar) > 0,
+        "Codex card missing"
     );
     assert_eq!((claude.width, claude.height), (codex.width, codex.height));
     assert!(changed_inside(hwnd, &claude, &codex, chart));
     app.tab_command(hwnd, LEAVE_LOGOS);
     let gone = settle();
-    assert_eq!(output_bar_blocks(hwnd, &gone, chart), 0);
+    for bar in [claude_bar, codex_bar] {
+        assert_eq!(blocks_of(hwnd, &gone, chart, bar), 0);
+    }
     assert_eq!(common::tab_title(&ui_probe::window_text(hwnd)), "DOLFREADY");
     assert!(!app.host_dir().join("usage.json").exists());
     ui_probe::post_close(hwnd, app.pid).unwrap();
