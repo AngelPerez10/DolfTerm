@@ -1,5 +1,5 @@
-//! The sidebar: the sessions grouped by folder, the installed agents and the disabled controls
-//! that arrive later (folder picker, archive). The search box and the status control are in
+//! The sidebar: the sessions grouped by folder, the installed agents and the buttons that
+//! open a session. The search box and the status control are in
 //! `filter`.
 //!
 //! Measures are the prototype's, in DIPs: 10 DIP of padding, a 260 DIP interior, and the first
@@ -35,13 +35,13 @@ pub use list::{LOGO, ROW_AGE_PAD, ROW_LOGO_X, ROW_RADIUS, ROW_TITLE_GAP, ROW_TIT
 pub(super) use list::{NOTHING_RUNS, is_active, status_label};
 pub(super) use parts::hit;
 pub use parts::{
-    AGENT_STRIDE, ARCHIVED_FROM_BOTTOM, BUTTON_GAP, BUTTON_H, CONTROL_GAP, FIELD_H, FOLDER_W,
-    FOOTER_H, SidebarParts, TOP_GAP,
+    AGENT_STRIDE, BUTTON_GAP, BUTTON_H, CONTROL_GAP, FIELD_H, FOLDER_W, FOOTER_H, SidebarParts,
+    TOP_GAP,
 };
 pub(super) use rows::{ListItem, folded, list_items, live_groups};
 pub use rows::{display_title, group_rows, relative_age};
 pub use status::{SPINNER_DOTS, STATUS, STATUS_OFFSET};
-pub(super) use status::{draw_badge, draw_spinner};
+pub(super) use status::{draw_badge, draw_mark};
 
 /// The agent CLIs looked for on `PATH`, with the logo that stands for each.
 pub const AGENTS: [(&str, LogoId); 8] = [
@@ -104,13 +104,23 @@ pub enum RowStatus {
     Working { phase: u8 },
     /// The agent finished: a green dot on the logo and a green `Done` subtitle.
     Done,
+    /// The user saw that it finished, and has not answered: a `Waiting` subtitle.
+    Waiting,
+}
+
+impl RowStatus {
+    /// Whether the agent stopped and it is the user's turn.
+    pub(super) fn is_waiting(self) -> bool {
+        matches!(self, RowStatus::Done | RowStatus::Waiting)
+    }
+
+    pub(super) fn is_working(self) -> bool {
+        matches!(self, RowStatus::Working { .. })
+    }
 }
 
 /// Draws the sidebar of `l` in the state `s`, with the text of `search` in its box; returns the
 /// layout of that text. Nothing when it is closed.
-///
-/// The folder button, the Waiting segment and `Archived` are drawn disabled and never show a
-/// hover: they have no behaviour yet. No counts are shown for them.
 pub fn draw_sidebar(
     c: &mut dyn Canvas,
     l: &ChromeLayout,
@@ -122,7 +132,7 @@ pub fn draw_sidebar(
     vline(c, sb.x + sb.w, sb.y, sb.y + sb.h, HAIRLINE);
 
     draw_new_session(c, parts.new_session, s.hover == Some(ChromeHit::NewSession));
-    draw_folder_button(c, parts.folder);
+    draw_folder_button(c, parts.folder, s.hover == Some(ChromeHit::Folder));
     let laid = filter::draw_search(c, parts.search, search);
     filter::draw_segments(c, parts.segments, &s.sidebar.filter, s.hover);
     draw_list(c, &parts, s);

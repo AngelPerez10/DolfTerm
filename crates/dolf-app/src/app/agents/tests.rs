@@ -77,21 +77,21 @@ fn echo_after_input_is_not_activity() {
     assert_eq!(b.activity(), Activity::Done);
     b.on_activate(t);
     b.on_output(t + ms(300));
-    assert_eq!(b.activity(), Activity::Idle);
+    assert_eq!(b.activity(), Activity::Waiting);
 }
 
 #[test]
-fn key_or_activation_clears_done() {
+fn key_or_activation_turns_done_into_waiting() {
     let t0 = Instant::now();
     let mut a = done_at(t0);
     a.on_user_input(t0 + ms(5000), InputKind::Key);
-    assert_eq!(a.activity(), Activity::Idle);
+    assert_eq!(a.activity(), Activity::Waiting);
     let mut a = done_at(t0);
     a.on_user_input(t0 + ms(5000), InputKind::Paste);
-    assert_eq!(a.activity(), Activity::Idle);
+    assert_eq!(a.activity(), Activity::Waiting);
     let mut a = done_at(t0);
     a.on_activate(t0 + ms(5000));
-    assert_eq!(a.activity(), Activity::Idle);
+    assert_eq!(a.activity(), Activity::Waiting);
     let mut a = done_at(t0);
     a.on_user_input(t0 + ms(5000), InputKind::Resize);
     a.on_user_input(t0 + ms(5000), InputKind::Focus);

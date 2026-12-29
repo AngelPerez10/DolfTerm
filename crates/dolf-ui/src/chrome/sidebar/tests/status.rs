@@ -9,7 +9,7 @@ use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::sidebar::*;
 use crate::chrome::theme::TEXT_SECONDARY;
 use crate::chrome::theme::{DISABLED, SESSION_ACTIVE};
-use crate::chrome::theme::{TEXT, WORKING_TEXT};
+use crate::chrome::theme::{LIMIT_HIGH, TEXT, WORKING_TEXT};
 
 /// Green of the `Done` dot and subtitle (#4ADE80).
 const GREEN: Color = Color(0x004a_de80);
@@ -260,7 +260,7 @@ fn agent_row_title_drops_the_symbol_but_terminal_row_keeps_it() {
 }
 
 #[test]
-fn the_footer_ring_tracks_usage_only_and_fits_above_the_archive_row() {
+fn the_footer_ring_tracks_usage_only_and_fits_in_the_footer() {
     use crate::views::usage::{UsageSource, fixture};
     let mut s = status_state(LogoId::Claude, RowStatus::Working { phase: 0 }, "trial");
     s.sidebar.agents = vec![LogoId::Claude];
@@ -270,7 +270,7 @@ fn the_footer_ring_tracks_usage_only_and_fits_above_the_archive_row() {
         c.ops
             .iter()
             .filter_map(|op| match op {
-                Op::StrokeRoundRect { r, c, .. } if *c == GREEN && r.y >= top => Some(*r),
+                Op::StrokeRoundRect { r, c, .. } if *c == LIMIT_HIGH && r.y >= top => Some(*r),
                 _ => None,
             })
             .collect::<Vec<_>>()

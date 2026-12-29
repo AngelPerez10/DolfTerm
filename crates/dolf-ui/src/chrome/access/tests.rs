@@ -52,6 +52,7 @@ fn state(groups: &[&str], active: usize) -> ChromeState {
             filter: FilterView {
                 counts: StatusCounts {
                     all: groups.len(),
+                    waiting: 1,
                     working: 1,
                 },
                 ..FilterView::default()
@@ -115,8 +116,6 @@ fn the_title_bar_has_its_buttons_with_the_names_of_the_tooltips() {
             ("Tabs", "", true),
             ("New session", "Ctrl+Shift+T", true),
             ("Agent usage", "", true),
-            ("Activity", "Not available yet", false),
-            ("To be defined", "Not available yet", false),
             ("Minimize", "", true),
             ("Maximize", "", true),
             ("Close", "Alt+F4", true),
@@ -228,11 +227,10 @@ fn the_status_segments_are_choices_with_their_counts() {
         shown,
         [
             ("All 2", true, Some(false)),
-            ("Waiting", false, Some(false)),
+            ("Waiting 1", true, Some(false)),
             ("Working 1", true, Some(true)),
         ]
     );
-    assert_eq!(only(&t, "status-waiting").help, "Available in Phase 4");
 }
 
 #[test]

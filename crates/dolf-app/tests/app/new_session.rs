@@ -38,6 +38,41 @@ fn plus_opens_new_session_and_open_terminal_starts_a_shell() {
     assert!(app.wait_exit().is_some());
 }
 
+/// The folder button of the sidebar: nothing if the picker is cancelled, else New session there.
+#[cfg(debug_assertions)]
+#[test]
+fn the_folder_button_opens_new_session_in_the_picked_folder() {
+    let mut app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let picks = |n: usize| {
+        let done = wait_host_file(&app, "dialogs.log", Duration::from_secs(5), |t| {
+            t.is_some_and(|t| t.lines().filter(|l| *l == "pick").count() == n)
+        });
+        assert!(done.is_ok(), "the folder picker did not run: {done:?}");
+    };
+    let parts = app.chrome(hwnd, 1, true).sidebar_parts.expect("sidebar");
+    let button = Dolfterm::center_px(hwnd, parts.folder);
+    app.chrome_click(hwnd, button);
+    picks(1);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(1), |t| t == "New session");
+    assert!(title.is_err(), "cancelled, and a view opened");
+    let picked = tempfile::tempdir().unwrap();
+    std::fs::write(picked.path().join("marker.txt"), "x").unwrap();
+    app.set_picked_folder(picked.path());
+    app.chrome_click(hwnd, button);
+    picks(2);
+    let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "New session");
+    assert!(title.is_ok(), "{title:?}");
+    app.chrome_click(hwnd, app.new_session_points(hwnd, 2).open_terminal);
+    assert_eq!(app.wait_children("cmd.exe", 2, SHELL_START), Ok(()));
+    app.type_text(hwnd, "if exist marker.txt title OK\r");
+    let title = Dolfterm::wait_title(hwnd, SHELL_START, |t| t == "OK");
+    assert!(title.is_ok(), "not in the picked folder: {title:?}");
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit().is_some());
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn open_terminal_in_a_vanished_folder_uses_the_fallback() {

@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use dolf_render::RectF;
-use dolf_ui::chrome::theme::OUTPUT_BAR;
+use dolf_ui::chrome::theme::{self, OUTPUT_BAR};
 use dolf_uiprobe as ui_probe;
 
 use super::common;
@@ -32,7 +32,7 @@ fn output_bar_blocks(hwnd: isize, shot: &ui_probe::Capture, r: RectF) -> usize {
 /// settled capture.
 #[cfg(debug_assertions)]
 fn open_usage_view(app: &Dolfterm, hwnd: isize, tabs: usize) -> ui_probe::Capture {
-    let icon = app.chrome(hwnd, tabs, true).right_icons[0];
+    let icon = app.chrome(hwnd, tabs, true).usage;
     app.chrome_click(hwnd, Dolfterm::center_px(hwnd, icon));
     let title = Dolfterm::wait_title(hwnd, Duration::from_secs(5), |t| t == "Agent usage");
     assert!(title.is_ok(), "the Agent usage tab did not open: {title:?}");
@@ -49,7 +49,7 @@ fn usage_view_shows_the_empty_state_in_real_runs() {
     let terminal = app
         .wait_stable_capture(hwnd, Duration::from_millis(500), Duration::from_secs(10))
         .expect("the window did not settle");
-    let icon = app.chrome(hwnd, 1, true).right_icons[0];
+    let icon = app.chrome(hwnd, 1, true).usage;
     // As if the window were in the background (S20): the click opens nothing.
     ui_probe::post_kill_focus(hwnd, app.pid).unwrap();
     app.left_click(hwnd, Dolfterm::center_px(hwnd, icon));
@@ -340,12 +340,15 @@ fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
     let scale = common::scale(hwnd);
     let y = common::px((terminal.y + terminal.h - 17.0) * scale);
     assert!(terminal.w >= 420.0);
-    for offset in [0.0, terminal.w / 2.0] {
+    // Codex is over 90 % in the sample data.
+    for (offset, color) in [
+        (0.0, theme::DONE_GREEN),
+        (terminal.w / 2.0, theme::LIMIT_HIGH),
+    ] {
         let start = common::px((terminal.x + offset) * scale);
         let end = common::px((terminal.x + offset + terminal.w / 2.0) * scale);
-        let green = (start..end)
-            .filter(|&x| near_color(pixel(&before, (x, y)), dolf_ui::chrome::theme::DONE_GREEN.0));
-        assert!(green.count() > 20, "missing plan strip at {offset}");
+        let bar = (start..end).filter(|&x| near_color(pixel(&before, (x, y)), color.0));
+        assert!(bar.count() > 20, "missing plan strip at {offset}");
     }
     app.tab_command(hwnd, REST_ON_CLAUDE);
     let claude = wait_for_chart(&before);

@@ -41,6 +41,7 @@ pub(crate) fn session_rows(tabs: &Tabs, now: Instant, phase: u8) -> Vec<SessionR
                         Activity::Idle => RowStatus::None,
                         Activity::Working => RowStatus::Working { phase },
                         Activity::Done => RowStatus::Done,
+                        Activity::Waiting => RowStatus::Waiting,
                     },
                 })
         })
@@ -114,6 +115,7 @@ impl Terminal {
             Action::Activate { tab, pane } => self.show_pane(window, tab, pane),
             Action::Close(index) => self.close_tab_at(window, index),
             Action::NewTab => self.open_new_session(window),
+            Action::ChooseFolder => self.open_session_in_folder(window),
             Action::Usage => self.open_usage(window),
             Action::Filter(status) => self.set_status_filter(status),
             Action::ToggleSidebar => {

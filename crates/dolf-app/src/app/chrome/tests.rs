@@ -1,3 +1,4 @@
+use dolf_ui::StatusFilter;
 use std::time::Instant;
 
 use dolf_render::LogoId;
@@ -73,9 +74,13 @@ fn every_element_has_its_action() {
         ),
         (LEFT, ChromeHit::Usage, Some(Action::Usage)),
         (MIDDLE, ChromeHit::Usage, None),
-        (LEFT, ChromeHit::Activity, None),
-        (LEFT, ChromeHit::Globe, None),
-        (LEFT, ChromeHit::Folder, None),
+        (LEFT, ChromeHit::Folder, Some(Action::ChooseFolder)),
+        (MIDDLE, ChromeHit::Folder, None),
+        (
+            LEFT,
+            ChromeHit::Status(StatusFilter::Waiting),
+            Some(Action::Filter(StatusFilter::Waiting)),
+        ),
         (LEFT, ChromeHit::Caption(CaptionButton::Close), None),
         (MIDDLE, ChromeHit::NewTab, None),
         (MouseButton::Right, ChromeHit::Tab(0), None),
@@ -141,18 +146,21 @@ fn hover_redraws_only_when_it_changes() {
 }
 
 #[test]
-fn disabled_targets_are_no_hover() {
+fn the_search_box_is_no_hover() {
     let mut c = Chrome::new();
-    for hit in [ChromeHit::Activity, ChromeHit::Globe, ChromeHit::Folder] {
+    assert!(!c.on_move(false, Some(ChromeHit::Search)).redraw);
+    for hit in [
+        ChromeHit::NewTab,
+        ChromeHit::Folder,
+        ChromeHit::Status(StatusFilter::Waiting),
+        ChromeHit::Usage,
+    ] {
+        assert!(c.on_move(false, Some(hit)).redraw, "{hit:?}");
         assert!(!c.on_move(false, Some(hit)).redraw, "{hit:?}");
     }
-    assert!(c.on_move(false, Some(ChromeHit::NewTab)).redraw);
-    // Off the button onto a disabled one: the hover ends once.
-    assert!(c.on_move(false, Some(ChromeHit::Globe)).redraw);
-    assert!(!c.on_move(false, Some(ChromeHit::Activity)).redraw);
-    // The Agent usage icon is enabled: it hovers.
-    assert!(c.on_move(false, Some(ChromeHit::Usage)).redraw);
-    assert!(!c.on_move(false, Some(ChromeHit::Usage)).redraw);
+    // Off a button onto it: the hover ends once.
+    assert!(c.on_move(false, Some(ChromeHit::Search)).redraw);
+    assert!(!c.on_move(false, Some(ChromeHit::Search)).redraw);
 }
 
 #[test]

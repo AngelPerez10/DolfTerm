@@ -1,8 +1,8 @@
 //! The sidebar's filter: the search box, the All / Waiting / Working control, and which session
 //! rows they leave.
 //!
-//! Waiting stays disabled: nothing tells yet that an agent waits for the user (Phase 4), and the
-//! sidebar never invents a state.
+//! Waiting are the agents that stopped after a task: it is the user's turn, whether to answer a
+//! question, to accept a permission or to go on.
 //!
 //! Security rule S27: the filter's text is drawn, never logged.
 
@@ -17,8 +17,7 @@ use super::sidebar::{
     SidebarParts, display_title,
 };
 use super::theme::{
-    CHIP_BORDER, CONTROL_INSET, DISABLED, ICON, LABEL, MUTED_LABEL, SEARCH_BORDER, SURFACE_3, TEXT,
-    TEXT_SECONDARY,
+    CHIP_BORDER, CONTROL_INSET, ICON, LABEL, SEARCH_BORDER, SURFACE_3, TEXT, TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
 
@@ -37,7 +36,6 @@ const SEARCH_END_CHIP: f32 = 40.0;
 pub enum StatusFilter {
     #[default]
     All,
-    /// Disabled (see the module docs).
     Waiting,
     Working,
 }
@@ -49,10 +47,11 @@ const SEGMENTS: [(StatusFilter, &str); 3] = [
     (StatusFilter::Working, "Working"),
 ];
 
-/// How many sessions match the text, in total and working.
+/// How many sessions match the text, in total, waiting and working.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StatusCounts {
     pub all: usize,
+    pub waiting: usize,
     pub working: usize,
 }
 
@@ -109,31 +108,30 @@ impl RowFilter {
         .any(|s| s.to_lowercase().contains(&self.needle))
     }
 
-    fn has_status(&self, working: bool) -> bool {
+    fn has_status(&self, row: RowStatus) -> bool {
         match self.status {
             StatusFilter::All => true,
-            StatusFilter::Working => working,
-            // Nothing says it yet.
-            StatusFilter::Waiting => false,
+            StatusFilter::Working => row.is_working(),
+            StatusFilter::Waiting => row.is_waiting(),
         }
     }
 
     /// Whether the row of a working session is shown (then its spinner moves).
     #[must_use]
     pub fn shows_working(&self, title: &str, logo: LogoId, group: &str) -> bool {
-        self.has_status(true) && self.has_text(title, logo, group)
+        self.has_status(RowStatus::Working { phase: 0 }) && self.has_text(title, logo, group)
     }
 
     /// Leaves in `rows` the ones to show, and says what the control shows.
     pub fn apply(&self, rows: &mut Vec<SessionRow>) -> FilterView {
         let total = rows.len();
-        let working = |r: &SessionRow| matches!(r.status, RowStatus::Working { .. });
         rows.retain(|r| self.has_text(&r.title, r.logo, &r.group));
         let counts = StatusCounts {
             all: rows.len(),
-            working: rows.iter().filter(|r| working(r)).count(),
+            waiting: rows.iter().filter(|r| r.status.is_waiting()).count(),
+            working: rows.iter().filter(|r| r.status.is_working()).count(),
         };
-        rows.retain(|r| self.has_status(working(r)));
+        rows.retain(|r| self.has_status(r.status));
         FilterView {
             selected: self.status,
             counts,
@@ -230,26 +228,6 @@ pub(super) fn draw_segments(
     for (i, (status, label)) in SEGMENTS.into_iter().enumerate() {
         let seg = segment_rect(r, i);
         let (color, count) = match status {
-            StatusFilter::Waiting => {
-                let width = c.measure(label, TextStyle::Small);
-                let shift = if seg.w >= width + 12.0 { 6.0 } else { 0.0 };
-                if shift > 0.0 {
-                    let dot = RectF {
-                        x: seg.x + (seg.w - width) / 2.0 - shift,
-                        y: seg.y + seg.h / 2.0 - 3.0,
-                        w: 6.0,
-                        h: 6.0,
-                    };
-                    c.fill_round_rect(dot, 3.0, DISABLED);
-                }
-                let text = RectF {
-                    x: seg.x + 2.0 * shift,
-                    w: seg.w - 2.0 * shift,
-                    ..seg
-                };
-                c.text(text, label, TextStyle::Small, MUTED_LABEL, Align::Center);
-                continue;
-            }
             s if s == view.selected => {
                 c.fill_round_rect(seg, SEGMENT_RADIUS, SURFACE_3);
                 (TEXT, view.counts.of(s))
@@ -257,24 +235,28 @@ pub(super) fn draw_segments(
             s if hover == Some(ChromeHit::Status(s)) => (TEXT, view.counts.of(s)),
             s => (LABEL, view.counts.of(s)),
         };
-        let spinner =
-            (status == StatusFilter::Working && count > 0).then_some(if status == view.selected {
-                SURFACE_3
-            } else {
-                CONTROL_INSET
-            });
-        draw_label(c, seg, label, count, color, spinner);
+        let fill = if status == view.selected {
+            SURFACE_3
+        } else {
+            CONTROL_INSET
+        };
+        let mark = match status {
+            StatusFilter::All => None,
+            StatusFilter::Waiting => Some(RowStatus::Done),
+            StatusFilter::Working => Some(RowStatus::Working { phase: 1 }),
+        };
+        draw_label(c, seg, (label, count), color, mark.map(|m| (m, fill)));
     }
 }
 
-/// `label` and, if there is any, the `count` after it, centred together in `seg`.
+/// `label` and, if there is any, the `count` after it and the mark of the rows before it, over
+/// its fill, centred together in `seg`.
 fn draw_label(
     c: &mut dyn Canvas,
     seg: RectF,
-    label: &str,
-    count: usize,
+    (label, count): (&str, usize),
     color: Color,
-    spinner: Option<Color>,
+    mark: Option<(RowStatus, Color)>,
 ) {
     if count == 0 {
         c.text(seg, label, TextStyle::Body, color, Align::Center);
@@ -285,14 +267,14 @@ fn draw_label(
     let count_w = c.measure(&count, TextStyle::Small);
     let extra = (seg.w - label_w - COUNT_GAP - count_w).max(0.0);
     let mut x = seg.x + extra / 2.0;
-    if let Some(bg) = spinner.filter(|_| extra >= 15.0) {
-        let mark = RectF {
+    if let Some((status, fill)) = mark.filter(|_| extra >= 15.0) {
+        let area = RectF {
             x: x - 7.0,
             y: seg.y + seg.h / 2.0 - 4.0,
             w: 8.0,
             h: 8.0,
         };
-        super::sidebar::draw_spinner(c, mark, 1, bg);
+        super::sidebar::draw_mark(c, area, status, fill);
         x += 7.0;
     }
     let label_r = RectF {
@@ -337,7 +319,7 @@ impl StatusCounts {
         match status {
             StatusFilter::All => self.all,
             StatusFilter::Working => self.working,
-            StatusFilter::Waiting => 0,
+            StatusFilter::Waiting => self.waiting,
         }
     }
 }

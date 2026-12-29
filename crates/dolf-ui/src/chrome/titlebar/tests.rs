@@ -3,8 +3,8 @@ use dolf_window::CaptionButton;
 
 use super::super::recorder::{Op, RecordingCanvas};
 use super::super::theme::{
-    ACCENT, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER, CLOSE_HOVER, DISABLED, HAIRLINE,
-    ICON, SIDEBAR_W, SURFACE_2, TAB_ACTIVE, TAB_HOVER, TAB_TITLE_X, TEXT, USAGE_ACTIVE_BG,
+    ACCENT, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER, CLOSE_HOVER, HAIRLINE, ICON,
+    SIDEBAR_W, SURFACE_2, TAB_ACTIVE, TAB_HOVER, TAB_TITLE_X, TEXT, USAGE_ACTIVE_BG,
     USAGE_ACTIVE_GLYPH,
 };
 use super::super::{ChromeHit, TabKind, TabView};
@@ -112,23 +112,14 @@ fn maximized_draws_restore_glyph() {
     assert!(c.has_text(&glyph('\u{E921}')) && c.has_text(&glyph('\u{E8BB}')));
 }
 
+/// Nothing without a function is shown.
 #[test]
-fn disabled_right_icons_have_no_hover() {
-    let mut s = state(&["a"], 0, true);
-    let (l, _) = draw(&s);
-    assert_eq!(
-        l.hit(&s, (l.right_icons[0].x + 16.0, 22.0)),
-        Some(ChromeHit::Usage)
-    );
-    for hit in [ChromeHit::Activity, ChromeHit::Globe] {
-        s.hover = Some(hit);
-        let (l, c) = draw(&s);
-        for r in &l.right_icons[1..] {
-            assert!(no_fill_in(&c, *r));
-        }
-        for (r, g) in l.right_icons[1..].iter().zip(['\u{E95E}', '\u{E774}']) {
-            assert_eq!(text_color_in(&c, &glyph(g), *r), Some(DISABLED));
-        }
+fn agent_usage_is_the_only_icon_before_the_caption() {
+    let s = state(&["a"], 0, true);
+    let (l, c) = draw(&s);
+    assert_eq!(l.hit(&s, (l.usage.x + 16.0, 22.0)), Some(ChromeHit::Usage));
+    for gone in ['\u{E95E}', '\u{E774}'] {
+        assert!(!c.has_text(&glyph(gone)));
     }
 }
 
@@ -136,18 +127,12 @@ fn disabled_right_icons_have_no_hover() {
 fn usage_icon_is_enabled_and_hovers() {
     let mut s = state(&["a"], 0, true);
     let (l, c) = draw(&s);
-    assert!(no_fill_in(&c, l.right_icons[0]));
-    assert_eq!(
-        text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
-        Some(ICON)
-    );
+    assert!(no_fill_in(&c, l.usage));
+    assert_eq!(text_color_in(&c, &glyph('\u{E9D2}'), l.usage), Some(ICON));
     s.hover = Some(ChromeHit::Usage);
     let (l, c) = draw(&s);
-    assert_eq!(fill_in(&c, l.right_icons[0]), vec![SURFACE_2]);
-    assert_eq!(
-        text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
-        Some(TEXT)
-    );
+    assert_eq!(fill_in(&c, l.usage), vec![SURFACE_2]);
+    assert_eq!(text_color_in(&c, &glyph('\u{E9D2}'), l.usage), Some(TEXT));
 }
 
 #[test]
@@ -155,10 +140,10 @@ fn active_usage_icon_is_highlighted() {
     let mut s = state(&["a"], 0, true);
     s.usage_active = true;
     let (l, c) = draw(&s);
-    assert_eq!(fill_in(&c, l.right_icons[0]), vec![USAGE_ACTIVE_BG]);
+    assert_eq!(fill_in(&c, l.usage), vec![USAGE_ACTIVE_BG]);
     assert_eq!(USAGE_ACTIVE_BG, Color(0x0024_2425));
     assert_eq!(
-        text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
+        text_color_in(&c, &glyph('\u{E9D2}'), l.usage),
         Some(USAGE_ACTIVE_GLYPH)
     );
     assert_eq!(USAGE_ACTIVE_GLYPH, Color(0x00ed_eded));

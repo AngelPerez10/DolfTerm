@@ -29,7 +29,7 @@ pub(super) fn answer(dir: &Path, name: &str, text: &str) {
 impl Terminal {
     /// Test command 5 (debug builds with `--test-host-dir` only): writes the sidebar rows to
     /// `rows.txt` in the test host's folder, one `tab=<i> logo=<agent index|terminal>
-    /// status=<idle|working|done> pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>
+    /// status=<idle|working|done|waiting> pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>
     /// drag=<0|1>` line each (the pane's grid and its rectangle in client pixels, and whether a
     /// separator drag is active in the window; no titles or folders).
     #[cfg(debug_assertions)]
@@ -54,6 +54,7 @@ impl Terminal {
                 RowStatus::None => "idle",
                 RowStatus::Working { .. } => "working",
                 RowStatus::Done => "done",
+                RowStatus::Waiting => "waiting",
             };
             let pane = self
                 .tabs

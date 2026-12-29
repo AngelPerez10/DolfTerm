@@ -286,9 +286,10 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   el id, se lanza y después se inserta), porque `Session::spawn` tarda decenas de ms y
   bloquearía la UI. El cierre usa el `CLOSE_LIMIT` existente en un hilo aparte. El ratón se
   enruta entre chrome y terminal: la pulsación pertenece a quien la recibió hasta soltar. El
-  *hover* sólo redibuja cuando cambia el elemento bajo el ratón, y los destinos deshabilitados
-  (carpeta, uso, actividad, globo) no provocan frames. Desde el 3.4 el icono de uso está
-  habilitado: tiene *hover* y abre Agent usage (§4.12).
+  *hover* sólo redibuja cuando cambia el elemento bajo el ratón, y sólo la
+  caja de búsqueda no tiene. No se dibuja ningún botón que no haga nada (D115).
+- **Botón de carpeta** (D115): el que está junto a New session abre el selector de Windows (S22) y,
+  con lo elegido, una New session en esa carpeta. Si se cancela no se abre nada.
 - **Atajos de pestañas**: `Ctrl+Shift+T` abre, `Ctrl+Shift+W` cierra (E3), `Ctrl+Tab` y
   `Ctrl+Shift+Tab` cambian. Nunca llegan al PTY y una tecla con auto-repetición no abre ni
   cierra (S19). `Ctrl+W` sigue yendo a la shell.
@@ -401,7 +402,10 @@ ni salida) y no hay adaptadores.
     activación de la pestaña es eco, no trabajo. Mientras la salida manda, esa entrada también
     aplaza la calma 3 s, así que escribir no da un Done falso. El foco y la activación la aplazan
     sólo esos 500 ms: con 3 s, alternar entre ventanas retenía el Working de un agente parado;
-  - «Done» se quita al activar la pestaña o con la primera tecla o pegado en ella;
+  - «Done» pasa a «Waiting» al activar la pestaña o con la primera tecla o pegado en ella: el
+    usuario ya lo vio, pero el agente sigue parado a la espera de una respuesta, de un permiso o de
+    otra tarea. Dura hasta que vuelve a trabajar o se cierra. Un agente al que nadie ha pedido nada
+    no espera (D115);
   - si la instantánea ya no ve el agente (o ve otro), la fila vuelve a `>_` y el mando de
     `OSC 9;4` se reinicia. Tras la calma se pide una instantánea más, para ver un agente que salió
     sin más salida. Una instantánea que falla, también si `Process32NextW` falla por algo que no
@@ -565,9 +569,9 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
   empezó la anterior, sólo con la barra abierta y la ventana sin minimizar. La coincidencia
   actual se mantiene y la vista no se mueve.
 - **Buscador y segmentado de la sidebar** (`dolf-ui::chrome::filter`, D93): `RowFilter` deja las
-  filas cuyo título, agente o carpeta contiene el texto, sin distinguir mayúsculas; `All` y
-  `Working` filtran además por estado y cuentan las filas que deja el texto. `Waiting` sigue
-  deshabilitado: ninguna fuente lo da todavía. El texto se escribe con un clic o con `/` en una
+  filas cuyo título, agente o carpeta contiene el texto, sin distinguir mayúsculas; `Waiting`
+  (las filas en Done o en Waiting) y `Working` filtran además por estado, y los tres cuentan las
+  filas que deja el texto. El texto se escribe con un clic o con `/` en una
   vista sin un campo con foco (en el prompt, `/` es texto). Esc lo limpia y después lo suelta. El
   *spinner* sólo pide frames si el filtro deja ver alguna fila Working.
 - **Prompt de New session** (D94): editable, de varias líneas (`Mayús+Intro` inserta un salto) y
@@ -576,8 +580,9 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
   pierde con la vista.
 - ***Tooltips*** (`dolf-app::tooltip`, D95): nombre y atajo del botón tras 500 ms de reposo del
   ratón, con el hilo `dolf-deadline`. Una pulsación, una tecla o la rueda lo quitan hasta que el
-  ratón cambie de botón. Los botones sin comportamiento lo dicen («Not available yet», «Available
-  in Phase 4»). Maximizar no tiene: ahí salen los Snap Layouts.
+  ratón cambie de botón. Maximizar no tiene: ahí salen los Snap Layouts. La tarjeta de los límites
+  de un agente sale a los 80 ms aunque el ratón se siga moviendo sobre su logo, y pasar de un logo
+  al siguiente la cambia sin espera: es lo que se va a buscar ahí, no una ayuda.
 - **Pruebas**: comandos de prueba 12 (`Find`), 13 (escribe `fields.txt`: qué campo tiene el foco,
   longitudes y recuentos, nunca texto) y 14 (el ratón reposa en `+`: a un movimiento enviado
   Windows responde con un `WM_MOUSELEAVE`, porque el ratón real está en otro sitio). E2E en
@@ -619,7 +624,7 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   une al cerrar: `Shared::shutdown` le pide que pare. En reposo no queda nada.
 - **Vista** (D86): tarjeta EST. COST y columna `est. cost`; en una lista estrecha se quita
   `output` antes que el coste. PLAN LIMITS sólo sale si un agente dejó escrito un límite que no ha
-  caducado, y cambia de color a partir del 90 %. La variación va en el mismo sitio en todas las
+  caducado, y cambia de color a partir del 90 %, como la franja, los anillos del pie y su tarjeta. La variación va en el mismo sitio en todas las
   tarjetas: junto a la etiqueta, junto a su forma corta o en una línea propia, lo primero que
   quepa en todas. Un número nunca se corta: si alguno no cabe, los cinco usan el tamaño pequeño
   (`TextStyle::KpiSmall`). En PLAN LIMITS la ventana va antes que el modelo, que es lo que se
@@ -1744,4 +1749,5 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
 | D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |
 | D113 | 2026-12-28 | El texto visible de cada panel se publica con la lista de accesibilidad, y lo nuevo se anuncia con una notificación | Leer la sesión desde los hilos de UI Automation: esperarían al candado del emulador y verían un texto distinto del dibujado. Publicar también el historial: hasta 100 000 líneas por frame. Avisar sólo de que el texto cambió: ningún lector lo diría en voz alta |
+| D115 | 2026-12-29 | Se quitan los botones sin función (actividad, globo y Archived). `Waiting` es un agente que terminó su turno y no ha vuelto a trabajar | Dejarlos apagados: ocupan sitio y parecen un fallo. Que `Waiting` sean sólo los permisos: ningún agente dice de forma fiable si espera un permiso o la siguiente tarea |
 | D114 | 2026-12-29 | Los límites de Claude Code se reciben por su línea de estado, sólo en las sesiones que abre New session | Pedirlos por la red: haría falta la credencial del usuario. Escribir la línea de estado en `settings.json`: cambiaría Claude Code también fuera de DolfTerm |

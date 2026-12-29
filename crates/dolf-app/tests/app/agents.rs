@@ -186,7 +186,7 @@ fn activating_the_tab_clears_done() {
     assert!(has_row(&rows(&app, hwnd).unwrap(), 0, CLAUDE, "done"));
     app.tab_command(hwnd, PREV_TAB);
     let cleared = wait_rows(&app, hwnd, Duration::from_secs(3), |r| {
-        has_row(r, 0, CLAUDE, "idle")
+        has_row(r, 0, CLAUDE, "waiting")
     });
     assert!(cleared.is_ok(), "Done was not cleared: {cleared:?}");
     ui_probe::post_close(hwnd, app.pid).unwrap();

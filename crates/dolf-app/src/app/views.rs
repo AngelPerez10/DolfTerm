@@ -39,6 +39,7 @@ use crate::host::chrome_click_accepted;
 pub(super) use keys::VK_RETURN;
 pub(crate) use new_session::{
     NEW_SESSION_TITLE, NewSessionState, acceptable_folder, action_of, agent_index, initial_folder,
+    is_drive_path,
 };
 pub(crate) use state_file::BranchRead;
 pub(crate) use usage::{USAGE_TITLE, UsageState, usage_action};

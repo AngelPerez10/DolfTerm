@@ -99,6 +99,7 @@ pub(in crate::chrome) fn status_label(status: RowStatus) -> Option<&'static str>
         RowStatus::None => None,
         RowStatus::Working { .. } => Some("Working"),
         RowStatus::Done => Some("Done"),
+        RowStatus::Waiting => Some("Waiting"),
     }
 }
 

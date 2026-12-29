@@ -97,7 +97,7 @@ fn tabs_shrink_then_hide_but_keep_active_visible() {
         // Nothing overlaps the new-tab button, which stays left of the right icons.
         let last = l.tabs[l.tabs.len() - 1];
         assert!(last.x + last.w < l.new_tab.x);
-        assert!(l.new_tab.x + l.new_tab.w <= l.right_icons[0].x);
+        assert!(l.new_tab.x + l.new_tab.w <= l.usage.x);
     }
 }
 
@@ -108,7 +108,7 @@ fn caption_buttons_are_right_aligned() {
     assert!(near(l.caption[1].x + CAPTION_BTN_W, l.caption[2].x));
     assert!(near(l.caption[0].x + CAPTION_BTN_W, l.caption[1].x));
     assert!(l.caption.iter().all(|r| near(r.h, 44.0) && near(r.y, 0.0)));
-    assert!(l.right_icons[2].x + l.right_icons[2].w < l.caption[0].x);
+    assert!(near(l.usage.x + l.usage.w + 8.0, l.caption[0].x));
 }
 
 #[test]
@@ -121,9 +121,7 @@ fn hit_maps_every_element() {
         (l.tabs[2], ChromeHit::Tab(2)),
         (l.tab_close[1], ChromeHit::TabClose(1)),
         (l.new_tab, ChromeHit::NewTab),
-        (l.right_icons[0], ChromeHit::Usage),
-        (l.right_icons[1], ChromeHit::Activity),
-        (l.right_icons[2], ChromeHit::Globe),
+        (l.usage, ChromeHit::Usage),
         (l.caption[0], ChromeHit::Caption(CaptionButton::Minimize)),
         (l.caption[1], ChromeHit::Caption(CaptionButton::Maximize)),
         (l.caption[2], ChromeHit::Caption(CaptionButton::Close)),
@@ -269,7 +267,7 @@ fn tab_width_is_not_lost_to_rounding() {
     let l = ChromeLayout::compute((1920.0 / 1.25, 1080.0 / 1.25), 7, true);
     assert_eq!(l.tabs.len(), 7);
     assert!(
-        l.tabs.iter().all(|t| (t.w - 136.29).abs() < 0.01),
+        l.tabs.iter().all(|t| (t.w - 146.57).abs() < 0.01),
         "{:?}",
         l.tabs
     );
@@ -285,7 +283,7 @@ fn tabs_that_fit_are_all_shown_at_every_size() {
                 for n in 1..33_usize {
                     let l = ChromeLayout::compute((w, 800.0), n, open);
                     let start = if open { 281.0 } else { 52.0 };
-                    let avail = l.right_icons[0].x - 8.0 - 36.0 - start;
+                    let avail = l.usage.x - 8.0 - 36.0 - start;
                     let per = avail / n as f32 - 1.0;
                     if per >= TAB_MIN_W {
                         assert_eq!(l.tabs.len(), n, "px {px} scale {scale} n {n}");

@@ -5,9 +5,10 @@ use std::f32::consts::TAU;
 use dolf_render::{Canvas, LogoId, RectF};
 
 use super::super::{AGENT_STRIDE, SidebarParts};
-use super::{Meters, card, fraction};
+use super::{Meters, card, fraction, spent_color};
 use crate::chrome::ChromeLayout;
-use crate::chrome::theme::{BAR_BORDER, DONE_GREEN, MINI_BAR};
+use crate::chrome::theme::{BAR_BORDER, MINI_BAR};
+use crate::views::usage::UsageLimit;
 
 const RADIUS: f32 = 12.5;
 const STROKE: f32 = 2.0;
@@ -28,7 +29,7 @@ pub fn meter_at(l: &ChromeLayout, logos: &[LogoId], at: (f32, f32)) -> Option<Lo
     })
 }
 
-fn ring(c: &mut dyn Canvas, (x, y): (f32, f32), used: Option<u32>, hot: bool) {
+fn ring(c: &mut dyn Canvas, (x, y): (f32, f32), limit: Option<&UsageLimit>, hot: bool) {
     let circle = RectF {
         x: x - RADIUS,
         y: y - RADIUS,
@@ -36,17 +37,17 @@ fn ring(c: &mut dyn Canvas, (x, y): (f32, f32), used: Option<u32>, hot: bool) {
         h: RADIUS * 2.0,
     };
     let track = if hot { MINI_BAR } else { BAR_BORDER };
-    if used.is_some_and(|v| v >= 1000) {
-        c.stroke_round_rect(circle, RADIUS, STROKE, DONE_GREEN);
+    if let Some(full) = limit.filter(|l| l.used_permille >= 1000) {
+        c.stroke_round_rect(circle, RADIUS, STROKE, spent_color(full));
         return;
     }
     c.stroke_round_rect(
         circle,
         RADIUS,
-        if used.is_some() { STROKE } else { 1.0 },
+        if limit.is_some() { STROKE } else { 1.0 },
         track,
     );
-    let Some(value) = used.filter(|v| *v > 0) else {
+    let Some(limit) = limit.filter(|l| l.used_permille > 0) else {
         return;
     };
     let point = |angle: f32| {
@@ -54,16 +55,12 @@ fn ring(c: &mut dyn Canvas, (x, y): (f32, f32), used: Option<u32>, hot: bool) {
         (x + RADIUS * sin, y - RADIUS * cos)
     };
     // Short overlapping chords approximate the native canvas arc at all three scales.
-    let end = TAU * fraction(value);
+    let end = TAU * fraction(limit.used_permille);
+    let color = spent_color(limit);
     let mut start = 0.0_f32;
     while start < end {
         let next = (start + TAU / 40.0).min(end);
-        c.line(
-            point((start - 0.025).max(0.0)),
-            point(next),
-            STROKE,
-            DONE_GREEN,
-        );
+        c.line(point((start - 0.025).max(0.0)), point(next), STROKE, color);
         start = next;
     }
 }
@@ -80,9 +77,9 @@ pub fn draw_meters(
     let Some(parts) = l.sidebar_parts else { return };
     for (index, &logo) in logos.iter().enumerate() {
         let hot = hover == Some(logo);
-        let used = meters.primary(logo, now).map(|w| w.used_permille);
-        if used.is_some() || hot || matches!(logo, LogoId::Claude | LogoId::OpenAi) {
-            ring(c, center(&parts, index), used, hot);
+        let limit = meters.primary(logo, now);
+        if limit.is_some() || hot || matches!(logo, LogoId::Claude | LogoId::OpenAi) {
+            ring(c, center(&parts, index), limit, hot);
         }
     }
     if let Some(logo) = hover

@@ -7,12 +7,22 @@ mod pane;
 #[cfg(test)]
 mod tests;
 
-use dolf_render::LogoId;
+use dolf_render::{Color, LogoId};
 
+use crate::chrome::theme::{DONE_GREEN, LIMIT_HIGH};
 use crate::views::usage::{UsageData, UsageLimit, UsageSource};
 pub(super) use draw::center;
 pub use draw::{draw_meters, meter_at};
 pub use pane::{PANE_HEIGHT, PANE_WIDTH, PaneUsage};
+
+/// The colour of what is spent of `limit`.
+fn spent_color(limit: &UsageLimit) -> Color {
+    if limit.is_high() {
+        LIMIT_HIGH
+    } else {
+        DONE_GREEN
+    }
+}
 
 /// A plan window, distinct from a model-specific limit.
 #[derive(Debug, Clone)]

@@ -86,14 +86,11 @@ pub enum ChromeHit {
     /// The close glyph of a tab.
     TabClose(usize),
     NewTab,
-    /// Right icons: agent usage, activity and the globe (disabled for now).
     Usage,
-    Activity,
-    Globe,
     Caption(CaptionButton),
     /// Sidebar controls.
     NewSession,
-    /// Disabled for now.
+    /// Chooses the folder of a new session.
     Folder,
     /// The search box: a press puts the caret in it.
     Search,

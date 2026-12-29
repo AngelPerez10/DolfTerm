@@ -1,4 +1,4 @@
-//! Drawing the title bar: sidebar button, tabs, new-tab button, right icons and caption buttons.
+//! Drawing the title bar: sidebar button, tabs, new-tab button, Agent usage and caption buttons.
 //!
 //! Tab titles are drawn trimmed with "…" to the width left for them and are never logged (S17).
 
@@ -9,11 +9,10 @@ use super::draw::{centered_square, glyph, hline, shell_caption, vline};
 use super::layout::close_shown;
 use super::theme::{
     ACCENT, AFTER_TOGGLE_X, BELL_DOT, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER,
-    CLOSE_HOVER, DISABLED, GLYPH_ADD, GLYPH_CHART, GLYPH_CLOSE, GLYPH_GLOBE, GLYPH_MAXIMIZE,
-    GLYPH_MINIMIZE, GLYPH_PULSE, GLYPH_RESTORE, GLYPH_SIDEBAR, HAIRLINE, ICON, ICON_RADIUS, LABEL,
-    PLUS_HOVER, RIGHT_GAP, SIDEBAR_W, SURFACE_1, SURFACE_2, SURFACE_3, TAB_ACTIVE,
-    TAB_CLOSE_RADIUS, TAB_HOVER, TAB_LOGO, TAB_LOGO_X, TAB_TITLE_X, TEXT, TITLE_BAR_H,
-    USAGE_ACTIVE_BG, USAGE_ACTIVE_GLYPH,
+    CLOSE_HOVER, GLYPH_ADD, GLYPH_CHART, GLYPH_CLOSE, GLYPH_MAXIMIZE, GLYPH_MINIMIZE,
+    GLYPH_RESTORE, GLYPH_SIDEBAR, HAIRLINE, ICON, ICON_RADIUS, LABEL, PLUS_HOVER, RIGHT_GAP,
+    SIDEBAR_W, SURFACE_1, SURFACE_2, SURFACE_3, TAB_ACTIVE, TAB_CLOSE_RADIUS, TAB_HOVER, TAB_LOGO,
+    TAB_LOGO_X, TAB_TITLE_X, TEXT, TITLE_BAR_H, USAGE_ACTIVE_BG, USAGE_ACTIVE_GLYPH,
 };
 use super::{ChromeHit, ChromeLayout, ChromeState, TabKind};
 
@@ -30,9 +29,7 @@ pub fn tab_label<'a>(title: &'a str, fallback: &'a str) -> &'a str {
 
 /// Draws the title bar of `l` in the state `s`.
 ///
-/// The Agent usage icon is enabled (highlighted while its view is active, filled on hover); the
-/// activity and globe icons are drawn disabled and never show a hover: they have no behaviour
-/// yet. A caption button shows its hover fill (and a brighter glyph) while it
+/// The Agent usage icon is highlighted while its view is active, and filled on hover. A caption button shows its hover fill (and a brighter glyph) while it
 /// is under the pointer; pressing does not change its look.
 pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
     c.fill_rect(l.title_bar, SURFACE_1);
@@ -70,7 +67,7 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
     }
     glyph(c, l.new_tab, GLYPH_ADD, TextStyle::GlyphLarge, ICON);
 
-    let usage = l.right_icons[0];
+    let usage = l.usage;
     let (fill, fg) = if s.usage_active {
         (Some(USAGE_ACTIVE_BG), USAGE_ACTIVE_GLYPH)
     } else if s.hover == Some(ChromeHit::Usage) {
@@ -82,15 +79,6 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
         c.fill_round_rect(usage, ICON_RADIUS, fill);
     }
     glyph(c, usage, GLYPH_CHART, TextStyle::GlyphLarge, fg);
-    // Separate the two unavailable tools from the live usage view.
-    let gap = l.right_icons[1].x - (usage.x + usage.w);
-    if gap >= 2.0 {
-        let x = usage.x + usage.w + (gap - 1.0) / 2.0;
-        vline(c, x, usage.y + 8.0, usage.y + usage.h - 8.0, SURFACE_3);
-    }
-    for (r, g) in l.right_icons[1..].iter().zip([GLYPH_PULSE, GLYPH_GLOBE]) {
-        glyph(c, *r, g, TextStyle::GlyphLarge, DISABLED);
-    }
 
     draw_caption_buttons(c, l, s);
 

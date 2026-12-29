@@ -1,14 +1,12 @@
 //! The tooltips of the window's buttons: their name and shortcut, once the pointer rests on one
-//! for [`DELAY`]. The `dolf-deadline` thread wakes the UI for it; with the pointer elsewhere, or
+//! for [`DELAY`]; and the limits of an agent, sooner. The `dolf-deadline` thread wakes the UI for it; with the pointer elsewhere, or
 //! the tooltip shown, nothing is pending.
 
 use std::time::{Duration, Instant};
 
 use dolf_render::{LogoId, RectF};
 use dolf_ui::chrome::sidebar::quota::meter_at;
-use dolf_ui::{
-    ChromeHit, ChromeNow, OnEnter, START, SearchHit, StatusFilter, chrome_name, search_name,
-};
+use dolf_ui::{ChromeHit, ChromeNow, OnEnter, START, SearchHit, chrome_name, search_name};
 use dolf_window::CaptionButton;
 
 use super::Terminal;
@@ -16,6 +14,9 @@ use super::tabs::Tab;
 
 /// How long the pointer rests on a button before its tooltip shows.
 const DELAY: Duration = Duration::from_millis(500);
+/// The limits of an agent are what the user goes to its logo for: only a pointer that crosses it
+/// on its way does not open them.
+const METER_DELAY: Duration = Duration::from_millis(80);
 
 /// A button with a tooltip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +27,16 @@ pub(crate) enum TipTarget {
     Search(SearchHit),
     /// The button of New session that starts the agent.
     Send,
+}
+
+impl TipTarget {
+    fn is_meter(self) -> bool {
+        matches!(self, TipTarget::Meter(_))
+    }
+
+    fn delay(self) -> Duration {
+        if self.is_meter() { METER_DELAY } else { DELAY }
+    }
 }
 
 /// The button under the pointer and its tooltip.
@@ -41,7 +52,8 @@ pub(crate) struct Tooltip {
 
 impl Tooltip {
     /// The pointer moved to `at`, over `target`: another target starts the wait again, and so
-    /// does a move while it is pending. `true` if a tooltip that was shown goes.
+    /// does a move while the name of a button is pending. From the limits of an agent to those
+    /// of the next one there is no wait. `true` if what is shown changes.
     pub(crate) fn on_move(
         &mut self,
         target: Option<TipTarget>,
@@ -50,20 +62,21 @@ impl Tooltip {
     ) -> bool {
         if target == self.target {
             // Windows repeats the last move when what is under the pointer changes.
-            if at != self.at && self.due.is_some() {
+            if at != self.at && self.due.is_some() && !target.is_some_and(TipTarget::is_meter) {
                 self.due = Some(now + DELAY);
             }
             self.at = at;
             return false;
         }
-        let gone = self.shown;
+        let was_shown = self.shown;
+        let next = self.meter().is_some() && target.is_some_and(TipTarget::is_meter);
         *self = Tooltip {
             target,
             at,
-            due: target.map(|_| now + DELAY),
-            shown: false,
+            due: target.filter(|_| !next).map(|t| now + t.delay()),
+            shown: next,
         };
-        gone
+        was_shown
     }
 
     /// A press, a key or the wheel: no tooltip until the pointer goes to another button. `true`
@@ -114,7 +127,7 @@ pub(crate) struct Tip {
     /// The button.
     pub(crate) anchor: RectF,
     pub(crate) name: &'static str,
-    /// Its shortcut, or why it does nothing yet.
+    /// Its shortcut.
     pub(crate) detail: Option<&'static str>,
 }
 
@@ -123,18 +136,14 @@ pub(crate) struct Tip {
 fn has_tooltip(hit: ChromeHit) -> bool {
     !matches!(
         hit,
-        ChromeHit::Caption(CaptionButton::Maximize)
-            | ChromeHit::Status(StatusFilter::All | StatusFilter::Working)
-            | ChromeHit::NewSession
+        ChromeHit::Caption(CaptionButton::Maximize) | ChromeHit::Status(_) | ChromeHit::NewSession
     )
 }
 
 impl Terminal {
     /// The pointer moved to `at`, over `target`; only a focused window shows tooltips.
     pub(super) fn tooltip_move(&mut self, target: Option<TipTarget>, at: (i32, i32)) {
-        let target = target.filter(|t| {
-            self.focused && (matches!(t, TipTarget::Meter(_)) || self.tip_of(*t).is_some())
-        });
+        let target = target.filter(|t| self.focused && (t.is_meter() || self.tip_of(*t).is_some()));
         self.needs_frame |= self.tooltip.on_move(target, at, Instant::now());
     }
 
@@ -211,6 +220,8 @@ impl Terminal {
 
 #[cfg(test)]
 mod tests {
+    use dolf_ui::StatusFilter;
+
     use super::*;
 
     const PLUS: Option<TipTarget> = Some(TipTarget::Chrome(ChromeHit::NewTab));
@@ -222,7 +233,15 @@ mod tests {
         let now = Instant::now();
         t.on_move(Some(TipTarget::Meter(LogoId::Claude)), (30, 250), now);
         assert_eq!(t.meter(), None);
-        assert!(t.on_clock(now + DELAY));
+        // It is quick, and moving on the logo does not put it off.
+        t.on_move(
+            Some(TipTarget::Meter(LogoId::Claude)),
+            (31, 252),
+            now + METER_DELAY / 2,
+        );
+        assert_eq!(t.due(), Some(now + METER_DELAY));
+        assert!(!t.on_clock(now + METER_DELAY / 2));
+        assert!(t.on_clock(now + METER_DELAY));
         assert_eq!(t.meter(), Some(LogoId::Claude));
         assert_eq!(t.due(), None);
         assert!(t.on_move(
@@ -230,9 +249,18 @@ mod tests {
             (63, 250),
             now + DELAY
         ));
-        assert_eq!(t.meter(), None);
-        assert!(t.on_clock(now + DELAY * 2));
-        assert_eq!(t.meter(), Some(LogoId::OpenAi));
+        assert_eq!(
+            t.meter(),
+            Some(LogoId::OpenAi),
+            "no wait between two agents"
+        );
+        assert_eq!(t.due(), None);
+        // A button after it waits as always.
+        let later = now + DELAY;
+        assert!(t.on_move(PLUS, (90, 20), later) && t.shown().is_none());
+        assert_eq!(t.due(), Some(later + DELAY));
+        t.on_move(Some(TipTarget::Meter(LogoId::OpenAi)), (63, 250), later);
+        assert!(t.on_clock(later + METER_DELAY));
         assert!(t.leave(false));
         assert_eq!(t.meter(), None);
         assert_eq!(t.due(), None);
@@ -300,11 +328,12 @@ mod tests {
         for hit in [
             ChromeHit::Caption(CaptionButton::Maximize),
             ChromeHit::Status(StatusFilter::All),
+            ChromeHit::Status(StatusFilter::Waiting),
         ] {
             assert!(chrome_name(hit, ChromeNow::default()).is_some());
             assert!(!has_tooltip(hit));
         }
-        assert!(has_tooltip(ChromeHit::Status(StatusFilter::Waiting)));
+        assert!(has_tooltip(ChromeHit::Folder));
         assert!(has_tooltip(ChromeHit::NewTab));
     }
 }

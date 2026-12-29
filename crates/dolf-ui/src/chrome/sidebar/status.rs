@@ -42,8 +42,18 @@ pub(in crate::chrome) fn draw_badge(
         w: STATUS,
         h: STATUS,
     };
+    draw_mark(c, area, status, fill);
+}
+
+/// The mark of `status` in the square `area`, over `fill`.
+pub(in crate::chrome) fn draw_mark(
+    c: &mut dyn Canvas,
+    area: RectF,
+    status: RowStatus,
+    fill: Color,
+) {
     match status {
-        RowStatus::None => {}
+        RowStatus::None | RowStatus::Waiting => {}
         RowStatus::Working { phase } => draw_spinner(c, area, phase, fill),
         RowStatus::Done => draw_done_dot(c, area, fill),
     }
@@ -53,7 +63,7 @@ pub(in crate::chrome) fn draw_badge(
 /// hides the logo behind it: [`SPINNER_DOTS`] dots on a circle, clockwise from the top. The dot
 /// `phase` is lit, the one before it fades, the rest are dim (the canvas has no alpha, so the
 /// trail is three solid colours).
-pub(in crate::chrome) fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8, fill: Color) {
+fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8, fill: Color) {
     let lit = phase % SPINNER_DOTS;
     let trail = (lit + SPINNER_DOTS - 1) % SPINNER_DOTS;
     let (cx, cy) = (sq.x + sq.w / 2.0, sq.y + sq.h / 2.0);

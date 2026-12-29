@@ -5,7 +5,7 @@ use std::time::Duration;
 use dolf_render::{LogoId, RectF, TextStyle};
 
 use super::super::recorder::{Op, RecordingCanvas};
-use super::super::theme::{HAIRLINE, MUTED_LABEL, SESSION_ACTIVE, SURFACE_2, TAB_HOVER};
+use super::super::theme::{HAIRLINE, SESSION_ACTIVE, TAB_HOVER};
 use super::super::{ChromeHit, ChromeLayout, ChromeState, StatusFilter, TabKind, TabView};
 use super::rows::{ListItem, list_items};
 use super::*;
@@ -250,7 +250,7 @@ fn session_row_hit_returns_its_tab() {
     );
     assert_eq!(l.hit(&s, center(parts.folder)), Some(ChromeHit::Folder));
     assert_eq!(l.hit(&s, center(parts.search)), Some(ChromeHit::Search));
-    // The middle segment is Waiting: disabled, but its tooltip says why.
+    // The middle segment is Waiting.
     assert_eq!(
         l.hit(&s, center(parts.segments)),
         Some(ChromeHit::Status(StatusFilter::Waiting))
@@ -263,34 +263,19 @@ fn session_row_hit_returns_its_tab() {
 }
 
 #[test]
-fn disabled_controls_do_not_hover() {
+fn every_control_reacts_to_the_pointer() {
     let mut s = state(&["dev"], 0);
-    let (l, plain) = draw(&s);
-    for hit in [ChromeHit::Folder, ChromeHit::Status(StatusFilter::Waiting)] {
+    let (_, plain) = draw(&s);
+    for hit in [
+        ChromeHit::NewSession,
+        ChromeHit::Folder,
+        ChromeHit::Status(StatusFilter::Waiting),
+    ] {
         s.hover = Some(hit);
         let (_, hot) = draw(&s);
-        assert_eq!(plain.ops, hot.ops);
+        assert_ne!(plain.ops, hot.ops, "{hit:?}");
     }
-    let parts = l.sidebar_parts.expect("parts");
-    // The enabled button does react to the pointer.
-    s.hover = Some(ChromeHit::NewSession);
-    let (_, hot) = draw(&s);
-    assert_ne!(plain.ops, hot.ops);
-    // Disabled text and icons use the disabled colour.
-    for t in ["Waiting", "Archived"] {
-        assert!(
-            plain
-                .texts_of(t)
-                .all(|op| matches!(op, Op::Text { c, .. } if *c == MUTED_LABEL)),
-            "{t}"
-        );
-        assert!(plain.has_text(t), "{t}");
-    }
-    assert!(
-        plain
-            .fills()
-            .any(|(r, c)| r == parts.folder && c == SURFACE_2)
-    );
+    assert!(!plain.has_text("Archived"));
 }
 
 #[test]
@@ -333,7 +318,7 @@ fn sidebar_matches_the_prototype_measures() {
         }
     );
     assert!(near(p.search.h, 36.0) && near(p.segments.h, 36.0));
-    assert!(near(p.footer_y, 800.0 - 84.0));
+    assert!(near(p.footer_y, 800.0 - 42.0));
     assert!(c.has_text("Ctrl+Shift+T") && c.has_text("New session") && c.has_text("All"));
     // The footer hairline and the two agent logos at 16 DIP with stride 33.
     assert!(c.ops.iter().any(|op| matches!(op,

@@ -2,8 +2,8 @@
 
 use dolf_window::CaptionButton;
 
+use super::ChromeHit;
 use super::filter::label;
-use super::{ChromeHit, StatusFilter};
 
 /// What the name of a button depends on.
 #[derive(Debug, Clone, Copy, Default)]
@@ -15,11 +15,9 @@ pub struct ChromeNow {
     pub single_pane: bool,
 }
 
-/// The name of a button of the chrome and its shortcut, or why it does nothing yet; `None` for
-/// what is not one of them.
+/// The name of a button of the chrome and its shortcut; `None` for what is not one of them.
 #[must_use]
 pub fn chrome_name(hit: ChromeHit, now: ChromeNow) -> Option<(&'static str, Option<&'static str>)> {
-    const LATER: Option<&str> = Some("Not available yet");
     Some(match hit {
         ChromeHit::SidebarToggle if now.sidebar_open => ("Hide sidebar", None),
         ChromeHit::SidebarToggle => ("Show sidebar", None),
@@ -29,13 +27,8 @@ pub fn chrome_name(hit: ChromeHit, now: ChromeNow) -> Option<(&'static str, Opti
             ("Close tab", shortcut.then_some("Ctrl+Shift+W"))
         }
         ChromeHit::Usage => ("Agent usage", None),
-        ChromeHit::Activity => ("Activity", LATER),
-        ChromeHit::Globe => ("To be defined", LATER),
-        ChromeHit::Folder => ("Choose folder", LATER),
-        ChromeHit::Status(status) => {
-            let later = status == StatusFilter::Waiting;
-            (label(status), later.then_some("Available in Phase 4"))
-        }
+        ChromeHit::Folder => ("New session in a folder", None),
+        ChromeHit::Status(status) => (label(status), None),
         ChromeHit::Caption(CaptionButton::Minimize) => ("Minimize", None),
         ChromeHit::Caption(CaptionButton::Maximize) if now.maximized => ("Restore", None),
         ChromeHit::Caption(CaptionButton::Maximize) => ("Maximize", None),

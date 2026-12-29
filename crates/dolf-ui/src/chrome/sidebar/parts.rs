@@ -25,13 +25,10 @@ pub const FIELD_H: f32 = 36.0;
 pub const CONTROL_GAP: f32 = 8.0;
 
 /// Distance from the bottom of the sidebar to the footer hairline.
-pub const FOOTER_H: f32 = 84.0;
+pub const FOOTER_H: f32 = 42.0;
 
 /// Distance between the left edges of two footer logos.
 pub const AGENT_STRIDE: f32 = 33.0;
-
-/// Distance from the bottom of the sidebar to the centre of the `Archived` line.
-pub const ARCHIVED_FROM_BOTTOM: f32 = 22.0;
 
 /// Space between the list and the footer hairline.
 const LIST_BOTTOM_GAP: f32 = 8.0;
@@ -40,7 +37,6 @@ const LIST_BOTTOM_GAP: f32 = 8.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SidebarParts {
     pub new_session: RectF,
-    /// Disabled until 3.4.
     pub folder: RectF,
     pub search: RectF,
     /// All / Waiting / Working.
@@ -49,8 +45,6 @@ pub struct SidebarParts {
     pub list: RectF,
     /// Row `y` of the footer hairline.
     pub footer_y: f32,
-    /// Row `y` of the centre of the `Archived` line.
-    pub archived_y: f32,
 }
 
 impl SidebarParts {
@@ -98,13 +92,12 @@ impl SidebarParts {
                 h: (footer_y - LIST_BOTTOM_GAP - list_y).max(0.0),
             },
             footer_y,
-            archived_y: sb.y + sb.h - ARCHIVED_FROM_BOTTOM,
         }
     }
 }
 
 /// The sidebar element under `p`: a button or a session row; `None` elsewhere, including the
-/// footer and the group headers. The folder button and Waiting answer, but do nothing yet.
+/// footer and the group headers.
 pub(in crate::chrome) fn hit(
     l: &ChromeLayout,
     s: &ChromeState,

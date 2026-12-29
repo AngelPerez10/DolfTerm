@@ -2,8 +2,8 @@
 
 use dolf_render::{Align, Canvas, LogoId, RectF, TextStyle};
 
-use super::{Meters, fraction, label, percentage};
-use crate::chrome::theme::{BAR_BORDER, BG, DONE_GREEN, LABEL, TEXT, TEXT_SECONDARY};
+use super::{Meters, fraction, label, percentage, spent_color};
+use crate::chrome::theme::{BAR_BORDER, BG, LABEL, TEXT, TEXT_SECONDARY};
 use crate::views::usage::{UsageLimit, format_tokens};
 
 /// Reserved in whole device pixels by the pane layout.
@@ -74,7 +74,7 @@ fn limit(c: &mut dyn Canvas, r: RectF, q: &UsageLimit) {
         c.fill_round_rect(rail, 2.0, BAR_BORDER);
         if q.used_permille > 0 {
             let w = (width * fraction(q.used_permille)).max(1.0);
-            c.fill_round_rect(RectF { w, ..rail }, (w / 2.0).min(2.0), DONE_GREEN);
+            c.fill_round_rect(RectF { w, ..rail }, (w / 2.0).min(2.0), spent_color(q));
         }
         end -= width + 10.0;
     }

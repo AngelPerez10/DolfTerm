@@ -45,6 +45,8 @@ pub(crate) enum Activity {
     Working,
     /// The agent stopped; shown until the user looks at the tab.
     Done,
+    /// The user looked, and the agent has not been put to work since.
+    Waiting,
 }
 
 /// What the user did to a session. Every kind opens the echo window; only [`InputKind::Key`]
@@ -66,7 +68,7 @@ pub(crate) struct AgentTrack {
     /// The agent detected in the session, as an index in [`AGENTS`].
     agent: Option<usize>,
     turn: turn::Turn,
-    /// Working or Done; None is Idle.
+    /// None is Idle.
     activity: Option<Activity>,
     /// An `OSC 9;4` arrived during this run of the agent: from then on only it decides.
     latched: bool,
@@ -213,7 +215,7 @@ impl AgentTrack {
 
     fn clear_done(&mut self) {
         if self.activity == Some(Activity::Done) {
-            self.activity = None;
+            self.activity = Some(Activity::Waiting);
         }
     }
 }

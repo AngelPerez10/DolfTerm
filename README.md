@@ -241,7 +241,6 @@ La terminal, las vistas, los agentes, la barra del proyecto y el instalador ya f
 
 - [ ] Firmar el ejecutable y el instalador
 - [ ] Probar el instalador en un equipo limpio
-- [ ] *Waiting*, actividad, el globo y la carpeta: se ven en la interfaz, pero aún no hacen nada
 - [ ] Probar con el Narrador y NVDA el texto de la terminal, que ya se expone
 - [x] Auditoría de la fase 3
 - [x] Compatibilidad con vim, nano, less, Python, Node y git

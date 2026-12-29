@@ -197,7 +197,7 @@ pub(super) fn pick_folder_in_view(app: &Dolfterm, hwnd: isize, folder: &std::pat
 #[cfg(debug_assertions)]
 const DUMP_ROWS: u32 = 5;
 
-/// The sidebar rows now, one `tab=<i> logo=<idx|terminal> status=<idle|working|done>
+/// The sidebar rows now, one `tab=<i> logo=<idx|terminal> status=<idle|working|done|waiting>
 /// pane=<id> focused=<0|1> cols=<n> rows=<n> rect=<x>,<y>,<w>,<h>` each.
 #[cfg(debug_assertions)]
 pub(super) fn rows(app: &Dolfterm, hwnd: isize) -> Option<Vec<String>> {

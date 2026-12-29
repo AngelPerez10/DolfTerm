@@ -61,15 +61,36 @@ fn the_text_is_looked_for_in_the_title_the_agent_and_the_folder() {
     assert_eq!(tabs("nothing"), [] as [usize; 0]);
 }
 
+fn counts(all: usize, waiting: usize, working: usize) -> StatusCounts {
+    StatusCounts {
+        all,
+        waiting,
+        working,
+    }
+}
+
+/// An agent that stopped waits for the user, also after they saw that it did.
+#[test]
+fn waiting_leaves_the_agents_that_stopped() {
+    let mut all = rows();
+    all.push(row(4, "Seen", LogoId::Claude, "Web", RowStatus::Waiting));
+    let view = RowFilter::new("", StatusFilter::Waiting).apply(&mut all);
+    let tabs: Vec<_> = all.iter().map(|r| r.tab).collect();
+    assert_eq!(tabs, [2, 4], "neither working nor without a task");
+    assert_eq!((view.counts, view.hidden), (counts(5, 2, 2), 3));
+    let shows = RowFilter::new("", StatusFilter::Waiting);
+    assert!(!shows.shows_working("Fix", LogoId::Claude, "DolfTerm"));
+}
+
 #[test]
 fn working_leaves_the_working_sessions_and_the_counts_follow_the_text() {
     let (tabs, view) = left("", StatusFilter::Working);
     assert_eq!(tabs, [0, 3]);
-    assert_eq!(view.counts, StatusCounts { all: 4, working: 2 });
+    assert_eq!(view.counts, counts(4, 1, 2));
     assert_eq!((view.selected, view.hidden), (StatusFilter::Working, 2));
     let (tabs, view) = left("web", StatusFilter::Working);
     assert_eq!(tabs, [3]);
-    assert_eq!(view.counts, StatusCounts { all: 2, working: 1 });
+    assert_eq!(view.counts, counts(2, 1, 1));
     assert_eq!(view.hidden, 3);
     let (tabs, view) = left("web", StatusFilter::All);
     assert_eq!(tabs, [2, 3]);
@@ -125,17 +146,17 @@ fn drawn(text: &str, status: StatusFilter, focused: bool) -> (ChromeState, Recor
 }
 
 #[test]
-fn the_control_shows_the_counts_and_waiting_none() {
+fn the_control_shows_the_counts() {
     let (_, c) = drawn("", StatusFilter::All, false);
     assert!(c.has_text("4") && c.has_text("2"));
     for label in ["All", "Waiting", "Working"] {
         assert!(c.has_text(label), "{label}");
     }
-    let waiting = c.texts_of("Waiting").next().expect("Waiting");
-    assert!(matches!(waiting, Op::Text { c, style: TextStyle::Small, .. } if *c == MUTED_LABEL));
-    let working = c.texts_of("Working").next().expect("Working");
-    assert!(matches!(working, Op::Text { c, style: TextStyle::Body, .. } if *c == LABEL));
-    // Nothing is counted when no session is working.
+    for label in ["Waiting", "Working"] {
+        let op = c.texts_of(label).next().expect(label);
+        assert!(matches!(op, Op::Text { c, style: TextStyle::Body, .. } if *c == LABEL));
+    }
+    // Nothing is counted when no session is in that state.
     let (_, c) = drawn("cargo", StatusFilter::All, false);
     assert!(c.has_text("1") && !c.has_text("0"));
 }

@@ -43,6 +43,8 @@ pub(crate) enum Action {
     Close(usize),
     /// `+` or New session: the New session view (E9).
     NewTab,
+    /// The folder button: New session in the folder that the user picks.
+    ChooseFolder,
     /// The title bar's chart icon: the Agent usage tab (spec §6.3).
     Usage,
     ToggleSidebar,
@@ -72,19 +74,11 @@ impl Held {
     }
 }
 
-/// `hit` as a hover: the disabled targets and the caption buttons (the window reports those)
+/// `hit` as a hover: the search box and the caption buttons (the window reports those)
 /// count as nothing.
 pub(super) fn as_hover(hit: Option<ChromeHit>) -> Option<ChromeHit> {
     match hit {
-        Some(
-            ChromeHit::Activity
-            | ChromeHit::Globe
-            | ChromeHit::Folder
-            | ChromeHit::Search
-            | ChromeHit::Status(StatusFilter::Waiting)
-            | ChromeHit::Caption(_),
-        )
-        | None => None,
+        Some(ChromeHit::Search | ChromeHit::Caption(_)) | None => None,
         Some(hit) => Some(hit),
     }
 }
@@ -103,9 +97,8 @@ pub(in crate::app) fn action(hit: ChromeHit, button: MouseButton) -> Option<Acti
         (MouseButton::Left, ChromeHit::NewTab | ChromeHit::NewSession) => Some(Action::NewTab),
         (MouseButton::Left, ChromeHit::SidebarToggle) => Some(Action::ToggleSidebar),
         (MouseButton::Left, ChromeHit::Usage) => Some(Action::Usage),
-        (MouseButton::Left, ChromeHit::Status(status)) if status != StatusFilter::Waiting => {
-            Some(Action::Filter(status))
-        }
+        (MouseButton::Left, ChromeHit::Status(status)) => Some(Action::Filter(status)),
+        (MouseButton::Left, ChromeHit::Folder) => Some(Action::ChooseFolder),
         _ => None,
     }
 }

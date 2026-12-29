@@ -1,7 +1,9 @@
+use dolf_render::RectF;
+
 use super::*;
 use crate::chrome::ChromeLayout;
 use crate::chrome::recorder::{Op, RecordingCanvas};
-use crate::chrome::theme::{DONE_GREEN, INPUT_BAR, OUTPUT_BAR, TOOLTIP_BG};
+use crate::chrome::theme::{DONE_GREEN, INPUT_BAR, LIMIT_HIGH, OUTPUT_BAR, TOOLTIP_BG};
 use crate::views::usage::fixture;
 
 fn demo(data: &UsageData) -> Meters {
@@ -39,6 +41,47 @@ fn ring_shows_the_most_used_unexpired_plan_window() {
         ),
         "122.5%"
     );
+}
+
+/// The same rule for the ring, the card and the strip.
+#[test]
+fn what_is_spent_turns_orange_at_90_percent() {
+    let mut data = fixture();
+    data.limits.truncate(1);
+    data.limits[0].agent = 0;
+    for (permille, color) in [(899, DONE_GREEN), (900, LIMIT_HIGH), (1000, LIMIT_HIGH)] {
+        data.limits[0].used_permille = permille;
+        let m = demo(&data);
+        let l = ChromeLayout::compute((900.0, 640.0), 1, true);
+        let mut c = RecordingCanvas::new(1.0);
+        draw_meters(&mut c, &l, &LOGOS[..1], &m, Some(LogoId::Claude), 0);
+        let strip = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 700.0,
+            h: 34.0,
+        };
+        let mut pane = RecordingCanvas::new(1.0);
+        PaneUsage::Agent(LogoId::Claude).draw(&mut pane, strip, &m, 0);
+        let other = if color == LIMIT_HIGH {
+            DONE_GREEN
+        } else {
+            LIMIT_HIGH
+        };
+        let uses = |c: &RecordingCanvas, want| {
+            c.ops.iter().any(|op| match op {
+                Op::Line { c, .. }
+                | Op::FillRoundRect { c, .. }
+                | Op::StrokeRoundRect { c, .. }
+                | Op::Text { c, .. } => *c == want,
+                _ => false,
+            })
+        };
+        for (place, drawn) in [("card and ring", &c), ("strip", &pane)] {
+            assert!(uses(drawn, color), "{place} at {permille}");
+            assert!(!uses(drawn, other), "{place} at {permille}");
+        }
+    }
 }
 
 #[test]

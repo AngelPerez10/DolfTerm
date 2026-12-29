@@ -77,7 +77,7 @@ fn chrome_centre(target: Target, tabs: usize, button: Button) -> Result<(i32, i3
     let layout = dolf_ui::chrome::ChromeLayout::compute(client_dip, tabs, true);
     let r = match button {
         Button::NewTab => layout.new_tab,
-        Button::Usage => layout.right_icons[0],
+        Button::Usage => layout.usage,
     };
     #[allow(clippy::cast_possible_truncation)] // pixel coordinates
     let px = |v: f32| (v * scale).round() as i32;

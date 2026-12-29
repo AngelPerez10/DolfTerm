@@ -1,5 +1,6 @@
 //! Opening terminals from the UI thread, and placing each session when it is ready.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use dolf_session::SessionState;
@@ -66,12 +67,39 @@ impl Terminal {
     /// view at the end and activates it; its branch is read on a thread of its own. With
     /// [`MAX_TABS`] open it does nothing.
     pub(in crate::app) fn open_new_session(&mut self, window: &Window) -> Control {
+        let folder = self.first_folder();
+        self.open_new_session_in(window, folder)
+    }
+
+    /// The folder button of the sidebar: the picker (modal, S22) and New session in what it
+    /// gives. Nothing is opened if the user cancels it. The path is never logged.
+    pub(in crate::app) fn open_session_in_folder(&mut self, window: &Window) -> Control {
+        let current = self.first_folder();
+        let initial = views::is_drive_path(&current).then_some(current.as_path());
+        match self.host.pick_folder(window, initial) {
+            Some(folder) if views::acceptable_folder(&folder) => {
+                self.open_new_session_in(window, folder)
+            }
+            picked => {
+                if picked.is_some() {
+                    debug!("picked folder refused: not a valid drive-letter folder");
+                }
+                self.pending_frame()
+            }
+        }
+    }
+
+    /// The folder a New session starts in.
+    fn first_folder(&self) -> PathBuf {
         // Without the file system: a check on the UI thread could block on a network path. The
         // shell's start checks the folder again (`shell::launch_directory`).
         let configured = self.config.starting_directory.clone();
-        let folder = views::initial_folder(&self.tabs, self.last_shell_tab, || {
+        views::initial_folder(&self.tabs, self.last_shell_tab, || {
             configured.or_else(dolf_platform::paths::home_dir)
-        });
+        })
+    }
+
+    fn open_new_session_in(&mut self, window: &Window, folder: PathBuf) -> Control {
         let mut view = NewSessionState::new(folder);
         view.selected_agent = views::agent_index(self.state.last_agent.as_deref());
         let Some(id) = self.tabs.new_view(TabContent::NewSession(view)) else {

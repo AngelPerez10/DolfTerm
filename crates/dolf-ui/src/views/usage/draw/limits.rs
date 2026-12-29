@@ -85,7 +85,7 @@ fn draw_limit(c: &mut Clip<'_>, line: &Line<'_>, name_w: f32) {
     );
     let bar = rect(name_x + name_w + 8.0, row.y, room - name_w - 8.0, row.h);
     if bar.w >= MIN_BAR_W {
-        let color = if limit.used_permille >= 900 {
+        let color = if limit.is_high() {
             LIMIT_HIGH
         } else {
             AGENT_BAR

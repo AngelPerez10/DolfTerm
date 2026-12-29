@@ -45,6 +45,14 @@ pub struct UsageLimit {
     pub resets: String,
 }
 
+impl UsageLimit {
+    /// Whether little is left: 90 % or more is spent. Every bar and ring warns from there.
+    #[must_use]
+    pub fn is_high(&self) -> bool {
+        self.used_permille >= 900
+    }
+}
+
 /// Activity of one agent with one model during one hour of one day.
 ///
 /// A record whose `weekday` is above 6, `hour` above 23 or `agent`/`model` outside the lists of

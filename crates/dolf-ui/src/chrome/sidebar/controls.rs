@@ -2,14 +2,12 @@
 
 use dolf_render::{Align, Canvas, RectF, TextStyle};
 
-use super::PAD;
 use super::list::{LOGO, ROW_TITLE_GAP, ROW_TITLE_X};
 use super::parts::SidebarParts;
 use crate::chrome::ChromeState;
 use crate::chrome::draw::{glyph, hline};
 use crate::chrome::theme::{
-    DISABLED, GLYPH_EDIT, GLYPH_FOLDER, HAIRLINE, LABEL, MUTED_LABEL, SESSION_ACTIVE, SESSION_META,
-    SURFACE_2, TEXT,
+    GLYPH_EDIT, GLYPH_FOLDER, HAIRLINE, LABEL, SESSION_ACTIVE, SESSION_META, SURFACE_2, TEXT,
 };
 
 /// Corner radius of the buttons, the search box and the segmented control.
@@ -68,15 +66,14 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
     );
 }
 
-pub(super) fn draw_folder_button(c: &mut dyn Canvas, r: RectF) {
-    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_2);
-    glyph(c, r, GLYPH_FOLDER, TextStyle::GlyphLarge, DISABLED);
+pub(super) fn draw_folder_button(c: &mut dyn Canvas, r: RectF, hot: bool) {
+    let fill = if hot { SESSION_ACTIVE } else { SURFACE_2 };
+    c.fill_round_rect(r, CONTROL_RADIUS, fill);
+    glyph(c, r, GLYPH_FOLDER, TextStyle::GlyphLarge, LABEL);
 }
 
 pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s: &ChromeState) {
-    let x = sb.x + PAD;
     hline(c, sb.x, sb.x + sb.w, parts.footer_y, HAIRLINE);
-    hline(c, sb.x, sb.x + sb.w, parts.footer_y + 42.0, HAIRLINE);
     for (k, &id) in s.sidebar.agents.iter().enumerate() {
         let (cx, cy) = super::quota::center(parts, k);
         c.logo(
@@ -89,40 +86,4 @@ pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s
             },
         );
     }
-    let y = parts.archived_y;
-    c.stroke_round_rect(
-        RectF {
-            x: x + 12.5,
-            y: y - 6.5,
-            w: 15.0,
-            h: 4.0,
-        },
-        1.0,
-        1.0,
-        DISABLED,
-    );
-    c.stroke_round_rect(
-        RectF {
-            x: x + 14.0,
-            y: y - 2.5,
-            w: 12.0,
-            h: 9.0,
-        },
-        1.0,
-        1.0,
-        DISABLED,
-    );
-    hline(c, x + 18.0, x + 22.0, y + 0.5, DISABLED);
-    c.text(
-        RectF {
-            x: x + ROW_TITLE_X,
-            y: y - 10.0,
-            w: (parts.list.w - ROW_TITLE_X - 6.0).max(0.0),
-            h: 20.0,
-        },
-        "Archived",
-        TextStyle::Small,
-        MUTED_LABEL,
-        Align::Start,
-    );
 }

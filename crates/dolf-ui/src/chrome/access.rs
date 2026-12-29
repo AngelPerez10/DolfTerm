@@ -53,8 +53,6 @@ impl AccessTree {
         for (tag, hit) in [
             ("new-tab", ChromeHit::NewTab),
             ("usage", ChromeHit::Usage),
-            ("activity", ChromeHit::Activity),
-            ("globe", ChromeHit::Globe),
             ("minimize", ChromeHit::Caption(CaptionButton::Minimize)),
             ("maximize", ChromeHit::Caption(CaptionButton::Maximize)),
             ("close", ChromeHit::Caption(CaptionButton::Close)),
@@ -96,7 +94,6 @@ impl AccessTree {
         let item = Item::new(AccessRole::Button, tag, name, rect)
             .key(key)
             .help(help)
-            .enabled(does_something(hit))
             .press(AccessTarget::Chrome(hit));
         self.add(Some(parent), item);
     }
@@ -162,15 +159,12 @@ impl AccessTree {
             (StatusFilter::Working, "status-working"),
         ] {
             let hit = ChromeHit::Status(status);
-            let help = chrome_name(hit, ChromeNow::default()).and_then(|(_, help)| help);
             let name = match view.counts.of(status) {
                 0 => filter::label(status).to_owned(),
                 n => format!("{} {n}", filter::label(status)),
             };
             let place = filter::status_rect(rect, status).unwrap_or_default();
             let item = Item::new(AccessRole::Radio, tag, &name, place)
-                .help(help)
-                .enabled(does_something(hit))
                 .on(AccessTarget::Chrome(hit))
                 .choice(status == view.selected);
             self.add(Some(group), item);
@@ -238,17 +232,6 @@ impl AccessTree {
             .choice(is_active(s, view));
         self.add(Some(folder), item);
     }
-}
-
-/// Whether a click on `hit` does something already.
-fn does_something(hit: ChromeHit) -> bool {
-    !matches!(
-        hit,
-        ChromeHit::Activity
-            | ChromeHit::Globe
-            | ChromeHit::Folder
-            | ChromeHit::Status(StatusFilter::Waiting)
-    )
 }
 
 /// The smallest rectangle around both.

@@ -7,17 +7,16 @@
 //! - with the sidebar open, the `DolfTerm` label at x 52 and a separator at `SIDEBAR_W`; the
 //!   tabs start after it, at `SIDEBAR_W + 1`. With the sidebar closed they start at x 52;
 //! - the tabs, each followed by a 1 DIP separator, then the new-tab button;
-//! - free space (it drags the window), then the three right icons, 8 DIP of free space, and the
-//!   three caption buttons against the right edge.
+//! - free space (it drags the window), then Agent usage, 8 DIP of free space, and the three
+//!   caption buttons against the right edge.
 
 use dolf_render::RectF;
 use dolf_window::{CaptionButton, ChromeRegions, RectPx};
 
 use super::sidebar::{self, SidebarParts};
 use super::theme::{
-    AFTER_TOGGLE_X, CAPTION_BTN_W, PLUS_W, PROJECT_BAR_H, RIGHT_GAP, RIGHT_ICON, RIGHT_ICON_STRIDE,
-    SEPARATOR_W, SIDEBAR_TOGGLE_X, SIDEBAR_W, TAB_CLOSE, TAB_CLOSE_PAD, TAB_MAX_W, TAB_MIN_W,
-    TITLE_BAR_H,
+    AFTER_TOGGLE_X, CAPTION_BTN_W, PLUS_W, PROJECT_BAR_H, RIGHT_GAP, RIGHT_ICON, SEPARATOR_W,
+    SIDEBAR_TOGGLE_X, SIDEBAR_W, TAB_CLOSE, TAB_CLOSE_PAD, TAB_MAX_W, TAB_MIN_W, TITLE_BAR_H,
 };
 use super::{ChromeHit, ChromeState, filter};
 
@@ -27,9 +26,6 @@ const CAPTION_BUTTONS: [CaptionButton; 3] = [
     CaptionButton::Maximize,
     CaptionButton::Close,
 ];
-
-/// The right icons, left to right, as in [`ChromeLayout::right_icons`].
-const RIGHT_ICONS: [ChromeHit; 3] = [ChromeHit::Usage, ChromeHit::Activity, ChromeHit::Globe];
 
 /// The chrome placed in a client area, in DIPs.
 ///
@@ -62,8 +58,8 @@ pub struct ChromeLayout {
     /// The close square of each visible tab slot.
     pub tab_close: Vec<RectF>,
     pub new_tab: RectF,
-    /// Usage, activity and globe.
-    pub right_icons: [RectF; 3],
+    /// The button of Agent usage.
+    pub usage: RectF,
     /// Minimise, maximise and close.
     pub caption: [RectF; 3],
     pub sidebar_toggle: RectF,
@@ -92,15 +88,14 @@ impl ChromeLayout {
         };
 
         let caption = [3.0, 2.0, 1.0].map(|k| bar(w - k * CAPTION_BTN_W, CAPTION_BTN_W));
-        let globe_x = caption[0].x - RIGHT_GAP - RIGHT_ICON;
-        let right_icons = [2.0, 1.0, 0.0].map(|k| icon(globe_x - k * RIGHT_ICON_STRIDE));
+        let usage = icon(caption[0].x - RIGHT_GAP - RIGHT_ICON);
 
         let tabs_x = if sidebar_open {
             SIDEBAR_W + SEPARATOR_W
         } else {
             AFTER_TOGGLE_X
         };
-        let tabs_end = right_icons[0].x - RIGHT_GAP - PLUS_W;
+        let tabs_end = usage.x - RIGHT_GAP - PLUS_W;
         let (slots, tab_w) = fit_tabs((tabs_end - tabs_x).max(0.0), tab_count);
         let stride = tab_w + SEPARATOR_W;
         #[allow(clippy::cast_precision_loss)]
@@ -158,7 +153,7 @@ impl ChromeLayout {
             tabs,
             tab_close,
             new_tab: bar(slot_x(slots), PLUS_W),
-            right_icons,
+            usage,
             caption,
             sidebar_toggle: icon(SIDEBAR_TOGGLE_X),
             tab_count,
@@ -214,8 +209,8 @@ impl ChromeLayout {
         if self.new_tab.contains(p) {
             return Some(ChromeHit::NewTab);
         }
-        if let Some(i) = self.right_icons.iter().position(|r| r.contains(p)) {
-            return Some(RIGHT_ICONS[i]);
+        if self.usage.contains(p) {
+            return Some(ChromeHit::Usage);
         }
         if self.sidebar_toggle.contains(p) {
             return Some(ChromeHit::SidebarToggle);
@@ -233,9 +228,7 @@ impl ChromeLayout {
             ChromeHit::TabClose(tab) => self
                 .slot_of(tab, active)
                 .and_then(|slot| self.tab_close.get(slot).copied()),
-            ChromeHit::Usage => Some(self.right_icons[0]),
-            ChromeHit::Activity => Some(self.right_icons[1]),
-            ChromeHit::Globe => Some(self.right_icons[2]),
+            ChromeHit::Usage => Some(self.usage),
             ChromeHit::Caption(CaptionButton::Minimize) => Some(self.caption[0]),
             ChromeHit::Caption(CaptionButton::Maximize) => Some(self.caption[1]),
             ChromeHit::Caption(CaptionButton::Close) => Some(self.caption[2]),
@@ -262,7 +255,7 @@ impl ChromeLayout {
             self.tabs.iter().map(|&r| px(with_separator(r))).collect();
         interactive.push(px(self.new_tab));
         interactive.push(px(self.sidebar_toggle));
-        interactive.extend(self.right_icons.iter().map(|&r| px(r)));
+        interactive.push(px(self.usage));
         interactive.extend(self.sidebar.map(px));
         ChromeRegions {
             caption_h: round_px(TITLE_BAR_H * scale),

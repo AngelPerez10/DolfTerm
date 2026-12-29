@@ -115,8 +115,6 @@ pub const TAB_MIN_W: f32 = 100.0;
 pub const PLUS_W: f32 = 36.0;
 /// Side of a square icon button (the right icons and the sidebar button).
 pub const RIGHT_ICON: f32 = 32.0;
-/// Distance between the left edges of two right icons.
-pub const RIGHT_ICON_STRIDE: f32 = 36.0;
 
 /// Width of the vertical separators (after each tab and after the sidebar).
 pub const SEPARATOR_W: f32 = 1.0;
@@ -158,8 +156,6 @@ pub const GLYPH_UP: char = '\u{E70E}';
 pub const GLYPH_DOWN: char = '\u{E70D}';
 pub const GLYPH_SIDEBAR: char = '\u{E700}';
 pub const GLYPH_CHART: char = '\u{E9D2}';
-pub const GLYPH_PULSE: char = '\u{E95E}';
-pub const GLYPH_GLOBE: char = '\u{E774}';
 
 #[cfg(test)]
 mod tests {

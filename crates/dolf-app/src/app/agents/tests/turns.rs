@@ -21,7 +21,7 @@ fn startup_text_even_after_silence_or_a_reset_does_not_finish_a_task() {
     assert_eq!(a.activity(), Activity::Done);
     a.on_activate(t + s(35));
     a.on_output(t + s(37));
-    assert_eq!(a.activity(), Activity::Idle);
+    assert_eq!(a.activity(), Activity::Waiting);
 }
 
 #[test]
@@ -117,7 +117,7 @@ fn after_its_first_task_an_enter_alone_goes_on() {
     send(&mut a, Key::Enter);
     // What it draws at once is the answer to the key.
     a.on_output(t + s(10));
-    assert_eq!(a.activity(), Activity::Idle);
+    assert_eq!(a.activity(), Activity::Waiting);
     a.on_output(t + s(11));
     assert_eq!(a.activity(), Activity::Working);
     // Another agent in the same pane starts again.

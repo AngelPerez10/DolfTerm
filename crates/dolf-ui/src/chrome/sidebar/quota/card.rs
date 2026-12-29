@@ -2,10 +2,10 @@
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
-use super::{Meter, Meters, fraction, label, percentage};
+use super::{Meter, Meters, fraction, label, percentage, spent_color};
 use crate::chrome::theme::{
-    BAR_BORDER, BG, DONE_GREEN, INPUT_BAR, LABEL, MINI_BAR, OUTPUT_BAR, TEXT, TEXT_SECONDARY,
-    TOOLTIP_BG, TOOLTIP_STROKE,
+    BAR_BORDER, BG, INPUT_BAR, LABEL, MINI_BAR, OUTPUT_BAR, TEXT, TEXT_SECONDARY, TOOLTIP_BG,
+    TOOLTIP_STROKE,
 };
 use crate::views::usage::{UsageLimit, UsageSource, WEEKDAYS, format_tokens};
 
@@ -56,7 +56,7 @@ fn window(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit, selected: bool) {
     };
     let percent = format!("{} used", percentage(limit.used_permille));
     let pct_w = c.measure(&percent, TextStyle::BodySemi);
-    let color = if selected { DONE_GREEN } else { LABEL };
+    let color = if selected { spent_color(limit) } else { LABEL };
     c.text(
         rect(r.x, r.y, 58.0, 18.0),
         window,
@@ -86,7 +86,11 @@ fn window(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit, selected: bool) {
         c.fill_round_rect(
             RectF { w, ..track },
             (w / 2.0).min(2.0),
-            if selected { DONE_GREEN } else { MINI_BAR },
+            if selected || limit.is_high() {
+                spent_color(limit)
+            } else {
+                MINI_BAR
+            },
         );
     }
 }
