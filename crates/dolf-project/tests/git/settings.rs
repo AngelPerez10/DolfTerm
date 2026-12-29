@@ -227,3 +227,41 @@ fn another_algorithm() {
     repo.write("a", old.replace("4\n", "four\n"));
     repo.same_as_git();
 }
+
+/// Notepad used to write `.gitconfig` in the code page of the computer.
+#[test]
+fn settings_with_a_name_that_is_not_utf_8() {
+    let name = b"[user]\nname = \xc1ngel\n";
+    let repo = Repo::new();
+    let config = b"email = test@example.com\n[core]\nautocrlf = true\n";
+    std::fs::write(
+        repo.outside().join("home/.gitconfig"),
+        [&name[..], config].concat(),
+    )
+    .unwrap();
+    repo.write("a.txt", CRLF);
+    repo.commit();
+    append(&repo, "a.txt", "4\r\n");
+    assert_eq!(repo.same_as_git(), (1, 1, 0));
+    // The same in the ones of the repository.
+    let own = repo.path(".git/config");
+    let config = std::fs::read(&own).unwrap();
+    std::fs::write(&own, [&config[..], name].concat()).unwrap();
+    assert_eq!(repo.same_as_git(), (1, 1, 0));
+}
+
+#[test]
+fn settings_of_the_user_that_are_not_understood_make_nothing_up() {
+    let repo = Repo::new();
+    repo.user_config("[core]\nautocrlf = true\n");
+    repo.write("a.txt", CRLF);
+    repo.commit();
+    repo.touch("a.txt", Duration::from_mins(1));
+    assert_eq!(repo.same_as_git(), (0, 0, 0));
+    // Git says where the error is and does nothing.
+    repo.user_config("[core\nautocrlf = true\n");
+    repo.touch("a.txt", Duration::from_mins(2));
+    let changes = repo.changes().unwrap();
+    assert!(changes.is_partial(), "{changes:?}");
+    assert_eq!(changes.files, 0);
+}
