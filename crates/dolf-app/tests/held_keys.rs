@@ -13,11 +13,16 @@ use dolf_uiprobe::{self as ui_probe, KeyStep};
 
 /// A letter key, whose character is printable.
 const VK_X: u16 = 0x58;
+const VK_RETURN: u16 = 0x0D;
 
 /// Posts one step of the key and waits until the window handles it: the character of a posted key
 /// goes behind what is already in the queue, and that of a real one comes before anything else.
 fn press(app: &Dolfterm, hwnd: isize, step: KeyStep) {
-    ui_probe::post_key_event(hwnd, app.pid, VK_X, step).unwrap();
+    press_key(app, hwnd, VK_X, step);
+}
+
+fn press_key(app: &Dolfterm, hwnd: isize, vk: u16, step: KeyStep) {
+    ui_probe::post_key_event(hwnd, app.pid, vk, step).unwrap();
     app.wait_fields(hwnd, "the window does not answer", |f| f.focus() != "?");
 }
 
@@ -88,6 +93,40 @@ fn a_key_held_while_the_searched_shell_ends_does_not_reach_the_next_pane() {
     repeat(&app, hwnd, 5);
     press(&app, hwnd, KeyStep::Up);
     app.run_title(hwnd, "LEFT");
+    app.close(hwnd);
+}
+
+/// Enter held after `exit`: its repeats would run what is half written in the next pane.
+#[test]
+fn enter_held_while_its_shell_ends_runs_nothing_in_the_next_pane() {
+    let app = Dolfterm::launch_with_test_host(None);
+    let hwnd = app.ready_window();
+    app.type_text(hwnd, "title RAN");
+    app.tab_command(hwnd, SPLIT_RIGHT);
+    assert_eq!(
+        app.wait_children("cmd.exe", 2, Duration::from_secs(10)),
+        Ok(())
+    );
+    app.run_title(hwnd, "RIGHT");
+    app.type_text(hwnd, "exit");
+    press_key(&app, hwnd, VK_RETURN, KeyStep::Down);
+    assert_eq!(
+        app.wait_children("cmd.exe", 1, Duration::from_secs(10)),
+        Ok(())
+    );
+    let left = Dolfterm::wait_title(hwnd, Duration::from_secs(10), |t| t != "RIGHT");
+    assert!(left.is_ok(), "{left:?}");
+    for _ in 0..5 {
+        press_key(&app, hwnd, VK_RETURN, KeyStep::Repeat);
+    }
+    press_key(&app, hwnd, VK_RETURN, KeyStep::Up);
+    let ran = Dolfterm::wait_title(hwnd, Duration::from_secs(2), |t| t == "RAN");
+    assert!(ran.is_err(), "the held Enter ran the command");
+    // A new press is the pane's own.
+    press_key(&app, hwnd, VK_RETURN, KeyStep::Down);
+    press_key(&app, hwnd, VK_RETURN, KeyStep::Up);
+    let ran = Dolfterm::wait_title(hwnd, Duration::from_secs(10), |t| t == "RAN");
+    assert!(ran.is_ok(), "{ran:?}");
     app.close(hwnd);
 }
 

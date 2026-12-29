@@ -204,7 +204,7 @@ impl Attributes {
         };
         let text = match (on_disk, self.tracked.get(&self.open)) {
             (Some(text), _) => text,
-            (None, Some(id)) => objects.read(id, Kind::Blob, MAX_ATTRIBUTES)?,
+            (None, Some(id)) => objects.read(id, Kind::Blob, MAX_ATTRIBUTES, budget)?,
             (None, None) => return Ok(place),
         };
         if !self.held.contains(&self.open) {

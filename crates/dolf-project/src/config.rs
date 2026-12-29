@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use gix_imara_diff::Algorithm;
 
 use crate::error::{Error, Result};
+use crate::text::decode;
 
 /// What of a submodule does not count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,8 +46,8 @@ pub(crate) struct Config {
     pub(crate) algorithm: Algorithm,
     /// Names of the filters with a program that git would run on the way in.
     filters: HashSet<String>,
-    /// There are more settings in files that are not read.
-    includes: bool,
+    /// There are more settings, in files that are not read or not understood.
+    unknown: bool,
     pub(crate) submodules: Option<Ignore>,
     /// By the name of the submodule.
     pub(crate) submodule: HashMap<String, Ignore>,
@@ -72,7 +73,7 @@ impl Default for Config {
             renames: true,
             algorithm: Algorithm::Myers,
             filters: HashSet::new(),
-            includes: false,
+            unknown: false,
             submodules: None,
             submodule: HashMap::new(),
             modules: HashMap::new(),
@@ -89,6 +90,12 @@ impl Config {
         parse(text, &mut |setting| self.set(setting, source))
     }
 
+    /// There are settings that are not known, and could be any.
+    pub(crate) fn miss(&mut self) {
+        self.unknown = true;
+        self.crlf = None;
+    }
+
     /// What of the submodule at `path` does not count.
     pub(crate) fn ignored(&self, path: &str) -> Ignore {
         let own = self.modules.get(path).and_then(|n| self.submodule.get(n));
@@ -99,7 +106,7 @@ impl Config {
 
     /// Whether git may run a program to store a file with the attribute `filter=name`.
     pub(crate) fn has_filter(&self, name: &str) -> bool {
-        self.includes || self.filters.contains(name)
+        self.unknown || self.filters.contains(name)
     }
 
     /// Whether the folder is looked at for a file that is recorded as not being there.
@@ -124,10 +131,7 @@ impl Config {
             ("filter", "clean" | "process") if !value.is_empty() => {
                 self.filters.insert(s.subsection.to_owned());
             }
-            ("include" | "includeif", "path") => {
-                self.includes = true;
-                self.crlf = None;
-            }
+            ("include" | "includeif", "path") => self.miss(),
             // `[core "x"]` or `[diff "x"]` are about something else.
             ("core" | "diff" | "sparse", _) if !s.subsection.is_empty() => {}
             ("core", "autocrlf") => {
@@ -202,8 +206,8 @@ struct Setting<'a> {
 }
 
 fn parse(text: &[u8], each: &mut dyn FnMut(&Setting<'_>)) -> Result<()> {
-    let text = std::str::from_utf8(text).map_err(|_| Error::Damaged)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let text = decode(text);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let mut section = String::new();
     let mut subsection = String::new();
     let mut lines = text.lines();

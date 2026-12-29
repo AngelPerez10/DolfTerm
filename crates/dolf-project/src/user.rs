@@ -66,8 +66,8 @@ impl UserFiles {
         }
     }
 
-    /// The settings of the user, without those of any repository. One that cannot be read
-    /// changes nothing.
+    /// The settings of the user, without those of any repository. With a file that is there but
+    /// cannot be read or understood, what depends on it is not known.
     pub(crate) fn config(&self) -> Config {
         let mut config = Config::default();
         let files = [
@@ -76,8 +76,16 @@ impl UserFiles {
             self.home.as_ref().map(|h| h.join(".gitconfig")),
         ];
         for file in files.into_iter().flatten() {
-            if let Ok(Some(text)) = read(&file, MAX_SETTINGS) {
-                let _ = config.add(&text, Source::User);
+            // The user may keep it elsewhere and have a link here.
+            let real = links::resolve(&file).filter(|real| is_on_drive(real));
+            let file = real.unwrap_or(file);
+            let added = match read(&file, MAX_SETTINGS) {
+                Ok(Some(text)) => config.add(&text, Source::User),
+                Ok(None) => Ok(()),
+                Err(e) => Err(e),
+            };
+            if added.is_err() {
+                config.miss();
             }
         }
         config

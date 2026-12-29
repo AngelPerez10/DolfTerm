@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use dolf_platform::current_process_metrics;
+use dolf_platform::{cpu_ms_between, current_process_metrics};
 
 use crate::{Report, spawn_session};
 
@@ -21,7 +21,8 @@ pub(crate) fn run() -> Result<Report> {
     for (session, _rx) in sessions {
         let _ = session.close();
     }
-    let ms = after.cpu_time.saturating_sub(before.cpu_time).as_secs_f64() * 1e3;
+    let ms = cpu_ms_between(before.cpu_cycles, after.cpu_cycles)
+        .context("cannot read the processor's rate")?;
     Ok(Report::from([(
         "idle_cpu_ms_10s_4_sessions".to_string(),
         ms,

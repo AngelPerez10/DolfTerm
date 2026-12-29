@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use dolf_term::{ProgressReport, ShellReport, Terminal, TerminalEvent};
+use dolf_term::{GridSize, ProgressReport, ShellReport, Terminal, TerminalEvent};
 
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 
@@ -30,6 +30,9 @@ pub(crate) struct Shared {
     /// What the shell reported and the application has not taken yet, coalesced; `Shell` is sent
     /// when it goes from empty to full.
     shell: Mutex<Option<ShellReport>>,
+    /// The last size asked for that is not applied yet; the control thread checks it after every
+    /// message, like `close_requested`.
+    size: Mutex<Option<GridSize>>,
     /// OSC 9;4 state last logged (`NO_STATE` before the first), so a flood of one state logs once.
     logged_state: AtomicU8,
     state: Mutex<SessionState>,
@@ -52,6 +55,7 @@ impl Shared {
             clipboard: Mutex::new(None),
             progress: Mutex::new(None),
             shell: Mutex::new(None),
+            size: Mutex::new(None),
             logged_state: AtomicU8::new(NO_STATE),
             state: Mutex::new(SessionState::Running),
             events,
@@ -196,6 +200,20 @@ impl Shared {
     /// Takes the coalesced OSC 9;4 progress; the next one sends a new `Progress`.
     pub(crate) fn take_progress(&self) -> Option<ProgressReport> {
         self.progress_slot().take()
+    }
+
+    fn size_slot(&self) -> MutexGuard<'_, Option<GridSize>> {
+        self.size.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Leaves `size` for the control thread, instead of any other not applied yet.
+    pub(crate) fn ask_size(&self, size: GridSize) {
+        *self.size_slot() = Some(size);
+    }
+
+    /// Takes the size to apply, if any.
+    pub(crate) fn take_size(&self) -> Option<GridSize> {
+        self.size_slot().take()
     }
 
     fn shell_slot(&self) -> MutexGuard<'_, Option<ShellReport>> {

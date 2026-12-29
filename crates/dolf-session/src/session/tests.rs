@@ -238,27 +238,41 @@ fn reading_the_terminal_leaves_its_events_pending() {
     let _ = s.close();
 }
 
+/// Whoever closes an expired synchronized update says that there is something to draw. Reading
+/// the keyboard modes, as each key does, also closes it, and draws nothing.
 #[test]
-fn a_graphical_terminal_does_not_inherit_the_launchers_dumb_display() {
-    use std::ffi::OsStr;
+fn an_update_that_expired_is_announced_whoever_closes_it() {
+    let (tx, rx) = mpsc::channel();
+    let s = Session::spawn(SessionId(4), test_spec_interactive(), tx).unwrap();
+    assert!(wait_screen(
+        &s,
+        |t| t.contains('>'),
+        Duration::from_secs(10)
+    ));
+    // Not from the child: the control thread knows nothing of it, so it cannot close it first.
+    s.shared.terminal().advance(b"\x1b[?2026hheld back");
+    thread::sleep(Duration::from_millis(200));
+    s.with_terminal(|_| ());
+    while rx.try_recv().is_ok() {}
+    s.shared.terminal().advance(b"\x1b[?2026hheld again");
+    thread::sleep(Duration::from_millis(200));
+    s.with_terminal(|t| t.input_modes());
+    let output = |e: &SessionEvent| matches!(e, SessionEvent::Output(_));
+    assert!(recv_until(&rx, output, Duration::from_secs(2)).is_some());
+    assert!(s.read_terminal(|t| t.screen_text().contains("held again")));
+}
 
-    for inherited in [
-        None,
-        Some(""),
-        Some("dumb"),
-        Some("DUMB"),
-        Some("xterm-direct"),
-    ] {
-        let vars = super::session_env(SessionId(1), inherited.map(OsStr::new));
-        let value = |key: &str| {
-            vars.iter()
-                .find(|(name, _)| name == key)
-                .and_then(|(_, v)| v.to_str())
-        };
-        assert_eq!(value("COLORTERM"), Some("truecolor"));
-        assert_eq!(value("NO_COLOR"), None);
-        assert_eq!(value("FORCE_COLOR"), None);
-        let expected = (inherited != Some("xterm-direct")).then_some("xterm-256color");
-        assert_eq!(value("TERM"), expected);
+/// More sizes than messages fit, while the control thread is busy: the last one is applied.
+#[test]
+fn the_last_size_is_never_lost() {
+    let (tx, _rx) = mpsc::channel();
+    let s = Session::spawn(SessionId(5), test_spec_interactive(), tx).unwrap();
+    let busy = s.shared.terminal();
+    for cols in 0..600 {
+        s.resize(GridSize::new(80 + cols % 50, 24)).unwrap();
     }
+    s.resize(GridSize::new(77, 21)).unwrap();
+    drop(busy);
+    let resized = || s.read_terminal(|t| t.size() == GridSize::new(77, 21));
+    assert!(wait_until(resized, Duration::from_secs(10)));
 }

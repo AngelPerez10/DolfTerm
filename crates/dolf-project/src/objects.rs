@@ -56,12 +56,18 @@ impl Objects {
 
     /// The content of the object `id`, of at most `max` bytes. One that is not here is an error:
     /// a partial clone would get it from the network.
-    pub(crate) fn read(&mut self, id: &oid, kind: Kind, max: u64) -> Result<Vec<u8>> {
+    pub(crate) fn read(
+        &mut self,
+        id: &oid,
+        kind: Kind,
+        max: u64,
+        budget: &Budget<'_>,
+    ) -> Result<Vec<u8>> {
         // Git knows these two even where nobody wrote them.
         if id == ObjectId::empty_blob(id.kind()) || id == ObjectId::empty_tree(id.kind()) {
             return Ok(Vec::new());
         }
-        let found = match self.packs.read(id, max, &mut self.inflate)? {
+        let found = match self.packs.read(id, max, &mut self.inflate, budget)? {
             Some(found) => found,
             None => self.loose(id, max)?.ok_or(Error::Missing)?,
         };
@@ -79,13 +85,18 @@ impl Objects {
             let Some(place) = folder(place.join(start))? else {
                 continue;
             };
-            // What does not compress takes a little more than its content.
-            if let Some(packed) = read(&place.join(name), max.saturating_add(max / 8 + 4096))? {
+            let max_packed = usize::try_from(max).map_or(usize::MAX, most_packed) as u64;
+            if let Some(packed) = read(&place.join(name), max_packed)? {
                 return inflate(&mut self.inflate, &packed, max).map(Some);
             }
         }
         Ok(None)
     }
+}
+
+/// Most bytes that `len` may take once compressed: a little more, if they do not compress.
+fn most_packed(len: usize) -> usize {
+    len.saturating_add(len / 8 + 4096)
 }
 
 /// The folders of objects that the one at `place` borrows from.

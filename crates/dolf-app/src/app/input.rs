@@ -4,6 +4,7 @@
 //! its focused pane, the pointer on the pane under it (E12).
 
 mod clipboard;
+mod held;
 mod ime;
 mod keyboard;
 mod pointer;
@@ -22,6 +23,7 @@ use super::agents::InputKind;
 use super::tabs::Tab;
 use super::{Terminal, merge, with_session};
 
+pub(super) use held::HeldKeys;
 pub(super) use keyboard::Keyboard;
 #[cfg(test)]
 pub(super) use keyboard::{Encoded, KeyboardEvent};

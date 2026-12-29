@@ -141,6 +141,9 @@ impl ControlLoop {
                 self.process_gone = true;
                 self.reader_done = true;
             }
+            if let Some(size) = self.shared.take_size() {
+                self.resize(size);
+            }
             if self.shared.close_requested.load(Ordering::Acquire) {
                 self.begin_shutdown();
             }
@@ -172,8 +175,8 @@ impl ControlLoop {
         let id = self.shared.id.0;
         match message {
             Control::Write(bytes) => self.write(&bytes),
-            Control::Resize(size) => self.resize(size),
-            Control::SyncArmed => {}
+            // `run` applies the size after every message.
+            Control::SyncArmed | Control::SizeAsked => {}
             Control::ProcessExited(code) => {
                 tracing::debug!(session = id, code, "process exited");
                 if self.start_next(code) {

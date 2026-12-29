@@ -11,27 +11,30 @@ const EQUALS: u16 = b'=' as u16;
 /// Merges `overrides` into `base` and encodes the result as a `CREATE_UNICODE_ENVIRONMENT` block.
 ///
 /// Names compare case-insensitively (as Windows does): an override replaces any base entry with
-/// the same name, whatever its case. Entries are sorted case-insensitively and encoded as
-/// `NAME=VALUE\0` … followed by a final `\0`. Hidden per-drive entries such as `=C:` are kept.
+/// the same name, whatever its case, or takes it away if it is `None`. Entries are sorted
+/// case-insensitively and encoded as `NAME=VALUE\0` … followed by a final `\0`. Hidden per-drive
+/// entries such as `=C:` are kept.
 ///
 /// # Errors
 /// [`PtyError::InvalidEnv`] for an empty name, a `=` after the first character of a name, or a
 /// NUL in a name or value.
 pub fn build_environment_block(
     base: impl Iterator<Item = (OsString, OsString)>,
-    overrides: &[(OsString, OsString)],
+    overrides: &[(OsString, Option<OsString>)],
 ) -> Result<Vec<u16>, PtyError> {
     let mut merged: BTreeMap<Vec<u16>, (Vec<u16>, Vec<u16>)> = BTreeMap::new();
-    let mut insert = |name: &OsStr, value: &OsStr| -> Result<(), PtyError> {
-        let (name, value) = validate(name, value)?;
-        merged.insert(fold_case(&name), (name, value));
-        Ok(())
-    };
     for (name, value) in base {
-        insert(&name, &value)?;
+        let (name, value) = validate(&name, &value)?;
+        merged.insert(fold_case(&name), (name, value));
     }
     for (name, value) in overrides {
-        insert(name, value)?;
+        let (name, wide) = validate(name, value.as_deref().unwrap_or_default())?;
+        let key = fold_case(&name);
+        if value.is_some() {
+            merged.insert(key, (name, wide));
+        } else {
+            merged.remove(&key);
+        }
     }
     let mut block = Vec::new();
     for (name, value) in merged.into_values() {
@@ -103,7 +106,26 @@ mod tests {
     }
 
     fn build(base: &[(&str, &str)], overrides: &[(&str, &str)]) -> Result<Vec<String>, PtyError> {
-        build_environment_block(pairs(base).into_iter(), &pairs(overrides)).map(|b| entries(&b))
+        let overrides = pairs(overrides).into_iter().map(|(k, v)| (k, Some(v)));
+        let overrides: Vec<_> = overrides.collect();
+        build_environment_block(pairs(base).into_iter(), &overrides).map(|b| entries(&b))
+    }
+
+    #[test]
+    fn a_variable_is_taken_away_whatever_its_case() {
+        let base = pairs(&[("No_Color", "1"), ("NO_COLORS", "2"), ("A", "3")]);
+        let without = |name: &str| {
+            let overrides = [(OsString::from(name), None)];
+            build_environment_block(base.clone().into_iter(), &overrides).map(|b| entries(&b))
+        };
+        assert_eq!(without("NO_COLOR").unwrap(), ["A=3", "NO_COLORS=2"]);
+        assert_eq!(without("B").unwrap().len(), 3);
+        assert!(matches!(without(""), Err(PtyError::InvalidEnv)));
+        // The last one counts, as with two values.
+        let name = || OsString::from("A");
+        let twice = [(name(), None), (name(), Some("4".into()))];
+        let block = build_environment_block(base.clone().into_iter(), &twice).unwrap();
+        assert!(entries(&block).contains(&"A=4".to_owned()));
     }
 
     #[test]

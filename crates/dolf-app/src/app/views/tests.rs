@@ -14,7 +14,7 @@ use dolf_window::KeyInput;
 use dolf_window::WheelLines;
 
 use super::super::tabs::{TabContent, Tabs};
-use super::keys::{Escape, VK_ESCAPE, VK_RETURN, ViewHeld, ViewKey, view_escape_of, view_key};
+use super::keys::{Escape, VK_ESCAPE, VK_RETURN, ViewKey, view_escape_of, view_key};
 use super::new_session::{NewSessionState, ViewAction, initial_folder, is_drive_path};
 use super::usage::{UsageAction, UsageState, sample_usage, usage_tab};
 use super::*;
@@ -143,43 +143,11 @@ fn held_enter_or_escape_acts_once() {
         view_key(&key(VK_ESCAPE, false, false)),
         Some(ViewKey::Escape)
     );
-    // Auto-repeats (lParam bit 30) do nothing in the view...
+    // Auto-repeats (lParam bit 30) do nothing in the view.
     assert_eq!(view_key(&key(VK_RETURN, true, false)), None);
     assert_eq!(view_key(&key(VK_ESCAPE, true, false)), None);
     assert_eq!(view_key(&key(VK_RETURN, false, true)), None, "Ctrl+Enter");
     assert_eq!(view_key(&key(0x41, false, false)), None);
-    // ...and, once Enter opened a terminal, are dropped there until Enter is released.
-    let mut held = ViewHeld::default();
-    held.view_down(VK_RETURN);
-    assert!(held.terminal_down(&key(VK_RETURN, true, false)));
-    assert!(!held.terminal_down(&key(0x41, true, false)), "another key");
-    assert!(held.up(VK_RETURN), "its release is dropped too");
-    assert!(!held.terminal_down(&key(VK_RETURN, true, false)));
-    // A new press in the terminal is the terminal's own, release included.
-    held.view_down(VK_RETURN);
-    assert!(!held.terminal_down(&key(VK_RETURN, false, false)));
-    assert!(!held.up(VK_RETURN));
-}
-
-#[test]
-fn modifier_released_after_leaving_a_view_never_reaches_the_shell() {
-    const VK_CONTROL: u16 = 0x11;
-    const VK_TAB: u16 = 0x09;
-    // Ctrl+Tab in a view: Ctrl and Tab go down there, then a terminal is active.
-    let mut held = ViewHeld::default();
-    held.view_down(VK_CONTROL);
-    held.view_down(VK_TAB);
-    // Ctrl still held auto-repeats into the terminal: dropped.
-    assert!(held.terminal_down(&key(VK_CONTROL, true, true)));
-    // Both releases are dropped, whatever their order.
-    assert!(held.up(VK_TAB));
-    assert!(
-        held.up(VK_CONTROL),
-        "Ctrl's key-up would reach the shell unmatched"
-    );
-    // Released once only: the next Ctrl press and release belong to the terminal.
-    assert!(!held.terminal_down(&key(VK_CONTROL, false, true)));
-    assert!(!held.up(VK_CONTROL));
 }
 
 #[test]

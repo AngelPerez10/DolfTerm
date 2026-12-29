@@ -35,13 +35,13 @@ impl Terminal {
         key: &KeyInput,
     ) -> Option<Control> {
         let id = self.focused_field()?;
-        if key.repeat && !self.view_keys.holds(key.vk) {
+        if key.repeat && !self.held_keys.is_elsewhere(key.vk) {
             // Held since before the field had the focus: the shell saw it go down, and still
             // gets its release.
             self.text_gate.spend();
             return Some(self.pending_frame());
         }
-        self.view_keys.view_down(key.vk);
+        self.held_keys.elsewhere_down(key.vk);
         let control = self.field_key(window, id, key);
         Some(merge(control, self.pending_frame()))
     }

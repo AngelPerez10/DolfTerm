@@ -39,3 +39,12 @@ fn uiprobe_is_not_a_normal_dependency() {
     // The check can see the crate where it belongs: among the dev-dependencies.
     assert!(tree("dev").contains("dolf-uiprobe"));
 }
+
+/// The engine and the platform do not depend on each other, and both keep the list of what is
+/// never shown in a title, a folder or a branch.
+#[test]
+fn both_lists_of_hidden_characters_are_the_same() {
+    for c in '\0'..=char::MAX {
+        assert_eq!(dolf_term::is_hidden(c), dolf_platform::git::is_hidden(c));
+    }
+}

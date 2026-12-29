@@ -326,7 +326,8 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   igual que el texto y la IME. El `WM_CHAR` y el key-up de la tecla nunca llegan a una sesión, aunque la tecla haya activado
   una pestaña de terminal (`TextGate`, §4.15), y toda tecla que bajó en una vista (también los
   modificadores, como el `Ctrl` de un `Ctrl+Tab`) tiene descartadas su auto-repetición y su
-  key-up en la terminal que queda activa: una terminal nunca recibe un key-up sin su key-down.
+  key-up en la terminal que queda activa: una terminal nunca recibe un key-up sin su key-down
+  (`HeldKeys`, §4.15).
 - **Puntero**: el enrutador del chrome no cambia; lo que iría «al panel» va a la vista. Un clic
   actúa al soltar sobre el mismo elemento y pasa por la puerta de foco S20; el *hover* no la
   necesita y la rueda de Agent usage tampoco (D62). Model no es un destino; el
@@ -395,7 +396,8 @@ ni salida) y no hay adaptadores.
   - la salida de los 500 ms siguientes a una tecla, un pegado, un cambio de tamaño, un cambio de
     foco, un reporte de ratón, la rueda convertida en flechas en la pantalla alternativa o la
     activación de la pestaña es eco, no trabajo. Mientras la salida manda, esa entrada también
-    aplaza la calma, así que escribir no da un Done falso;
+    aplaza la calma 3 s, así que escribir no da un Done falso. El foco y la activación la aplazan
+    sólo esos 500 ms: con 3 s, alternar entre ventanas retenía el Working de un agente parado;
   - «Done» se quita al activar la pestaña o con la primera tecla o pegado en ella;
   - si la instantánea ya no ve el agente (o ve otro), la fila vuelve a `>_` y el mando de
     `OSC 9;4` se reinicia. Tras la calma se pide una instantánea más, para ver un agente que salió
@@ -514,6 +516,10 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
   programa) y va a donde esté el foco. Si la shell del panel buscado termina con una tecla
   mantenida en la barra, sus repeticiones se descartan; la siguiente pulsación ya es del panel que
   toma el foco.
+- **Teclas mantenidas** (`dolf-app::input::held`, D110): `HeldKeys` guarda dónde bajó cada tecla que
+  sigue abajo: en un panel, o en una vista o un campo. Su repetición y su key-up no llegan a ningún
+  otro sitio, tampoco de un panel al de al lado: sin eso, un Intro mantenido tras `exit` ejecutaba lo
+  que hubiera a medio escribir en el panel que tomaba el foco.
 - **Composición del IME al cambiar de destino**: `App::event` compara el `KeyTarget` de antes y de
   después de cada evento y, si ha cambiado, llama a `Window::cancel_composition`
   (`ImmNotifyIME` con `CPS_CANCEL`). Un solo sitio cubre clics, atajos, pestañas, paneles y el
@@ -533,6 +539,8 @@ lo usan la barra de búsqueda, el buscador de la sidebar y el prompt de New sess
   líneas de golpe de las que caben) todas reciben un número nuevo y ninguno pasa de una línea a
   otra. Una coincidencia cuya línea ya no está se descarta y no desplaza la vista. Un ancho nuevo
   vuelve a partir las líneas y sus números no valen hasta la búsqueda siguiente.
+- **Pantalla alternativa**: sus líneas llevan otros números. Mientras un programa la tiene, la barra
+  busca en ella y guarda aparte la coincidencia del historial, a la que vuelve cuando sale.
 - **Hilo `dolf-search`** (D92): se crea con la primera búsqueda y se bloquea sin trabajo. Toma el
   mutex de la sesión sólo durante una porción y descansa 200 µs entre dos, para que ni la salida
   ni la UI se queden esperando (el bloqueo no es justo). Lee con `Session::read_terminal`, que no
@@ -635,14 +643,23 @@ es síncrona, para un hilo de trabajo, y devuelve un `Project`: raíz, rama, `Ch
   pueden ser menos de los que hay y contar dos veces un renombrado. Con `parar` no hay resultado.
 - **Plazo y memoria** (`Budget`): el plazo y `parar` se miran en cada archivo, carpeta y submódulo, y
   dentro de las listas largas. Lo que no se puede cortar tiene su propio tope para durar menos de
-  unos 0,3 s: comparar un archivo (100 000 líneas; 12 000 con otro algoritmo), deshacer un objeto (1 GiB
-  escrito) y una parte de los atributos. El índice, los atributos y las carpetas del commit salen de
-  128 MiB comunes a la lectura y a los submódulos que tiene abiertos.
+  unos 0,3 s: comparar un archivo (100 000 líneas; 12 000 con otro algoritmo) y una parte de los
+  atributos. El índice, los atributos y las carpetas del commit salen de 128 MiB comunes a la lectura y
+  a los submódulos que tiene abiertos.
+- **Objetos de un pack** (`objects/pack`, D111): `gix-pack` encuentra el objeto y lee su cabecera;
+  `chain` lo arma con sus diferencias, y `delta` aplica cada una. Cada parte tiene un tope que se sabe
+  antes de hacerla: 256 diferencias, 1 GiB escrito entre todas, 64 MiB de memoria y, de cada flujo
+  comprimido, lo que ocuparía sin comprimir. El plazo se mira en cada diferencia y antes de abrir cada
+  pack.
 - **Filtros externos** (D103): nunca se ejecutan. De Git LFS basta el tamaño: si es otro, cambió el
   puntero, que son dos líneas; si es el mismo no se sabe, y el resultado es parcial. Con cualquier
   otro filtro, también. Un filtro sin programa configurado no hace nada, como en `git`.
 - **Configuración**: la de la instalación de Git, la del usuario y la del repositorio
-  (`UserFiles`). Hace falta la primera porque Git para Windows activa ahí `core.autocrlf`.
+  (`UserFiles`). Hace falta la primera porque Git para Windows activa ahí `core.autocrlf`. Se leen
+  como bytes: uno que no es UTF-8 es el carácter con ese número (`text`), como en Git para Windows, así
+  que una ruta en ANSI se encuentra y no descarta lo demás. Una de las del usuario puede ser un enlace a
+  otra unidad con letra. Si está pero no se puede leer o entender, lo que depende de ella no se sabe,
+  como con `include`.
 - **Atributos**: como `git`, no cuentan las líneas de 2 048 bytes o más. Un patrón que `gix` podría
   tardar mucho en comparar no se compara (más de 4 `**`, 32 comodines, 4 `[:` o 256 bytes con
   comodines), ni una ruta de más de 1 024 bytes: de los archivos a los que podría afectar no se sabe,
@@ -886,9 +903,17 @@ terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `
     redirigido (scripts, `cargo test`), el hijo no debe heredarlos y saltarse ConPTY.
   - Bloque de entorno explícito: entorno del padre + `TERM_PROGRAM=DolfTerm`,
     `TERM_PROGRAM_VERSION=<versión>`, `COLORTERM=truecolor`, `DOLFTERM_SESSION=<id>`.
-    Es la única modificación, está documentada y es estándar entre terminales.
+    Es estándar entre terminales. Además, si el padre dice `TERM=dumb`, `TERM`, `NO_COLOR`, `PAGER`,
+    `GIT_PAGER` y `GH_PAGER` pasan a ser los guardados en Windows, o ninguno
+    (`dolf-session::environment`, D112).
+  - Límite conocido: si el padre está aislado, lo está todo lo que se abra aquí. Codex abrió DolfTerm en
+    un AppContainer de integridad baja (visto en el token del proceso). Ahí Git Bash no arranca
+    (`NtCreateDirectoryObject … 0xC0000022`, igual sin DolfTerm), así que fallan los *hooks* de Claude
+    Code que lo usan. No se sale del aislamiento: hay que abrir DolfTerm desde Windows.
 - `PSEUDOCONSOLE_INHERIT_CURSOR` no se usa (exige responder DSR en el arranque; se evalúa en Fase 3).
-- `ResizePseudoConsole` y `Terminal::resize` se aplican juntos bajo el mutex de la sesión.
+- `ResizePseudoConsole` y `Terminal::resize` se aplican juntos bajo el mutex de la sesión. El tamaño
+  pedido no va en la cola de entrada, que puede estar llena: se guarda aparte, sólo el último, y el
+  hilo `control` lo aplica después de cada mensaje.
 
 ### 5.2 Ciclo de vida y cierre
 
@@ -913,7 +938,9 @@ termina, y conhost puede bloquearse si nadie drena la salida. Secuencia obligato
 
 `SessionManager::close_all` cierra todas las sesiones **en paralelo con un plazo compartido**
 (`JOIN_BUDGET` desde la llamada, más el *fallback* de las sesiones que lo agoten), y `Drop` del
-manager lo invoca: cerrar la app con N pestañas atascadas no cuesta N × 5 s.
+manager lo invoca: cerrar la app con N pestañas atascadas no cuesta N × 5 s. Antes, la app espera a
+los hilos que arrancan o cierran una sesión, 10 s como mucho (`END_LIMIT`): un arranque atascado en
+una carpeta de red termina con el proceso.
 
 **Relevo (D88).** `SessionSpec::then` es un programa que toma la misma pseudoconsola cuando el
 primero termina, con la pantalla y el historial como estaban: así un agente deja una shell al
@@ -963,10 +990,10 @@ DolfTerm se cae, conhost detecta el pipe roto y cierra a sus clientes.
 | Saltarse el guard con `ESC <C0/DEL/0x80+/ESC> ]` | Estado `EscSent` en `OscGuard` que replica la máquina de estados de `vte` (D15) |
 | OSC descartada que deja a `vte` a mitad de secuencia (`ESC[2` + OSC + `J` borraba la pantalla) | Al descartar, el guard emite `ESC \` para devolver a `vte` a estado base (D15) |
 | Amplificación por la pila de títulos (~256 MiB) | OSC 0/1/2 acotadas a 2 KiB en el guard; los C0 que `vte` ignora no se almacenan (D16) |
-| Actualización sincronizada infinita | Buffer de `vte` acotado a 2 MiB + timeout 150 ms |
+| Actualización sincronizada infinita | Buffer de `vte` acotado a 2 MiB + timeout 150 ms. Quien la cierra al vencer avisa a la UI, también si sólo iba a leer los modos del teclado: si no, la pantalla se quedaba atrás |
 | Lectura del portapapeles vía OSC 52 | Nunca soportada; escritura sólo con política `CopyOnly` (defecto) |
 | Pegado que escapa del bracketed paste (`\e[201~`) | `encode_paste` elimina ESC y controles C0/C1 salvo `\t`, `\n` (normalizado a `\r`) y los overrides bidi |
-| Título con secuencias de control o texto engañoso | El título se sanea (sin C0/C1, sin controles bidi ni caracteres de ancho cero, máx. 256 caracteres) antes de salir de `dolf-term` (D17) |
+| Título con secuencias de control o texto engañoso | El título se sanea (sin C0/C1, sin controles bidi ni caracteres que no se ven, máx. 256 caracteres) antes de salir de `dolf-term` (D17) |
 | Scrollback infinito | Tope configurable (defecto 10 000); además `dolf_term::MAX_SCROLLBACK_LINES` = 100 000 recorta en `Terminal::new` sea cual sea el llamador; una aserción `const` en `dolf-probe` exige que sea igual a `dolf_config::MAX_SCROLLBACK` |
 | Grid gigante (reserva de miles de millones de celdas) | `MAX_COLS` = 1000, `MAX_ROWS` = 500 en `dolf-term`; `Session` rechaza tamaños fuera de rango (D19) |
 | Consultas que fuerzan respuestas en bucle | Respuestas acotadas a 4 KiB por bloque leído; las respuestas de color se insertan en el orden de su consulta |
@@ -985,6 +1012,26 @@ DolfTerm se cae, conhost detecta el pipe roto y cierra a sus clientes.
 La resolución en `PATH` **excluye el directorio actual y las rutas relativas**. La detección
 se hace a través del trait `SystemView` para poder probarla con un sistema falso.
 Perfil por defecto: PowerShell 7 si existe; si no, Windows PowerShell.
+
+### 5.6 Programas interactivos
+
+`dolf-session/tests/interactive.rs` usa los programas **de verdad** del equipo, cada uno en su carpeta
+temporal y sin la configuración ni el historial de quien corre las pruebas. Si falta uno, lo dice con
+`SKIP:`.
+
+| Programa | Qué se comprueba |
+|---|---|
+| `vim`, `nano` | Dibujan la pantalla, escriben con tildes y CJK, guardan el archivo y devuelven la pantalla de antes; `vim`, también un cambio de tamaño |
+| `less`, `git log` | Páginas, flechas, buscar, ir al final y salir |
+| Python, Node | Responden, recuperan la línea anterior y la editan; `Ctrl+C` en Python y `Tab` en Node |
+| `ping -t` | `Ctrl+C` lo termina y la shell sigue |
+
+- **Sin probar**: `htop`, que necesita una distribución de WSL, y una sesión de `ssh` con otro equipo
+  (de `ssh` sólo se prueba que arranca).
+- **Límite conocido**: el `vim` de Git para Windows deja a veces el tamaño nuevo para la tecla
+  siguiente, y si es una flecha puede tomarla por `Escape` y dos letras. Se vio también con sólo la
+  consola de Windows entre los dos, sin sesión ni emulador: en 17 de 60 veces con las teclas como las
+  envía DolfTerm (`win32-input-mode`).
 
 ## 6. Presupuestos de rendimiento
 
@@ -1010,7 +1057,7 @@ cerrar cada hito (3.2a y 3.2b, más abajo).
 | Arranque → primer frame (`gui_first_frame_ms`) | ≤ 200 ms | 3.1 | `dolf-uibench` | 111,4 ms (mediana de 111,2 / 111,4 / 175,6) |
 | Latencia tecla → Present, p95 (`gui_key_latency_p95_ms`) | ≤ 20,7 ms (1 frame + 4 ms a 60 Hz) | 3.1 | `dolf-uibench` | 1,33 ms (343 teclas) |
 | Memoria privada de la GUI en reposo, 1 pestaña (`gui_idle_private_mib`) | ≤ 60 MiB (D27; antes meta de 40) | 3.1 | `dolf-uibench` | 50,30 MiB |
-| CPU de la GUI en reposo, 10 s (`gui_idle_cpu_ms_10s`) | ≤ 10 ms | 3.1 | `dolf-uibench` | 0,00 ms (menos de 1 tick de `GetProcessTimes`; ~15,6 ms es la resolución habitual del temporizador del sistema) |
+| CPU de la GUI en reposo, 10 s (`gui_idle_cpu_ms_10s`) | ≤ 10 ms | 3.1 | `dolf-uibench` | 0,00 ms |
 | Presents en reposo (`gui_idle_presents`) | 0 | 3.1 | `dolf-uibench` | 0 |
 | Latencia de UI bajo inundación, p95 (`gui_flood_ui_latency_p95_ms`) | ≤ 50 ms | 3.1 | `dolf-uibench` | 0,35 ms (50 de 50 sondas entregadas) |
 | Crecimiento de memoria en la segunda inundación (`gui_flood_private_growth_mib`) | ≤ 20 MiB | 3.1 | `dolf-uibench` | 0,00 MiB |
@@ -1192,8 +1239,10 @@ Un segundo panel, medido a mano en debug con el comando de prueba 6, añade ~2,0
   búsqueda de agentes (hilo `dolf-agents`) se entregó a la UI, con el frame que la dibuja si
   hizo falta uno; así esa búsqueda no puede redibujar el pie de la sidebar dentro de la
   ventana de reposo. Sin `--metrics-dir` no cambia nada.
-- El CPU en reposo se lee con `GetProcessTimes` (resolución habitual del temporizador del sistema, ~15,6 ms; no es un valor medido): "0,00" significa menos de
-  un tick.
+- El CPU en reposo se cuenta en ciclos (`QueryProcessCycleTime`) desde el cierre de la fase 3, y se
+  pasa a milisegundos con los ciclos de un trabajo de duración conocida. Las medidas anteriores salen
+  de `GetProcessTimes`, que cuenta de 15,6 en 15,6 ms: ahí «0,00» es menos de un tick, y un solo tick
+  ya pasaba del presupuesto.
 
 ## 7. Integración de agentes (Fase 4) — diseño preliminar
 
@@ -1371,7 +1420,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     nunca UNC ni dispositivos, porque abrir `\\servidor\…` puede enviar credenciales NTLM. Se
     leen como mucho 4 KiB de `<carpeta>\.git\HEAD`; si `.git` es un archivo se sigue **una**
     vez su `gitdir:`, que debe resolver a una ruta absoluta con letra de unidad. El nombre se
-    sanea como un título (sin controles ni bidi) y se acota a 128 caracteres. La carpeta, `.git`,
+    sanea como un título (la misma lista, que una prueba de `dolf-app` compara) y se acota a 128
+    caracteres. La carpeta, `.git`,
     el destino de `gitdir:` y `HEAD` no se siguen si son un enlace (simbólico, *junction* o punto
     de montaje), que podría llevar a un recurso UNC (límite que queda: D61). La lectura va en un
     hilo aparte que no se espera al cerrar; un fallo no muestra rama; la rama nunca se registra.
@@ -1466,7 +1516,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     `alternates` y `core.attributesFile` sólo valen con letra de unidad, `include.path` no se sigue,
     lo que está sólo en la nube no se abre y un objeto que falta no se pide. Enlaces (simbólicos,
     *junctions* y puntos de montaje): dentro del repositorio no se cruza ninguno. En el camino a esos
-    cuatro destinos tampoco, desde la raíz de la unidad; sólo se admiten los que ya están en el camino
+    cuatro destinos tampoco, desde la raíz de la unidad (la configuración del usuario, que él mismo
+    escribe, sí puede ser un enlace: se resuelve sin abrirlo); sólo se admiten los que ya están en el camino
     a quien los nombra (la carpeta, el `.git` o, para `core.attributesFile`, la del usuario). La
     carpeta que se lee sí puede estar detrás de un enlace, porque hay quien trabaja así: se lee a
     dónde lleva, sin abrirlo, y si no es una unidad de este equipo no se lee nada. La raíz del
@@ -1476,7 +1527,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     diferencias encadenadas, atributos y sus patrones, memoria en toda la lectura, submódulos (3
     niveles) y tiempo (§4.17). Los packs se mapean sólo en unidades fijas, porque quitar la unidad
     terminaría el proceso; límite que queda: un disco USB externo cuenta como fijo. Un pánico
-    de `gix-pack` se queda en un resultado sin cambios. `Debug`, errores y logs no llevan rutas,
+    al leer se queda en un resultado sin cambios. `Debug`, errores y logs no llevan rutas,
     ramas ni contenido (D24). Límites que quedan, como en D61: una letra puede ser de red si el
     usuario la asignó así, y un enlace cambiado entre mirarlo y abrirlo se sigue. Tests: los de
     `tests/git/hostile.rs`, `elsewhere.rs` y `slow.rs`, como `no_program_of_the_settings_is_ever_run`,
@@ -1547,7 +1598,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D14 | 2026-11-24 | Parser ASCII ≥ 60 MB/s (antes ≥ 200); throughput ConPTY sólo informativo, se acota `session_overhead_pct` ≤ 10 % | El parser lo limita el motor (scroll/historial de alacritty; ~168 MB/s sin scrollback) y aun así supera con creces lo que entrega ConPTY. El throughput extremo a extremo lo limita conhost (~1,5 MB/s con `cmd /c type`, escrituras de ~80 bytes); lo que controla DolfTerm es su sobrecoste sobre ese techo |
 | D15 | 2026-11-24 | `OscGuard` con estado `EscSent` y emisión de `ESC \` al descartar | Cierra un bypass del guard y evita que una OSC descartada deje a `vte` a mitad de secuencia (hallazgos críticos de la Tarea 10) |
 | D16 | 2026-11-24 | Títulos OSC 0/1/2 acotados a 2 KiB en el guard | Sin tope, la pila de títulos permitía amplificar ~256 MiB |
-| D17 | 2026-11-24 | El saneado de títulos elimina además controles bidi y caracteres de ancho cero | Evita títulos de pestaña engañosos (suplantación) |
+| D17 | 2026-11-24 | El saneado de títulos elimina además controles bidi y caracteres de ancho cero. Desde el 2026-12-28, todos los `Default_Ignorable_Code_Point` y U+2028-2029 (`is_hidden`), salvo U+FE0E y U+FE0F | Evita títulos de pestaña engañosos (suplantación). Los dos que quedan eligen cómo se dibuja un emoji |
 | D18 | 2026-11-24 | El guard arrastra los finales UTF-8 incompletos entre bloques | `vte` 0.15 pierde un carácter tras un carácter de 2 bytes partido entre lecturas ("ñoñería" → "ññería"); candidato a reportar upstream |
 | D19 | 2026-11-24 | Grid máximo 1000 × 500 en `dolf-term`; scrollback máximo 100 000 líneas también en la librería | Límites en la capa más baja, no sólo en la configuración: ningún llamador puede pedir reservas gigantes |
 | D20 | 2026-11-24 | Hilo `killer` por sesión durante el cierre; el plazo de gracia cuenta desde el inicio del cierre | El cierre queda acotado aunque `ClosePseudoConsole` tarde; `close_all` en paralelo con plazo compartido |
@@ -1600,7 +1651,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D67 | 2026-11-26 | U+2500–U+259F se rasterizan a mano en el atlas (`dolf-render::boxdraw`): la cobertura de la baldosa entera (`ancho × celdas` por `alto`, los mismos píxeles enteros que muestrea el *shader*) se calcula en CPU y se sube con `UpdateSubresource` tras el `EndDraw` de Direct2D; nunca pasan por el clasificador de color, y la clave del atlas ignora negrita y cursiva (dibujan la misma forma): una sola baldosa por carácter y ancho. Rectas a 0 o 255 en píxeles enteros; curvas (`╭╮╯╰`) y diagonales con supermuestreo 4×4; sombreados a 64/128/191. Línea fina `t = max(1, (ancho + 4) / 8)`, gruesa `max(t + 1, 2t)`, doble dos finas con `t` de hueco, centradas en `(n − grosor) / 2`. Con dimensiones impares las mitades se parten en `n / 2`: `▀` ocupa las filas `0..alto/2` y `▄` el resto (`▌` las columnas `0..ancho/2` y `▐` el resto), así que la mitad inferior o derecha lleva el píxel de más y las dos encajan sin solaparse. Los guiones (`┄┈╌` y sus verticales) dejan huecos iguales, también el que cruza el borde de la celda (la celda empieza con medio hueco y acaba con el resto), y reparten los píxeles sobrantes entre los guiones; con un hueco de 1 px el primer guion toca el borde: se prefiere el ritmo continuo entre celdas a guiones que nunca toquen el borde | Con el contorno de la fuente, los bloques no llenan la celda en píxeles enteros: según el tamaño quedan rayas entre filas, y en la mascota de Claude Code los cuadrantes salían desplazados un píxel y con bordes grises (captura e2e antes y después, plan de glifos de bloque, Task 3). Es lo que hacen Windows Terminal, kitty y WezTerm. Las fórmulas sólo dependen del tamaño de celda, así que los brazos de celdas vecinas coinciden; no toca el *shader* ni el registro de celda, y cuesta como mucho 160 baldosas del atlas existente (una por carácter; un carácter en celda ancha usa otra de dos celdas) |
 | D68 | 2026-11-27 | Estado de agentes por árbol de procesos, adelantado de la fase 4: instantánea Toolhelp32 en el hilo `dolf-procs`, pedida por actividad de la sesión (salida o título) y por la comprobación tras la calma, agrupada para todas las pestañas (como mucho una cada 2 s, más una final); agente = descendiente más cercano de la shell llamado `claude.exe` o `codex.exe` | Es lo único que dice qué agente corre sin leer nada suyo. Agrupar para todas es más estricto que «2 s por sesión» de la spec: una sola instantánea sirve a todas las pestañas. `codex.exe` es el ejecutable nativo que lanza el paquete npm (verificado en la instalación de pnpm sin ejecutarlo). Un agente dentro de WSL no se ve |
 | D69 | 2026-11-27 | `OSC 9;4` manda por ejecución del agente: desde el primero se ignora la heurística de salida; 1, 3 y 4 → Working; 0 y 2 sólo terminan un Working (desde Idle o Done no producen Done); sin agente se ignora y no fija el mando; un nuevo agente, uno distinto o su salida lo reinician. Un `OSC 9;4` terminado por un `ESC` suelto se descarta | Es la señal explícita del agente y no depende del ritmo de la salida. Un reset `9;4;0` al arrancar no debe mostrar un Done falso. Si el mismo agente sale y vuelve a arrancar entre dos instantáneas, la ejecución no se reinicia (se compara sólo el índice); queda como límite conocido |
-| D70 | 2026-11-27 | Heurística de salida sin `OSC 9;4`: salida o cambio de título → Working; 3 s sin salida → Done. Se ignora la salida de los 500 ms tras tecla, pegado, cambio de tamaño, foco o activación; mientras la salida manda, esa entrada también lleva la calma a 3 s después de ella. «Done» se quita al activar la pestaña o con la primera tecla o pegado en ella | Sin eco, escribir en el prompt encendería Working; sin aplazar la calma, teclear sin parar acabaría en un Done falso. Si la pestaña ya está activa cuando el agente termina, Done se muestra igual (el usuario puede mirar otra ventana) |
+| D70 | 2026-11-27 | Heurística de salida sin `OSC 9;4`: salida o cambio de título → Working; 3 s sin salida → Done. Se ignora la salida de los 500 ms tras tecla, pegado, cambio de tamaño, foco o activación; mientras la salida manda, esa entrada también lleva la calma a 3 s después de ella (el foco y la activación, sólo a 500 ms). «Done» se quita al activar la pestaña o con la primera tecla o pegado en ella | Sin eco, escribir en el prompt encendería Working; sin aplazar la calma, teclear sin parar acabaría en un Done falso. Si la pestaña ya está activa cuando el agente termina, Done se muestra igual (el usuario puede mirar otra ventana) |
 | D71 | 2026-11-27 | Un solo plazo para toda la app en el hilo `dolf-deadline` (`recv()` sin espera cuando no hay ninguno): el mínimo de calmas, comprobaciones y del fotograma del círculo, recalculado tras cada evento y enviado sólo si cambia o tras un despertar. El círculo gira a 10 fps sólo con la sidebar abierta, alguna fila Working y la ventana sin minimizar; cada fotograma avanza la fase y la hora del último | Plazos concretos en vez de temporizadores periódicos (E6): sin agentes no hay plazo, ni despertares ni frames. Reenviar tras un despertar cubre el plazo que el hilo ya consumió; avanzar la hora en cada fotograma evita un bucle de reprogramación inmediata |
 | D72 | 2026-11-27 | Los resultados de `dolf-procs` van a una cola en `Shared` y despiertan la UI; se aplican sólo si la pestaña existe, es de terminal y tiene sesión. El `ProcWorker` y el `Deadlines` se crean en `app::run` (necesitan el `Waker` de la ventana) y se cierran al soltar la app | Los `TabId` no se reutilizan y la sesión de una pestaña no cambia, así que basta la pestaña para saber que el resultado es de esa sesión; el de una pestaña cerrada se descarta sin más. Los dos hilos terminan al soltar sus *handles* (acotado: como mucho una instantánea en curso) |
 | D73 | 2026-11-27 | Pruebas e2e con un agente simulado: el ejemplo de Cargo `fake_agent` (sólo lee sus argumentos) se copia a la carpeta temporal del test como `claude.exe` y se lanza **por su ruta completa**; las filas se leen con el comando de prueba 5 (`rows.txt`, sólo en debug con `--test-host-dir`) | Nunca se ejecuta el Claude Code real. Un `claude.exe` suelto lo encontró en el `PATH` durante el desarrollo: cmd se salta la carpeta actual cuando `NoDefaultCurrentDirectoryInExePath` está definida. El comando de prueba sigue las reglas del gancho de D53 |
@@ -1621,7 +1672,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D88 | 2026-12-28 | Relevo de programas en la misma pseudoconsola (`Pty::relaunch`) en vez de escribir la orden en una shell | El encargo de un agente es texto libre: como argumento de un `.exe` nadie lo interpreta, y al terminar queda la shell con todo lo escrito |
 | D89 | 2026-12-28 | El gancho de la shell viaja en una variable o en un argumento, no en un script en disco | Sin archivos que verificar ni que limpiar, y la política de ejecución de PowerShell no lo bloquea |
 | D90 | 2026-12-28 | Campo de texto propio en `dolf-ui`, lógica pura con posiciones en límites de grafema; dependencia nueva `unicode-segmentation` (MIT/Apache-2.0, sin dependencias) | No hay marco de UI y un `EDIT` de Win32 no se dibuja sobre el *swap chain*. Se prueba sin ventana. Los emoji compuestos y los acentos combinados se mueven y borran enteros, y las tablas de Unicode no se escriben a mano |
-| D91 | 2026-12-28 | Un único `Focus` en la app; el campo con foco atiende la tecla antes que nadie y es su dueño hasta soltarla (`ViewHeld`, el mismo registro que las vistas) | Un solo sitio decide a dónde va una tecla: lo escrito en un campo no puede acabar en la shell, ni una tecla quedarse pulsada en ella |
+| D91 | 2026-12-28 | Un único `Focus` en la app; el campo con foco atiende la tecla antes que nadie y es su dueño hasta soltarla (`HeldKeys`, el mismo registro que las vistas y los paneles) | Un solo sitio decide a dónde va una tecla: lo escrito en un campo no puede acabar en la shell, ni una tecla quedarse pulsada en ella |
 | D92 | 2026-12-28 | Búsqueda literal por porciones en un hilo `dolf-search` perezoso, con un descanso de 200 µs entre porciones, en vez de la `Terminal::search` con regex de la Fase 2 | La spec (§6.1) pide que no corra en el hilo de UI. Recorrer 100 000 líneas con el mutex tomado pararía la salida; el mutex no es justo y sin descanso el hilo lo recuperaría siempre |
 | D93 | 2026-12-28 | El filtro de la sidebar se aplica al construir el modelo del chrome; los recuentos son de lo que deja el texto, y `Waiting` sigue deshabilitado | El *hit testing* y el dibujo ven las mismas filas sin cambios. Nunca se inventa un estado (§4.13) |
 | D94 | 2026-12-28 | El prompt tiene el foco al abrir New session, por lo que `/` se escribe en él; un clic en la zona libre lo suelta | Es la vista donde se escribe, y `/` empieza los comandos de los agentes. En Agent usage `/` va directo al buscador |
@@ -1632,10 +1683,13 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D100 | 2026-12-28 | Sólo se lanzan desde New session los agentes con la línea de órdenes comprobada (Claude Code y Codex); los demás se ven en el menú, con la nota de abrirlos desde una terminal. Permisos iniciales: preguntar | Una opción supuesta podría dar más permisos de los que dice la vista. Los permisos no se recuerdan, para que el acceso completo sea siempre una elección de ese momento |
 | D101 | 2026-12-28 | `dolf-project` usa subcrates de `gix` (`gix-pack`, `gix-object`, `gix-hash`, `gix-attributes`, `gix-imara-diff`, `gix-zlib`, `gix-validate`), no `gix` entero | Con las mínimas *features*, `gix` traía unos 90 crates nuevos a la app; así son unos 40. Además abre por su cuenta lo que dicen `alternates` y la configuración, también en la red (S29). Por eso son propios el recorrido de objetos sueltos, las referencias y la configuración |
 | D102 | 2026-12-28 | Lector propio del índice en vez de `gix-index` 0.59 | Comprobado con índices hechos a mano: uno de 1,4 MB con la extensión `TREE` muy anidada desborda la pila y termina el proceso, y uno de 1,3 MB en versión 4 pide 4 GB pese a su límite de memoria. El propio guarda el archivo y una ruta |
-| D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Las líneas pueden variar un poco: con el algoritmo de fábrica, 2 de 4 968 comparaciones de historiales reales dieron una línea añadida y otra quitada de más o de menos; con textos al azar no se vio ninguna diferencia con ese ni con `minimal`. Con `histogram` y `patience`, que se trata como `histogram`, son frecuentes: el 8 % y el 17 % de esos textos |
+| D103 | 2026-12-28 | Lo que no se sabe se dice (resultado parcial), y no se imita a `git` donde su respuesta no es lo que hay guardado | Si los finales de línea se configuran de otro modo después de `git add`, `git` compara el archivo sin convertir aunque diga que no cambió; aquí cuenta lo que hay en el índice. `diff.renames=copies` se trata como `true`: una copia es un archivo nuevo con todas sus líneas. Las líneas pueden variar un poco: con el algoritmo de fábrica, 2 de 4 968 comparaciones de historiales reales dieron una línea añadida y otra quitada de más o de menos; con textos al azar, 1 de unos 2 850 repositorios con ese, y ninguna con `minimal`. Con `histogram` y `patience`, que se trata como `histogram`, son frecuentes: el 8 % y el 17 % de esos textos |
 | D104 | 2026-12-28 | La accesibilidad es una lista plana de nodos que `dolf-ui` saca de los *layouts* del dibujo, y proveedores COM propios en `dolf-window` con la *feature* `implement` de `windows` | Lo que se dice y lo que se ve no se pueden separar, y se prueba sin Win32. Sin dependencias nuevas: `windows-core`, que la macro necesita, ya estaba en el árbol |
 | D105 | 2026-12-28 | Los proveedores leen una instantánea desde los hilos de UI Automation y las peticiones llegan a la app como un evento de ventana, sin que el cliente espere | Con `UseComThreading` cada lectura esperaría al hilo de la ventana. Ejecutar la acción en el hilo de COM exigiría compartir el estado de la app, y esperarla bloquearía al cliente si abre un diálogo |
 | D106 | 2026-12-28 | Todo empieza con el primer `WM_GETOBJECT` de UI Automation; `uiautomationcore.dll` se enlaza sin carga diferida | Quien no usa un lector de pantalla no paga la lista ni los eventos. Enlazar la DLL no se nota: 14 arranques alternados dan una mediana de 55,7 MiB y 206 ms al primer frame, frente a 56,0 MiB y 222 ms sin ella y 55,7 MiB y 218 ms con `/DELAYLOAD`, que sólo añadiría otra forma de fallar |
 | D107 | 2026-12-28 | Instalador propio por usuario en vez de MSIX, Inno Setup o WiX | MSIX exige una firma de confianza, y los otros dos, una herramienta más para compilar. Lo que hace falta es copiar tres archivos, un acceso directo y una clave: unas 300 líneas sin dependencias nuevas |
 | D108 | 2026-12-28 | Al desinstalar se quedan la configuración y los datos de uso | `usage.json` recuerda consumo que los agentes ya borraron de sus registros: no se puede recuperar |
 | D109 | 2026-12-28 | El proyecto se relee por avisos (prompt, fin de turno de un agente, foco de la ventana), sin vigilar el disco ni preguntar cada cierto tiempo | `ReadDirectoryChangesW` sobre el repositorio despertaría con cada archivo de una compilación y dejaría la carpeta abierta: no se podría borrar ni renombrar. Un temporizador rompe el reposo a cero. Quien cambia los archivos es casi siempre una orden de la shell o un agente, y de los dos se sabe cuándo terminan |
+| D110 | 2026-12-28 | Cada tecla que sigue abajo se recuerda con el panel donde bajó, no sólo si fue en una vista o un campo; una que nadie vio bajar es del primer panel donde se repite | Al terminar una shell, el foco pasa al panel de al lado con la tecla todavía abajo, y su repetición era una orden que nadie dio. Una tecla abajo desde antes de que la ventana tuviera el foco no viene de ningún otro panel |
+| D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
+| D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |

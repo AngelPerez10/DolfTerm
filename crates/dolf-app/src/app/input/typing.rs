@@ -54,17 +54,18 @@ impl Terminal {
         if !self.terminal_active() {
             return self.on_view_key(window, key);
         }
-        if self.view_keys.terminal_down(key) {
-            // A key held since a view (Enter that opened this terminal, Esc that went back to
-            // it, Ctrl of a Ctrl+Tab): its auto-repeat, and the repeat's character, never reach
-            // the shell.
+        let pane = self.focused_pane_id();
+        if pane.is_some_and(|pane| self.held_keys.pane_down(key, pane)) {
+            // A key held since another place (Enter that opened this terminal or ended the shell
+            // of another pane, Esc that went back to it, Ctrl of a Ctrl+Tab): its auto-repeat, and
+            // the repeat's character, never reach the shell.
             self.text_gate.spend();
             return self.pending_frame();
         }
         let pane = self.tabs.focused_pane_mut();
         if pane.is_some_and(|pane| pane.is_launch_again(key, Instant::now())) {
             // Nor its auto-repeats, nor its release.
-            self.view_keys.view_down(key.vk);
+            self.held_keys.elsewhere_down(key.vk);
             self.text_gate.spend();
             return self.pending_frame();
         }
@@ -93,7 +94,8 @@ impl Terminal {
     /// A key-up: sent only in win32-input-mode.
     pub(in crate::app) fn on_key_up(&mut self, key: &KeyInput) -> Control {
         self.text_gate.key_up();
-        if self.view_key_up(key) {
+        let pane = self.focused_pane_id();
+        if self.held_keys.up(key.vk, pane) || !self.terminal_active() {
             return self.pending_frame();
         }
         let (win32, _) = self.keyboard_state();

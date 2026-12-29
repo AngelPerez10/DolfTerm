@@ -77,14 +77,25 @@ impl Terminal {
     /// free space of New session also takes them from the prompt.
     fn press_content(&mut self, p: (f32, f32)) {
         let view = self.tabs.active().and_then(Tab::new_session);
-        if view.is_some_and(|view| view.is_composing_on(view.hit(p))) {
+        if !self.press_view(view.and_then(|view| view.hit(p))) {
             return;
         }
-        self.set_focus(Focus::Content);
         let view = self.tabs.active().and_then(Tab::new_session);
         if view.is_some_and(|v| v.menu.is_none() && v.hit(p).is_none()) {
             self.leave_prompt();
         }
+    }
+
+    /// Gives the keys to the content for a press on `hit` of New session. Not if it is the button
+    /// that sends the prompt while the input method composes: what it has would be lost, and the
+    /// rest sent.
+    pub(in crate::app) fn press_view(&mut self, hit: Option<NewSessionHit>) -> bool {
+        let view = self.tabs.active().and_then(Tab::new_session);
+        let taken = !view.is_some_and(|view| view.is_composing_on(hit));
+        if taken {
+            self.set_focus(Focus::Content);
+        }
+        taken
     }
 
     /// The sidebar's search or the prompt under `p` (the bar's field is `search_pointer`'s).

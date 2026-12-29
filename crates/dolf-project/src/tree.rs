@@ -10,8 +10,12 @@ use crate::mode;
 use crate::objects::{MAX_TREE, Objects};
 
 /// The folder at the root of `commit`.
-pub(crate) fn root(objects: &mut Objects, commit: &ObjectId) -> Result<ObjectId> {
-    let data = objects.read(commit, Kind::Commit, MAX_TREE)?;
+pub(crate) fn root(
+    objects: &mut Objects,
+    commit: &ObjectId,
+    budget: &Budget<'_>,
+) -> Result<ObjectId> {
+    let data = objects.read(commit, Kind::Commit, MAX_TREE, budget)?;
     CommitRefIter::from_bytes(&data, commit.kind())
         .tree_id()
         .map_err(|_| Error::Damaged)
@@ -88,7 +92,7 @@ impl<'a> Tree<'a> {
     }
 
     fn open(&mut self, objects: &mut Objects, id: &ObjectId) -> Result<()> {
-        let data = objects.read(id, Kind::Tree, MAX_TREE)?;
+        let data = objects.read(id, Kind::Tree, MAX_TREE, self.budget)?;
         self.budget.hold(data.len())?;
         self.levels.push(Level {
             data,
@@ -130,6 +134,7 @@ impl<'a> Tree<'a> {
 mod tests {
     use super::*;
     use crate::budget::endless;
+    use crate::stored::zlib;
     use std::fs;
     use std::path::Path;
 
@@ -137,20 +142,9 @@ mod tests {
     fn store(place: &Path, id: ObjectId, entry: &[u8], inside: ObjectId) -> usize {
         let data = [entry, b"\0", inside.as_bytes()].concat();
         let object = [format!("tree {}\0", data.len()).as_bytes(), &data].concat();
-        // The format of zlib, with a block that is not compressed.
-        let len = u16::try_from(object.len()).unwrap();
-        let mut packed = vec![0x78, 0x01, 1];
-        packed.extend(len.to_le_bytes());
-        packed.extend((!len).to_le_bytes());
-        packed.extend(&object);
-        let (a, b) = object.iter().fold((1_u32, 0_u32), |(a, b), byte| {
-            let a = (a + u32::from(*byte)) % 65_521;
-            (a, (b + a) % 65_521)
-        });
-        packed.extend((b << 16 | a).to_be_bytes());
         let hex = id.to_string();
         fs::create_dir_all(place.join(&hex[..2])).unwrap();
-        fs::write(place.join(&hex[..2]).join(&hex[2..]), packed).unwrap();
+        fs::write(place.join(&hex[..2]).join(&hex[2..]), zlib(&object)).unwrap();
         data.len()
     }
 

@@ -143,7 +143,9 @@ impl Terminal {
                 self.click_bar(window, hit)
             }
             AccessTarget::NewSession(hit) => {
-                self.set_focus(Focus::Content);
+                if !self.press_view(Some(hit)) {
+                    return Control::Idle;
+                }
                 self.close_other_menu(hit);
                 match views::action_of(hit) {
                     Some(action) => self.run_view_action(window, action),

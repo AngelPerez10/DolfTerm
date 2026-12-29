@@ -203,7 +203,7 @@ impl AccessTree {
             let key = hash(folded(folder).flat_map(|c| u32::from(c).to_le_bytes()));
             let group = Item::new(
                 AccessRole::Group,
-                "session-folder",
+                "session-group",
                 folder,
                 all.unwrap_or_default(),
             );

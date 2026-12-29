@@ -13,6 +13,7 @@
 
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::Line;
+use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 
 use crate::history::Scroll;
@@ -159,6 +160,7 @@ pub struct SearchScan {
     matches: Vec<TextMatch>,
     done: bool,
     truncated: bool,
+    alternate: bool,
 }
 
 impl SearchScan {
@@ -170,7 +172,14 @@ impl SearchScan {
             matches: Vec::new(),
             done: false,
             truncated: false,
+            alternate: false,
         }
+    }
+
+    /// Whether what was searched last is the alternate screen, whose lines have other numbers.
+    #[must_use]
+    pub fn is_alternate(&self) -> bool {
+        self.alternate
     }
 
     /// Whether the scan reached the oldest line, or its limit of matches.
@@ -294,6 +303,7 @@ impl Terminal {
         if scan.done {
             return;
         }
+        scan.alternate = self.engine().mode().contains(TermMode::ALT_SCREEN);
         let grid = self.engine().grid();
         let total = grid.total_lines();
         // What was left to search may be gone, whole or in part.

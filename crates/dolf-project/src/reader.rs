@@ -114,9 +114,10 @@ impl Reader<'_> {
             }
             Source::Dirty => format!("Subproject commit {}-dirty\n", side.item.id).into_bytes(),
             Source::Unknown => return Err(Error::Unsupported),
-            Source::Objects => self
-                .objects
-                .read(&side.item.id, Kind::Blob, budget.bytes_left())?,
+            Source::Objects => {
+                self.objects
+                    .read(&side.item.id, Kind::Blob, budget.bytes_left(), budget)?
+            }
             Source::Disk(eol) => {
                 let bytes = self.on_disk(path, budget.bytes_left(), budget)?;
                 content::to_stored(bytes, *eol)
@@ -200,7 +201,7 @@ impl Reader<'_> {
         let objects = &mut self.objects;
         let eol = content::settle(&bytes, rules.eol, || match before {
             Some(item) if mode::is_file(item.mode) => {
-                let stored = objects.read(&item.id, Kind::Blob, content::MAX_WHOLE)?;
+                let stored = objects.read(&item.id, Kind::Blob, content::MAX_WHOLE, budget)?;
                 Ok(content::has_text_crlf(&stored))
             }
             _ => Ok(false),
@@ -233,7 +234,9 @@ impl Reader<'_> {
         }
         // Without another pointer to compare with, only its program knows this one.
         let before = d.head.ok_or(Error::Unsupported)?;
-        let before = self.objects.read(&before.id, Kind::Blob, MAX_LFS_POINTER)?;
+        let before = self
+            .objects
+            .read(&before.id, Kind::Blob, MAX_LFS_POINTER, budget)?;
         let before = content::lfs_size(&before).ok_or(Error::Unsupported)?;
         if before == size {
             return Err(Error::Unsupported);

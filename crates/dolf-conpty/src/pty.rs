@@ -38,8 +38,9 @@ pub struct SpawnRequest {
     pub args: Vec<OsString>,
     /// Working directory (absolute, existing); `None` inherits the parent's.
     pub cwd: Option<PathBuf>,
-    /// Variables that override the inherited environment (names compare case-insensitively).
-    pub env: Vec<(OsString, OsString)>,
+    /// Variables that override the inherited environment, or are taken away from it with `None`
+    /// (names compare case-insensitively).
+    pub env: Vec<(OsString, Option<OsString>)>,
     /// Initial pseudoconsole size.
     pub size: PtySize,
 }

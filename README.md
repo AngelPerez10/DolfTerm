@@ -242,7 +242,7 @@ La terminal, las vistas, los agentes, la barra del proyecto y el instalador ya f
 - [ ] Probar el instalador en un equipo limpio
 - [ ] *Waiting*, actividad, el globo y la carpeta: se ven en la interfaz, pero aún no hacen nada
 - [ ] Texto de la terminal para lectores de pantalla (hoy se dice el título y la carpeta de cada panel), y probar con el Narrador y NVDA
-- [ ] Auditoría de la fase 3
+- [x] Auditoría de la fase 3
 - [ ] Fase 6: auditoría de seguridad, optimización y compatibilidad con vim, htop, ssh, Python, Node y git
 
 El detalle está en el [roadmap](docs/roadmap.md). Todavía no se ha elegido una licencia.
@@ -254,4 +254,4 @@ El detalle está en el [roadmap](docs/roadmap.md). Todavía no se ha elegido una
 | [Arquitectura](docs/architecture/ARCHITECTURE.md) | Módulos, decisiones, presupuestos y seguridad |
 | [Roadmap](docs/roadmap.md) | Fases, hitos y lo que falta |
 | [Referencia visual](docs/design/REFERENCIA-VISUAL.md) | Colores, medidas y componentes de la interfaz |
-| Auditorías | [Fases 1-2](docs/audits/2026-fase-1-2.md), [3.1](docs/audits/2026-fase-3-1.md), [3.2a](docs/audits/2026-fase-3-2a.md), [3.2b](docs/audits/2026-fase-3-2b.md), [3.3a](docs/audits/2026-fase-3-3a.md), [3.3b-1](docs/audits/2026-fase-3-3b-1.md), [3.4](docs/audits/2026-fase-3-4.md) y [consumo de los agentes](docs/audits/2026-consumo-de-agentes.md) |
+| Auditorías | [Fases 1-2](docs/audits/2026-fase-1-2.md), [3.1](docs/audits/2026-fase-3-1.md), [3.2a](docs/audits/2026-fase-3-2a.md), [3.2b](docs/audits/2026-fase-3-2b.md), [3.3a](docs/audits/2026-fase-3-3a.md), [3.3b-1](docs/audits/2026-fase-3-3b-1.md), [3.4](docs/audits/2026-fase-3-4.md), [consumo de los agentes](docs/audits/2026-consumo-de-agentes.md) y [cierre de la fase 3](docs/audits/2026-fase-3.md) |

@@ -23,8 +23,6 @@ use std::io;
 use std::sync::mpsc::Sender;
 use std::thread::{self, JoinHandle};
 
-use dolf_term::GridSize;
-
 pub(crate) use control::{ControlParts, spawn_control};
 pub(crate) use reader::{spawn_reader, spawn_waiter};
 pub(crate) use running::Running;
@@ -35,7 +33,8 @@ pub(crate) use shared::{Shared, warn_responses_dropped};
 pub(crate) enum Control {
     /// Bytes for the child: user input or terminal responses.
     Write(Vec<u8>),
-    Resize(GridSize),
+    /// There is a size to apply (`Shared::ask_size`).
+    SizeAsked,
     /// A synchronized update just opened; re-arm the receive timeout.
     SyncArmed,
     ProcessExited(u32),

@@ -1,6 +1,5 @@
 //! `Session`: a `Pty` joined with a `Terminal` (ARCHITECTURE.md §5.2, §5.3).
 
-use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::sync::atomic::Ordering;
@@ -10,8 +9,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{Pty, PtyError, PtySize, SpawnRequest};
+use dolf_platform::RealSystem;
 use dolf_term::{GridSize, KeyEvent, ProgressReport, ShellReport, Terminal, encode_key};
 
+use crate::environment;
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 use crate::program::{Program, SessionSpec};
 
@@ -95,27 +96,6 @@ impl fmt::Debug for Session {
     }
 }
 
-fn session_env(
-    id: SessionId,
-    inherited_term: Option<&std::ffi::OsStr>,
-) -> Vec<(OsString, OsString)> {
-    let mut vars: Vec<_> = [
-        ("TERM_PROGRAM", "DolfTerm".to_owned()),
-        ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION").to_owned()),
-        ("COLORTERM", "truecolor".to_owned()),
-        ("DOLFTERM_SESSION", id.0.to_string()),
-    ]
-    .into_iter()
-    .map(|(name, value)| (OsString::from(name), OsString::from(value)))
-    .collect();
-    // The new pseudoconsole has its own colour capabilities even when the
-    // parent process had no terminal. Preserve custom profiles and NO_COLOR.
-    if inherited_term.is_none_or(|v| v.is_empty() || v.eq_ignore_ascii_case("dumb")) {
-        vars.push(("TERM".into(), "xterm-256color".into()));
-    }
-    vars
-}
-
 fn thread_error(err: &io::Error) -> SessionError {
     SessionError::Spawn(PtyError::Win32 {
         call: "CreateThread",
@@ -160,15 +140,16 @@ impl Session {
         events: Sender<SessionEvent>,
     ) -> Result<Session, SessionError> {
         let size = pty_size(spec.size)?;
+        let env = environment::changes(id, &RealSystem);
         let request = |program: Program| SpawnRequest {
             program: program.path,
             args: program.args,
             cwd: spec.cwd.clone(),
-            env: [
-                session_env(id, std::env::var_os("TERM").as_deref()),
-                program.env,
-            ]
-            .concat(),
+            env: env
+                .iter()
+                .cloned()
+                .chain(program.env.into_iter().map(|(name, v)| (name, Some(v))))
+                .collect(),
             size,
         };
         let next = spec.then.map(request);
@@ -284,14 +265,20 @@ impl Session {
         }
     }
 
-    /// Queues a resize of the pseudoconsole and the terminal (applied together).
+    /// Asks for a size of the pseudoconsole and the terminal (applied together). Only the last
+    /// one asked for matters, and it is applied however full the input queue is.
     ///
     /// # Errors
-    /// [`SessionError::Spawn`] with [`PtyError::InvalidSize`] for an out-of-range size; else as
-    /// [`Session::write`].
+    /// [`SessionError::Spawn`] with [`PtyError::InvalidSize`] for an out-of-range size;
+    /// [`SessionError::Closed`] if the session has finished.
     pub fn resize(&self, size: GridSize) -> Result<(), SessionError> {
         pty_size(size)?;
-        self.send(Control::Resize(size))
+        self.shared.ask_size(size);
+        match self.send(Control::SizeAsked) {
+            // The control thread looks after each of the messages it has yet to take.
+            Err(SessionError::InputBackpressure) => Ok(()),
+            sent => sent,
+        }
     }
 
     fn send(&self, message: Control) -> Result<(), SessionError> {
@@ -326,6 +313,8 @@ impl Session {
                 }
             }
             self.shared.publish(terminal.take_events());
+            // `f` may not draw, and the control thread finds nothing to announce any more.
+            self.shared.wake();
         }
         f(&mut terminal)
     }
