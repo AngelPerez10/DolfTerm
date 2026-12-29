@@ -39,11 +39,14 @@ impl HeldKeys {
 
     /// A key-down arriving at `pane`: `true` if it is the repeat of a key that went down in
     /// another place, which is dropped. A new press is the pane's own, and so is its release; and
-    /// so are the repeats of a key that nobody saw go down (it was, when the window got the focus).
+    /// so is a key that nobody saw go down (it was, when the window got the focus), of the first
+    /// pane it repeats in.
     pub(in crate::app) fn pane_down(&mut self, key: &KeyInput, pane: PaneId) -> bool {
-        if key.repeat {
-            let own = (key.vk, Origin::Pane(pane));
-            return self.0.iter().any(|&held| held.0 == key.vk && held != own);
+        let held = self.0.iter().find(|held| held.0 == key.vk);
+        if key.repeat
+            && let Some(&(_, origin)) = held
+        {
+            return origin != Origin::Pane(pane);
         }
         self.set(key.vk, Origin::Pane(pane));
         false
@@ -130,6 +133,15 @@ mod tests {
         assert!(held.pane_down(&key(VK_RETURN, true), NEXT));
         assert!(!held.pane_down(&key(VK_RETURN, true), PANE));
         assert!(!held.up(VK_RETURN, Some(PANE)));
+    }
+
+    #[test]
+    fn a_key_held_since_before_the_window_had_the_focus_is_of_one_pane() {
+        let mut held = HeldKeys::default();
+        assert!(!held.pane_down(&key(VK_RETURN, true), PANE));
+        assert!(held.pane_down(&key(VK_RETURN, true), NEXT));
+        assert!(!held.pane_down(&key(VK_RETURN, true), PANE));
+        assert!(held.up(VK_RETURN, Some(NEXT)));
     }
 
     #[test]
