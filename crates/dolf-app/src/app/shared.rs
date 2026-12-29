@@ -3,11 +3,12 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::thread::JoinHandle;
-use std::time::Instant;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
-use dolf_session::{Session, SessionEvent, SessionId, SessionManager};
+use dolf_session::{CLOSE_LIMIT, Session, SessionEvent, SessionId, SessionManager};
 use dolf_ui::PaneId;
+use tracing::warn;
 
 use super::agents::{Activity, AgentTrack};
 use super::procs::ProcWorker;
@@ -19,6 +20,29 @@ use crate::agent_cli::FoundAgents;
 
 pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Most time that the end of the application waits for the threads still working: a session that
+/// starts just then is closed, and there may be another one closing.
+const END_LIMIT: Duration = Duration::from_secs(2 * CLOSE_LIMIT.as_secs());
+/// Between two looks at the threads that have not ended.
+const END_POLL: Duration = Duration::from_millis(5);
+
+/// Joins `threads` until `limit` passes; how many are left behind, which end with the process.
+fn join_within(threads: Vec<JoinHandle<()>>, limit: Duration) -> usize {
+    let until = Instant::now() + limit;
+    let mut left = 0;
+    for handle in threads {
+        while !handle.is_finished() && Instant::now() < until {
+            thread::sleep(END_POLL);
+        }
+        if handle.is_finished() {
+            let _ = handle.join();
+        } else {
+            left += 1;
+        }
+    }
+    left
 }
 
 /// State shared by the UI thread, the background threads and `main`.
@@ -46,7 +70,8 @@ pub(crate) struct Shared {
     pub(super) usage: Mutex<Option<usage::Reading>>,
     /// The window closed: a `dolf-usage` thread still reading gives up.
     pub(super) usage_stop: AtomicBool,
-    /// Starter and closer threads, joined by [`Shared::shutdown`] (all are bounded).
+    /// Starter and closer threads, joined by [`Shared::shutdown`]. All are bounded but a start,
+    /// which may wait for a folder of the network.
     threads: Mutex<Vec<JoinHandle<()>>>,
     /// The closer thread finished closing every session.
     pub(super) closed: AtomicBool,
@@ -56,13 +81,14 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// Joins the background threads and closes every session still open (within the bound of
-    /// `SessionManager::close_all`). Runs after the UI thread returned or panicked.
+    /// Joins the background threads (within [`END_LIMIT`]) and closes every session still open
+    /// (within the bound of `SessionManager::close_all`). Runs after the UI thread returned or panicked.
     pub(crate) fn shutdown(&self) {
         self.usage_stop.store(true, Ordering::Relaxed);
         let threads = std::mem::take(&mut *lock(&self.threads));
-        for handle in threads {
-            let _ = handle.join();
+        let left = join_within(threads, END_LIMIT);
+        if left > 0 {
+            warn!(left, "threads still working at the end");
         }
         let manager = lock(&self.sessions).take();
         if let Some(mut manager) = manager {
@@ -127,4 +153,28 @@ pub(super) fn track_event(
         | SessionEvent::Exited(..) => {}
     }
     seen(&term.agent) != before
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn the_end_does_not_wait_for_a_thread_that_is_stuck() {
+        let (release, stuck) = mpsc::channel::<()>();
+        let threads = vec![
+            thread::spawn(move || {
+                let _ = stuck.recv();
+            }),
+            thread::spawn(|| ()),
+            thread::spawn(|| panic!("a test panic")),
+        ];
+        let started = Instant::now();
+        assert_eq!(join_within(threads, Duration::from_millis(300)), 1);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        drop(release);
+        assert_eq!(join_within(vec![thread::spawn(|| ())], END_LIMIT), 0);
+    }
 }
