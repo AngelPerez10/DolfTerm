@@ -2,16 +2,20 @@
 
 use std::f32::consts::TAU;
 
-use dolf_render::{Canvas, LogoId, RectF};
+use dolf_render::{Canvas, Color, LogoId, RectF};
 
-use super::super::{AGENT_STRIDE, SidebarParts};
-use super::{Meters, card, fraction, spent_color};
+use super::super::{AGENT_STRIDE, SidebarParts, draw_agent};
+use super::{Meters, card, fraction, left, spent_color};
 use crate::chrome::ChromeLayout;
-use crate::chrome::theme::{BAR_BORDER, MINI_BAR};
+use crate::chrome::theme::{DISABLED, SESSION_ACTIVE, SURFACE_1};
 use crate::views::usage::UsageLimit;
 
-const RADIUS: f32 = 12.5;
+const RADIUS: f32 = 5.5;
 const STROKE: f32 = 2.0;
+/// From the centre of the logo to the one of its ring, over its corner.
+const CORNER: (f32, f32) = (8.5, -8.5);
+/// Side of the square under the logo with the pointer.
+const HOT: f32 = 32.0;
 
 /// The same centre drives the logo, its progress ring and the hover target.
 pub(in crate::chrome::sidebar) fn center(parts: &SidebarParts, index: usize) -> (f32, f32) {
@@ -29,38 +33,37 @@ pub fn meter_at(l: &ChromeLayout, logos: &[LogoId], at: (f32, f32)) -> Option<Lo
     })
 }
 
-fn ring(c: &mut dyn Canvas, (x, y): (f32, f32), limit: Option<&UsageLimit>, hot: bool) {
-    let circle = RectF {
-        x: x - RADIUS,
-        y: y - RADIUS,
-        w: RADIUS * 2.0,
-        h: RADIUS * 2.0,
+/// What is left of `limit`, clockwise from the top; a thin ring if it is not known, or if nothing
+/// is left.
+fn ring(c: &mut dyn Canvas, logo: (f32, f32), limit: Option<&UsageLimit>, under: Color) {
+    let (x, y) = (logo.0 + CORNER.0, logo.1 + CORNER.1);
+    let circle = |radius: f32| RectF {
+        x: x - radius,
+        y: y - radius,
+        w: radius * 2.0,
+        h: radius * 2.0,
     };
-    let track = if hot { MINI_BAR } else { BAR_BORDER };
-    if let Some(full) = limit.filter(|l| l.used_permille >= 1000) {
-        c.stroke_round_rect(circle, RADIUS, STROKE, spent_color(full));
-        return;
+    // Apart from the logo.
+    c.fill_round_rect(circle(RADIUS + 1.0), RADIUS + 1.0, under);
+    let part = limit.map_or(0, |l| left(l.used_permille));
+    let color = limit.map_or(DISABLED, spent_color);
+    match part {
+        0 => return c.stroke_round_rect(circle(RADIUS), RADIUS, 1.0, color),
+        1000 => return c.stroke_round_rect(circle(RADIUS), RADIUS, STROKE, color),
+        _ => c.stroke_round_rect(circle(RADIUS), RADIUS, STROKE, DISABLED),
     }
-    c.stroke_round_rect(
-        circle,
-        RADIUS,
-        if limit.is_some() { STROKE } else { 1.0 },
-        track,
-    );
-    let Some(limit) = limit.filter(|l| l.used_permille > 0) else {
-        return;
-    };
+    // Along the middle of the stroke, which is inside the circle.
+    let radius = RADIUS - STROKE / 2.0;
     let point = |angle: f32| {
         let (sin, cos) = angle.sin_cos();
-        (x + RADIUS * sin, y - RADIUS * cos)
+        (x + radius * sin, y - radius * cos)
     };
     // Short overlapping chords approximate the native canvas arc at all three scales.
-    let end = TAU * fraction(limit.used_permille);
-    let color = spent_color(limit);
+    let end = TAU * fraction(part);
     let mut start = 0.0_f32;
     while start < end {
-        let next = (start + TAU / 40.0).min(end);
-        c.line(point((start - 0.025).max(0.0)), point(next), STROKE, color);
+        let next = (start + TAU / 24.0).min(end);
+        c.line(point((start - 0.06).max(0.0)), point(next), STROKE, color);
         start = next;
     }
 }
@@ -78,8 +81,19 @@ pub fn draw_meters(
     for (index, &logo) in logos.iter().enumerate() {
         let hot = hover == Some(logo);
         let limit = meters.primary(logo, now);
-        if limit.is_some() || hot || matches!(logo, LogoId::Claude | LogoId::OpenAi) {
-            ring(c, center(&parts, index), limit, hot);
+        let at = center(&parts, index);
+        if hot {
+            let r = RectF {
+                x: at.0 - HOT / 2.0,
+                y: at.1 - HOT / 2.0,
+                w: HOT,
+                h: HOT,
+            };
+            c.fill_round_rect(r, 7.0, SESSION_ACTIVE);
+            draw_agent(c, logo, at);
+        }
+        if limit.is_some() || matches!(logo, LogoId::Claude | LogoId::OpenAi) {
+            ring(c, at, limit, if hot { SESSION_ACTIVE } else { SURFACE_1 });
         }
     }
     if let Some(logo) = hover

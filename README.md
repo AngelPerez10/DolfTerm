@@ -174,6 +174,7 @@ default_shell = "Git Bash"
 - **Integración de shell**: no toca tu perfil ni cambia tu prompt. En `cmd`, la salida de un `.bat` con el eco puesto lleva esos avisos aunque vaya a un archivo.
 - **`%LOCALAPPDATA%\DolfTerm\state.toml`**: el último agente elegido y las carpetas recientes. Nunca contenido de la terminal.
 - **`%LOCALAPPDATA%\DolfTerm\usage.json`**: las sumas de Agent usage. Recuerda también lo que el agente ya borró de sus registros.
+- **`%LOCALAPPDATA%\DolfTerm\claude-quota.json`** y **`plan-pace.json`**: los últimos límites de Claude Code y cómo va el gasto de la semana. Sólo porcentajes y fechas.
 - **`--config <ruta>`** usa otro archivo de configuración y **`--log-dir <carpeta>`** escribe los logs en otra carpeta. Las dos rutas son absolutas.
 
 </details>

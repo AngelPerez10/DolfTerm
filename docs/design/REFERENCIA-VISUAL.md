@@ -175,40 +175,31 @@ la actividad se deduce de la salida posterior al envío de una tarea.
 
 ### Cuotas en la barra lateral
 
-Un separador divide los logos de agentes de la fila Archived. En el pie, un aro verde
-de 25 DIP de diámetro y 2 DIP de grosor indica la proporción consumida de la cuota
-más próxima a agotarse. El periodo de cinco horas tiene prioridad si hay empate.
-Solo cuentan las cuotas generales vigentes del plan. La pista de un dato desconocido
-es gris y fina. Los estados de trabajo pertenecen a las filas de sesión.
+El anillo, de 11 DIP en la esquina de cada logo, es lo que queda de la cuota más próxima
+a agotarse; el periodo de cinco horas tiene prioridad si hay empate. Es verde, naranja
+con el 90 % usado y sólo un trazo fino si no se sabe o no queda nada. Solo cuentan las
+cuotas generales vigentes del plan. Los estados de trabajo pertenecen a las filas de
+sesión.
 
-Tras medio segundo sobre el logo aparece un panel de hasta 312 DIP con cada ventana,
-el porcentaje usado y su reinicio local. Resalta en verde la misma cuota que el aro.
-La gráfica compara los tokens diarios de entrada y salida de ese agente durante los
-últimos siete días, de izquierda a derecha. Si hay poca altura se conservan las cifras
-y se omite la gráfica. Al retirarse el puntero, pulsar una tecla o perder el foco se
-cierra el panel. Comparte el lector de Agent usage, sin sondeo periódico ni animación.
+Al pasar por un logo sale su tarjeta, de hasta 312 DIP: lo que queda de la semana en
+grande, su barra, lo usado y el reinicio, la gráfica de la semana con lo previsto a ese
+ritmo y, debajo, la ventana de 5 horas. Sin plan semanal, la de 5 horas ocupa el sitio
+principal y los tokens de siete días el de la gráfica. En una ventana baja se quita la
+gráfica. Al retirarse el puntero, pulsar una tecla o perder el foco se cierra. Comparte el
+lector de Agent usage, sin sondeo periódico ni animación.
 El pie y la sección **PLAN LIMITS** se pueden consultar desde una terminal normal,
 sin abrir agentes. La última cuota válida se conserva hasta su reinicio. Cuando no hay
 porcentaje, el panel lateral identifica las dos ventanas con una raya. La lista de
 agentes que se pueden iniciar se calcula aparte. La muestra de depuración se identifica
 como **Sample data**.
 
-Codex aporta las cuotas que haya publicado en su registro local. Al iniciar Claude
-Code desde New session, DolfTerm puede recibir `rate_limits.five_hour` y
-`rate_limits.seven_day` por la entrada de la línea de estado. Pasa `--settings`
-solo a esa sesión, sin editar la configuración de Claude. La integración automática
-se omite si hay una línea personalizada, ajustes de proyecto, un perfil alternativo,
-una ruta del ejecutable que no se puede usar literalmente en ambas shells o si se
-desactiva `agent_usage`. Tampoco se inyecta en órdenes escritas a mano en la shell.
-
-Claude puede omitir las ventanas hasta obtener una respuesta o si no están
-disponibles en el plan. Se guardan únicamente cifras validadas y tiempos en
-`%LOCALAPPDATA%\DolfTerm\claude-quota.json`. Los tokens de los registros locales
-no se usan para inferir porcentajes. La lectura no requiere red ni credenciales.
+Codex aporta las cuotas que haya publicado en su registro local. Las de Claude Code las
+contesta él mismo a `/usage` (§4.16 de la arquitectura). Los tokens de los registros
+no se usan para inferir porcentajes.
 
 La franja de consumo reserva 34 DIP bajo la última fila. En una terminal sin
 agente se ven los límites vigentes de ambas cuentas si están disponibles. Al
-trabajar con un agente, cada panel muestra la ventana con mayor porcentaje usado
+trabajar con un agente, cada panel muestra lo que queda de la ventana más gastada
 de ese agente, con el reinicio si cabe. Sin cuota vigente se muestran los tokens
 de entrada y salida de sus últimos siete días. Son totales por agente y cuenta,
 no cifras atribuidas al panel.

@@ -2,8 +2,8 @@
 
 use dolf_render::{Align, Canvas, LogoId, RectF, TextStyle};
 
-use super::{Meters, fraction, label, percentage, spent_color};
-use crate::chrome::theme::{BAR_BORDER, BG, LABEL, TEXT, TEXT_SECONDARY};
+use super::{Meters, fraction, label, left, percentage, spent_color};
+use crate::chrome::theme::{BAR_BORDER, BG, LABEL, LIMIT_HIGH, TEXT, TEXT_SECONDARY};
 use crate::views::usage::{UsageLimit, format_tokens};
 
 /// Reserved in whole device pixels by the pane layout.
@@ -30,7 +30,7 @@ impl Meters {
 fn limit(c: &mut dyn Canvas, r: RectF, q: &UsageLimit) {
     let style = TextStyle::Small;
     let reset = q.when();
-    let value = format!("{} used", percentage(q.used_permille));
+    let value = format!("{} left", percentage(left(q.used_permille)));
     let period_w = c.measure(&q.window, style);
     let amount_w = c.measure(&value, style);
     let mut end = r.x + r.w;
@@ -59,7 +59,7 @@ fn limit(c: &mut dyn Canvas, r: RectF, q: &UsageLimit) {
         },
         &value,
         style,
-        TEXT,
+        if q.is_high() { LIMIT_HIGH } else { TEXT },
         Align::End,
     );
     end -= 10.0;
@@ -72,8 +72,9 @@ fn limit(c: &mut dyn Canvas, r: RectF, q: &UsageLimit) {
             h: 4.0,
         };
         c.fill_round_rect(rail, 2.0, BAR_BORDER);
-        if q.used_permille > 0 {
-            let w = (width * fraction(q.used_permille)).max(1.0);
+        let left = left(q.used_permille);
+        if left > 0 {
+            let w = (width * fraction(left)).max(1.0);
             c.fill_round_rect(RectF { w, ..rail }, (w / 2.0).min(2.0), spent_color(q));
         }
         end -= width + 10.0;
@@ -181,18 +182,18 @@ fn draw_plan_strip(c: &mut dyn Canvas, r: RectF, meters: &Meters, now: i64) {
         },
         BAR_BORDER,
     );
-    for (left, (meter, q)) in [(r.x, first), (r.x + half, second)] {
+    for (from, (meter, q)) in [(r.x, first), (r.x + half, second)] {
         c.logo(
             meter.logo,
             RectF {
-                x: left + 12.0,
+                x: from + 12.0,
                 y: r.y + r.h / 2.0 - 7.0,
                 w: 14.0,
                 h: 14.0,
             },
         );
         let mut content = RectF {
-            x: left + 34.0,
+            x: from + 34.0,
             w: half - 46.0,
             ..r
         };
@@ -213,7 +214,7 @@ fn draw_plan_strip(c: &mut dyn Canvas, r: RectF, meters: &Meters, now: i64) {
             limit(c, content, q);
         } else {
             let period = if q.window == "weekly" { "7d" } else { "5h" };
-            let text = format!("{period}  {}", percentage(q.used_permille));
+            let text = format!("{period}  {}", percentage(left(q.used_permille)));
             c.text(content, &text, TextStyle::Small, LABEL, Align::Start);
         }
     }

@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use dolf_render::LogoId;
-use dolf_ui::views::usage::{Provider, UsageData, UsageLimit, UsageRecord, WEEKDAYS};
+use dolf_ui::chrome::sidebar::quota::{Meters, Pace};
+use dolf_ui::views::usage::{Provider, UsageData, UsageLimit, UsageRecord, UsageSource, WEEKDAYS};
+use dolf_usage::pace::Pace as Readings;
 use dolf_usage::{Agent, LocalClock, LocalTime, PlanLimit, Usage, date_of, weekday_of};
 
 /// How the view shows an agent.
@@ -135,26 +137,86 @@ fn date(day: i32) -> String {
     )
 }
 
+/// The readings of a weekly plan, with the local days they fall in.
+pub(super) fn view_pace(readings: Readings, clock: &mut LocalClock) -> Pace {
+    const DAY: i64 = 24 * 3600;
+    // A day later, back to its midnight.
+    let next = clock.local((readings.starts_at + DAY) * 1000);
+    let since_midnight = i64::from(next.hour) * 3600 + i64::from(next.minute) * 60;
+    Pace {
+        starts_at: readings.starts_at,
+        resets_at: readings.resets_at,
+        midnight: readings.starts_at + DAY - since_midnight,
+        weekday: weekday_of(next.day),
+        points: readings.points,
+    }
+}
+
 pub(super) fn meters(
     usage: &Usage,
     data: &UsageData,
     stamp: &str,
-) -> dolf_ui::chrome::sidebar::quota::Meters {
-    use dolf_ui::chrome::sidebar::quota::Meters;
-    use dolf_ui::views::usage::UsageSource;
-    Meters::new(
-        data,
-        UsageSource::Read(format!("Updated {stamp}")),
-        |logo, minutes| {
-            usage
-                .limits
+    paces: Vec<Readings>,
+    clock: &mut LocalClock,
+) -> Meters {
+    let reset = |logo, minutes| {
+        let mut limits = usage.limits.iter();
+        let limit = limits.find(|limit| {
+            limit.model.is_none() && face(limit.agent).1 == logo && limit.window_minutes == minutes
+        });
+        limit.map(|limit| limit.resets_at)
+    };
+    let source = UsageSource::Read(format!("Updated {stamp}"));
+    let meters = Meters::new(data, source, reset);
+    paces.into_iter().fold(meters, |meters, readings| {
+        let logo = face(readings.agent).1;
+        meters.with_pace(logo, view_pace(readings, clock))
+    })
+}
+
+/// How the week of the sample data goes at `now_ms`.
+#[cfg(debug_assertions)]
+pub(super) fn sample_paces(now_ms: i64) -> [(LogoId, Pace); 2] {
+    const HOUR: i64 = 3600;
+    let mut clock = LocalClock::system(now_ms);
+    let now = now_ms / 1000;
+    let mut pace = |agent, hours: i64, points: &[(i64, u32)]| {
+        let starts_at = now - hours * HOUR;
+        let readings = Readings {
+            agent,
+            starts_at,
+            resets_at: starts_at + 7 * 24 * HOUR,
+            points: points
                 .iter()
-                .find(|limit| {
-                    limit.model.is_none()
-                        && face(limit.agent).1 == logo
-                        && limit.window_minutes == minutes
-                })
-                .map(|limit| limit.resets_at)
-        },
-    )
+                .map(|&(at, used)| (starts_at + at * HOUR, used))
+                .collect(),
+        };
+        (face(agent).1, view_pace(readings, &mut clock))
+    };
+    [
+        pace(
+            Agent::Claude,
+            100,
+            &[
+                (8, 30),
+                (28, 45),
+                (34, 140),
+                (56, 160),
+                (78, 265),
+                (100, 315),
+            ],
+        ),
+        pace(
+            Agent::Codex,
+            122,
+            &[
+                (6, 90),
+                (30, 210),
+                (54, 420),
+                (80, 640),
+                (102, 700),
+                (122, 920),
+            ],
+        ),
+    ]
 }

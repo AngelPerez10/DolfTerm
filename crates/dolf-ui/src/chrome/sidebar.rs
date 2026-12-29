@@ -29,7 +29,7 @@ use crate::PaneId;
 use crate::text_field::{FieldLayout, FieldView};
 
 pub use controls::{CONTROL_RADIUS, SEGMENT_PAD, SEGMENT_RADIUS};
-use controls::{draw_folder_button, draw_footer, draw_new_session};
+use controls::{draw_agent, draw_folder_button, draw_footer, draw_new_session};
 use list::draw_list;
 pub use list::{LOGO, ROW_AGE_PAD, ROW_LOGO_X, ROW_RADIUS, ROW_TITLE_GAP, ROW_TITLE_X};
 pub(super) use list::{NOTHING_RUNS, is_active, status_label};

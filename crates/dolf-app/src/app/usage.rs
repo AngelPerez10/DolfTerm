@@ -28,7 +28,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use dolf_config::Config;
 use dolf_platform::{RealSystem, paths};
 use dolf_ui::views::usage::{UsageData, UsageSource};
-use dolf_usage::{LocalClock, Roots, scan};
+use dolf_usage::{LocalClock, Roots, claude_plan, pace, scan};
 use dolf_window::{Control, Waker};
 use tracing::{info, warn};
 
@@ -144,6 +144,10 @@ impl Reader {
                 UsageSource::Read("Sample data".into()),
                 |_, _| Some(i64::MAX),
             );
+            let paces = data::sample_paces(now_seconds().saturating_mul(1000));
+            let meters = paces
+                .into_iter()
+                .fold(meters, |m, (logo, pace)| m.with_pace(logo, pace));
             return Self {
                 meters: Arc::new(meters),
                 ..Self::default()
@@ -248,13 +252,15 @@ fn read(logs: &Logs, stop: &AtomicBool) -> Reading {
         ms = started.elapsed().as_millis(),
         "agent logs read"
     );
+    let mut paces = Vec::new();
     if let Some(dir) = logs.folder() {
-        let limits = dolf_usage::claude_plan::limits(dir, now_ms / 1000);
-        usage.limits.extend(limits);
+        let now = now_ms / 1000;
+        usage.limits.extend(claude_plan::limits(dir, now));
+        paces = pace::record(dir, &usage.limits, now);
     }
     let data = view_data(&usage, &mut clock);
     let stamp = time(clock.local(now_ms));
-    let meters = data::meters(&usage, &data, &stamp);
+    let meters = data::meters(&usage, &data, &stamp, paces, &mut clock);
     Reading {
         data,
         source: UsageSource::Read(stamp),

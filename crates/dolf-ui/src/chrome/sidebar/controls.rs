@@ -1,6 +1,6 @@
 //! Drawing the buttons and the footer.
 
-use dolf_render::{Align, Canvas, RectF, TextStyle};
+use dolf_render::{Align, Canvas, LogoId, RectF, TextStyle};
 
 use super::list::{LOGO, ROW_TITLE_GAP, ROW_TITLE_X};
 use super::parts::SidebarParts;
@@ -75,15 +75,19 @@ pub(super) fn draw_folder_button(c: &mut dyn Canvas, r: RectF, hot: bool) {
 pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s: &ChromeState) {
     hline(c, sb.x, sb.x + sb.w, parts.footer_y, HAIRLINE);
     for (k, &id) in s.sidebar.agents.iter().enumerate() {
-        let (cx, cy) = super::quota::center(parts, k);
-        c.logo(
-            id,
-            RectF {
-                x: cx - LOGO / 2.0,
-                y: cy - LOGO / 2.0,
-                w: LOGO,
-                h: LOGO,
-            },
-        );
+        draw_agent(c, id, super::quota::center(parts, k));
     }
+}
+
+/// The logo of an agent in the footer.
+pub(super) fn draw_agent(c: &mut dyn Canvas, id: LogoId, (x, y): (f32, f32)) {
+    c.logo(
+        id,
+        RectF {
+            x: x - LOGO / 2.0,
+            y: y - LOGO / 2.0,
+            w: LOGO,
+            h: LOGO,
+        },
+    );
 }

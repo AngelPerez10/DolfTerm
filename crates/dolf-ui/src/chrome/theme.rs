@@ -87,6 +87,9 @@ pub const HEAT: [Color; 6] = [
 ];
 pub const DELTA_BG: Color = Color(0x000f_2418);
 pub const DELTA_FG: Color = Color(0x004a_de80);
+/// The card with the limits of an agent.
+pub const METER_BG: Color = Color(0x000a_0a0a);
+pub const METER_STROKE: Color = Color(0x0026_2626);
 pub const TOOLTIP_BG: Color = Color(0x0016_1616);
 pub const TOOLTIP_STROKE: Color = Color(0x003e_3e40);
 pub const ROW_HOVER: Color = Color(0x001c_1c1e);

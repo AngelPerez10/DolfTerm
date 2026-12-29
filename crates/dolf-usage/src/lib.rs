@@ -14,6 +14,7 @@ mod codex;
 mod lenient;
 mod limits;
 mod lines;
+pub mod pace;
 mod prices;
 mod scan;
 mod tally;

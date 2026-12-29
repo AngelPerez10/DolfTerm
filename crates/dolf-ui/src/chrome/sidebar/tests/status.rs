@@ -283,7 +283,7 @@ fn the_footer_ring_tracks_usage_only_and_fits_in_the_footer() {
     let marks = rings(&canvas);
     assert_eq!(marks.len(), 1);
     assert!(
-        near(marks[0].w, 25.0) && near(marks[0].h, 25.0) && marks[0].y + marks[0].h < top + 42.0
+        near(marks[0].w, 11.0) && near(marks[0].h, 11.0) && marks[0].y + marks[0].h < top + 42.0
     );
     s.sidebar.rows[0].status = RowStatus::Done;
     let (_, mut idle) = draw(&s);

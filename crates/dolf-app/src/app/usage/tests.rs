@@ -207,7 +207,7 @@ fn meters_drop_expired_data_even_if_the_window_was_idle() {
         ..Usage::default()
     };
     let d = view_data(&usage, &mut clock());
-    let meters = data::meters(&usage, &d, "14:05");
+    let meters = data::meters(&usage, &d, "14:05", Vec::new(), &mut clock());
     assert_eq!(
         meters.primary(LogoId::Claude, now).unwrap().used_permille,
         602

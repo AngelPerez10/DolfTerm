@@ -640,6 +640,12 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   y qué línea de estado tenga. Los dos porcentajes y cuándo se renuevan quedan en
   `claude-quota.json`, así que al abrir salen al momento los últimos que no hayan caducado. Una
   ventana de 5 horas que aún no ha empezado sale como 0 % y «Not started».
+- **Ritmo de la semana** (`dolf_usage::pace`, `quota::pace`, D117): ningún agente guarda cómo fue
+  su gasto, así que cada lectura del límite semanal se añade a `plan-pace.json`, una por media hora
+  como mucho y sólo de la ventana abierta. La tarjeta de cada agente dibuja esas lecturas desde el
+  0 % con el que empieza la semana y prolonga la media hasta el reinicio: «At this pace, 53% used by
+  the reset», o cuánto antes se acaba. Con menos de 6 horas de semana no se prevé nada. La cifra
+  grande, las barras, los anillos y la franja dicen lo que **queda**; lo usado va con su palabra.
 - **Versiones**: hace falta Claude Code 2.1.273 o posterior; con una anterior no se pregunta, porque
   podría tomar la orden por una tarea. Si alguna vez lo hace, no se le vuelve a preguntar.
 - **Consumo en cada panel**: bajo la rejilla de un panel con un agente, o de una pestaña con un solo
@@ -1516,7 +1522,8 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     herramientas y sin la configuración, los *hooks* ni los servidores MCP del usuario o de un
     proyecto (`--safe-mode`, `--strict-mcp-config`, `--tools ""`), en la carpeta de datos de
     DolfTerm. Las credenciales no salen de él. De la respuesta se lee hasta 1 MiB, durante 30 s como
-    mucho, y sólo se guardan números comprobados. Tests: los de `claude_plan` y `usage::claude`; el
+    mucho, y sólo se guardan números comprobados. `plan-pace.json` son
+    porcentajes y fechas: como mucho 400 por agente, y se comprueban otra vez al leerlo. Tests: los de `claude_plan` y `usage::claude`; el
     que pregunta al de verdad se corre a mano. La clave de la caché es un hash porque la
     ruta contiene el nombre del proyecto. Los logs llevan recuentos, bytes y milisegundos (D24).
 - **Búsqueda y campos de texto (hito 3.3b-2)**:
@@ -1758,6 +1765,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
 | D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |
 | D113 | 2026-12-28 | El texto visible de cada panel se publica con la lista de accesibilidad, y lo nuevo se anuncia con una notificación | Leer la sesión desde los hilos de UI Automation: esperarían al candado del emulador y verían un texto distinto del dibujado. Publicar también el historial: hasta 100 000 líneas por frame. Avisar sólo de que el texto cambió: ningún lector lo diría en voz alta |
+| D117 | 2026-12-29 | La tarjeta de límites enseña lo que queda, en grande, y el ritmo de la semana; el anillo pasa a la esquina del logo | Pedido con una imagen de referencia. Los tokens de 7 días dejan la tarjeta si hay plan semanal: siguen en Agent usage. La previsión es la media desde que empezó la semana: con el último tramo, una tarde de trabajo daría un final distinto cada hora |
 | D116 | 2026-12-29 | Los límites de Claude Code se le preguntan con `claude -p /usage`; sustituye a D114 | La línea de estado (D114) sólo valía en sesiones abiertas desde New session, y nunca si el usuario ya tenía una suya o el proyecto tenía configuración: quien más lo usa no veía sus límites. Poner DolfTerm en su `settings.json` cambiaría Claude Code también fuera de aquí. Llamar al servidor con su credencial obligaría a leerla. Cuesta un proceso de 2 s cada 3 minutos como mucho, mientras se usa |
 | D115 | 2026-12-29 | Se quitan los botones sin función (actividad, globo y Archived). `Waiting` es un agente que terminó su turno y no ha vuelto a trabajar | Dejarlos apagados: ocupan sitio y parecen un fallo. Que `Waiting` sean sólo los permisos: ningún agente dice de forma fiable si espera un permiso o la siguiente tarea |
 | D114 | 2026-12-29 | (Sustituida por D116.) Los límites de Claude Code se reciben por su línea de estado, sólo en las sesiones que abre New session | Pedirlos por la red: haría falta la credencial del usuario. Escribir la línea de estado en `settings.json`: cambiaría Claude Code también fuera de DolfTerm |

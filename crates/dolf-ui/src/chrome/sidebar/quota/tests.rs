@@ -3,7 +3,7 @@ use dolf_render::RectF;
 use super::*;
 use crate::chrome::ChromeLayout;
 use crate::chrome::recorder::{Op, RecordingCanvas};
-use crate::chrome::theme::{DONE_GREEN, INPUT_BAR, LIMIT_HIGH, OUTPUT_BAR, TOOLTIP_BG};
+use crate::chrome::theme::{DONE_GREEN, INPUT_BAR, LIMIT_HIGH, METER_BG, OUTPUT_BAR};
 use crate::views::usage::fixture;
 
 fn demo(data: &UsageData) -> Meters {
@@ -125,8 +125,16 @@ fn chart_filters_invalid_records_and_keeps_a_full_week() {
 const LOGOS: [LogoId; 2] = [LogoId::Claude, LogoId::OpenAi];
 
 #[test]
-fn chart_appears_only_on_the_matching_logo_and_stays_above_it() {
-    let m = demo(&fixture());
+fn the_card_appears_only_on_the_matching_logo_and_stays_above_it() {
+    const DAY: i64 = 24 * 3600;
+    let week = Pace {
+        starts_at: -6 * DAY,
+        resets_at: DAY,
+        midnight: -5 * DAY,
+        weekday: 0,
+        points: vec![(-3 * DAY, 300), (-DAY / 2, 920)],
+    };
+    let m = demo(&fixture()).with_pace(LogoId::OpenAi, week);
     for scale in [1.0, 1.25, 1.5] {
         for client in [(640.0, 320.0), (800.0, 540.0), (1536.0, 860.0)] {
             let l = ChromeLayout::compute(client, 1, true);
@@ -149,7 +157,10 @@ fn chart_appears_only_on_the_matching_logo_and_stays_above_it() {
                 .iter()
                 .find_map(|op| match op {
                     Op::FillRoundRect {
-                        c: TOOLTIP_BG, r, ..
+                        c: METER_BG,
+                        r,
+                        radius: 12.0,
+                        ..
                     } => Some(*r),
                     _ => None,
                 })
@@ -158,10 +169,12 @@ fn chart_appears_only_on_the_matching_logo_and_stays_above_it() {
             assert!(panel.x >= 0.0 && panel.x + panel.w <= client.0);
             for label in [
                 "Codex CLI",
-                "5 hours",
-                "Weekly",
-                "38% used",
+                "8%",
+                "available this week",
                 "92% used",
+                "Resets Sun 4 Jan 14:05",
+                "5 hours",
+                "62% available",
                 "Resets 18:20",
             ] {
                 assert!(
@@ -170,11 +183,13 @@ fn chart_appears_only_on_the_matching_logo_and_stays_above_it() {
                         .any(|op| matches!(op,Op::Text{s,..} if s==label))
                 );
             }
-            if client.1 > 400.0 {
-                for color in [INPUT_BAR, OUTPUT_BAR] {
-                    assert!(c.ops.iter().any(|op|matches!(op,Op::FillRoundRect{c,r,..} if *c==color && r.y>panel.y && r.y+r.h<panel.y+panel.h)));
-                }
-            }
+            let says = |c: &RecordingCanvas, text: &str| {
+                let mut texts = c.ops.iter();
+                texts.any(|op| matches!(op, Op::Text { s, .. } if s == text))
+            };
+            // The week only where there is room for it.
+            let ends = "At this pace, it runs out 1 day early";
+            assert_eq!(says(&c, ends), client.1 > 400.0);
             for op in &c.ops {
                 if let Op::Text { r, drawn, s, .. } = op {
                     assert!(
@@ -284,7 +299,7 @@ fn a_plain_shell_shows_both_plans_but_a_split_only_shows_its_agent() {
             }
         }
         let row = texts.join(" ");
-        for text in ["64%", "92%"] {
+        for text in ["36%", "8%"] {
             assert!(row.contains(text), "{row}");
         }
         if width >= 600.0 {
@@ -297,12 +312,12 @@ fn a_plain_shell_shows_both_plans_but_a_split_only_shows_its_agent() {
         assert!(
             c.ops
                 .iter()
-                .any(|op| matches!(op,Op::Text{s,..} if s=="64% used"))
+                .any(|op| matches!(op,Op::Text{s,..} if s=="36% left"))
         );
         assert!(
             !c.ops
                 .iter()
-                .any(|op| matches!(op,Op::Text{s,..} if s.contains("92%")))
+                .any(|op| matches!(op,Op::Text{s,..} if s.contains("8%")))
         );
     }
 }
@@ -332,4 +347,31 @@ fn expired_limits_leave_real_tokens_but_never_imply_a_quota() {
             .iter()
             .any(|op| matches!(op,Op::Text{s,..} if s.contains('%')))
     );
+}
+
+/// Without a weekly plan there is no week to draw: the tokens take its place.
+#[test]
+fn the_tokens_show_when_there_is_no_weekly_plan() {
+    let mut data = fixture();
+    data.limits.retain(|l| l.window != "weekly");
+    for (limits, says) in [
+        (data.limits.clone(), "available for 5 hours"),
+        (vec![], "Weekly"),
+    ] {
+        data.limits = limits;
+        let l = ChromeLayout::compute((900.0, 640.0), 1, true);
+        let mut c = RecordingCanvas::new(1.0);
+        draw_meters(&mut c, &l, &LOGOS, &demo(&data), Some(LogoId::Claude), 0);
+        for text in [says, "Tokens · Last 7 days"] {
+            let mut ops = c.ops.iter();
+            assert!(
+                ops.any(|op| matches!(op, Op::Text { s, .. } if s == text)),
+                "{text}"
+            );
+        }
+        for color in [INPUT_BAR, OUTPUT_BAR] {
+            let mut ops = c.ops.iter();
+            assert!(ops.any(|op| matches!(op, Op::FillRoundRect { c, .. } if *c == color)));
+        }
+    }
 }

@@ -1,195 +1,141 @@
-//! Read-only usage popover anchored above a footer logo.
+//! Read-only usage popover anchored above a footer logo: what is left of the weekly plan, how the
+//! week goes, and what is left of the 5-hour window.
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
-use super::{Meter, Meters, fraction, label, percentage, spent_color};
-use crate::chrome::theme::{
-    BAR_BORDER, BG, INPUT_BAR, LABEL, MINI_BAR, OUTPUT_BAR, TEXT, TEXT_SECONDARY, TOOLTIP_BG,
-    TOOLTIP_STROKE,
-};
-use crate::views::usage::{UsageLimit, UsageSource, WEEKDAYS, format_tokens};
+use super::{Meter, Meters, fraction, label, left, pace, percentage, spent_color, tokens};
+use crate::chrome::theme::{BAR_BORDER, BG, LABEL, METER_BG, METER_STROKE, TEXT, TEXT_SECONDARY};
+use crate::views::usage::{UsageLimit, UsageSource, format_tokens};
 
 const EDGE: f32 = 8.0;
 const PAD: f32 = 16.0;
+const RADIUS: f32 = 12.0;
 const WIDTH: f32 = 312.0;
-const ROW: f32 = 42.0;
-const CHART: f32 = 144.0;
+/// Heights of its parts, each with the space under it.
+const HEAD: f32 = 46.0;
+const MAIN: f32 = 80.0;
+const OTHER: f32 = 48.0;
+const WAITING: f32 = 58.0;
+const LINE: f32 = 30.0;
+const BOTTOM: f32 = 6.0;
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> RectF {
+pub(super) fn rect(x: f32, y: f32, w: f32, h: f32) -> RectF {
     RectF { x, y, w, h }
 }
 
-fn rule(c: &mut dyn Canvas, r: RectF) {
+pub(super) fn rule(c: &mut dyn Canvas, r: RectF) {
     c.fill_rect(rect(r.x, r.y, r.w, 1.0), BAR_BORDER);
 }
 
+/// `start` and `end` at the two sides of a line; `end` is never cut.
+fn sides(
+    c: &mut dyn Canvas,
+    r: RectF,
+    (start, style, color): (&str, TextStyle, Color),
+    (end, end_style, end_color): (&str, TextStyle, Color),
+) {
+    let w = c.measure(end, end_style).min(r.w);
+    c.text(
+        rect(r.x + r.w - w, r.y, w, r.h),
+        end,
+        end_style,
+        end_color,
+        Align::End,
+    );
+    let room = r.w - w - 8.0;
+    if room > 0.0 {
+        c.text(rect(r.x, r.y, room, r.h), start, style, color, Align::Start);
+    }
+}
+
 fn header(c: &mut dyn Canvas, r: RectF, logo: LogoId, name: &str, source: &UsageSource) {
-    c.logo(logo, rect(r.x, r.y + 1.0, 18.0, 18.0));
+    c.logo(logo, rect(r.x, r.y, 20.0, 20.0));
     let stamp = match source {
         UsageSource::Read(t) => t.as_str(),
         UsageSource::Off => "Off",
         UsageSource::Reading => "Reading…",
         UsageSource::Failed => "Unavailable",
     };
-    let w = c.measure(stamp, TextStyle::Small).min(92.0);
-    c.text(
-        rect(r.x + 26.0, r.y, r.w - 34.0 - w, 20.0),
-        name,
-        TextStyle::Title,
-        TEXT,
-        Align::Start,
-    );
-    c.text(
-        rect(r.x + r.w - w, r.y, w, 20.0),
-        stamp,
-        TextStyle::Small,
-        TEXT_SECONDARY,
-        Align::End,
+    sides(
+        c,
+        rect(r.x + 30.0, r.y, r.w - 30.0, 20.0),
+        (name, TextStyle::Title, TEXT),
+        (stamp, TextStyle::Small, TEXT_SECONDARY),
     );
 }
 
-fn window(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit, selected: bool) {
-    let window = if limit.window == "weekly" {
-        "Weekly"
-    } else {
-        "5 hours"
-    };
-    let percent = format!("{} used", percentage(limit.used_permille));
-    let pct_w = c.measure(&percent, TextStyle::BodySemi);
-    let color = if selected { spent_color(limit) } else { LABEL };
-    c.text(
-        rect(r.x, r.y, 58.0, 18.0),
-        window,
-        TextStyle::BodySemi,
-        TEXT,
-        Align::Start,
-    );
-    let reset = limit.when();
-    c.text(
-        rect(r.x + 60.0, r.y, r.w - pct_w - 68.0, 18.0),
-        &reset,
-        TextStyle::Small,
-        TEXT_SECONDARY,
-        Align::Start,
-    );
-    c.text(
-        rect(r.x + r.w - pct_w, r.y, pct_w, 18.0),
-        &percent,
-        TextStyle::BodySemi,
-        color,
-        Align::End,
-    );
-    let track = rect(r.x, r.y + 24.0, r.w, 4.0);
-    c.fill_round_rect(track, 2.0, BAR_BORDER);
-    if limit.used_permille > 0 {
-        let w = (r.w * fraction(limit.used_permille)).max(1.0);
+/// What is left of `limit`, as a bar.
+fn bar(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit) {
+    c.fill_round_rect(r, r.h / 2.0, BAR_BORDER);
+    let left = left(limit.used_permille);
+    if left > 0 {
+        let w = (r.w * fraction(left)).max(1.0);
         c.fill_round_rect(
-            RectF { w, ..track },
-            (w / 2.0).min(2.0),
-            if selected || limit.is_high() {
-                spent_color(limit)
-            } else {
-                MINI_BAR
-            },
+            RectF { w, ..r },
+            (w / 2.0).min(r.h / 2.0),
+            spent_color(limit),
         );
     }
 }
 
-fn legend(c: &mut dyn Canvas, r: RectF, color: Color, name: &str, n: u64) {
-    c.fill_round_rect(rect(r.x, r.y + 5.0, 7.0, 7.0), 2.0, color);
-    let value = format!("{name}  {}", format_tokens(n));
+/// The plan's main window: what is left of it, large.
+fn main(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit) {
+    let amount = percentage(left(limit.used_permille));
+    let w = c.measure(&amount, TextStyle::Kpi);
     c.text(
-        rect(r.x + 13.0, r.y, r.w - 13.0, 17.0),
-        &value,
-        TextStyle::Small,
-        LABEL,
-        Align::Start,
-    );
-}
-
-/// Ratios in thousandths avoid a lossy integer-to-float cast on large counters.
-fn height(n: u64, max: u64) -> f32 {
-    if n == 0 || max == 0 {
-        return 0.0;
-    }
-    let units = u128::from(n) * 1000 / u128::from(max);
-    (f32::from(u16::try_from(units).unwrap_or(1000)) * 0.048).max(1.0)
-}
-
-fn chart(c: &mut dyn Canvas, r: RectF, meter: &Meter) {
-    rule(c, r);
-    c.text(
-        rect(r.x, r.y + 10.0, r.w * 0.68, 18.0),
-        "Tokens · Last 7 days",
-        TextStyle::BodySemi,
+        rect(r.x, r.y, w, 38.0),
+        &amount,
+        TextStyle::Kpi,
         TEXT,
         Align::Start,
     );
+    let period = if limit.window == "weekly" {
+        "available this week"
+    } else {
+        "available for 5 hours"
+    };
     c.text(
-        rect(r.x + r.w * 0.68, r.y + 10.0, r.w * 0.32, 18.0),
-        &format_tokens(meter.total.total()),
-        TextStyle::BodySemi,
-        LABEL,
-        Align::End,
-    );
-    let peak = meter
-        .days
-        .iter()
-        .map(|t| t.input.max(t.output))
-        .max()
-        .unwrap_or_default();
-    let step = r.w / 7.0;
-    let bottom = r.y + 86.0;
-    for y in [bottom - 48.0, bottom - 24.0, bottom] {
-        rule(c, RectF { y, ..r });
-    }
-    let mut x = r.x;
-    for (i, day) in meter.days.iter().enumerate() {
-        let cx = x + step / 2.0;
-        for (left, n, color) in [
-            (cx - 8.0, day.input, INPUT_BAR),
-            (cx + 1.0, day.output, OUTPUT_BAR),
-        ] {
-            let h = height(n, peak);
-            if h > 0.0 {
-                c.fill_round_rect(rect(left, bottom - h, 7.0, h), (h / 2.0).min(1.5), color);
-            }
-        }
-        let name = WEEKDAYS[(meter.today + 1 + i) % 7];
-        let color = if i == 6 { TEXT } else { TEXT_SECONDARY };
-        c.text(
-            rect(x, bottom + 4.0, step, 16.0),
-            name,
-            TextStyle::Small,
-            color,
-            Align::Center,
-        );
-        x += step;
-    }
-    legend(
-        c,
-        rect(r.x, r.y + 115.0, r.w / 2.0, 17.0),
-        INPUT_BAR,
-        "Input",
-        meter.total.input,
-    );
-    legend(
-        c,
-        rect(r.x + r.w / 2.0, r.y + 115.0, r.w / 2.0, 17.0),
-        OUTPUT_BAR,
-        "Output",
-        meter.total.output,
-    );
-}
-
-fn message(c: &mut dyn Canvas, r: RectF, text: &str) {
-    c.text(
-        rect(r.x, r.y, r.w, 20.0),
-        text,
+        rect(r.x + w + 10.0, r.y + 11.0, r.w - w - 10.0, 20.0),
+        period,
         TextStyle::Body,
         TEXT_SECONDARY,
         Align::Start,
     );
+    bar(c, rect(r.x, r.y + 44.0, r.w, 4.0), limit);
+    let used = format!("{} used", percentage(limit.used_permille));
+    sides(
+        c,
+        rect(r.x, r.y + 54.0, r.w, 18.0),
+        (&used, TextStyle::Small, TEXT_SECONDARY),
+        (&limit.when(), TextStyle::Small, TEXT_SECONDARY),
+    );
+}
+
+/// The 5-hour window under a weekly one.
+fn other(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit) {
+    rule(c, r);
+    let amount = format!("{} available", percentage(left(limit.used_permille)));
+    let name_w = c.measure("5 hours", TextStyle::BodySemi);
+    let line = rect(r.x, r.y + 10.0, r.w, 18.0);
+    c.text(
+        RectF { w: name_w, ..line },
+        "5 hours",
+        TextStyle::BodySemi,
+        TEXT,
+        Align::Start,
+    );
+    sides(
+        c,
+        rect(r.x + name_w + 10.0, line.y, r.w - name_w - 10.0, 18.0),
+        (&limit.when(), TextStyle::Small, TEXT_SECONDARY),
+        (&amount, TextStyle::Small, LABEL),
+    );
+    bar(c, rect(r.x, r.y + 34.0, r.w, 3.0), limit);
+}
+
+fn message(c: &mut dyn Canvas, r: RectF, text: &str) {
+    let r = rect(r.x, r.y, r.w, 20.0);
+    c.text(r, text, TextStyle::Body, TEXT_SECONDARY, Align::Start);
 }
 
 fn unavailable(source: &UsageSource, meter: Option<&Meter>) -> &'static str {
@@ -202,6 +148,101 @@ fn unavailable(source: &UsageSource, meter: Option<&Meter>) -> &'static str {
     }
 }
 
+/// Two windows that are not known yet.
+fn waiting(c: &mut dyn Canvas, r: RectF, text: &str) {
+    let w = r.w / 2.0;
+    for (x, period) in [(r.x, "5 hours"), (r.x + w, "Weekly")] {
+        sides(
+            c,
+            rect(x, r.y, w - 11.0, 18.0),
+            (period, TextStyle::BodySemi, TEXT),
+            ("—", TextStyle::Body, LABEL),
+        );
+    }
+    message(c, RectF { y: r.y + 26.0, ..r }, text);
+}
+
+/// A part of the card, from the top.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    Main(&'a UsageLimit),
+    Pace(&'a pace::Pace, &'a UsageLimit),
+    Other(&'a UsageLimit),
+    Waiting(&'static str),
+    Message(&'static str),
+    Tokens(&'a Meter),
+    /// The tokens in a line, where their chart does not fit.
+    Total(&'a Meter),
+}
+
+impl Part<'_> {
+    fn height(self) -> f32 {
+        match self {
+            Part::Main(_) => MAIN,
+            Part::Pace(..) => pace::HEIGHT,
+            Part::Other(_) => OTHER,
+            Part::Waiting(_) => WAITING,
+            Part::Tokens(_) => tokens::HEIGHT,
+            Part::Message(_) | Part::Total(_) => LINE,
+        }
+    }
+
+    fn draw(self, c: &mut dyn Canvas, r: RectF, now: i64) {
+        match self {
+            Part::Main(limit) => main(c, r, limit),
+            Part::Pace(pace, limit) => pace::draw(c, r, pace, spent_color(limit), now),
+            Part::Other(limit) => other(c, r, limit),
+            Part::Waiting(text) => waiting(c, r, text),
+            Part::Message(text) => message(c, r, text),
+            Part::Tokens(meter) => tokens::draw(c, r, meter),
+            Part::Total(meter) => {
+                let tokens = format_tokens(meter.total.total());
+                message(c, r, &format!("Last 7 days · {tokens} tokens"));
+            }
+        }
+    }
+}
+
+/// What the card says of `logo` in `room`; `None` if not even the least of it fits.
+fn parts(meters: &Meters, logo: LogoId, now: i64, room: f32) -> Option<Vec<Part<'_>>> {
+    let meter = meters.get(logo);
+    let window = |slot: usize| {
+        let window = meter?.windows[slot].as_ref();
+        window.filter(|w| w.resets_at > now).map(|w| &w.limit)
+    };
+    let (hours, week) = (window(0), window(1));
+    let known = matches!(logo, LogoId::Claude | LogoId::OpenAi)
+        && !matches!(meters.source, UsageSource::Off);
+    let mut parts = Vec::new();
+    match week.or(hours) {
+        Some(limit) => parts.push(Part::Main(limit)),
+        None if known => parts.push(Part::Waiting(unavailable(&meters.source, meter))),
+        None => parts.push(Part::Message(unavailable(&meters.source, meter))),
+    }
+    if week.is_some() {
+        parts.extend(hours.map(Part::Other));
+    }
+    let mut free = room - parts.iter().map(|p| p.height()).sum::<f32>();
+    if free < 0.0 {
+        return None;
+    }
+    if let Some(week) = week
+        && let Some(pace) = meter.and_then(|m| m.pace.as_ref())
+        && pace::HEIGHT <= free
+    {
+        free -= pace::HEIGHT;
+        parts.insert(1, Part::Pace(pace, week));
+    }
+    if let Some(meter) = meter.filter(|m| m.total.total() > 0) {
+        if week.is_none() && tokens::HEIGHT <= free {
+            parts.push(Part::Tokens(meter));
+        } else if week.is_none() && LINE <= free {
+            parts.push(Part::Total(meter));
+        }
+    }
+    Some(parts)
+}
+
 pub(super) fn draw(
     c: &mut dyn Canvas,
     client: RectF,
@@ -210,36 +251,16 @@ pub(super) fn draw(
     logo: LogoId,
     now: i64,
 ) {
-    let meter = meters.get(logo);
-    let primary = meters.primary(logo, now);
-    let count = meter.map_or(0, |m| m.windows(now).count());
-    let waiting = count == 0
-        && matches!(logo, LogoId::Claude | LogoId::OpenAi)
-        && !matches!(meters.source, UsageSource::Off);
-    let limits_h = match count {
-        0 if waiting => 62.0,
-        0 => 34.0,
-        1 => ROW,
-        _ => ROW * 2.0,
-    };
-    let history = meter.filter(|m| m.total.total() > 0);
-    let bottom = anchor.1 - 24.0;
-    let available = bottom - client.y - EDGE;
+    let bottom = anchor.1 - 27.0;
     let w = WIDTH.min(client.w - 2.0 * EDGE);
-    let base = 50.0 + limits_h;
-    if w < 264.0 || base > available {
+    let room = bottom - client.y - EDGE - HEAD - BOTTOM;
+    if w < 264.0 {
         return;
     }
-    let full = history.is_some() && base + CHART <= available;
-    let summary = (count > 0 || history.is_some()) && base + 34.0 <= available;
-    let h = base
-        + if full {
-            CHART
-        } else if summary {
-            34.0
-        } else {
-            0.0
-        };
+    let Some(parts) = parts(meters, logo, now, room) else {
+        return;
+    };
+    let h = HEAD + BOTTOM + parts.iter().map(|p| p.height()).sum::<f32>();
     let x = (anchor.0 - w / 2.0)
         .max(client.x + EDGE)
         .min(client.x + client.w - EDGE - w);
@@ -249,58 +270,17 @@ pub(super) fn draw(
             y: panel.y + 2.0,
             ..panel
         },
-        10.0,
+        RADIUS,
         BG,
     );
-    c.fill_round_rect(panel, 10.0, TOOLTIP_BG);
-    c.stroke_round_rect(panel, 10.0, 1.0, TOOLTIP_STROKE);
+    c.fill_round_rect(panel, RADIUS, METER_BG);
+    c.stroke_round_rect(panel, RADIUS, 1.0, METER_STROKE);
     let mut row = rect(x + PAD, panel.y + 14.0, w - 2.0 * PAD, 20.0);
-    header(c, row, logo, label(logo, meter), &meters.source);
-    row.y = panel.y + 48.0;
-    if let Some(m) = meter
-        && primary.is_some()
-    {
-        for limit in m.windows(now) {
-            window(c, row, limit, primary == Some(limit));
-            row.y += ROW;
-        }
-    } else {
-        if waiting {
-            let w = row.w / 2.0;
-            for (x, period) in [(row.x, "5 hours"), (row.x + w, "Weekly")] {
-                c.text(
-                    rect(x, row.y, w - 32.0, 18.0),
-                    period,
-                    TextStyle::BodySemi,
-                    TEXT,
-                    Align::Start,
-                );
-                c.text(
-                    rect(x + w - 29.0, row.y, 18.0, 18.0),
-                    "—",
-                    TextStyle::Body,
-                    LABEL,
-                    Align::End,
-                );
-            }
-            row.y += 26.0;
-        }
-        message(c, row, unavailable(&meters.source, meter));
-    }
-    row.y = panel.y + base;
-    if let Some(m) = history
-        && full
-    {
-        chart(c, row, m);
-    } else if summary {
-        if let Some(m) = history {
-            message(
-                c,
-                row,
-                &format!("Last 7 days · {} tokens", format_tokens(m.total.total())),
-            );
-        } else {
-            message(c, row, "No tokens in the last 7 days");
-        }
+    header(c, row, logo, label(logo, meters.get(logo)), &meters.source);
+    row.y = panel.y + HEAD;
+    for part in parts {
+        row.h = part.height();
+        part.draw(c, row, now);
+        row.y += row.h;
     }
 }

@@ -3,9 +3,11 @@
 
 mod card;
 mod draw;
+mod pace;
 mod pane;
 #[cfg(test)]
 mod tests;
+mod tokens;
 
 use dolf_render::{Color, LogoId};
 
@@ -13,6 +15,7 @@ use crate::chrome::theme::{DONE_GREEN, LIMIT_HIGH};
 use crate::views::usage::{UsageData, UsageLimit, UsageSource};
 pub(super) use draw::center;
 pub use draw::{draw_meters, meter_at};
+pub use pace::Pace;
 pub use pane::{PANE_HEIGHT, PANE_WIDTH, PaneUsage};
 
 /// The colour of what is spent of `limit`.
@@ -58,6 +61,7 @@ struct Meter {
     days: [Tokens; 7],
     total: Tokens,
     today: usize,
+    pace: Option<Pace>,
 }
 
 impl Meter {
@@ -102,6 +106,7 @@ impl Meters {
                 days: [Tokens::default(); 7],
                 total: Tokens::default(),
                 today: 0,
+                pace: None,
             })
             .collect();
         for record in &data.records {
@@ -138,6 +143,15 @@ impl Meters {
         Self { agents, source }
     }
 
+    /// The same, with how the weekly plan of `logo` goes.
+    #[must_use]
+    pub fn with_pace(mut self, logo: LogoId, pace: Pace) -> Self {
+        if let Some(meter) = self.agents.iter_mut().find(|m| m.logo == logo) {
+            meter.pace = Some(pace);
+        }
+        self
+    }
+
     /// Keep both plan meters discoverable with no open agent, even when a
     /// provider was removed from PATH. The actual launch list is independent.
     #[must_use]
@@ -169,6 +183,11 @@ fn percentage(permille: u32) -> String {
         0 => format!("{whole}%"),
         part => format!("{whole}.{part}%"),
     }
+}
+
+/// What is left of a window, in thousandths.
+fn left(used_permille: u32) -> u32 {
+    1000_u32.saturating_sub(used_permille)
 }
 
 fn fraction(permille: u32) -> f32 {
