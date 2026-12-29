@@ -146,7 +146,9 @@ Los 16 colores ANSI predeterminados alcanzan al menos 4.5:1 sobre negro y sobre 
 selección grafito #28282a. El azul normal es #4c9ffe y el intenso #91c5ff. El índice
 ANSI 0 se representa en gris #929295 para poder leerlo sobre negro. También se aplica
 cuando una aplicación solicita ese índice como fondo. El fondo predeterminado sigue
-siendo #000000 y el texto predeterminado #e5e5e5. Los índices 16 a 255, los colores RGB
+siendo #000000 y el texto predeterminado #e5e5e5. Al abrir la pseudoconsola se
+anuncia `COLORTERM=truecolor` y, si falta `TERM` o vale `dumb`, `TERM=xterm-256color`.
+Se mantienen las preferencias explícitas de color como `NO_COLOR`. Los índices 16 a 255, los colores RGB
 explícitos y los colores personalizados por las aplicaciones conservan sus valores.
 
 ### Controles inactivos y contraste

@@ -95,8 +95,11 @@ impl fmt::Debug for Session {
     }
 }
 
-fn session_env(id: SessionId) -> Vec<(OsString, OsString)> {
-    [
+fn session_env(
+    id: SessionId,
+    inherited_term: Option<&std::ffi::OsStr>,
+) -> Vec<(OsString, OsString)> {
+    let mut vars: Vec<_> = [
         ("TERM_PROGRAM", "DolfTerm".to_owned()),
         ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION").to_owned()),
         ("COLORTERM", "truecolor".to_owned()),
@@ -104,7 +107,13 @@ fn session_env(id: SessionId) -> Vec<(OsString, OsString)> {
     ]
     .into_iter()
     .map(|(name, value)| (OsString::from(name), OsString::from(value)))
-    .collect()
+    .collect();
+    // The new pseudoconsole has its own colour capabilities even when the
+    // parent process had no terminal. Preserve custom profiles and NO_COLOR.
+    if inherited_term.is_none_or(|v| v.is_empty() || v.eq_ignore_ascii_case("dumb")) {
+        vars.push(("TERM".into(), "xterm-256color".into()));
+    }
+    vars
 }
 
 fn thread_error(err: &io::Error) -> SessionError {
@@ -155,7 +164,11 @@ impl Session {
             program: program.path,
             args: program.args,
             cwd: spec.cwd.clone(),
-            env: [session_env(id), program.env].concat(),
+            env: [
+                session_env(id, std::env::var_os("TERM").as_deref()),
+                program.env,
+            ]
+            .concat(),
             size,
         };
         let next = spec.then.map(request);

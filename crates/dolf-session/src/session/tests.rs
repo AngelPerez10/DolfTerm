@@ -237,3 +237,28 @@ fn reading_the_terminal_leaves_its_events_pending() {
     assert_eq!(rx.try_iter().count(), 3);
     let _ = s.close();
 }
+
+#[test]
+fn a_graphical_terminal_does_not_inherit_the_launchers_dumb_display() {
+    use std::ffi::OsStr;
+
+    for inherited in [
+        None,
+        Some(""),
+        Some("dumb"),
+        Some("DUMB"),
+        Some("xterm-direct"),
+    ] {
+        let vars = super::session_env(SessionId(1), inherited.map(OsStr::new));
+        let value = |key: &str| {
+            vars.iter()
+                .find(|(name, _)| name == key)
+                .and_then(|(_, v)| v.to_str())
+        };
+        assert_eq!(value("COLORTERM"), Some("truecolor"));
+        assert_eq!(value("NO_COLOR"), None);
+        assert_eq!(value("FORCE_COLOR"), None);
+        let expected = (inherited != Some("xterm-direct")).then_some("xterm-256color");
+        assert_eq!(value("TERM"), expected);
+    }
+}
