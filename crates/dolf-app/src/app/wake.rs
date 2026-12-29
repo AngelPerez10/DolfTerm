@@ -38,19 +38,15 @@ impl Terminal {
         }
         let agents = lock(&self.shared.agents).take();
         if let Some(agents) = agents {
-            // The sidebar's footer and New session's agent picker show them.
+            // Quota history belongs to the account, not to an open agent tab.
+            let logos = self.usage.meters.footer_logos(&agents.on_path);
             let shown =
                 self.chrome.sidebar_open || self.tabs.active().and_then(Tab::new_session).is_some();
-            let redraw = agents != self.chrome.agents && shown;
+            let redraw =
+                (agents != self.chrome.agents || logos != self.chrome.meter_logos) && shown;
             self.chrome.agents = agents;
-            if self.chrome.agents.on_path.iter().any(|logo| {
-                matches!(
-                    logo,
-                    dolf_render::LogoId::Claude | dolf_render::LogoId::OpenAi
-                )
-            }) {
-                self.refresh_meters(Instant::now());
-            }
+            self.chrome.meter_logos = logos;
+            self.refresh_meters(Instant::now());
             if redraw {
                 control = merge(control, self.redraw());
             }

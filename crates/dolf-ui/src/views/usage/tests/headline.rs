@@ -394,3 +394,20 @@ fn two_windows_of_one_model_are_told_apart_at_any_width() {
         }
     }
 }
+
+#[test]
+fn plan_section_remains_available_without_a_running_agent_or_recent_turns() {
+    let mut d = fixture();
+    d.records.clear();
+    let mut st = state(Range::Days7);
+    st.source = crate::views::usage::UsageSource::Read("10:35".into());
+    let s = view_summary(&d, &st);
+    let c = record(WIDE, &s, &d, &st);
+    assert!(c.has_text("PLAN LIMITS") && c.has_text("38% used"));
+    d.limits.clear();
+    st.empty = true;
+    let s = view_summary(&d, &st);
+    let c = record(WIDE, &s, &d, &st);
+    assert!(c.has_text("PLAN LIMITS") && c.has_text("No current plan limits reported"));
+    assert!(!c.has_text("0% used"));
+}

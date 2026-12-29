@@ -170,7 +170,7 @@ impl Terminal {
         }
         meter_at(
             self.chrome.layout(),
-            &self.chrome.agents.on_path,
+            &self.chrome.meter_logos,
             self.chrome.to_dip(x, y),
         )
         .map(TipTarget::Meter)

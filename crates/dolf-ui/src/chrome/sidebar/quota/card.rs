@@ -209,7 +209,11 @@ pub(super) fn draw(
     let meter = meters.get(logo);
     let primary = meters.primary(logo, now);
     let count = meter.map_or(0, |m| m.windows(now).count());
+    let waiting = count == 0
+        && matches!(logo, LogoId::Claude | LogoId::OpenAi)
+        && !matches!(meters.source, UsageSource::Off);
     let limits_h = match count {
+        0 if waiting => 62.0,
         0 => 34.0,
         1 => ROW,
         _ => ROW * 2.0,
@@ -257,6 +261,26 @@ pub(super) fn draw(
             row.y += ROW;
         }
     } else {
+        if waiting {
+            let w = row.w / 2.0;
+            for (x, period) in [(row.x, "5 hours"), (row.x + w, "Weekly")] {
+                c.text(
+                    rect(x, row.y, w - 32.0, 18.0),
+                    period,
+                    TextStyle::BodySemi,
+                    TEXT,
+                    Align::Start,
+                );
+                c.text(
+                    rect(x + w - 29.0, row.y, 18.0, 18.0),
+                    "—",
+                    TextStyle::Body,
+                    LABEL,
+                    Align::End,
+                );
+            }
+            row.y += 26.0;
+        }
         message(c, row, unavailable(&meters.source, meter));
     }
     row.y = panel.y + base;

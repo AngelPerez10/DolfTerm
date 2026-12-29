@@ -184,3 +184,30 @@ fn no_fabricated_quota_when_reading_is_off_or_unavailable() {
     assert_eq!(c.ops, [] as [Op; 0]);
     assert_eq!(meter_at(&l, &LOGOS, (30.0, 575.0)), None);
 }
+
+#[test]
+fn both_plan_meters_are_present_before_an_agent_has_started() {
+    let meters = Meters::new(
+        &UsageData::default(),
+        UsageSource::Read("14:05".into()),
+        |_, _| None,
+    );
+    let logos = meters.footer_logos(&[]);
+    assert_eq!(logos, LOGOS);
+    assert_eq!(
+        meters.footer_logos(&[LogoId::OpenAi, LogoId::Gemini]),
+        [LogoId::Claude, LogoId::OpenAi, LogoId::Gemini]
+    );
+    let l = ChromeLayout::compute((640.0, 400.0), 1, true);
+    let mut c = RecordingCanvas::new(1.0);
+    draw_meters(&mut c, &l, &logos, &meters, Some(LogoId::Claude), 0);
+    for text in ["5 hours", "Weekly", "—"] {
+        assert!(
+            c.ops
+                .iter()
+                .any(|op| matches!(op,Op::Text{s,..} if s==text))
+        );
+    }
+    let off = Meters::new(&UsageData::default(), UsageSource::Off, |_, _| None);
+    assert_eq!(off.footer_logos(&[LogoId::OpenAi]), [LogoId::OpenAi]);
+}

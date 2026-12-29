@@ -183,7 +183,11 @@ La gráfica compara los tokens diarios de entrada y salida de ese agente durante
 últimos siete días, de izquierda a derecha. Si hay poca altura se conservan las cifras
 y se omite la gráfica. Al retirarse el puntero, pulsar una tecla o perder el foco se
 cierra el panel. Comparte el lector de Agent usage, sin sondeo periódico ni animación.
-La muestra de depuración se identifica como **Sample data**.
+El pie y la sección **PLAN LIMITS** se pueden consultar desde una terminal normal,
+sin abrir agentes. La última cuota válida se conserva hasta su reinicio. Cuando no hay
+porcentaje, el panel lateral identifica las dos ventanas con una raya. La lista de
+agentes que se pueden iniciar se calcula aparte. La muestra de depuración se identifica
+como **Sample data**.
 
 Codex aporta las cuotas que haya publicado en su registro local. Al iniciar Claude
 Code desde New session, DolfTerm puede recibir `rate_limits.five_hour` y

@@ -126,6 +126,20 @@ impl Meters {
         Self { agents, source }
     }
 
+    /// Keep both plan meters discoverable with no open agent, even when a
+    /// provider was removed from PATH. The actual launch list is independent.
+    #[must_use]
+    pub fn footer_logos(&self, installed: &[LogoId]) -> Vec<LogoId> {
+        let enabled = self.source != UsageSource::Off;
+        super::AGENTS
+            .iter()
+            .map(|&(_, id)| id)
+            .filter(|id| {
+                installed.contains(id) || (enabled && matches!(id, LogoId::Claude | LogoId::OpenAi))
+            })
+            .collect()
+    }
+
     fn get(&self, logo: LogoId) -> Option<&Meter> {
         self.agents.iter().find(|meter| meter.logo == logo)
     }

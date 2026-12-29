@@ -29,6 +29,16 @@ struct Line<'d> {
 /// PLAN LIMITS: how much of each window of a plan is spent, and when it starts again.
 pub(super) fn draw_limits(c: &mut Clip<'_>, lay: &UsageLayout, data: &UsageData) {
     if lay.limit_rows.is_empty() {
+        if lay.limits.head.h > 0.0 {
+            draw_head(c, lay.limits.head, texts::LIMITS.0, "");
+            c.text(
+                lay.limits.body,
+                "No current plan limits reported",
+                TextStyle::Body,
+                TEXT_SECONDARY,
+                Align::Start,
+            );
+        }
         return;
     }
     let (head, note) = texts::LIMITS;

@@ -167,16 +167,16 @@ impl Flow {
         kpis
     }
 
-    /// PLAN LIMITS: nothing, not even its header, without a limit to show.
-    fn limits(&mut self, shown: &[usize]) -> (Section, Vec<(usize, RectF)>) {
-        if shown.is_empty() {
+    /// Keep the unfiltered plan section even before the first quota is available.
+    fn limits(&mut self, shown: &[usize], placeholder: bool) -> (Section, Vec<(usize, RectF)>) {
+        if shown.is_empty() && !placeholder {
             let none = Section {
                 head: ZERO,
                 body: ZERO,
             };
             return (none, Vec::new());
         }
-        let body_h = count(shown.len()) * LIMIT_ROW_H;
+        let body_h = count(shown.len().max(1)) * LIMIT_ROW_H;
         let limits = section((self.x, self.w), self.y, LIST_HEAD_GAP, body_h);
         self.y += section_h(LIST_HEAD_GAP, body_h) + SECTION_GAP;
         let rows = shown.iter().enumerate().map(|(i, &limit)| {
@@ -276,7 +276,8 @@ impl UsageLayout {
         let empty_note = flow.empty_note(st.empty);
         let kpis = flow.kpis();
         let shown_limits: &[usize] = if st.empty { &[] } else { &s.limits };
-        let (limits, limit_rows) = flow.limits(shown_limits);
+        let placeholder = st.agent.is_none() && matches!(st.source, super::UsageSource::Read(_));
+        let (limits, limit_rows) = flow.limits(shown_limits, placeholder);
         let (tokens, heat) = flow.charts();
         let (models, agents) = flow.lists(s, st.empty);
         UsageLayout {
