@@ -16,8 +16,6 @@ use lines::{Line, break_lines, scroll_to};
 
 pub use draw::{FieldPaint, FieldView};
 
-/// Height of a line, in DIPs (the Body and Small styles).
-const LINE_H: f32 = 18.0;
 /// Width of the caret, in DIPs.
 const CARET_W: f32 = 1.0;
 
@@ -53,6 +51,34 @@ impl std::fmt::Debug for FieldLayout {
 }
 
 impl FieldLayout {
+    /// Baseline spacing for caret positioning, painting and pointer hit testing, in DIPs.
+    pub(crate) fn line_height(style: TextStyle) -> f32 {
+        match style {
+            TextStyle::Kpi => 40.0,
+            TextStyle::KpiSmall => 28.0,
+            _ => 18.0,
+        }
+    }
+
+    /// Centre the visible rows in the field, returning the first row for the leading icon.
+    /// The placeholder may occupy more lines than the empty field itself.
+    pub(crate) fn center_rows(&mut self, empty_rows: usize) -> RectF {
+        let rows = if self.shown.is_empty() {
+            empty_rows
+        } else {
+            self.lines.len()
+        };
+        let line_h = Self::line_height(self.style);
+        #[allow(clippy::cast_precision_loss)] // Only the rows that fit in the view.
+        let height = rows.min(self.rows_shown()) as f32 * line_h;
+        self.rect.y += (self.rect.h - height) / 2.0;
+        self.rect.h = height;
+        RectF {
+            h: line_h,
+            ..self.rect
+        }
+    }
+
     /// Lays `field` out in `rect` (DIPs). `last` is its layout in the last frame: it keeps the
     /// scroll, and its lines when the text did not change.
     pub fn compute(
@@ -128,7 +154,7 @@ impl FieldLayout {
             x: self.rect.x + x.clamp(0.0, (self.rect.w - CARET_W).max(0.0)),
             y: self.row_y(row),
             w: CARET_W,
-            h: LINE_H,
+            h: Self::line_height(self.style),
         }
     }
 
@@ -138,7 +164,7 @@ impl FieldLayout {
         let row = if self.multiline {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             // Never negative, and a float cast saturates.
-            let down = ((p.1 - self.rect.y) / LINE_H).max(0.0) as usize;
+            let down = ((p.1 - self.rect.y) / Self::line_height(self.style)).max(0.0) as usize;
             self.first
                 .saturating_add(down.min(self.rows_shown().saturating_sub(1)))
                 .min(self.lines.len().saturating_sub(1))
@@ -179,7 +205,7 @@ impl FieldLayout {
     fn rows_shown(&self) -> usize {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         // At least 1, and a float cast saturates.
-        let rows = (self.rect.h / LINE_H).max(1.0) as usize;
+        let rows = (self.rect.h / Self::line_height(self.style)).max(1.0) as usize;
         rows
     }
 
@@ -194,11 +220,11 @@ impl FieldLayout {
     /// The top of the line `row`, in DIPs: a field of one line centres it.
     fn row_y(&self, row: usize) -> f32 {
         if !self.multiline {
-            return self.rect.y + (self.rect.h - LINE_H) / 2.0;
+            return self.rect.y + (self.rect.h - Self::line_height(self.style)) / 2.0;
         }
         #[allow(clippy::cast_precision_loss)] // a few lines
         let down = row.saturating_sub(self.first) as f32;
-        self.rect.y + down * LINE_H
+        self.rect.y + down * Self::line_height(self.style)
     }
 
     /// How far the line is scrolled to the left.

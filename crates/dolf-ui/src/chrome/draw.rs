@@ -55,15 +55,22 @@ pub(crate) const BRANCH_MARK: f32 = 18.0;
 /// Use the same fork and label for the terminal and the new-session view.
 /// In a narrow chip the name takes precedence over the mark.
 pub(crate) fn branch_chip(c: &mut dyn Canvas, chip: RectF, name: &str) {
-    use super::theme::{LABEL, SESSION_META, SURFACE_3};
+    use super::theme::SURFACE_3;
 
     c.fill_round_rect(chip, 5.0, SURFACE_3);
     let mut label = chip;
     label.x += 8.0;
     label.w = (label.w - 16.0).max(0.0);
+    branch_label(c, label, name);
+}
+
+/// A plain branch label shared by the project chip and the new session header.
+pub(crate) fn branch_label(c: &mut dyn Canvas, mut label: RectF, name: &str) {
+    use super::theme::{LABEL, SESSION_META};
+
     if label.w >= BRANCH_MARK + c.measure(name, TextStyle::Small) {
         let x = label.x + 2.0;
-        let y = chip.y + chip.h / 2.0;
+        let y = label.y + label.h / 2.0;
         c.line((x, y - 3.0), (x, y + 3.0), 1.3, SESSION_META);
         c.line((x, y + 1.0), (x + 8.0, y - 1.0), 1.3, SESSION_META);
         c.line((x + 8.0, y - 1.0), (x + 8.0, y - 3.0), 1.3, SESSION_META);

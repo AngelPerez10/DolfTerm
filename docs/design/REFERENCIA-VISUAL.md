@@ -127,11 +127,24 @@ Se mantienen los signos ±, + y − además de los colores amarillo, verde y roj
 
 ### New session
 
-La columna mide hasta 768 DIP, con márgenes laterales mínimos de 28 DIP. El bloque empieza
-al 42 % del espacio vertical libre para dejar sitio a los menús. Hay 8 DIP de separación entre
-las tres filas. El campo enfocado lleva un contorno claro. Agente y permisos se reconocen
-por sus botones con borde y el modelo inactivo se muestra en texto secundario, sin relieve.
-La rama usa el mismo símbolo que la barra del proyecto cuando hay espacio.
+La columna de la variante «Línea abierta» mide hasta 768 DIP. El margen lateral varía
+entre 16 y 28 DIP. El bloque empieza al 45 % del espacio vertical libre. La ruta y el
+proyecto comparten una línea con la rama, si cabe, y **Open terminal**. El nombre del
+proyecto tiene más contraste y conserva el espacio frente al resto de la ruta.
+
+El campo se dibuja sobre el fondo negro, sin caja. El logo original del agente aparece
+una sola vez junto a la primera línea visible. Mide 40 DIP, con Inter de 32 DIP e
+interlínea de 40 DIP. Si la columna mide menos de 600 DIP, el logo pasa a 34 DIP y
+el texto a 20 DIP con interlínea de 28 DIP. Se centran hasta tres líneas. La sugerencia
+puede ocupar dos. El cursor, la selección y el subrayado de composición usan la misma
+interlínea que el texto.
+
+Agente, modelo y permisos se alinean con el texto en escritorio. El fondo grafito solo
+aparece al apuntar, pulsar o abrir el selector. **Default** sigue inactivo y es el
+primero en ocultarse cuando falta espacio. El escudo acompaña a los permisos y tanto
+**Full access** como su aviso de inicio se distinguen en ámbar. La tecla **Enter** y su
+explicación dejan 8 DIP entre sí cuando caben en una línea. Si la columna mide menos de
+676 DIP, la indicación y la flecha de 36 DIP pasan a una fila propia.
 
 ### Agent usage
 

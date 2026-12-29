@@ -17,7 +17,6 @@ pub use permissions::Permissions;
 
 const LOGO: f32 = 16.0;
 const ROW_H: f32 = 32.0;
-const PROMPT_PAD: f32 = 14.0;
 
 const OPEN_TERMINAL: &str = "Open terminal";
 /// What the button that starts the agent is called: it shows an arrow.

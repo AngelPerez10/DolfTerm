@@ -1,6 +1,6 @@
 mod asking;
 
-use dolf_render::{Canvas, LogoId, RectF};
+use dolf_render::{Canvas, LogoId, RectF, TextStyle};
 
 use super::*;
 use crate::chrome::recorder::{Op, RecordingCanvas};
@@ -81,6 +81,14 @@ fn bottom_row_stays_in_the_column_at_min_width() {
         menu: None,
         ..m.clone()
     };
+    assert!(l.permissions.w > 0.0);
+    assert_eq!(
+        l.hit(&closed, (l.permissions.x, l.permissions.y)),
+        Some(NewSessionHit::PermissionsSelector)
+    );
+    // Narrower than the supported minimum, the hidden selector still has no hit.
+    let (l, _) = drawn(&closed, 250.0);
+    assert_eq!(l.permissions.w, 0.0);
     assert_eq!(l.hit(&closed, (l.permissions.x, l.permissions.y)), None);
 }
 
@@ -129,10 +137,14 @@ fn the_prompt_shows_its_text_over_the_note() {
     for (line, shown) in [("add a search bar", false), ("3", true), ("last", true)] {
         assert_eq!(c.has_text(line), shown, "{line}");
     }
-    let note = c.texts_of("Enter starts claude").next();
+    let note = c.texts_of("starts claude").next();
     let Some(Op::Text { r: note, .. }) = note else {
         panic!("the note is always there")
     };
+    let Some(Op::Text { r: key, .. }) = c.texts_of("Enter").next() else {
+        panic!("Enter")
+    };
+    assert!(key.x + key.w < note.x);
     for line in ["3", "4", "last"] {
         let Some(Op::Text { r, .. }) = c.texts_of(line).next() else {
             panic!("{line}")
@@ -300,4 +312,113 @@ fn short_folder_and_no_agent_are_drawn_whole() {
         let full = c.measure(s, style);
         assert!((drawn - full).abs() < 0.01, "{s}: drew {drawn} of {full}");
     }
+}
+
+#[test]
+fn one_large_logo_leads_the_borderless_prompt() {
+    for (w, side) in [(1000.0, 40.0), (356.0, 34.0)] {
+        let (l, c) = drawn(&model(), w);
+        let logos: Vec<_> = c
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Logo { r, id } => Some((*r, *id)),
+                _ => None,
+            })
+            .collect();
+        let [(logo, LogoId::Claude)] = logos.as_slice() else {
+            panic!("{logos:?}")
+        };
+        assert!((logo.w - side).abs() < 0.01 && (logo.h - side).abs() < 0.01);
+        assert!(!c.ops.iter().any(|op| matches!(op,
+            Op::FillRoundRect { r, .. } | Op::StrokeRoundRect { r, .. } if *r == l.prompt
+        )));
+        let rows: Vec<_> = c
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Text {
+                    s,
+                    r,
+                    style: TextStyle::Kpi | TextStyle::KpiSmall,
+                    ..
+                } => Some((s.as_str(), *r)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rows.iter().map(|(s, _)| *s).collect::<Vec<_>>().join(" "),
+            model().placeholder()
+        );
+        assert_eq!(rows.len(), if w < 400.0 { 2 } else { 1 });
+        assert!(logo.x + logo.w < rows[0].1.x);
+        assert!((center(*logo).1 - center(rows[0].1).1).abs() < 0.01);
+        if w < 400.0 {
+            assert!(l.agent.y + l.agent.h < l.note().y);
+            assert!((rows[0].1.x - rows[1].1.x).abs() < 0.01);
+        } else {
+            let Some(Op::Text { r: agent, .. }) = c.texts_of("claude").next() else {
+                panic!("agent")
+            };
+            assert!((agent.x + 4.0 - rows[0].1.x).abs() < 0.01);
+            assert!((center(*agent).1 - center(l.send).1).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn large_text_caret_selection_and_clicks_agree_at_each_scale() {
+    let m = model();
+    let mut field = TextField::multi_line(4000);
+    field.insert("a\nb\nc\nd");
+    field.select_all();
+    for scale in [1.0, 1.25, 1.5] {
+        for (width, line_h) in [(1000.0, 40.0), (356.0, 28.0)] {
+            let mut c = RecordingCanvas::new(scale);
+            let l = NewSessionLayout::compute(pane(width), &m, &mut c);
+            let view = FieldView {
+                field: &field,
+                last: None,
+                focused: true,
+            };
+            let laid = draw_new_session(&mut c, &l, &m, &view);
+            let caret = laid.caret_rect();
+            assert!((caret.h - line_h).abs() < 0.01);
+            for (value, index) in [("b", 2), ("c", 4), ("d", 6)] {
+                let Some(Op::Text { r, .. }) = c.texts_of(value).next() else {
+                    panic!("{value}")
+                };
+                assert_eq!(laid.index_at((r.x, center(*r).1)), index);
+                assert!((r.h - line_h).abs() < 0.01);
+                assert!(r.y + r.h <= l.agent.y);
+                assert!(c.ops.iter().any(|op| matches!(op, Op::FillRect {r: selection, c}
+                    if *c == crate::chrome::theme::FIELD_SELECTION && (selection.y - r.y).abs() < 0.01
+                    && (selection.h - line_h).abs() < 0.01)));
+            }
+            assert_eq!(laid.index_at(center(caret)), field.text().len());
+        }
+    }
+}
+
+#[test]
+fn composing_on_an_empty_line_replaces_the_hint_and_keeps_the_underline() {
+    let m = model();
+    let mut field = TextField::multi_line(4000);
+    field.set_composition(Some(crate::composition::Composition {
+        text: "東京".into(),
+        cursor: 2,
+    }));
+    let view = FieldView {
+        field: &field,
+        last: None,
+        focused: true,
+    };
+    let mut c = RecordingCanvas::new(1.25);
+    let l = NewSessionLayout::compute(pane(1000.0), &m, &mut c);
+    let laid = draw_new_session(&mut c, &l, &m, &view);
+    assert!(!c.has_text(&m.placeholder()));
+    assert!(c.has_text("東京"));
+    let caret = laid.caret_rect();
+    assert!(c.ops.iter().any(|op| matches!(op, Op::Line { from, to, .. }
+        if (from.1 - (caret.y + caret.h - 1.5)).abs() < 0.01 && (to.0 - caret.x).abs() < 0.01)));
 }

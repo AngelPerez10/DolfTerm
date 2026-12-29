@@ -13,15 +13,24 @@ fn note(m: &NewSessionModel, text: &str) -> (String, Color) {
         .filter_map(|op| match op {
             Op::Text {
                 s,
-                style: TextStyle::Tiny,
+                style: TextStyle::Small,
                 c,
+                r,
                 ..
-            } => Some((s.clone(), *c)),
+            } => Some((s.as_str(), *c, *r)),
             _ => None,
         })
         .collect();
-    assert_eq!(notes.len(), 1, "{notes:?}");
-    notes[0].clone()
+    match notes.as_slice() {
+        [("Enter", key_color, key), (caption, color, label)] => {
+            assert_eq!(key_color, color);
+            assert!((label.x - key.x - key.w - 8.0).abs() < 0.01);
+            assert!((center(*label).1 - center(*key).1).abs() < 0.01);
+            (format!("Enter {caption}"), *color)
+        }
+        [(text, color, _)] if !text.starts_with("Enter ") => ((*text).to_owned(), *color),
+        _ => panic!("expected a single note with a separate Enter key where applicable: {notes:?}"),
+    }
 }
 
 #[test]
@@ -117,10 +126,13 @@ fn the_send_button_is_in_the_prompt_and_off_without_an_agent() {
     assert_eq!(l.hit(&m, center(send)), Some(NewSessionHit::Send));
     // The note stops before it.
     let (_, c) = with_prompt(&m, 1000.0, "fix it");
-    let Some(Op::Text { r, .. }) = c.texts_of("Enter starts claude").next() else {
+    let Some(Op::Text { r, .. }) = c.texts_of("starts claude").next() else {
         panic!("no note")
     };
-    assert!(r.x + r.w <= send.x);
+    let Some(Op::Text { r: key, .. }) = c.texts_of("Enter").next() else {
+        panic!("no key")
+    };
+    assert!(key.x + key.w < r.x && r.x + r.w <= send.x);
     m.can_start = false;
     assert_eq!(l.hit(&m, center(send)), Some(NewSessionHit::Prompt));
 }

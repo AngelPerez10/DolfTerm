@@ -3,7 +3,7 @@
 
 use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 
-use super::{FieldLayout, LINE_H};
+use super::FieldLayout;
 use crate::chrome::theme::{FIELD_SELECTION, TEXT, TEXT_SECONDARY};
 use crate::text_field::TextField;
 
@@ -60,10 +60,10 @@ impl FieldLayout {
     /// Draws the field: its selection, its text (or the placeholder), the IME's provisional
     /// text underlined, and the caret, which does not blink (nothing runs at rest).
     pub fn draw(&self, c: &mut dyn Canvas, paint: &FieldPaint<'_>) {
-        if self.shown.is_empty() {
+        if self.shown.is_empty() && !paint.placeholder.is_empty() {
             let r = RectF {
                 y: self.row_y(0),
-                h: LINE_H,
+                h: Self::line_height(self.style),
                 ..self.rect
             };
             c.text(
@@ -128,7 +128,7 @@ impl FieldLayout {
                         x: left,
                         y,
                         w: right - left,
-                        h: LINE_H,
+                        h: Self::line_height(self.style),
                     },
                     FIELD_SELECTION,
                 );
@@ -141,7 +141,7 @@ impl FieldLayout {
                     x: self.rect.x,
                     y,
                     w: (x(to) - self.rect.x).ceil() + SLACK,
-                    h: LINE_H,
+                    h: Self::line_height(self.style),
                 },
                 text,
                 self.style,
@@ -153,7 +153,7 @@ impl FieldLayout {
             && comp.start < line.range.end
             && comp.end > line.range.start
         {
-            let under = y + LINE_H - 1.5;
+            let under = y + Self::line_height(self.style) - 1.5;
             c.line(
                 (x(comp.start), under),
                 (x(comp.end), under),
