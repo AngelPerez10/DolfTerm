@@ -107,6 +107,42 @@ fn osc4_palette_override_is_reflected() {
 }
 
 #[test]
+fn plain_cells_follow_dynamic_colours_on_each_snapshot() {
+    let mut t = term(12, 2);
+    t.advance(b"A\tB\x1b[8mC\x1b[m");
+    let mut f = frame(&t);
+    let original = f.cells.clone();
+    assert_eq!(f.row(0)[1].ch, ' ');
+    assert_eq!(f.row(0)[8].ch, 'B');
+    assert!(f.row(0)[9].flags.contains(CellFlags::HIDDEN));
+
+    t.advance(b"\x1b]10;rgb:12/34/56\x07\x1b]11;rgb:21/43/65\x07");
+    t.render_into(&mut f);
+    for cell in &f.cells {
+        assert_eq!(
+            cell.fg,
+            Rgb {
+                r: 0x12,
+                g: 0x34,
+                b: 0x56
+            }
+        );
+        assert_eq!(
+            cell.bg,
+            Rgb {
+                r: 0x21,
+                g: 0x43,
+                b: 0x65
+            }
+        );
+    }
+
+    t.advance(b"\x1b]110\x07\x1b]111\x07");
+    t.render_into(&mut f);
+    assert_eq!(f.cells, original);
+}
+
+#[test]
 fn cursor_position_and_visibility() {
     let mut t = term(10, 3);
     t.advance(b"ab\r\ncd");

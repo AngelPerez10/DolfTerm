@@ -170,6 +170,9 @@ impl Terminal {
         let grid = term.grid();
         let colors = term.colors();
         let resolve = |c: Color| resolve_color(colors, c);
+        // Resolve the common style once per snapshot, including OSC 10/11 changes.
+        let foreground = resolve(Color::Named(NamedColor::Foreground));
+        let background = resolve(Color::Named(NamedColor::Background));
         let rows = grid.screen_lines();
         let cols = grid.columns();
         let offset = grid.display_offset();
@@ -182,9 +185,21 @@ impl Terminal {
             let r = i32::try_from(line)
                 .unwrap_or(i32::MAX)
                 .saturating_sub(i32::try_from(offset).unwrap_or(i32::MAX));
-            for col in 0..cols {
-                let cell = &grid[Line(r)][Column(col)];
+            for (col, cell) in grid[Line(r)][..].iter().enumerate() {
                 let f = cell.flags;
+                if selected.is_none()
+                    && f.is_empty()
+                    && cell.fg == Color::Named(NamedColor::Foreground)
+                    && cell.bg == Color::Named(NamedColor::Background)
+                {
+                    out.cells.push(RenderCell {
+                        ch: if cell.c == '\t' { ' ' } else { cell.c },
+                        fg: foreground,
+                        bg: background,
+                        flags: CellFlags::default(),
+                    });
+                    continue;
+                }
                 let (mut fg, mut bg) = (resolve(cell.fg), resolve(cell.bg));
                 let mut flags = CellFlags::default();
                 for (engine, ours) in [
