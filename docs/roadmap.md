@@ -78,8 +78,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
 - **3.6 Accesibilidad básica — completado.** Un lector de pantalla ve la ventana como un árbol de
   UI Automation: botones, pestañas, sidebar, búsqueda, New session, Agent usage y paneles. Puede
   activarlos y oye los cambios. Sin un cliente no cuesta nada. El texto del terminal es de la Fase 6.
-  §4.20, S31 y D104-D106 en la arquitectura; falta probarlo con el Narrador y NVDA. La auditoría de
-  la fase, el resto del hito, queda pendiente.
+  §4.20, S31 y D104-D106 en la arquitectura; falta probarlo con el Narrador y NVDA.
+- **Auditoría de la fase 3 — completada.** Sin hallazgos críticos; los importantes, corregidos:
+  [`audits/2026-fase-3.md`](audits/2026-fase-3.md). D110 y D111 en la arquitectura.
 - **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
   comprueba (D87, §10).
 
