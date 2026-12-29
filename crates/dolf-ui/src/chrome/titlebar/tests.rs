@@ -330,3 +330,55 @@ fn overflowing_active_tab_is_drawn_in_the_last_slot() {
     assert_eq!(fill_in(&c, last), vec![TAB_ACTIVE]);
     assert!(!c.has_text(&format!("t{}", l.tabs.len() - 1)));
 }
+
+#[test]
+fn a_tab_only_marks_its_focused_agent() {
+    use crate::chrome::theme::DONE_GREEN;
+    use crate::chrome::{RowStatus, SessionRow};
+    let mut s = state(&["order", "test"], 0, true);
+    for tab in &mut s.tabs {
+        tab.logo = LogoId::OpenAi;
+    }
+    let make_row = |pane, focused, status| SessionRow {
+        tab: 0,
+        pane: crate::PaneId(pane),
+        focused,
+        title: "order".into(),
+        group: "demo".into(),
+        logo: LogoId::OpenAi,
+        status,
+        age: std::time::Duration::ZERO,
+    };
+    s.sidebar.rows = vec![
+        make_row(1, false, RowStatus::Done),
+        make_row(2, true, RowStatus::Working { phase: 3 }),
+    ];
+    let (layout, canvas) = draw(&s);
+    let icon = layout.tabs[0];
+    let x = icon.x + TAB_LOGO_X + TAB_LOGO - 1.0;
+    let y = (TITLE_BAR_H - TAB_LOGO) / 2.0 + 1.0;
+    let is_dot = |r: RectF| near(r.w, 2.0) && near(r.h, 2.0);
+    let dots: Vec<_> = canvas.fills().filter(|(r, _)| is_dot(*r)).collect();
+    assert_eq!(dots.len(), 8);
+    assert!(
+        dots.iter()
+            .all(|(r, _)| (r.x + 1.0 - x).abs() <= 3.01 && (r.y + 1.0 - y).abs() <= 3.01)
+    );
+    assert_eq!(dots[3].1, TEXT);
+    assert!(!canvas.fills().any(|(_, col)| col == DONE_GREEN));
+    s.sidebar.rows[1].status = RowStatus::Done;
+    let (_, done) = draw(&s);
+    assert_eq!(
+        done.fills()
+            .filter(|(r, col)| *col == DONE_GREEN && near(r.w, 7.0))
+            .count(),
+        1
+    );
+    s.sidebar.rows.clear();
+    let (_, filtered) = draw(&s);
+    assert!(
+        !filtered
+            .fills()
+            .any(|(r, col)| is_dot(r) || col == DONE_GREEN)
+    );
+}

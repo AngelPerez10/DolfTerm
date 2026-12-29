@@ -96,7 +96,14 @@ fn working_row_has_subtitle_and_spinner() {
     assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 23.0) && near(sub.h, 16.0));
     let (title, _, _) = text_of(&c, rect, "Claude Code");
     assert!(near(title.x, sub.x) && near(title.y, rect.y + 4.0) && near(title.h, 18.0));
-    let zone = overlay_rect(rect);
+    let (age, _, _) = text_of(&c, rect, "now");
+    assert!(near(center(title).1, center(age).1));
+    assert!(c.ops.iter().any(|op| matches!(op, Op::Logo { id: LogoId::Claude, r } if inside(*r, rect) && near(center(*r).1,center(title).1))));
+    let zone = overlay_rect(RectF {
+        y: rect.y + 4.0,
+        h: 18.0,
+        ..rect
+    });
     let dots: Vec<(RectF, Color)> = c.fills().filter(|(r, _)| inside(*r, zone)).collect();
     assert_eq!(dots.len(), 8, "{dots:?}");
     for (k, (r, col)) in dots.iter().enumerate() {
@@ -132,7 +139,12 @@ fn working_phase_wraps_around() {
         "Claude Code",
     );
     let (l, c) = draw(&s);
-    let zone = overlay_rect(row_rect(&l, &s, 0).expect("row"));
+    let row = row_rect(&l, &s, 0).expect("row");
+    let zone = overlay_rect(RectF {
+        y: row.y + 4.0,
+        h: 18.0,
+        ..row
+    });
     let cols: Vec<Color> = c
         .fills()
         .filter(|(r, _)| inside(*r, zone))
@@ -160,7 +172,14 @@ fn done_row_is_green() {
         })
         .expect("green dot");
     assert!(near(dot.w, 7.0) && near(dot.h, 7.0) && near(radius, 3.5));
-    assert!(inside(dot, overlay_rect(rect)));
+    assert!(inside(
+        dot,
+        overlay_rect(RectF {
+            y: rect.y + 4.0,
+            h: 18.0,
+            ..rect
+        })
+    ));
     // Under it, a 1 DIP ring in the row's fill (the row is active), drawn before the dot.
     let ring_at = c.ops.iter().position(|op| {
         matches!(*op,
@@ -238,4 +257,26 @@ fn agent_row_title_drops_the_symbol_but_terminal_row_keeps_it() {
     let (l, c) = draw(&s);
     let rect = row_rect(&l, &s, 0).expect("row");
     assert_eq!(row_texts(&c, rect, "\u{2733} Claude Code").len(), 1);
+}
+
+#[test]
+fn the_footer_ring_tracks_work_and_fits_above_the_archive_row() {
+    let mut s = status_state(LogoId::Claude, RowStatus::Working { phase: 0 }, "trial");
+    let (layout, canvas) = draw(&s);
+    let top = layout.sidebar_parts.unwrap().footer_y;
+    let rings = |c: &RecordingCanvas| {
+        c.ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::StrokeRoundRect { r, c, .. } if *c == GREEN && r.y >= top => Some(*r),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let marks = rings(&canvas);
+    assert_eq!(marks.len(), 1);
+    assert!(near(marks[0].w, 6.0) && near(marks[0].h, 6.0) && marks[0].y + marks[0].h < top + 42.0);
+    s.sidebar.rows[0].status = RowStatus::Done;
+    let (_, idle) = draw(&s);
+    assert_eq!(rings(&idle), [] as [RectF; 0]);
 }

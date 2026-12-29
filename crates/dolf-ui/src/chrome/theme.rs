@@ -4,11 +4,12 @@ use dolf_render::Color;
 
 // --- Colours -------------------------------------------------------------------------------
 
-/// Background of the window, the title bar and the sidebar.
+/// Background of the terminal and content views.
 pub const BG: Color = Color(0x0000_0000);
 /// Raised surfaces, from the lowest to the highest.
 pub const SURFACE_1: Color = Color(0x000d_0d0d);
-pub const SURFACE_2: Color = Color(0x0014_1414);
+pub(crate) const CONTROL_INSET: Color = Color(0x0008_0809);
+pub const SURFACE_2: Color = Color(0x0019_191a);
 pub const SURFACE_3: Color = Color(0x001f_1f1f);
 /// Hairlines and separators.
 pub const HAIRLINE: Color = Color(0x001a_1a1a);
@@ -27,13 +28,14 @@ pub const DISABLED: Color = Color(0x0052_5254);
 /// Disabled labels stay readable on dark surfaces.
 pub(crate) const MUTED_LABEL: Color = Color(0x0082_8284);
 pub(crate) const SESSION_ACTIVE: Color = Color(0x0024_2425);
-pub(crate) const SESSION_TEXT: Color = Color(0x00cc_ccce);
+pub(crate) const SESSION_TEXT: Color = Color(0x00de_dee0);
 pub(crate) const SESSION_META: Color = Color(0x00a2_a2a4);
+pub(crate) const GLYPH_EDIT: char = '\u{E70F}';
 pub(crate) const GLYPH_FOLDER: char = '\u{E8B7}';
 /// Fill of the active tab.
 pub const TAB_ACTIVE: Color = Color(0x0024_2425);
 /// Fill of a tab under the pointer.
-pub const TAB_HOVER: Color = Color(0x0011_1214);
+pub const TAB_HOVER: Color = Color(0x001b_1b1d);
 /// Fill of a caption button under the pointer.
 pub const CAPTION_HOVER: Color = Color(0x001a_1a1a);
 /// Fill of the close button under the pointer.
@@ -62,7 +64,7 @@ pub const DONE_GREEN: Color = Color(0x004a_de80);
 /// Active Agent usage icon: fill and glyph.
 pub const USAGE_ACTIVE_BG: Color = Color(0x0024_2425);
 pub const USAGE_ACTIVE_GLYPH: Color = TEXT;
-pub(crate) const WORKING_TEXT: Color = Color(0x008a_b8ff);
+pub(crate) const WORKING_TEXT: Color = SESSION_META;
 
 // --- Agent usage view ----------------------------------------------------------------------
 
@@ -180,6 +182,9 @@ mod tests {
     fn labels_retain_contrast_on_their_darkest_and_lightest_surfaces() {
         for (fg, bg) in [
             (MUTED_LABEL, BG),
+            (MUTED_LABEL, CONTROL_INSET),
+            (SESSION_META, SURFACE_2),
+            (SESSION_META, SURFACE_1),
             (MUTED_LABEL, SURFACE_1),
             (MUTED_LABEL, TOOLTIP_BG),
             (TEXT_SECONDARY, CARD_BG),

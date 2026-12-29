@@ -2,6 +2,7 @@
 
 use dolf_render::{Canvas, Color, RectF};
 
+use super::RowStatus;
 use crate::chrome::theme::{DISABLED, DONE_GREEN, TEXT, TEXT_SECONDARY};
 
 /// Side of the status square on a row logo.
@@ -28,11 +29,31 @@ const DONE_DOT: f32 = 7.0;
 /// Width of the ring in the row's fill around the Done dot.
 const DONE_RING: f32 = 1.0;
 
+/// Use the same mark on a session and on its focused tab.
+pub(in crate::chrome) fn draw_badge(
+    c: &mut dyn Canvas,
+    logo: RectF,
+    status: RowStatus,
+    fill: Color,
+) {
+    let area = RectF {
+        x: logo.x + logo.w - STATUS + STATUS_OFFSET,
+        y: logo.y - STATUS_OFFSET,
+        w: STATUS,
+        h: STATUS,
+    };
+    match status {
+        RowStatus::None => {}
+        RowStatus::Working { phase } => draw_spinner(c, area, phase, fill),
+        RowStatus::Done => draw_done_dot(c, area, fill),
+    }
+}
+
 /// The Working spinner in the status square `sq`, over a disc in the row's fill `fill` that
 /// hides the logo behind it: [`SPINNER_DOTS`] dots on a circle, clockwise from the top. The dot
 /// `phase` is lit, the one before it fades, the rest are dim (the canvas has no alpha, so the
 /// trail is three solid colours).
-pub(super) fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8, fill: Color) {
+pub(in crate::chrome) fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8, fill: Color) {
     let lit = phase % SPINNER_DOTS;
     let trail = (lit + SPINNER_DOTS - 1) % SPINNER_DOTS;
     let (cx, cy) = (sq.x + sq.w / 2.0, sq.y + sq.h / 2.0);
@@ -74,7 +95,7 @@ pub(super) fn draw_spinner(c: &mut dyn Canvas, sq: RectF, phase: u8, fill: Color
 
 /// The Done dot, centred in the status square `sq`, over a ring in the row's fill `fill` that
 /// sets it apart from the logo.
-pub(super) fn draw_done_dot(c: &mut dyn Canvas, sq: RectF, fill: Color) {
+fn draw_done_dot(c: &mut dyn Canvas, sq: RectF, fill: Color) {
     let (cx, cy) = (sq.x + sq.w / 2.0, sq.y + sq.h / 2.0);
     let disc = |d: f32| RectF {
         x: cx - d / 2.0,

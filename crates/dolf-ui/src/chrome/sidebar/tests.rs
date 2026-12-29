@@ -5,7 +5,7 @@ use std::time::Duration;
 use dolf_render::{LogoId, RectF, TextStyle};
 
 use super::super::recorder::{Op, RecordingCanvas};
-use super::super::theme::{HAIRLINE, MUTED_LABEL, SESSION_ACTIVE, SURFACE_1, TAB_HOVER};
+use super::super::theme::{HAIRLINE, MUTED_LABEL, SESSION_ACTIVE, SURFACE_2, TAB_HOVER};
 use super::super::{ChromeHit, ChromeLayout, ChromeState, StatusFilter, TabKind, TabView};
 use super::rows::{ListItem, list_items};
 use super::*;
@@ -289,7 +289,7 @@ fn disabled_controls_do_not_hover() {
     assert!(
         plain
             .fills()
-            .any(|(r, c)| r == parts.folder && c == SURFACE_1)
+            .any(|(r, c)| r == parts.folder && c == SURFACE_2)
     );
 }
 

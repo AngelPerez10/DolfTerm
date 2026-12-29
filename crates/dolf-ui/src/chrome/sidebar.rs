@@ -22,7 +22,7 @@ use std::time::Duration;
 use dolf_render::{Canvas, LogoId};
 
 use super::draw::vline;
-use super::theme::{BG, HAIRLINE};
+use super::theme::{HAIRLINE, SURFACE_1};
 use super::{ChromeHit, ChromeLayout, ChromeState, FilterView, filter};
 use crate::PaneId;
 use crate::text_field::{FieldLayout, FieldView};
@@ -40,6 +40,7 @@ pub use parts::{
 pub(super) use rows::{ListItem, folded, list_items, live_groups};
 pub use rows::{display_title, group_rows, relative_age};
 pub use status::{SPINNER_DOTS, STATUS, STATUS_OFFSET};
+pub(super) use status::{draw_badge, draw_spinner};
 
 /// The agent CLIs looked for on `PATH`, with the logo that stands for each.
 pub const AGENTS: [(&str, LogoId); 8] = [
@@ -109,8 +110,6 @@ pub enum RowStatus {
 ///
 /// The folder button, the Waiting segment and `Archived` are drawn disabled and never show a
 /// hover: they have no behaviour yet. No counts are shown for them.
-/// The prototype's shadow under the buttons is a translucent black over the black background,
-/// so it is not drawn.
 pub fn draw_sidebar(
     c: &mut dyn Canvas,
     l: &ChromeLayout,
@@ -118,7 +117,7 @@ pub fn draw_sidebar(
     search: &FieldView<'_>,
 ) -> Option<FieldLayout> {
     let (sb, parts) = l.sidebar.zip(l.sidebar_parts)?;
-    c.fill_rect(sb, BG);
+    c.fill_rect(sb, SURFACE_1);
     vline(c, sb.x + sb.w, sb.y, sb.y + sb.h, HAIRLINE);
 
     draw_new_session(c, parts.new_session, s.hover == Some(ChromeHit::NewSession));

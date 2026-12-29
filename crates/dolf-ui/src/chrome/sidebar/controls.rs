@@ -2,14 +2,14 @@
 
 use dolf_render::{Align, Canvas, RectF, TextStyle};
 
-use super::PAD;
 use super::list::{LOGO, ROW_TITLE_GAP, ROW_TITLE_X};
 use super::parts::{AGENT_STRIDE, SidebarParts};
+use super::{PAD, RowStatus};
 use crate::chrome::ChromeState;
 use crate::chrome::draw::{glyph, hline};
 use crate::chrome::theme::{
-    ACCENT, DISABLED, GLYPH_ADD, GLYPH_FOLDER, HAIRLINE, MUTED_LABEL, SESSION_META, SURFACE_1,
-    SURFACE_2, SURFACE_3, TEXT,
+    DISABLED, DONE_GREEN, GLYPH_EDIT, GLYPH_FOLDER, HAIRLINE, LABEL, MUTED_LABEL, SESSION_ACTIVE,
+    SESSION_META, SURFACE_1, SURFACE_2, TEXT,
 };
 
 /// Corner radius of the buttons, the search box and the segmented control.
@@ -22,7 +22,11 @@ pub const SEGMENT_RADIUS: f32 = 5.0;
 pub const SEGMENT_PAD: f32 = 3.0;
 
 pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
-    c.fill_round_rect(r, CONTROL_RADIUS, if hot { SURFACE_3 } else { SURFACE_2 });
+    c.fill_round_rect(
+        r,
+        CONTROL_RADIUS,
+        if hot { SESSION_ACTIVE } else { SURFACE_2 },
+    );
     glyph(
         c,
         RectF {
@@ -31,9 +35,9 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
             w: 20.0,
             h: r.h,
         },
-        GLYPH_ADD,
+        GLYPH_EDIT,
         TextStyle::GlyphLarge,
-        ACCENT,
+        LABEL,
     );
     let shortcut = "Ctrl+Shift+T";
     let shortcut_w = c.measure(shortcut, TextStyle::Small).ceil();
@@ -65,25 +69,42 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
 }
 
 pub(super) fn draw_folder_button(c: &mut dyn Canvas, r: RectF) {
-    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
+    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_2);
     glyph(c, r, GLYPH_FOLDER, TextStyle::GlyphLarge, DISABLED);
 }
 
 pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s: &ChromeState) {
     let x = sb.x + PAD;
-    hline(c, x, x + parts.list.w, parts.footer_y, HAIRLINE);
+    hline(c, sb.x, sb.x + sb.w, parts.footer_y, HAIRLINE);
+    hline(c, sb.x, sb.x + sb.w, parts.footer_y + 42.0, HAIRLINE);
     for (k, &id) in s.sidebar.agents.iter().enumerate() {
         #[allow(clippy::cast_precision_loss)]
         let cx = x + 20.0 + k as f32 * AGENT_STRIDE;
+        let cy = parts.footer_y + 21.0;
         c.logo(
             id,
             RectF {
                 x: cx - LOGO / 2.0,
-                y: parts.footer_y + 25.0 - LOGO / 2.0,
+                y: cy - LOGO / 2.0,
                 w: LOGO,
                 h: LOGO,
             },
         );
+        // A hollow ring means this agent has visible work. It is not a usage estimate.
+        if s.sidebar
+            .rows
+            .iter()
+            .any(|row| row.logo == id && matches!(row.status, RowStatus::Working { .. }))
+        {
+            let mark = RectF {
+                x: cx + 2.0,
+                y: cy - 11.0,
+                w: 9.0,
+                h: 9.0,
+            };
+            c.fill_round_rect(mark, 4.5, SURFACE_1);
+            c.stroke_round_rect(mark.inset(1.5), 3.0, 1.5, DONE_GREEN);
+        }
     }
     let y = parts.archived_y;
     c.stroke_round_rect(

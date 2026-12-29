@@ -7,7 +7,8 @@ La sección 6 describe el dibujo actual de DolfTerm para Windows 11 con Direct3D
 
 ## 1. Lenguaje visual
 
-- La ventana y la barra lateral usan **negro puro** (`#000`). Los botones y las tarjetas
+- El terminal usa **negro puro** (`#000`). La barra lateral y la de título usan #0d0d0d.
+  Los botones y las tarjetas
   se dibujan en grises oscuros. Las pestañas y sesiones activas usan grafito `#242425`.
 - Texto principal blanco/gris claro; secundario gris medio; etiquetas de sección en
   **MAYÚSCULAS pequeñas** gris (`TOKENS BY DAY`, `MODELS`, `AGENTS`…) seguidas de una línea
@@ -99,7 +100,10 @@ La columna mide 280 DIP. Los controles superiores se separan 8 DIP y dejan 14 an
 lista. Una carpeta de Segoe Fluent Icons precede al nombre del grupo. En las filas de 44 DIP
 el logo empieza a 16 DIP del borde, el título y el estado a 42 y el tiempo termina a 12 del
 borde derecho. La sesión activa usa fondo #242425 con una marca blanca de 3 × 18 DIP. El estado
-Working se distingue en azul claro y Done en verde, ambos con texto e indicador.
+Working usa gris #a2a2a4 y Done usa verde. El logo y la antigüedad se alinean con el título.
+La línea siguiente queda libre para el estado. El icono de la pestaña repite la marca de la
+sesión enfocada si está visible en la lista filtrada. Una marca circular hueca en el pie
+identifica agentes con trabajo visible. Su forma no representa la cuota disponible.
 Al dibujar títulos de terminal que sean rutas absolutas se muestra el último componente
 sin la extensión .exe. Los títulos de agentes conservan sus nombres.
 
@@ -107,7 +111,7 @@ sin la extensión .exe. Los títulos de agentes conservan sus nombres.
 
 La pestaña activa se distingue por el fondo #242425 y un subrayado de 2 DIP en #ededed.
 El foco del buscador se marca en blanco y la selección de texto de los campos usa #48484a.
-El azul #4c9ffe queda reservado para acciones, avisos y las barras de salida.
+El azul #4c9ffe se mantiene en los avisos y las barras de salida.
 Los iconos de vista y de pestaña nueva miden 16 DIP y comparten eje con los logos.
 La pestaña de terminal abrevia las rutas igual que la sesión lateral. Los títulos de los
 agentes no se abrevian como rutas. Se reserva siempre el mismo espacio para cerrar.
@@ -153,3 +157,18 @@ Waiting y Archived usan el estilo pequeño en #828284, sin resalte al pasar el p
 Los filtros disponibles usan texto de cuerpo y un tono más claro. El texto secundario
 es #969699, también en filas seleccionadas. Los textos normales mantienen al menos
 4.5:1 frente a sus fondos.
+
+### Sesiones en curso
+
+La barra de título y la lateral comparten el fondo #0d0d0d. El buscador y los filtros
+usan #080809. La acción New session lleva un lápiz y una superficie #19191a.
+Un separador divide los logos de agentes de la fila Archived. Los indicadores de trabajo
+reutilizan el estado del fotograma y no necesitan relojes ni repintados adicionales.
+
+La propuesta de consumo por panel reserva 34 DIP bajo la última fila del terminal.
+El diseño identifica al agente y muestra su ventana de cuota, el porcentaje usado y
+el reinicio. En ausencia de cuota puede mostrar los tokens de entrada y salida del
+agente durante siete días, con el periodo explícito. Se omite si no hay datos.
+La aplicación actual solo entrega estos datos a Agent usage. La integración queda
+pendiente hasta que la capa de aplicación pueda entregar los datos al panel y reservar
+el espacio correspondiente sin superponer la barra al cursor.

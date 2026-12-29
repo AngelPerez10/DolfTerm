@@ -17,7 +17,7 @@ use super::sidebar::{
     SidebarParts, display_title,
 };
 use super::theme::{
-    CHIP_BORDER, ICON, LABEL, MUTED_LABEL, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT,
+    CHIP_BORDER, CONTROL_INSET, DISABLED, ICON, LABEL, MUTED_LABEL, SEARCH_BORDER, SURFACE_3, TEXT,
     TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
@@ -186,7 +186,7 @@ pub(super) fn label(status: StatusFilter) -> &'static str {
 pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) -> FieldLayout {
     let used = search.focused || !search.field.is_empty();
     let border = if search.focused { TEXT } else { SEARCH_BORDER };
-    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
+    c.fill_round_rect(r, CONTROL_RADIUS, CONTROL_INSET);
     c.stroke_round_rect(r, CONTROL_RADIUS, 1.0, border);
     super::draw::glyph(
         c,
@@ -226,12 +226,28 @@ pub(super) fn draw_segments(
     view: &FilterView,
     hover: Option<ChromeHit>,
 ) {
-    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
+    c.fill_round_rect(r, CONTROL_RADIUS, CONTROL_INSET);
     for (i, (status, label)) in SEGMENTS.into_iter().enumerate() {
         let seg = segment_rect(r, i);
         let (color, count) = match status {
             StatusFilter::Waiting => {
-                c.text(seg, label, TextStyle::Small, MUTED_LABEL, Align::Center);
+                let width = c.measure(label, TextStyle::Small);
+                let shift = if seg.w >= width + 12.0 { 6.0 } else { 0.0 };
+                if shift > 0.0 {
+                    let dot = RectF {
+                        x: seg.x + (seg.w - width) / 2.0 - shift,
+                        y: seg.y + seg.h / 2.0 - 3.0,
+                        w: 6.0,
+                        h: 6.0,
+                    };
+                    c.fill_round_rect(dot, 3.0, DISABLED);
+                }
+                let text = RectF {
+                    x: seg.x + 2.0 * shift,
+                    w: seg.w - 2.0 * shift,
+                    ..seg
+                };
+                c.text(text, label, TextStyle::Small, MUTED_LABEL, Align::Center);
                 continue;
             }
             s if s == view.selected => {
@@ -241,12 +257,25 @@ pub(super) fn draw_segments(
             s if hover == Some(ChromeHit::Status(s)) => (TEXT, view.counts.of(s)),
             s => (LABEL, view.counts.of(s)),
         };
-        draw_label(c, seg, label, count, color);
+        let spinner =
+            (status == StatusFilter::Working && count > 0).then_some(if status == view.selected {
+                SURFACE_3
+            } else {
+                CONTROL_INSET
+            });
+        draw_label(c, seg, label, count, color, spinner);
     }
 }
 
 /// `label` and, if there is any, the `count` after it, centred together in `seg`.
-fn draw_label(c: &mut dyn Canvas, seg: RectF, label: &str, count: usize, color: Color) {
+fn draw_label(
+    c: &mut dyn Canvas,
+    seg: RectF,
+    label: &str,
+    count: usize,
+    color: Color,
+    spinner: Option<Color>,
+) {
     if count == 0 {
         c.text(seg, label, TextStyle::Body, color, Align::Center);
         return;
@@ -254,7 +283,18 @@ fn draw_label(c: &mut dyn Canvas, seg: RectF, label: &str, count: usize, color: 
     let count = count.to_string();
     let label_w = c.measure(label, TextStyle::Body);
     let count_w = c.measure(&count, TextStyle::Small);
-    let x = seg.x + ((seg.w - label_w - COUNT_GAP - count_w) / 2.0).max(0.0);
+    let extra = (seg.w - label_w - COUNT_GAP - count_w).max(0.0);
+    let mut x = seg.x + extra / 2.0;
+    if let Some(bg) = spinner.filter(|_| extra >= 15.0) {
+        let mark = RectF {
+            x: x - 7.0,
+            y: seg.y + seg.h / 2.0 - 4.0,
+            w: 8.0,
+            h: 8.0,
+        };
+        super::sidebar::draw_spinner(c, mark, 1, bg);
+        x += 7.0;
+    }
     let label_r = RectF {
         x,
         w: label_w,
