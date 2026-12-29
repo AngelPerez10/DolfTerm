@@ -10,22 +10,19 @@ use std::fmt;
 
 use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
-use crate::chrome::draw::hline;
-use crate::chrome::theme::{
-    ADDED_LINES, BG, CHANGED_FILES, HAIRLINE, REMOVED_LINES, SURFACE_2, TEXT, TEXT_SECONDARY,
-};
+use crate::chrome::draw::{BRANCH_MARK, branch_chip, hline};
+use crate::chrome::theme::{ADDED_LINES, BG, CHANGED_FILES, HAIRLINE, REMOVED_LINES, TEXT};
 
 const PAD: f32 = 14.0;
 const GAP: f32 = 10.0;
 const LOGO: f32 = 16.0;
-const CHIP_H: f32 = 20.0;
+const CHIP_H: f32 = 22.0;
 const CHIP_PAD: f32 = 8.0;
-const CHIP_RADIUS: f32 = 6.0;
 /// Space between two of the numbers.
-const NUMBER_GAP: f32 = 6.0;
+const NUMBER_GAP: f32 = 10.0;
 /// Narrowest folder and branch that say something.
 const MIN_FOLDER: f32 = 72.0;
-const MIN_BRANCH: f32 = 48.0;
+const MIN_BRANCH: f32 = 44.0;
 /// A longer branch is cut: the folder matters more.
 const MAX_BRANCH: f32 = 260.0;
 const BODY: TextStyle = TextStyle::Body;
@@ -140,7 +137,7 @@ pub fn draw_project_bar(c: &mut dyn Canvas, r: RectF, view: &ProjectView) {
     let full = Widths {
         folder: c.measure(&view.folder, BODY),
         branch: branch.map_or(0.0, |name| {
-            (c.measure(name, SMALL) + 2.0 * CHIP_PAD).min(MAX_BRANCH)
+            (c.measure(name, SMALL) + 2.0 * CHIP_PAD + BRANCH_MARK).min(MAX_BRANCH)
         }),
         numbers: parts.iter().map(|(w, ..)| w + NUMBER_GAP).sum(),
     };
@@ -154,16 +151,11 @@ pub fn draw_project_bar(c: &mut dyn Canvas, r: RectF, view: &ProjectView) {
     x += c.text(place, &folder, BODY, TEXT, Align::Start) + GAP;
     if let Some(name) = branch.filter(|_| widths.branch > 0.0) {
         let chip = centred(row, x, widths.branch, CHIP_H);
-        c.fill_round_rect(chip, CHIP_RADIUS, SURFACE_2);
-        let inside = RectF {
-            x: chip.x + CHIP_PAD,
-            w: chip.w - 2.0 * CHIP_PAD,
-            ..chip
-        };
-        c.text(inside, name, SMALL, TEXT_SECONDARY, Align::Start);
+        branch_chip(c, chip, name);
         x += widths.branch + GAP;
     }
     if widths.numbers > 0.0 {
+        x += NUMBER_GAP / 2.0;
         for (w, text, color) in &parts {
             let place = RectF { x, w: *w, ..row };
             c.text(place, text, SMALL, *color, Align::Start);

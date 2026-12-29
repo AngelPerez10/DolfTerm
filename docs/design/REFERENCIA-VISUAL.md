@@ -114,3 +114,10 @@ El azul #4c9ffe queda reservado para acciones, avisos y las barras de salida.
 Los iconos de vista y de pestaña nueva miden 16 DIP y comparten eje con los logos.
 La pestaña de terminal abrevia las rutas igual que la sesión lateral. Los títulos de los
 agentes no se abrevian como rutas. Se reserva siempre el mismo espacio para cerrar.
+
+### Barra del proyecto
+
+La rama ocupa una etiqueta de 22 DIP de alto en grafito, con un icono de bifurcación de
+12 DIP cuando cabe el nombre completo. En ventanas estrechas se conserva primero el texto.
+Los recuentos de archivos, líneas añadidas y eliminadas tienen 10 DIP entre ellos.
+Se mantienen los signos ±, + y − además de los colores amarillo, verde y rojo.

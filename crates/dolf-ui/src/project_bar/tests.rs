@@ -45,7 +45,7 @@ fn it_says_the_folder_the_branch_and_the_changes() {
     let said: Vec<_> = texts(&c).into_iter().map(|(s, c, ..)| (s, c)).collect();
     let expected = [
         (r"~\dev\DolfTerm", TEXT),
-        ("main", TEXT_SECONDARY),
+        ("main", crate::chrome::theme::LABEL),
         ("±3", CHANGED_FILES),
         ("+42", ADDED_LINES),
         ("−7", REMOVED_LINES),
