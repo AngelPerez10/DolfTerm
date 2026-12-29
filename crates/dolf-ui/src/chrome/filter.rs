@@ -17,7 +17,8 @@ use super::sidebar::{
     SidebarParts, display_title,
 };
 use super::theme::{
-    CHIP_BORDER, ICON, MUTED_LABEL, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT, TEXT_SECONDARY,
+    CHIP_BORDER, ICON, LABEL, MUTED_LABEL, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT,
+    TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
 
@@ -229,13 +230,16 @@ pub(super) fn draw_segments(
     for (i, (status, label)) in SEGMENTS.into_iter().enumerate() {
         let seg = segment_rect(r, i);
         let (color, count) = match status {
-            StatusFilter::Waiting => (MUTED_LABEL, 0),
+            StatusFilter::Waiting => {
+                c.text(seg, label, TextStyle::Small, MUTED_LABEL, Align::Center);
+                continue;
+            }
             s if s == view.selected => {
                 c.fill_round_rect(seg, SEGMENT_RADIUS, SURFACE_3);
                 (TEXT, view.counts.of(s))
             }
             s if hover == Some(ChromeHit::Status(s)) => (TEXT, view.counts.of(s)),
-            s => (ICON, view.counts.of(s)),
+            s => (LABEL, view.counts.of(s)),
         };
         draw_label(c, seg, label, count, color);
     }
@@ -244,12 +248,7 @@ pub(super) fn draw_segments(
 /// `label` and, if there is any, the `count` after it, centred together in `seg`.
 fn draw_label(c: &mut dyn Canvas, seg: RectF, label: &str, count: usize, color: Color) {
     if count == 0 {
-        let style = if color == MUTED_LABEL {
-            TextStyle::Small
-        } else {
-            TextStyle::Body
-        };
-        c.text(seg, label, style, color, Align::Center);
+        c.text(seg, label, TextStyle::Body, color, Align::Center);
         return;
     }
     let count = count.to_string();

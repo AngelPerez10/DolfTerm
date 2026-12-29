@@ -17,13 +17,13 @@ pub const PANE_SEPARATOR: Color = Color(0x0026_2626);
 /// Primary text.
 pub const TEXT: Color = Color(0x00ed_eded);
 /// Secondary text.
-pub const TEXT_SECONDARY: Color = Color(0x008a_8a8a);
+pub const TEXT_SECONDARY: Color = Color(0x0096_9699);
 /// Icons and the text of an inactive tab.
-pub const ICON: Color = Color(0x009a_9a9a);
+pub const ICON: Color = Color(0x00af_afb2);
 /// The `DolfTerm` label next to the sidebar button.
 pub const LABEL: Color = Color(0x00cf_cfcf);
 /// Disabled symbols and the faint dots of the working indicator.
-pub const DISABLED: Color = Color(0x0045_4545);
+pub const DISABLED: Color = Color(0x0052_5254);
 /// Disabled labels stay readable on dark surfaces.
 pub(crate) const MUTED_LABEL: Color = Color(0x0082_8284);
 pub(crate) const SESSION_ACTIVE: Color = Color(0x0024_2425);
@@ -42,7 +42,7 @@ pub const CLOSE_HOVER: Color = Color(0x00c4_2b1c);
 pub const CLOSE_GLYPH_HOVER: Color = Color(0x00ff_ffff);
 /// Caption glyphs while the window is not focused.
 pub const CAPTION_UNFOCUSED: Color = Color(0x005a_5a5a);
-/// Border of the (disabled) search box.
+/// Border of the unfocused search box.
 pub const SEARCH_BORDER: Color = Color(0x001c_1c1c);
 /// Border of the key chip in the search box.
 pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
@@ -158,3 +158,52 @@ pub const GLYPH_SIDEBAR: char = '\u{E700}';
 pub const GLYPH_CHART: char = '\u{E9D2}';
 pub const GLYPH_PULSE: char = '\u{E95E}';
 pub const GLYPH_GLOBE: char = '\u{E774}';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: Color) -> f64 {
+        let [_, r, g, b] = color.0.to_be_bytes();
+        let linear = |channel: u8| {
+            let c = f64::from(channel) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    #[test]
+    fn labels_retain_contrast_on_their_darkest_and_lightest_surfaces() {
+        for (fg, bg) in [
+            (MUTED_LABEL, BG),
+            (MUTED_LABEL, SURFACE_1),
+            (MUTED_LABEL, TOOLTIP_BG),
+            (TEXT_SECONDARY, CARD_BG),
+            (TEXT_SECONDARY, OPEN_HOVER),
+            (TEXT_SECONDARY, SESSION_ACTIVE),
+            (TEXT_SECONDARY, ROW_HOVER),
+            (ICON, TAB_HOVER),
+            (TEXT, TAB_ACTIVE),
+            (TEXT, FIELD_SELECTION),
+            (LABEL, SURFACE_3),
+            (SESSION_META, SESSION_ACTIVE),
+            (SESSION_TEXT, TAB_HOVER),
+            (WORKING_TEXT, SESSION_ACTIVE),
+            (DONE_GREEN, SESSION_ACTIVE),
+            (DELTA_FG, DELTA_BG),
+            (OUTPUT_BAR, BG),
+            (CHANGED_FILES, BG),
+            (ADDED_LINES, BG),
+            (REMOVED_LINES, BG),
+        ] {
+            let contrast = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
+            assert!(contrast >= 4.5, "{fg:?} on {bg:?}: {contrast}");
+        }
+        assert!(luminance(DISABLED) < luminance(MUTED_LABEL));
+        assert!(luminance(MUTED_LABEL) < luminance(TEXT_SECONDARY));
+    }
+}

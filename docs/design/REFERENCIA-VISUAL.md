@@ -2,13 +2,13 @@
 
 Fuente: 4 capturas aportadas por el usuario el 2026-11-24 (app de terminal para agentes vista en
 un vídeo). Instrucción del usuario: **"lo quiero igual, mismo diseño y tipografía, y que incluya eso"**.
-Este documento es el inventario que la Fase 3 debe reproducir. Las capturas originales deben
-guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión visual.
+Las secciones 1 a 5 conservan el contexto de las capturas y las ideas de producto.
+La sección 6 describe el dibujo actual de DolfTerm para Windows 11 con Direct3D 11 y DirectWrite.
 
 ## 1. Lenguaje visual
 
-- Fondo **negro puro** (`#000`) en todo; superficies elevadas (tarjetas, sidebar, pestaña activa,
-  segmentado activo) en gris muy oscuro (~`#0d0d0d`–`#161616`) con borde de 1 px apenas visible.
+- La ventana y la barra lateral usan **negro puro** (`#000`). Los botones y las tarjetas
+  se dibujan en grises oscuros. Las pestañas y sesiones activas usan grafito `#242425`.
 - Texto principal blanco/gris claro; secundario gris medio; etiquetas de sección en
   **MAYÚSCULAS pequeñas** gris (`TOKENS BY DAY`, `MODELS`, `AGENTS`…) seguidas de una línea
   horizontal fina hasta el dato resumen alineado a la derecha.
@@ -19,9 +19,7 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
 
 ## 2. Tipografía
 
-- La referencia usa la fuente del sistema de macOS (**SF Pro**). Su licencia de Apple **no permite
-  usarla en Windows**. Sustituto propuesto: **Inter** (SIL OFL 1.1, diseñada sobre las mismas
-  proporciones), con cifras tabulares (`tnum`) en tablas y KPIs. Alternativa: Geist (OFL).
+- La interfaz nativa usa **Inter** y los iconos de Segoe Fluent Icons.
 - Jerarquía observada: KPI ~32 px semibold; título de vista ("Agent usage") ~15 px semibold;
   cuerpo ~14 px regular; etiquetas de sección ~12 px en mayúsculas; subtítulos ~12 px gris.
 - Fuente monoespaciada del terminal: no aparece en las capturas. **Decidida:** Cascadia Mono
@@ -32,9 +30,9 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
 | Zona | Contenido |
 |---|---|
 | Barra de título | En la referencia: semáforo de macOS + botón de sidebar. **En Windows**: barra de título propia con los botones nativos minimizar/maximizar/cerrar a la derecha (con Snap Layouts) y botón de sidebar a la izquierda. |
-| Pestañas | Icono de terminal + ruta (`~/Dev/proyecto`) o "New session"; pestaña activa con fondo elevado; botón `+`. |
-| Derecha de la barra | Iconos: **Agent usage** (barras, resaltado cuando está activo), **actividad** (pulso), **globo** (por aclarar con el usuario). |
-| Sidebar (colapsable) | Botón **New session** con atajo; botón de carpeta; buscador **Search agents** con atajo `/`; segmentado **All / Waiting / Working**; lista de agentes en ejecución o estado vacío **"No agents running · Start Claude Code, Codex, Gemini… in any t…"**; fila de iconos de agentes instalados (con indicador de estado); pie **Archived** con contador. |
+| Pestañas | Logo, nombre de la sesión o vista y botón de cierre. La activa lleva fondo grafito y subrayado claro. El botón `+` queda junto a la última pestaña. |
+| Derecha de la barra | **Agent usage** seguido de un separador y los iconos de actividad y globo, inactivos. |
+| Barra lateral plegable | **New session**, carpeta inactiva, **Search agents**, filtros **All / Waiting / Working**, grupos de sesiones, logos de agentes y **Archived**. **Waiting** y **Archived** siguen inactivos. |
 
 ## 4. Vistas
 
@@ -63,8 +61,9 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
 
 ### 4.2 Agent usage (dashboard)
 - Cabecera: título + rango de fechas; segmentado **7 days / 30 days / 90 days / All**; tecla **esc** para cerrar.
-- 4 tarjetas KPI: **INPUT TOKENS** (`% from cache`), **OUTPUT TOKENS** (`per turn`), **TASKS** (`turns`),
-  **AGENT TIME** (`up to N at once`); cada una con delta % frente al periodo anterior y mini-barras por día.
+- Cinco tarjetas con **INPUT TOKENS**, **OUTPUT TOKENS**, **EST. COST**, **TASKS** y
+  **AGENT TIME**. Según los datos disponibles, muestran la variación y las barras por día.
+- **PLAN LIMITS** muestra los límites comunicados por el agente cuando existen.
 - **TOKENS BY DAY**: barras divergentes por día, input (gris) hacia arriba y output (azul) hacia
   abajo desde una línea base; escalas a la izquierda; resumen "N of M days with agents · X/day".
 - **WHEN THEY WORK**: heatmap 7 filas (L–D) × 24 horas en escala de grises; "most active <día> <h>".
@@ -76,10 +75,8 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
 
 ## 5. Consecuencias para la arquitectura
 
-- La UI no es sólo un grid de terminal: tiene layout flexible, tooltips, campo de texto rico,
-  gráficos y tablas ⇒ el framework de UI debe dar layout tipo flexbox y texto de calidad. Esto
-  inclina la decisión D7 hacia **GPUI** (en Windows renderiza con Direct3D 11 + DirectWrite), a
-  validar con el spike de la Fase 3 frente a los presupuestos de memoria y latencia.
+- La interfaz usa el mismo renderizador nativo para los controles, el texto, los gráficos
+  y las tablas. Las medidas se calculan en DIP y se adaptan a la escala de Windows.
 - Datos que el dashboard necesita y que la Fase 4/5 deben conseguir **sin inventar**: tokens de
   input/output/caché por respuesta, modelo, proveedor, turnos/respuestas, tareas (título,
   proyecto), duración y concurrencia de agentes. Lo que un proveedor no exponga se muestra como
@@ -147,3 +144,12 @@ ANSI 0 se representa en gris #929295 para poder leerlo sobre negro. También se 
 cuando una aplicación solicita ese índice como fondo. El fondo predeterminado sigue
 siendo #000000 y el texto predeterminado #e5e5e5. Los índices 16 a 255, los colores RGB
 explícitos y los colores personalizados por las aplicaciones conservan sus valores.
+
+### Controles inactivos y contraste
+
+Los iconos de actividad, globo, carpeta y archivo se dibujan en #525254. Una línea
+vertical de 16 DIP separa la vista de consumo de las dos herramientas inactivas.
+Waiting y Archived usan el estilo pequeño en #828284, sin resalte al pasar el puntero.
+Los filtros disponibles usan texto de cuerpo y un tono más claro. El texto secundario
+es #969699, también en filas seleccionadas. Los textos normales mantienen al menos
+4.5:1 frente a sus fondos.

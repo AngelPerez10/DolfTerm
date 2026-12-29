@@ -89,25 +89,26 @@ pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s
     c.stroke_round_rect(
         RectF {
             x: x + 12.5,
-            y: y - 7.0,
+            y: y - 6.5,
             w: 15.0,
-            h: 5.0,
+            h: 4.0,
         },
         1.0,
-        1.5,
+        1.0,
         DISABLED,
     );
     c.stroke_round_rect(
         RectF {
-            x: x + 14.5,
-            y: y - 2.0,
-            w: 11.0,
+            x: x + 14.0,
+            y: y - 2.5,
+            w: 12.0,
             h: 9.0,
         },
         1.0,
-        1.5,
+        1.0,
         DISABLED,
     );
+    hline(c, x + 18.0, x + 22.0, y + 0.5, DISABLED);
     c.text(
         RectF {
             x: x + ROW_TITLE_X,

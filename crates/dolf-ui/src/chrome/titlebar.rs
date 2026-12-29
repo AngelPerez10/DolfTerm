@@ -82,6 +82,12 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
         c.fill_round_rect(usage, ICON_RADIUS, fill);
     }
     glyph(c, usage, GLYPH_CHART, TextStyle::GlyphLarge, fg);
+    // Separate the two unavailable tools from the live usage view.
+    let gap = l.right_icons[1].x - (usage.x + usage.w);
+    if gap >= 2.0 {
+        let x = usage.x + usage.w + (gap - 1.0) / 2.0;
+        vline(c, x, usage.y + 8.0, usage.y + usage.h - 8.0, SURFACE_3);
+    }
     for (r, g) in l.right_icons[1..].iter().zip([GLYPH_PULSE, GLYPH_GLOBE]) {
         glyph(c, *r, g, TextStyle::GlyphLarge, DISABLED);
     }
