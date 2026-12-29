@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use dolf_platform::current_process_metrics;
+use dolf_platform::{current_process_metrics, cycles_per_ms};
 
 use crate::{Report, spawn_session};
 
@@ -21,7 +21,9 @@ pub(crate) fn run() -> Result<Report> {
     for (session, _rx) in sessions {
         let _ = session.close();
     }
-    let ms = after.cpu_time.saturating_sub(before.cpu_time).as_secs_f64() * 1e3;
+    let used = after.cpu_cycles.saturating_sub(before.cpu_cycles);
+    #[allow(clippy::cast_precision_loss)] // far below 2^52
+    let ms = used as f64 / cycles_per_ms().context("cannot read the processor's rate")?;
     Ok(Report::from([(
         "idle_cpu_ms_10s_4_sessions".to_string(),
         ms,

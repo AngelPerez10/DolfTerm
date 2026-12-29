@@ -4,11 +4,12 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
+use dolf_platform::cycles_per_ms;
 
 use super::app::{App, Target, start};
 use super::flood::VK_RETURN;
-use super::{SETTLE, mib, ms};
+use super::{SETTLE, mib};
 use dolf_uiprobe as ui_probe;
 
 pub(super) const MARK_IDLE_START: usize = 0;
@@ -43,8 +44,10 @@ pub(super) fn idle(app: &App, target: Target) -> Result<(f64, f64)> {
     thread::sleep(IDLE_WINDOW);
     let after = app.metrics()?;
     target.mark(MARK_IDLE_END)?;
-    let cpu = after.cpu_time.saturating_sub(before.cpu_time);
-    Ok((mib(after.private_bytes), ms(cpu)))
+    let used = after.cpu_cycles.saturating_sub(before.cpu_cycles);
+    #[allow(clippy::cast_precision_loss)] // far below 2^52
+    let cpu_ms = used as f64 / cycles_per_ms().context("cannot read the processor's rate")?;
+    Ok((mib(after.private_bytes), cpu_ms))
 }
 
 /// Number of `cmd.exe` children of the app.

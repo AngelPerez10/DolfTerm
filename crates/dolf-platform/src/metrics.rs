@@ -2,6 +2,8 @@
 //! benchmarks, of the current process or (read-only) of another one, and the age of the current
 //! process.
 
+mod cycles;
+
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, GetLastError, HANDLE};
@@ -16,6 +18,8 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::PlatformError;
 
+pub use cycles::cycles_per_ms;
+
 /// Snapshot of resource usage of a process.
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessMetrics {
@@ -25,8 +29,10 @@ pub struct ProcessMetrics {
     pub working_set: u64,
     /// Number of open kernel handles.
     pub handle_count: u32,
-    /// Total CPU time consumed (kernel + user).
+    /// Total CPU time consumed (kernel + user), in whole clock ticks (~15.6 ms).
     pub cpu_time: Duration,
+    /// The same work in processor cycles, exact however little it is (see [`cycles_per_ms`]).
+    pub cpu_cycles: u64,
 }
 
 /// Reads the metrics of the current process.
@@ -150,6 +156,7 @@ fn metrics_of(process: HANDLE) -> Result<ProcessMetrics, PlatformError> {
         working_set: counters.WorkingSetSize as u64,
         handle_count,
         cpu_time,
+        cpu_cycles: cycles::process_cycles(process)?,
     })
 }
 

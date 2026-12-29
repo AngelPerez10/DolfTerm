@@ -27,8 +27,8 @@ pub use command::{
 };
 pub use harden::{harden_gui_process, harden_process};
 pub use metrics::{
-    ProcessMetrics, current_process_age, current_process_metrics, process_metrics, qpc_frequency,
-    qpc_ticks,
+    ProcessMetrics, current_process_age, current_process_metrics, cycles_per_ms, process_metrics,
+    qpc_frequency, qpc_ticks,
 };
 pub use shells::{ShellKind, ShellProfile, default_shell, discover_shells};
 pub use system::{Hive, RealSystem, SystemView};
