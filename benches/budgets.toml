@@ -11,8 +11,8 @@ session_overhead_pct = { max = 10.0 }
 idle_one_session_private_mib = { max = 15.0 }
 # Revised from 3.0 for Phases 1-2. Measured ~5.2 MiB per session at 120 cols: vte sync buffer
 # 2.01 MiB (committed, eager Vec::with_capacity), alacritty row cache ~2.9 MiB (MAX_CACHE_SIZE=1000,
-# triggered by ConPTY's initial ESC[2J), DolfTerm's own ~0.4 MiB. Target <= 3 MiB in Phase 6 via
-# upstream changes; no fork.
+# triggered by ConPTY's initial ESC[2J), DolfTerm's own ~0.4 MiB. Since D123 that cache is let go
+# once at startup (~2.6 MiB per session), and comes back when the output scrolls; no fork.
 per_session_private_mib = { max = 6.0 }
 scrollback_10k_120_mib = { max = 35.0 }
 idle_cpu_ms_10s_4_sessions = { max = 10.0 }
