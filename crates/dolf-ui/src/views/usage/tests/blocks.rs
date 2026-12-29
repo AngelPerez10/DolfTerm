@@ -26,7 +26,7 @@ fn heatmap_has_168_cells() {
             Op::FillRoundRect { r, radius, c }
                 if (*radius - 2.0).abs() < f32::EPSILON
                     && HEAT.contains(c)
-                    && (r.h - 16.0).abs() < f32::EPSILON =>
+                    && (r.h - 11.0).abs() < f32::EPSILON =>
             {
                 Some(*c)
             }
@@ -173,7 +173,7 @@ fn equal_heat_cells_get_the_top_shade() {
         .iter()
         .filter(|op| {
             matches!(op, Op::FillRoundRect { r, c, .. }
-                if *c == HEAT[5] && (r.h - 16.0).abs() < f32::EPSILON)
+                if *c == HEAT[5] && (r.h - 11.0).abs() < f32::EPSILON)
         })
         .count();
     assert_eq!(top, 2);
@@ -217,4 +217,50 @@ fn token_bars_retain_the_visible_part_at_both_edges() {
         );
     }
     assert!(!c.has_text("input") && !c.has_text("output"));
+}
+
+#[test]
+fn quota_and_agent_bars_use_the_same_colors_until_the_warning_threshold() {
+    use crate::chrome::theme::{USAGE_TRACK, USAGE_WARNING};
+    let mut data = fixture();
+    data.limits[0].used_permille = 899;
+    data.limits[1].used_permille = 900;
+    data.limits[3].used_permille = 1200;
+    let view = state(Range::Days7);
+    let sum = view_summary(&data, &view);
+    let layout = UsageLayout::compute(WIDE, &sum, &view);
+    let canvas = draw_checked(&layout, &sum, &data, &view);
+    let find = |cell, color| {
+        canvas
+            .fills()
+            .find(|&(r, c)| c == color && super::rect_inside(r, cell))
+            .unwrap_or_else(|| panic!("missing {color:?} in {cell:?}"))
+            .0
+    };
+    let colors = [
+        PROVIDER_ANTHROPIC,
+        USAGE_WARNING,
+        PROVIDER_OPENAI,
+        USAGE_WARNING,
+    ];
+    for &(id, cell) in &layout.limit_rows {
+        let track = find(cell, USAGE_TRACK);
+        let fill = find(cell, colors[id]);
+        let expected = [0.899, 0.9, 0.38, 1.0][id];
+        assert!((fill.w - expected * track.w).abs() < 0.01);
+        assert!((fill.x - track.x).abs() < 0.01);
+    }
+    assert_eq!(text_color(&canvas, "120% used"), Some(USAGE_WARNING));
+    for (agent, color) in [PROVIDER_ANTHROPIC, PROVIDER_OPENAI]
+        .into_iter()
+        .enumerate()
+    {
+        let row = layout
+            .agent_rows
+            .iter()
+            .find(|(id, _)| *id == agent)
+            .unwrap()
+            .1;
+        assert!(find(row, color).w > 0.0);
+    }
 }

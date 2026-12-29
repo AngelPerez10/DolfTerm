@@ -8,8 +8,10 @@ use dolf_render::RectF;
 use super::model::{KPIS, Range, UsageData, UsageLine, UsageSummary, summarize};
 use metrics::PROVIDER_LEGEND_Y;
 pub(super) use metrics::{
-    AGENT_ROW_H, HEAD_H, HEAT_AXIS_Y, HEAT_CELL_H, HEAT_GAP, HEAT_LEGEND_Y, MODEL_COLUMNS_Y,
-    MODEL_ROW_H, PROVIDER_BAR_H, TOKENS_IN_H, TOKENS_LABEL_Y, TOKENS_OUT_H,
+    AGENT_ROW_H, AGENT_ROWS_Y, HEAD_H, HEAT_AXIS_Y, HEAT_BODY_H, HEAT_CELL_H, HEAT_GAP,
+    HEAT_LEGEND_Y, KPI_COMPACT_H, LIMIT_COMPACT_H, LIMIT_GAP, LIMIT_PAD, MODEL_COLUMNS_Y,
+    MODEL_ROW_H, PROVIDER_BAR_H, TOKENS_BODY_H, TOKENS_IN_H, TOKENS_LABEL_Y, TOKENS_OUT_H,
+    chart_pad,
 };
 
 /// What the view shows besides the data; the owner keeps it up to date.

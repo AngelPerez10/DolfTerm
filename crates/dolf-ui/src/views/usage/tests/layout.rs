@@ -65,15 +65,15 @@ fn narrow_usage_layout_stacks_and_stays_inside() {
     let l = UsageLayout::compute(NARROW, &s, &st0);
     // KPIs in rows of two, two and one, the last one as wide as the row.
     assert!((l.kpis[0].y - l.kpis[1].y).abs() < f32::EPSILON);
-    assert!(l.kpis[2].y >= l.kpis[0].y + 140.0);
+    assert!(l.kpis[2].y >= l.kpis[0].y + 68.0);
     assert!((l.kpis[0].x - l.kpis[2].x).abs() < f32::EPSILON);
-    assert!((l.kpis[0].h - 140.0).abs() < f32::EPSILON);
-    assert!(l.kpis[4].y > l.kpis[3].y && (l.kpis[4].w - l.tokens.head.w).abs() < 0.01);
+    assert!((l.kpis[0].h - 68.0).abs() < f32::EPSILON);
+    assert!(l.kpis[4].y > l.kpis[3].y && (l.kpis[4].w - l.tokens.head.w - 24.0).abs() < 0.01);
     // Rows stacked.
     assert!(l.heat.head.y >= l.tokens.body.y + l.tokens.body.h);
     assert!(l.agents.head.y >= l.models.body.y + l.models.body.h);
-    // 32 DIP side margins.
-    assert!((l.kpis[0].x - (NARROW.x + 32.0)).abs() < f32::EPSILON);
+    // 16 DIP side margins in compact panes and 24 DIP at medium widths.
+    assert!((l.kpis[0].x - (NARROW.x + 16.0)).abs() < f32::EPSILON);
     assert!(l.content_h > NARROW.h);
 
     let max = clamp_scroll(1e9, l.content_h, NARROW.h);
@@ -93,7 +93,7 @@ fn narrow_usage_layout_stacks_and_stays_inside() {
     assert!((mid.kpis[0].y - mid.kpis[2].y).abs() < f32::EPSILON);
     assert!(mid.kpis[3].y > mid.kpis[2].y);
     for last in [mid.kpis[2], mid.kpis[4]] {
-        assert!((last.x + last.w - (WIDE.x + 700.0 - 32.0)).abs() < 0.01);
+        assert!((last.x + last.w - (WIDE.x + 700.0 - 24.0)).abs() < 0.01);
     }
     // Wide: every KPI in a row and the rows side by side.
     let w = UsageLayout::compute(WIDE, &s, &st0);
@@ -253,6 +253,89 @@ fn degenerate_panes_and_huge_values_are_safe() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn limits_balance_across_rows_and_leave_room_for_the_charts() {
+    let mut data = fixture();
+    let view = state(Range::Days7);
+    for (n, width, cols) in [
+        (4, 359.0, 1),
+        (4, 700.0, 2),
+        (4, 1130.0, 2),
+        (4, 1400.0, 4),
+        (3, 1130.0, 3),
+        (3, 368.0, 1),
+    ] {
+        data.limits.truncate(n);
+        let sum = view_summary(&data, &view);
+        let pane = RectF {
+            w: width,
+            h: 760.0,
+            ..WIDE
+        };
+        let layout = UsageLayout::compute(pane, &sum, &view);
+        assert_eq!(layout.limit_rows.len(), n);
+        let limits = layout.limits.body;
+        assert!(limits.y + limits.h < layout.kpis[0].y);
+        for (i, &(id, cell)) in layout.limit_rows.iter().enumerate() {
+            assert_eq!(id, i);
+            assert!(rect_inside(cell, limits));
+            assert!(rect_inside(cell, pane));
+            if i % cols != 0 {
+                let previous = layout.limit_rows[i - 1].1;
+                assert!(previous.x + previous.w < cell.x);
+                assert!((previous.y - cell.y).abs() < 0.01);
+            } else if i > 0 {
+                let previous = layout.limit_rows[i - cols].1;
+                assert!(previous.y + previous.h < cell.y);
+                assert!((previous.x - cell.x).abs() < 0.01);
+            }
+        }
+        if n == 3 {
+            assert!(rect_inside(layout.tokens.body, pane));
+        }
+        let canvas = draw_checked(&layout, &sum, &data, &view);
+        for limit in &data.limits {
+            assert!(canvas.has_text(&format!("resets {}", limit.resets)));
+        }
+    }
+}
+
+#[test]
+fn chart_panels_scale_and_clip_at_fractional_positions() {
+    use crate::chrome::theme::{CARD_BG, CARD_STROKE, HEAT};
+    let data = fixture();
+    let mut view = state(Range::Days30);
+    let sum = view_summary(&data, &view);
+    for width in [
+        359.2, 599.5, 671.2, 940.0, 1023.5, 1024.0, 1304.0, 1640.0, 1920.0,
+    ] {
+        let pane = RectF {
+            w: width,
+            h: 139.5,
+            ..WIDE
+        };
+        view.scroll = 0.0;
+        let start = UsageLayout::compute(pane, &sum, &view);
+        for offset in [-15.25, 12.75, 44.5] {
+            view.scroll = start.heat.head.y - pane.y + offset;
+            let layout = UsageLayout::compute(pane, &sum, &view);
+            let c = draw_checked(&layout, &sum, &data, &view);
+            assert_all_inside(&c, pane);
+            for color in [CARD_BG, CARD_STROKE] {
+                assert!(
+                    c.fills()
+                        .any(|(r, col)| col == color && r.w > layout.heat.body.w)
+                );
+            }
+            let cell_height = if width >= 1640.0 { 17.0 } else { 11.0 };
+            assert!(
+                c.fills()
+                    .any(|(r, col)| HEAT.contains(&col) && r.h >= cell_height)
+            );
         }
     }
 }

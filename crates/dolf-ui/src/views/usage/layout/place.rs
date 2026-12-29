@@ -4,10 +4,11 @@ use dolf_render::RectF;
 
 use super::metrics::{
     AGENT_NOTE_GAP, AGENT_NOTE_H, AGENT_ROW_H, AGENT_ROWS_Y, BOTTOM, CARD_GAP, CHART_HEAD_GAP,
-    COLUMN_GAP, EMPTY_NOTE_H, ESC_H, ESC_W, HEAD_H, HEAT_BODY_H, KPI_H, KPI_ROW_MIN_W,
-    KPI_TWO_ROWS_MIN_W, LIMIT_ROW_H, LIST_HEAD_GAP, MAX_MODEL_ROWS, MODEL_ROW_H, MODEL_ROWS_Y,
-    RANGES, SECTION_GAP, SEGMENT_GAP, SEGMENT_H, SEGMENT_PAD, SEGMENT_W, SEGMENTED_H, SEGMENTED_W,
-    SIDE, SIDE_BY_SIDE_MIN_W, TITLE_MIN_W, TOKENS_BODY_H, TOP,
+    COLUMN_GAP, EMPTY_NOTE_H, ESC_H, ESC_W, HEAD_H, HEAT_BODY_H, KPI_COMPACT_H, KPI_H, KPI_ROW_GAP,
+    KPI_ROW_MIN_W, KPI_TWO_ROWS_MIN_W, LIMIT_COLUMN_MIN, LIMIT_COMPACT_H, LIMIT_GAP, LIMIT_PAD,
+    LIMIT_ROW_GAP, LIMIT_ROW_H, LIST_HEAD_GAP, MAX_MODEL_ROWS, MODEL_ROW_H, MODEL_ROWS_Y,
+    NARROW_SIDE, RANGES, SECTION_GAP, SEGMENT_GAP, SEGMENT_H, SEGMENT_PAD, SEGMENT_W, SEGMENTED_H,
+    SEGMENTED_W, SIDE, SIDE_BY_SIDE_MIN_W, TITLE_MIN_W, TOKENS_BODY_H, TOP, chart_pad,
 };
 use super::{Section, UsageLayout, UsageViewState};
 use crate::views::usage::model::{KPIS, Range, UsageSummary};
@@ -76,22 +77,33 @@ struct Flow {
 }
 
 impl Flow {
-    /// Two sections: side by side in a wide pane, one below the other otherwise. Leaves `y`
-    /// right below them.
-    fn pair(&mut self, gap: f32, heights: (f32, f32)) -> (Section, Section) {
+    fn gap(&self) -> f32 {
+        if self.pane_w < KPI_TWO_ROWS_MIN_W {
+            14.0
+        } else {
+            SECTION_GAP
+        }
+    }
+
+    /// Frames align across columns. Only the chart panels have an inner inset.
+    fn pair(&mut self, gap: f32, heights: (f32, f32), pad: f32) -> (Section, Section) {
+        let place = |x: f32, y: f32, w: f32, h| {
+            section((x + pad, (w - 2.0 * pad).max(0.0)), y + pad, gap, h)
+        };
+        let height = |h| section_h(gap, h) + 2.0 * pad;
         if self.pane_w >= SIDE_BY_SIDE_MIN_W {
-            let left_w = ((self.w - COLUMN_GAP) * 1.35 / 2.35).max(0.0);
-            let right_w = (self.w - COLUMN_GAP - left_w).max(0.0);
+            let width = self.w - COLUMN_GAP;
+            let left_w = (width * 0.552).round();
             let right_x = self.x + left_w + COLUMN_GAP;
-            let left = section((self.x, left_w), self.y, gap, heights.0);
-            let right = section((right_x, right_w), self.y, gap, heights.1);
-            self.y += section_h(gap, heights.0.max(heights.1));
+            let left = place(self.x, self.y, left_w, heights.0);
+            let right = place(right_x, self.y, width - left_w, heights.1);
+            self.y += height(heights.0.max(heights.1));
             return (left, right);
         }
-        let first = section((self.x, self.w), self.y, gap, heights.0);
-        self.y += section_h(gap, heights.0) + SECTION_GAP;
-        let second = section((self.x, self.w), self.y, gap, heights.1);
-        self.y += section_h(gap, heights.1);
+        let first = place(self.x, self.y, self.w, heights.0);
+        self.y += height(heights.0) + self.gap();
+        let second = place(self.x, self.y, self.w, heights.1);
+        self.y += height(heights.1);
         (first, second)
     }
 
@@ -103,32 +115,33 @@ impl Flow {
         let inline = w >= controls_w + TITLE_MIN_W;
         let (title_w, controls_y, segments_x, esc) = if inline {
             let left = x + w - controls_w;
-            let esc_y = y + 2.0 + (SEGMENTED_H - ESC_H) / 2.0;
+            let esc_y = y + 5.0 + (SEGMENTED_H - ESC_H) / 2.0;
             let esc = rect(left + SEGMENTED_W + 12.0, esc_y, ESC_W, ESC_H);
-            (w - controls_w - 12.0, y + 2.0, left, esc)
+            (w - controls_w - 12.0, y + 5.0, left, esc)
         } else if w >= ESC_W {
             let esc = rect(x + w - ESC_W, y, ESC_W, ESC_H);
-            ((w - ESC_W - 12.0).max(0.0), y + 48.0, x, esc)
+            ((w - ESC_W - 12.0).max(0.0), y + 52.0, x, esc)
         } else {
-            (w, y + 48.0, x, ZERO)
+            (w, y + 52.0, x, ZERO)
         };
         let fits = SEGMENTED_W <= w;
         let segmented = if fits {
-            rect(segments_x, controls_y, SEGMENTED_W, SEGMENTED_H)
+            let width = if inline { SEGMENTED_W } else { w };
+            rect(segments_x, controls_y, width, SEGMENTED_H)
         } else {
             ZERO
         };
         self.y = if inline {
-            y + 44.0
+            y + 46.0
         } else if fits {
             controls_y + SEGMENTED_H
         } else {
-            y + 40.0
+            y + 45.0
         };
-        self.y += SECTION_GAP;
+        self.y += self.gap();
         Header {
-            title: rect(x, y, title_w, 20.0),
-            subtitle: rect(x, y + 22.0, title_w, 18.0),
+            title: rect(x, y, title_w, 26.0),
+            subtitle: rect(x, y + 27.0, title_w, 18.0),
             segmented,
             segments: segments(segmented),
             esc,
@@ -140,7 +153,7 @@ impl Flow {
             return ZERO;
         }
         let note = rect(self.x, self.y, self.w, EMPTY_NOTE_H);
-        self.y += EMPTY_NOTE_H + SECTION_GAP;
+        self.y += EMPTY_NOTE_H + self.gap();
         note
     }
 
@@ -153,17 +166,25 @@ impl Flow {
         } else {
             &[2, 2, 1]
         };
+        // Very narrow columns need a dedicated comparison line under every value.
+        let height = if self.w < 314.0 {
+            KPI_H + 22.0
+        } else if self.pane_w < KPI_TWO_ROWS_MIN_W {
+            KPI_COMPACT_H
+        } else {
+            KPI_H
+        };
         let mut kpis = [ZERO; KPIS];
         let mut cards = kpis.iter_mut();
         for &cols in rows {
             let card_w = ((self.w - CARD_GAP * count(cols - 1)) / count(cols)).max(0.0);
             for (i, card) in cards.by_ref().take(cols).enumerate() {
                 let x = self.x + count(i) * (card_w + CARD_GAP);
-                *card = rect(x, self.y, card_w, KPI_H);
+                *card = rect(x, self.y, card_w, height);
             }
-            self.y += KPI_H + CARD_GAP;
+            self.y += height + KPI_ROW_GAP;
         }
-        self.y += SECTION_GAP - CARD_GAP;
+        self.y += self.gap() - KPI_ROW_GAP;
         kpis
     }
 
@@ -176,20 +197,56 @@ impl Flow {
             };
             return (none, Vec::new());
         }
-        let body_h = count(shown.len().max(1)) * LIMIT_ROW_H;
-        let limits = section((self.x, self.w), self.y, LIST_HEAD_GAP, body_h);
-        self.y += section_h(LIST_HEAD_GAP, body_h) + SECTION_GAP;
-        let rows = shown.iter().enumerate().map(|(i, &limit)| {
-            let y = limits.body.y + count(i) * LIMIT_ROW_H;
-            (limit, rect(self.x, y, self.w, LIMIT_ROW_H))
+        let width = (self.w - 2.0 * LIMIT_PAD).max(0.0);
+        let total = shown.len().max(1);
+        // Choose the fewest rows, then balance them (e.g. 2 + 2 rather than 3 + 1).
+        let capacity = (1..=4)
+            .rev()
+            .find(|&n| count(n) * LIMIT_COLUMN_MIN + count(n - 1) * LIMIT_GAP <= width)
+            .unwrap_or(1);
+        let rows = total.div_ceil(capacity);
+        let cols = total.div_ceil(rows);
+        let cell_w = (width - count(cols - 1) * LIMIT_GAP) / count(cols);
+        let cell_h = if cols == 1 && self.pane_w < KPI_TWO_ROWS_MIN_W {
+            LIMIT_COMPACT_H
+        } else {
+            LIMIT_ROW_H
+        };
+        let row_gap = if cell_h < LIMIT_ROW_H {
+            5.0
+        } else {
+            LIMIT_ROW_GAP
+        };
+        let body_h = if shown.is_empty() {
+            20.0
+        } else {
+            count(rows) * cell_h + count(rows - 1) * row_gap
+        };
+        let limits = section(
+            (self.x + LIMIT_PAD, width),
+            self.y + LIMIT_PAD,
+            12.0,
+            body_h,
+        );
+        self.y += 2.0 * LIMIT_PAD + section_h(12.0, body_h) + self.gap();
+        let cells = shown.iter().enumerate().map(|(i, &limit)| {
+            let x = limits.body.x + count(i % cols) * (cell_w + LIMIT_GAP);
+            let y = limits.body.y + count(i / cols) * (cell_h + row_gap);
+            (limit, rect(x, y, cell_w, cell_h))
         });
-        (limits, rows.collect())
+        (limits, cells.collect())
     }
 
     /// TOKENS BY DAY and WHEN THEY WORK.
     fn charts(&mut self) -> (Section, Section) {
-        let charts = self.pair(CHART_HEAD_GAP, (TOKENS_BODY_H, HEAT_BODY_H));
-        self.y += SECTION_GAP;
+        // Increase all seven weekday rows together on large displays.
+        let extra = ((self.pane_w - 1280.0) / 56.0).floor().clamp(0.0, 8.0) * 7.0;
+        let charts = self.pair(
+            CHART_HEAD_GAP,
+            (TOKENS_BODY_H + extra, HEAT_BODY_H + extra),
+            chart_pad(self.pane_w),
+        );
+        self.y += self.gap();
         charts
     }
 
@@ -208,7 +265,7 @@ impl Flow {
             MODEL_ROWS_Y + count(model_lines) * MODEL_ROW_H,
             AGENT_ROWS_Y + agents_h + AGENT_NOTE_GAP + AGENT_NOTE_H,
         );
-        let (models, agents) = self.pair(LIST_HEAD_GAP, heights);
+        let (models, agents) = self.pair(LIST_HEAD_GAP, heights, 0.0);
 
         let body = models.body;
         let model_row = |i: usize| {
@@ -245,12 +302,13 @@ impl Flow {
 fn segments(control: RectF) -> [(Range, RectF); 4] {
     let mut x = control.x + SEGMENT_PAD;
     std::array::from_fn(|i| {
+        let width = SEGMENT_W[i] + (control.w - SEGMENTED_W).max(0.0) / 4.0;
         let r = if control.w > 0.0 {
-            rect(x, control.y + SEGMENT_PAD, SEGMENT_W[i], SEGMENT_H)
+            rect(x, control.y + SEGMENT_PAD, width, SEGMENT_H)
         } else {
             ZERO
         };
-        x += SEGMENT_W[i] + SEGMENT_GAP;
+        x += width + SEGMENT_GAP;
         (RANGES[i], r)
     })
 }
@@ -266,25 +324,23 @@ impl UsageLayout {
             finite(pane.h).max(0.0),
         );
         let top = pane.y - finite(st.scroll);
+        let side = if pane.w < KPI_TWO_ROWS_MIN_W {
+            NARROW_SIDE
+        } else {
+            SIDE
+        };
         let mut flow = Flow {
             pane_w: pane.w,
-            x: pane.x + SIDE,
-            w: (pane.w - 2.0 * SIDE).max(0.0),
+            x: pane.x + side,
+            w: (pane.w - 2.0 * side).max(0.0),
             y: top + TOP,
         };
         let header = flow.header();
         let empty_note = flow.empty_note(st.empty);
         let shown_limits: &[usize] = if st.empty { &[] } else { &s.limits };
         let placeholder = st.agent.is_none() && matches!(st.source, super::UsageSource::Read(_));
-        // Keep limits above the fold when three rows of cards or an empty
-        // history would otherwise bury the only current account information.
-        let limits_first = st.empty || s.turns == 0 || pane.w < KPI_TWO_ROWS_MIN_W;
-        let (kpis, (limits, limit_rows)) = if limits_first {
-            let limits = flow.limits(shown_limits, placeholder);
-            (flow.kpis(), limits)
-        } else {
-            (flow.kpis(), flow.limits(shown_limits, placeholder))
-        };
+        let (limits, limit_rows) = flow.limits(shown_limits, placeholder);
+        let kpis = flow.kpis();
         let (tokens, heat) = flow.charts();
         let (models, agents) = flow.lists(s, st.empty);
         UsageLayout {

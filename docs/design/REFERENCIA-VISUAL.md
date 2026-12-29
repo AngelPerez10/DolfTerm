@@ -61,6 +61,10 @@ La sección 6 describe el dibujo actual de DolfTerm para Windows 11 con Direct3D
   recalcula al cambiar de directorio o tras un comando, con *debounce*, nunca por sondeo periódico.
 
 ### 4.2 Agent usage (dashboard)
+
+Estas capturas corresponden a la versión inicial. La sección 6 describe la distribución
+y la paleta actuales de Windows.
+
 - Cabecera: título + rango de fechas; segmentado **7 days / 30 days / 90 days / All**; tecla **esc** para cerrar.
 - Cinco tarjetas con **INPUT TOKENS**, **OUTPUT TOKENS**, **EST. COST**, **TASKS** y
   **AGENT TIME**. Según los datos disponibles, muestran la variación y las barras por día.
@@ -113,7 +117,7 @@ sin la extensión .exe. Los títulos de agentes conservan sus nombres.
 
 La pestaña activa se distingue por el fondo #242425 y un subrayado de 2 DIP en #ededed.
 El foco del buscador se marca en blanco y la selección de texto de los campos usa #48484a.
-El azul #4c9ffe se mantiene en los avisos y las barras de salida.
+El azul #4c9ffe se mantiene en los avisos de la interfaz.
 Los iconos de vista y de pestaña nueva miden 16 DIP y comparten eje con los logos.
 La pestaña de terminal abrevia las rutas igual que la sesión lateral. Los títulos de los
 agentes no se abrevian como rutas. Se reserva siempre el mismo espacio para cerrar.
@@ -148,12 +152,37 @@ explicación dejan 8 DIP entre sí cuando caben en una línea. Si la columna mid
 
 ### Agent usage
 
-Las cinco tarjetas se separan 12 DIP. El relleno #0f0f10 y el borde #2a2a2c agrupan
-cada valor con su variación y sus barras. La tabla de modelos y la de agentes usan filas
-de 32 DIP, con pistas de fondo para comparar las proporciones. Los límites usan 30 DIP.
-El gráfico diario distingue entrada en gris #85888d y salida en azul #4c9ffe. Al desplazar,
-las barras, las celdas de actividad y las tarjetas muestran la fracción visible, manteniendo
-su escala. Las etiquetas solo aparecen cuando caben enteras.
+La vista usa grafito #0a0c0f, paneles #12161b y contornos #272c33. El título y su
+icono comparten el margen izquierdo con el periodo. La selección del periodo es
+grafito #303239. Al estrechar la ventana, el selector ocupa una fila completa.
+
+**Plan limits** aparece antes de las métricas. Cada cuota muestra el logo, el
+intervalo, el porcentaje usado, una barra de 6 DIP y el momento de reinicio.
+Las cuotas forman hasta cuatro columnas según el ancho. Si hay cuatro y solo
+caben tres por fila, se distribuyen en dos filas de dos. En una columna compacta
+el reinicio queda a la derecha de la barra. El coral #f09a73 identifica a Claude
+y el verde #57d6b3 a Codex. Al alcanzar el 90 %, la barra y el porcentaje pasan
+a ámbar #ffca69. La barra termina en el 100 % y la cifra conserva el uso real.
+Los límites disponibles siguen visibles sin agentes abiertos. Si solo se conocen
+las cuotas, los totales muestran una raya.
+
+Los cinco indicadores comparten tamaño de cifra, alineación y posición de la
+variación. Usan Inter de 32 o 20 DIP y minigráficas a la derecha cuando caben.
+A partir de 940 DIP forman una fila. Entre 600 y 939 DIP se reparten en tres y
+dos. En anchos menores se distribuyen en dos, dos y uno.
+
+**Tokens by day** distingue entrada en azul #78b9ff y salida en lavanda #b4a0ff.
+Las barras comparten una línea de base y cada serie tiene su propia escala.
+**When they work** distribuye las 24 horas de cada día en seis niveles de azul.
+La celda #202730 representa una hora sin actividad. Los dos paneles y las tablas
+se colocan en paralelo a partir de 1024 DIP de ancho. Al desplazar, se conserva
+la parte visible de las barras y celdas, sin cambiar su escala.
+
+**Models** y **Agents** alinean las cifras a la derecha y separan las filas con
+líneas finas. Las filas miden 30 y 40 DIP respectivamente. Las barras repiten
+el color de cada proveedor. Con un filtro activo, la fila elegida se destaca en
+grafito y los demás agentes se atenúan. Si hay poco espacio, el costo permanece
+visible y se omite la columna de salida.
 
 ### Terminal
 

@@ -68,22 +68,32 @@ pub(crate) const WORKING_TEXT: Color = SESSION_META;
 
 // --- Agent usage view ----------------------------------------------------------------------
 
-pub const CARD_BG: Color = Color(0x000f_0f10);
-pub const CARD_STROKE: Color = Color(0x002a_2a2c);
+pub(crate) const USAGE_BG: Color = Color(0x000a_0c0f);
+pub const CARD_BG: Color = Color(0x0012_161b);
+pub const CARD_STROKE: Color = Color(0x0027_2c33);
+pub(crate) const USAGE_TRACK: Color = Color(0x0029_3039);
+pub(crate) const USAGE_AXIS: Color = Color(0x0052_5b68);
+pub(crate) const USAGE_ACTIVE: Color = Color(0x0030_3239);
+pub(crate) const USAGE_MUTED: Color = Color(0x00a7_adb8);
+pub(crate) const USAGE_LABEL: Color = Color(0x00b3_c0d0);
+/// Shared by the Agent usage charts and the sidebar's seven-day usage popover.
+pub const INPUT_BAR: Color = Color(0x0078_b9ff);
+pub const OUTPUT_BAR: Color = Color(0x00b4_a0ff);
+/// A plan window with at least 90% spent.
+pub(crate) const USAGE_WARNING: Color = Color(0x00ff_ca69);
+pub(crate) const USAGE_MINI: Color = Color(0x0075_8399);
 pub const MINI_BAR: Color = Color(0x006d_7177);
-pub const INPUT_BAR: Color = Color(0x0085_888d);
-pub const OUTPUT_BAR: Color = Color(0x004c_9ffe);
 pub const AGENT_BAR: Color = Color(0x008a_8a8a);
-/// A plan window with 90 % or more spent.
+/// Warning accent in the permission picker.
 pub const LIMIT_HIGH: Color = Color(0x00f5_a524);
 /// Heat map, from fewer to more.
 pub const HEAT: [Color; 6] = [
-    Color(0x0014_1414),
-    Color(0x0034_3436),
-    Color(0x0059_595c),
-    Color(0x0080_8083),
-    Color(0x00ab_abae),
-    Color(0x00dc_dcde),
+    Color(0x0020_2730),
+    Color(0x0026_486c),
+    Color(0x002f_6093),
+    Color(0x0036_7bbb),
+    Color(0x0055_9fec),
+    Color(0x009b_cbff),
 ];
 pub const DELTA_BG: Color = Color(0x000f_2418);
 pub const DELTA_FG: Color = Color(0x004a_de80);
@@ -95,9 +105,9 @@ pub const TOOLTIP_STROKE: Color = Color(0x003e_3e40);
 pub const ROW_HOVER: Color = Color(0x001c_1c1e);
 /// Fill of the New session Open terminal button under the pointer.
 pub const OPEN_HOVER: Color = Color(0x002a_2a2a);
-pub const PROVIDER_ANTHROPIC: Color = Color(0x00d9_775b);
-pub const PROVIDER_OPENAI: Color = Color(0x003a_a58f);
-pub const PROVIDER_GOOGLE: Color = Color(0x005b_8def);
+pub const PROVIDER_ANTHROPIC: Color = Color(0x00f0_9a73);
+pub const PROVIDER_OPENAI: Color = Color(0x0057_d6b3);
+pub const PROVIDER_GOOGLE: Color = Color(0x0075_abff);
 pub const PROVIDER_OTHER: Color = Color(0x008a_8a8a);
 
 // --- Sizes ---------------------------------------------------------------------------------
@@ -187,6 +197,13 @@ mod tests {
             (MUTED_LABEL, SURFACE_1),
             (MUTED_LABEL, TOOLTIP_BG),
             (TEXT_SECONDARY, CARD_BG),
+            (USAGE_MUTED, CARD_BG),
+            (USAGE_MUTED, ROW_HOVER),
+            (USAGE_LABEL, USAGE_BG),
+            (TEXT, USAGE_ACTIVE),
+            (INPUT_BAR, CARD_BG),
+            (OUTPUT_BAR, CARD_BG),
+            (USAGE_WARNING, CARD_BG),
             (TEXT_SECONDARY, OPEN_HOVER),
             (TEXT_SECONDARY, SESSION_ACTIVE),
             (TEXT_SECONDARY, ROW_HOVER),
@@ -207,6 +224,10 @@ mod tests {
             let contrast = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
             assert!(contrast >= 4.5, "{fg:?} on {bg:?}: {contrast}");
         }
+        assert!(
+            HEAT.windows(2)
+                .all(|pair| luminance(pair[0]) < luminance(pair[1]))
+        );
         assert!(luminance(DISABLED) < luminance(MUTED_LABEL));
         assert!(luminance(MUTED_LABEL) < luminance(TEXT_SECONDARY));
     }

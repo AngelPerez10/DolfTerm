@@ -12,11 +12,13 @@ mod providers;
 mod rows;
 mod tokens;
 
-use dolf_render::{Align, Canvas, RectF, TextStyle};
+use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 
-use super::layout::{UsageHit, UsageLayout, UsageViewState, visible};
+use super::layout::{
+    LIMIT_PAD, Section, UsageHit, UsageLayout, UsageViewState, chart_pad, visible,
+};
 use super::model::{UsageData, UsageSummary};
-use crate::chrome::theme::{CHIP_BORDER, LABEL, TEXT_SECONDARY};
+use crate::chrome::theme::{CARD_BG, CARD_STROKE, LABEL, USAGE_BG, USAGE_MUTED};
 use agents::draw_agents;
 use clip::Clip;
 use header::{draw_empty_note, draw_header};
@@ -76,6 +78,7 @@ pub(super) fn draw_all(
         pane: lay.pane,
         misplaced: 0,
     };
+    c.fill_rect(lay.pane, USAGE_BG);
     draw_header(c, lay, st);
     if st.empty {
         draw_empty_note(c, lay, &st.source);
@@ -83,8 +86,12 @@ pub(super) fn draw_all(
     // A plan window can be cached before any local token history exists.
     // No history is different from an observed zero in a selected range.
     let no_history = st.empty || (data.records.is_empty() && !data.limits.is_empty());
-    draw_kpis(c, lay, sum, no_history);
+    panel(c, lay.limits, LIMIT_PAD);
     draw_limits(c, lay, data);
+    draw_kpis(c, lay, sum, no_history);
+    let pad = chart_pad(lay.pane.w);
+    panel(c, lay.tokens, pad);
+    panel(c, lay.heat, pad);
     draw_tokens(c, lay.tokens, sum, no_history);
     draw_heat(c, lay.heat, sum, no_history);
     draw_models(c, lay, sum, data, st);
@@ -95,7 +102,7 @@ pub(super) fn draw_all(
     c.misplaced
 }
 
-/// "LABEL ──── summary": the label on the left, a hairline, the summary on the right.
+/// Section titles stay on the same baseline as their right-aligned summaries.
 fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
     if !visible(c.pane, r) {
         return;
@@ -108,22 +115,56 @@ fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
         LABEL,
         Align::Start,
     );
-    let sw = c
-        .measure(summary, TextStyle::Small)
-        .min((r.w - lw - 24.0).max(0.0));
-    if sw > 0.0 {
+    let room = (r.w - lw - 12.0).max(0.0);
+    if room > 0.0 && !summary.is_empty() {
+        let style = if c.measure(summary, TextStyle::Small) <= room {
+            TextStyle::Small
+        } else {
+            TextStyle::Tiny
+        };
         c.text(
-            rect(r.x + r.w - sw, r.y, sw, r.h),
+            rect(r.x + r.w - room, r.y, room, r.h),
             summary,
-            TextStyle::Small,
-            TEXT_SECONDARY,
+            style,
+            USAGE_MUTED,
             Align::End,
         );
     }
-    let from = r.x + lw + 12.0;
-    let to = r.x + r.w - if sw > 0.0 { sw + 12.0 } else { 0.0 };
-    if to > from {
-        let y = r.y + r.h / 2.0;
-        c.line((from, y), (to, y), 1.0, CHIP_BORDER);
+}
+
+/// One outline around a group, clipped together with its contents when scrolling.
+fn panel(c: &mut Clip<'_>, section: Section, pad: f32) {
+    if section.head.w <= 0.0 {
+        return;
+    }
+    let top = section.head.y - pad;
+    let bottom = section.body.y + section.body.h + pad;
+    let r = rect(
+        section.head.x - pad,
+        top,
+        section.head.w + 2.0 * pad,
+        bottom - top,
+    );
+    panel_layer(c, r, 12.0, CARD_STROKE);
+    panel_layer(c, r.inset(1.0), 11.0, CARD_BG);
+}
+
+/// Keep the visible corners rounded when the opposite edge scrolls out of the pane.
+fn panel_layer(c: &mut Clip<'_>, bounds: RectF, radius: f32, color: Color) {
+    let Some(part) = c.slice(bounds) else { return };
+    let above = bounds.y < part.y;
+    let below = bounds.y + bounds.h > c.pane.y + c.pane.h;
+    if (above && below) || part.h < radius * 2.0 {
+        c.fill_rect(part, color);
+        return;
+    }
+    c.fill_round_rect(part, radius, color);
+    if above || below {
+        let y = if above {
+            part.y
+        } else {
+            part.y + part.h - radius
+        };
+        c.fill_rect(rect(part.x, y, part.w, radius), color);
     }
 }

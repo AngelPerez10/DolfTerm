@@ -6,7 +6,7 @@ use super::clip::Clip;
 use super::providers::{draw_providers, provider_color, provider_logo};
 use super::rows::{
     ROW_RADIUS, draw_bar, draw_columns_head, draw_name, draw_skeleton_row, draw_values,
-    model_columns,
+    model_columns, row_rule,
 };
 use super::{draw_head, lit, ratio, rect};
 use crate::chrome::theme::{ROW_HOVER, TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE};
@@ -55,6 +55,7 @@ pub(super) fn draw_models(
         let Some((name, provider)) = data.models.get(m) else {
             continue;
         };
+        row_rule(c, row);
         if lit(st, UsageHit::Model(m)) {
             c.fill_round_rect(row, ROW_RADIUS, ROW_HOVER);
         }
@@ -64,7 +65,7 @@ pub(super) fn draw_models(
             cols.name,
             provider_logo(*provider),
             provider_color(*provider),
-            16.0,
+            17.0,
             name,
             TEXT,
         );

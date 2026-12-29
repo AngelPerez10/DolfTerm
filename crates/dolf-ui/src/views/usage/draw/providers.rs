@@ -5,7 +5,8 @@ use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 use super::clip::Clip;
 use super::{count, rect};
 use crate::chrome::theme::{
-    PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, SURFACE_2, TEXT_SECONDARY,
+    AGENT_BAR, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, SURFACE_2,
+    TEXT_SECONDARY,
 };
 use crate::views::usage::layout::{PROVIDER_BAR_H, providers_legend, visible};
 use crate::views::usage::model::{Provider, UsageSummary};
@@ -17,6 +18,16 @@ pub(super) fn provider_color(p: Provider) -> Color {
         Provider::OpenAi => PROVIDER_OPENAI,
         Provider::Google => PROVIDER_GOOGLE,
         Provider::Other => PROVIDER_OTHER,
+    }
+}
+
+/// Keep an agent's color consistent in its quota, usage row and model breakdown.
+pub(super) fn agent_color(logo: LogoId) -> Color {
+    match logo {
+        LogoId::Claude => PROVIDER_ANTHROPIC,
+        LogoId::OpenAi => PROVIDER_OPENAI,
+        LogoId::Gemini | LogoId::Antigravity => PROVIDER_GOOGLE,
+        _ => AGENT_BAR,
     }
 }
 

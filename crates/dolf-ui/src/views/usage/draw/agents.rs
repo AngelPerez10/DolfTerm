@@ -3,15 +3,16 @@
 use dolf_render::{Align, Canvas, TextStyle};
 
 use super::clip::Clip;
+use super::providers::agent_color;
 use super::rows::{
     ROW_RADIUS, agent_columns, draw_bar, draw_columns_head, draw_name, draw_skeleton_row,
-    draw_values,
+    draw_values, row_rule,
 };
 use super::{draw_head, lit, ratio, rect};
-use crate::chrome::theme::{AGENT_BAR, MINI_BAR, ROW_HOVER, SESSION_ACTIVE, TEXT, TEXT_SECONDARY};
+use crate::chrome::theme::{ROW_HOVER, SESSION_ACTIVE, TEXT, TEXT_SECONDARY, USAGE_MINI};
 use crate::views::usage::format::{format_cost, format_duration, format_tokens};
 use crate::views::usage::layout::{
-    AGENT_ROW_H, HEAD_H, UsageHit, UsageLayout, UsageViewState, visible,
+    AGENT_ROW_H, AGENT_ROWS_Y, HEAD_H, UsageHit, UsageLayout, UsageViewState, visible,
 };
 use crate::views::usage::model::{UsageData, UsageSummary};
 use crate::views::usage::texts;
@@ -31,7 +32,7 @@ pub(super) fn draw_agents(
     draw_columns_head(c, head_row, &agent_columns(head_row), "time");
 
     if lay.agent_rows.is_empty() {
-        let row = rect(b.x, b.y + HEAD_H + 4.0, b.w, AGENT_ROW_H);
+        let row = rect(b.x, b.y + AGENT_ROWS_Y, b.w, AGENT_ROW_H);
         draw_skeleton_row(c, row, &agent_columns(row));
     }
     let max_input = sum.agents.iter().map(|a| a.input).max().unwrap_or(0);
@@ -42,6 +43,7 @@ pub(super) fn draw_agents(
         let Some((name, logo)) = data.agents.get(a) else {
             continue;
         };
+        row_rule(c, row);
         let selected = st.agent == Some(a);
         let dimmed = st.agent.is_some() && !selected;
         if selected || lit(st, UsageHit::Agent(a)) {
@@ -53,11 +55,11 @@ pub(super) fn draw_agents(
         }
         let cols = agent_columns(row);
         let (fg, bar) = if dimmed {
-            (TEXT_SECONDARY, MINI_BAR)
+            (TEXT_SECONDARY, USAGE_MINI)
         } else {
-            (TEXT, AGENT_BAR)
+            (TEXT, agent_color(*logo))
         };
-        draw_name(c, cols.name, Some(*logo), fg, 18.0, name, fg);
+        draw_name(c, cols.name, Some(*logo), fg, 20.0, name, fg);
         draw_bar(c, cols.bar, ratio(line.input, max_input), bar);
         let values = [
             (format_tokens(line.input), fg),

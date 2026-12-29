@@ -5,8 +5,8 @@ use dolf_render::{Canvas, RectF, TextStyle};
 use super::{NARROW, WIDE, assert_all_inside, draw_checked, record, rect_inside, state};
 use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::theme::{
-    AGENT_BAR, DELTA_BG, INPUT_BAR, LIMIT_HIGH, MINI_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC,
-    PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, SURFACE_2,
+    AGENT_BAR, DELTA_BG, INPUT_BAR, OUTPUT_BAR, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE,
+    PROVIDER_OPENAI, PROVIDER_OTHER, SURFACE_2, USAGE_MINI, USAGE_WARNING,
 };
 use crate::views::usage::{
     Cost, Range, UsageData, UsageLayout, UsageSource, draw_usage, fixture, format_cost,
@@ -99,7 +99,7 @@ fn empty_state_never_invents_numbers() {
             }
         }
         let bars = [
-            MINI_BAR,
+            USAGE_MINI,
             INPUT_BAR,
             OUTPUT_BAR,
             AGENT_BAR,
@@ -107,7 +107,7 @@ fn empty_state_never_invents_numbers() {
             PROVIDER_OPENAI,
             PROVIDER_GOOGLE,
             PROVIDER_OTHER,
-            LIMIT_HIGH,
+            USAGE_WARNING,
         ];
         assert!(
             c.fills().all(|(_, col)| !bars.contains(&col)),
@@ -240,7 +240,7 @@ fn plan_limits_show_what_is_spent_and_when_it_resets() {
     ] {
         assert!(c.has_text(&text), "{text}");
     }
-    let high = c.fills().filter(|(_, col)| *col == LIMIT_HIGH).count();
+    let high = c.fills().filter(|(_, col)| *col == USAGE_WARNING).count();
     assert_eq!(high, 1, "only the window over 90 %");
     let mut other = st.clone();
     other.agent = Some(0);
