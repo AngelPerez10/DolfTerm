@@ -1,157 +1,257 @@
-# DolfTerm
+<div align="center">
 
-Terminal nativo de alto rendimiento para **Windows 11** (22H2+), escrito en Rust, pensado para
-trabajar con agentes de programación (Claude Code, Codex CLI, Gemini CLI, Copilot CLI, OpenCode)
-y con analítica de uso local.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cabecera-oscuro.svg">
+  <img alt="DolfTerm" src="docs/images/cabecera-claro.svg" width="560">
+</picture>
 
-> Estado: **Fases 1-2 completadas** (base técnica y núcleo del terminal) y **hitos 3.2a, 3.2b,
-> 3.3a, 3.3b, 3.4 y 3.5 de la Fase 3 completados**, además del **consumo real de los agentes**:
-> ventana con barra de título propia, pestañas, paneles divididos, barra del proyecto con la rama y
-> los cambios, sidebar con las sesiones y los agentes instalados, vistas New session y Agent usage,
-> búsqueda en el historial, selección con ratón, portapapeles, scrollback, ratón para TUIs, teclado
-> completo, IME y emoji en color. Ver el [roadmap](docs/roadmap.md).
+### La terminal nativa de Windows 11 para trabajar con agentes
 
-## Requisitos
+Pestañas, paneles, el estado de tu repositorio y lo que consumen Claude Code y Codex, en una sola ventana.
 
-- Windows 11 22H2 o posterior (build ≥ 22621)
-- Rust 1.100.0 con target `x86_64-pc-windows-msvc` (fijado en `rust-toolchain.toml`)
-- [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny) para `cargo xtask ci`
+<p>
+  <img alt="Estado: beta" src="https://img.shields.io/badge/estado-BETA-f5a623?style=flat-square&labelColor=0d1117">
+  <img alt="Versión 0.1.0" src="https://img.shields.io/badge/versión-0.1.0-1b6fe0?style=flat-square&labelColor=0d1117">
+  <img alt="Windows 11 22H2 o posterior" src="https://img.shields.io/badge/Windows_11-22H2+-1b6fe0?style=flat-square&labelColor=0d1117">
+  <img alt="Rust 1.100" src="https://img.shields.io/badge/Rust-1.100-1b6fe0?style=flat-square&labelColor=0d1117&logo=rust&logoColor=white">
+  <img alt="Direct3D 11" src="https://img.shields.io/badge/Direct3D-11-1b6fe0?style=flat-square&labelColor=0d1117">
+</p>
 
-## Ejecutar
+[Funciones](#funciones) &nbsp;•&nbsp; [Pantallas](#pantallas) &nbsp;•&nbsp; [Instalación](#instalación) &nbsp;•&nbsp; [Atajos](#atajos-y-ratón) &nbsp;•&nbsp; [Configuración](#configuración) &nbsp;•&nbsp; [Seguridad](#privacidad-y-seguridad) &nbsp;•&nbsp; [Rendimiento](#rendimiento) &nbsp;•&nbsp; [Desarrollo](#desarrollo)
+
+</div>
+
+> [!WARNING]
+> **DolfTerm está en BETA.** Ya se puede usar a diario, pero puede tener errores y cambiar entre versiones. El instalador aún no está firmado y [faltan algunas cosas](#estado-de-la-beta).
+
+DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de programación abiertos a la vez. La barra lateral dice cuál trabaja y cuál terminó, la barra del proyecto muestra la rama y los cambios, y Agent usage suma los tokens a partir de los registros que ya hay en tu equipo, sin usar la red.
+
+<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, la barra del proyecto con la rama y los cambios, y una terminal con el historial y las diferencias de git" width="100%">
+
+<sub>Capturas de la aplicación con proyectos y datos de ejemplo.</sub>
+
+## Funciones
+
+### Terminal
+
+| Función | Qué hace |
+| --- | --- |
+| **Shells** | Abre PowerShell 7, Windows PowerShell, `cmd`, Git Bash y tus distribuciones de WSL. |
+| **Pestañas y paneles** | Hasta 32 pestañas y 8 paneles por pestaña, cada panel con su shell. Un panel nuevo se abre en la carpeta donde estás. |
+| **Búsqueda** | Encuentra texto en el historial y marca todas las coincidencias. |
+| **Selección y portapapeles** | Selecciona por palabra, línea o bloque y copia al soltar el botón. |
+| **Pegado seguro** | Si el texto trae saltos de línea, enseña una vista previa y pide confirmación. |
+| **Teclado, IME y emoji** | Teclas muertas, `AltGr`, `Alt`+numpad, composición en japonés, chino y coreano, y emoji en color. |
+
+### Agentes y proyecto
+
+| Función | Qué hace |
+| --- | --- |
+| **Barra lateral** | Agrupa las sesiones por carpeta y marca los agentes con *Working* o *Done*. |
+| **New session** | Escribe qué quieres y abre Claude Code o Codex con esa petición, en la carpeta y con los permisos que elijas. |
+| **Agent usage** | Tokens, coste estimado, tareas y tiempo de Claude Code y Codex, por día, modelo y agente. |
+| **Barra del proyecto** | Carpeta, rama, lenguaje y lo que cambió desde el último commit (`±3 +18 −2`). |
+
+### Ventana
+
+| Función | Qué hace |
+| --- | --- |
+| **Integración con Windows 11** | Barra de título propia con Snap Layouts, escala distinta por monitor y menú del sistema. |
+| **Accesibilidad** | Botones, pestañas, campos y vistas se exponen por UI Automation, que es lo que leen el Narrador y NVDA. |
+| **Reposo** | Sin actividad no redibuja. |
+
+## Pantallas
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/agent-usage.webp" alt="Vista Agent usage: tarjetas con tokens de entrada y salida, coste, tareas y tiempo; límites del plan de Codex, tokens por día y mapa de calor por hora">
+      <br><b>Agent usage</b>
+      <br><sub>Lo que consumen tus agentes en 7, 30 o 90 días, o desde el principio.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/new-session.webp" alt="Vista New session: carpeta y rama, una petición escrita para Claude y el menú de permisos abierto con Ask before changes, Agent settings y Full access">
+      <br><b>New session</b>
+      <br><sub>La petición, el agente y sus permisos, que se eligen cada vez.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/paneles.webp" alt="Una pestaña dividida en tres paneles: diferencias de git, historial de commits y pruebas de otro proyecto en Python">
+      <br><b>Paneles</b>
+      <br><sub>Dos proyectos en una pestaña. La barra del proyecto sigue al panel con foco.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/busqueda.webp" alt="Búsqueda de la palabra pedido en el historial, con la coincidencia actual en amarillo y el contador 1 of 8">
+      <br><b>Búsqueda</b>
+      <br><sub>La coincidencia actual resalta sobre las demás.</sub>
+    </td>
+  </tr>
+</table>
+
+## Instalación
+
+Necesitas **Windows 11 22H2** o posterior (build 22621). Todavía no hay descargas publicadas, así que el instalador se crea desde el código, con [Rust](https://rustup.rs) y las herramientas de compilación de C++ de Visual Studio:
 
 ```powershell
-cargo run --release -p dolf-app     # compila y abre DolfTerm (binario dolfterm)
+git clone https://github.com/AngelPerez10/DolfTerm.git
+cd DolfTerm
+cargo xtask dist
 ```
 
-- **Configuración**: `%APPDATA%\DolfTerm\config.toml`. Ejemplo con carpeta de arranque (usa
-  una cadena literal de TOML, con comillas simples, para no escapar las barras):
+El resultado es `target/dist/DolfTerm-<versión>-setup.exe`. Instala DolfTerm sólo para tu usuario, sin pedir administrador, y lo añade al menú Inicio.
 
-  ```toml
-  starting_directory = 'C:\ruta\a\mi\carpeta'
-  ```
+- **Actualizar**: abre el instalador nuevo.
+- **Quitar**: Configuración > Aplicaciones. Tu configuración y tus datos de uso se conservan.
+- **Avisos de Windows**: como aún no está firmado, SmartScreen puede avisar la primera vez. Smart App Control puede bloquearlo; mientras no haya firma, DolfTerm necesita que esté desactivado.
 
-  Si no se define, o la carpeta no existe, el shell arranca en la carpeta del perfil.
-- **Integración de shell**: `cmd`, PowerShell y Git Bash avisan a DolfTerm de su carpeta en cada
-  prompt, sin tocar tu perfil ni tu prompt. Un panel nuevo se abre donde está la shell. En `cmd`,
-  la salida de un `.bat` con el eco puesto lleva esos avisos aunque vaya a un archivo.
-  `shell_integration = false` en `config.toml` lo apaga.
-- **Flags**: `--config <ruta>` usa otro archivo de configuración y `--log-dir <carpeta>` escribe
-  los logs en otra carpeta (ambas rutas absolutas).
-- **Smart App Control**: Windows 11 puede bloquear binarios sin firmar compilados localmente
-  (SAC). Los binarios de release se firmarán en la Fase 6; mientras tanto hay que tener SAC
-  desactivado para ejecutar DolfTerm.
+Para probarlo sin instalar:
 
-## Instalar
-
-`cargo xtask dist` crea `target/dist/DolfTerm-<versión>-setup.exe`. Al abrirlo instala DolfTerm para
-tu usuario, sin administrador, con su acceso en el menú Inicio. Para actualizar, abre el instalador
-nuevo; para quitarlo, Configuración > Aplicaciones (tu configuración y tus datos de uso se quedan).
-Aún no está firmado: Windows SmartScreen puede avisar la primera vez.
+```powershell
+cargo run --release -p dolf-app
+```
 
 ## Atajos y ratón
 
+| Acción | Atajo |
+| --- | --- |
+| Nueva pestaña | `Ctrl+Shift+T` o `+` |
+| Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Dividir el panel | `Alt+Shift+D` (automático), `Alt+Shift++` (a la derecha), `Alt+Shift+-` (abajo) |
+| Ir a otro panel | `Alt`+flechas |
+| Cerrar el panel o la pestaña | `Ctrl+Shift+W` |
+| Buscar en el historial | `Ctrl+Shift+F` |
+| Copiar / pegar | `Ctrl+C` con selección / `Ctrl+V` |
+| Interrumpir (`^C`) | `Ctrl+C` sin selección |
+
+<details>
+<summary><b>Todos los atajos y gestos</b></summary>
+
 | Acción | Cómo |
-|---|---|
-| Nueva pestaña | `Ctrl+Shift+T` o el botón `+` (hasta 32): abre New session; Intro o Open terminal la convierte en terminal |
-| Agent usage | El icono de barras de la barra de título; Esc la cierra (salvo si es la única pestaña) |
-| Cerrar pestaña | `Ctrl+Shift+W` o su `×` (`Ctrl+W` sigue yendo a la shell) |
-| Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab`, o clic en la pestaña |
-| Sidebar | Botón de la izquierda de la barra: la muestra u oculta |
-| Buscar en el historial | `Ctrl+Shift+F`; Intro o `F3` va a la siguiente coincidencia (hacia atrás), `Mayús+Intro` o `Mayús+F3` a la anterior; Esc cierra la barra |
-| Filtrar la sidebar | Clic en «Search agents», o `/` en Agent usage; Esc limpia el texto y después suelta el campo. All y Working filtran por estado |
-| Editar un campo de texto | Flechas, Inicio/Fin y `Ctrl`+flechas (con `Mayús`, seleccionan); `Ctrl+A`; doble clic = palabra; `Ctrl+Retroceso` borra la palabra; `Ctrl+C`/`X`/`V` |
-| Copiar | `Ctrl+C` **con** selección; `Ctrl+Shift+C`; `Ctrl+Insert` |
-| Interrumpir (`^C`) | `Ctrl+C` **sin** selección |
-| Pegar | `Ctrl+V`; `Ctrl+Shift+V`; `Shift+Insert` |
+| --- | --- |
+| Convertir New session en terminal | Intro sin texto, u **Open terminal** |
+| Abrir Agent usage | El icono de barras de la barra de título. `F5` actualiza y Esc la cierra, salvo si es la única pestaña |
+| Cerrar una pestaña con el ratón | Su `×`. `Ctrl+W` sigue yendo a la shell |
+| Cambiar el tamaño de los paneles | Arrastra el separador |
+| Mostrar u ocultar la barra lateral | El botón de la izquierda de la barra de título |
+| Moverse por la búsqueda | Intro o `F3`, siguiente (hacia atrás en el historial); `Mayús+Intro` o `Mayús+F3`, anterior; Esc cierra |
+| Filtrar la barra lateral | Clic en «Search agents», o `/` en Agent usage. Esc limpia el texto y después suelta el campo. *All* y *Working* filtran por estado |
+| Editar un campo de texto | Flechas, Inicio/Fin y `Ctrl`+flechas (con `Mayús`, seleccionan); `Ctrl+A`; doble clic, palabra; `Ctrl+Retroceso`, borra la palabra; `Ctrl+C`/`X`/`V` |
+| Salto de línea en la petición | `Mayús+Intro` |
+| Copiar | También `Ctrl+Shift+C` y `Ctrl+Insert`. Al soltar el botón del ratón, la selección ya está copiada |
+| Pegar | También `Ctrl+Shift+V` y `Shift+Insert` |
 | Clic derecho | Con selección, la copia y la quita; sin selección, pega |
-| Copiar al seleccionar | Activado: al soltar el botón la selección ya está en el portapapeles |
-| Seleccionar | Arrastrar; doble clic = palabra; triple clic = línea; `Alt`+arrastrar = bloque |
-| Ampliar selección | `Shift`+clic |
-| Aplicación con ratón (TUI) | El ratón va a la aplicación; `Shift` fuerza la selección local |
-| Rueda | Desplaza el historial; con el ratón activado por la aplicación se le reporta a ella; en pantalla alternativa sin ratón (`less`, `vim`) se envían flechas |
-| Historial con teclado | `Shift+PageUp` / `Shift+PageDown`; `Ctrl+Shift+Up` / `Ctrl+Shift+Down` (una línea); `Ctrl+Shift+Home` / `Ctrl+Shift+End` (inicio / final) |
+| Seleccionar | Arrastrar; doble clic, palabra; triple clic, línea; `Alt`+arrastrar, bloque; `Shift`+clic, amplía |
+| Ratón en aplicaciones de consola | Va a la aplicación; `Shift` fuerza la selección local |
+| Rueda | Desplaza el historial. Si la aplicación usa el ratón, la recibe ella; en `less` o `vim` sin ratón se envían flechas |
+| Historial con teclado | `Shift+PageUp` / `Shift+PageDown`; `Ctrl+Shift+Up` / `Ctrl+Shift+Down`, una línea; `Ctrl+Shift+Home` / `Ctrl+Shift+End`, inicio y final |
+| Ventana | Arrastra la zona libre de la barra; doble clic maximiza; clic derecho abre el menú del sistema |
 
-**Ventana, pestañas y sidebar** (hito 3.3a):
+</details>
 
-- **Barra de título propia** con los botones de minimizar, maximizar y cerrar; al pasar sobre
-  maximizar aparecen los Snap Layouts de Windows 11. Se arrastra por la zona libre, el doble clic
-  maximiza y el clic derecho abre el menú del sistema.
-- **Pestañas**: cada una es una sesión con su shell; el título es el que fija la aplicación y se
-  recorta con «…». Se cierran con su `×` o con `Ctrl+Shift+W`.
-- **Sidebar**: lista las sesiones abiertas agrupadas por carpeta, con su título y su tiempo, y al
-  pie los logos de los agentes cuyo CLI está en el `PATH` (no se ejecuta nada para detectarlos).
-  «Search agents» la filtra por título, agente o carpeta, y All y Working por estado. Waiting,
-  actividad, el globo y la carpeta se dibujan pero aún no hacen nada.
-- **Barra del proyecto**, sobre la terminal: la carpeta donde está la shell y, si es un repositorio,
-  su rama, cuántos archivos y líneas cambiaron desde el último commit (`±3 +42 −7`) y el logo del
-  lenguaje. Se actualiza al terminar cada orden, cuando un agente acaba su turno y al volver a la
-  ventana. DolfTerm lee el repositorio él mismo: no ejecuta `git` ni nada de lo que el repositorio
-  configure.
-- ***Tooltips***: con el ratón medio segundo quieto sobre un botón aparece su nombre y su atajo.
-- **Lectores de pantalla**: los botones, las pestañas, la sidebar, los campos y las vistas se
-  exponen por UI Automation, que es lo que leen el Narrador y NVDA. De cada panel se dice el título y
-  la carpeta, aún no el texto.
-- **Icono** de DolfTerm en la ventana, la barra de tareas y el `.exe`.
+## Configuración
 
-**Vistas New session y Agent usage** (hito 3.4):
+El archivo es `%APPDATA%\DolfTerm\config.toml` y todo es opcional. Las rutas van entre comillas simples para no tener que escapar las barras.
 
-- **New session** (`+`, `Ctrl+Shift+T` o New session en la sidebar): la carpeta (el botón abre
-  el selector de carpetas de Windows), la rama git leída de `.git/HEAD`, **Open terminal** para
-  abrir la shell en esa carpeta, el prompt (`Mayús+Intro` inserta un salto) y el selector con los
-  agentes detectados. Esc cierra el menú o la vista (salvo si es la única pestaña).
-- **Lanzar un agente**: escribe qué quieres e Intro abre **Claude Code** o **Codex** con esa
-  petición en la carpeta elegida; al terminar, el panel sigue con tu shell. Sin texto, Intro abre
-  la terminal. Los permisos se eligen cada vez y empiezan en *Ask before changes*: pregunta lo que tu
-  configuración del agente no permita ya. El texto va directo al agente, sin pasar por ninguna
-  shell. Si la carpeta ya no está o el agente no arranca, vuelves a la vista con tu texto. Los demás
-  agentes se abren desde una terminal.
-- El último agente elegido y las carpetas recientes se guardan en
-  `%LOCALAPPDATA%\DolfTerm\state.toml` (validado al leer; nunca contenido del terminal).
-- **Agent usage** (icono de barras): lo que consumen **Claude Code** y **Codex** en este equipo.
-  Tokens de entrada y salida, tareas, tiempo, tokens por día, mapa de calor, modelos y agentes,
-  con rango de 7, 30 o 90 días o todo; un clic en un agente filtra por él.
-  - Sale de los registros que esos agentes ya guardan en tu carpeta de usuario. DolfTerm sólo los
-    lee: no usa la red, no abre credenciales y no guarda el texto de las conversaciones.
-  - **Est. cost** es lo que costarían esos tokens a precio de lista de la API, no lo que paga una
-    suscripción. Un modelo sin precio conocido muestra «—» y el total lleva «≥».
-  - **Plan limits** sólo aparece con Codex, que deja escrito el porcentaje usado. Claude Code no
-    lo escribe en sus registros.
-  - Se actualiza al abrir la pestaña, con `F5` y cuando un agente termina con la vista delante.
-  - Las sumas se guardan en `%LOCALAPPDATA%\DolfTerm\usage.json`. `agent_usage = false` en
-    `config.toml` apaga la lectura. Ese archivo recuerda también lo que el agente ya borró.
-  - En una compilación de depuración, `cargo run -p dolf-app -- --dev-usage-fixture` la llena con
-    datos de ejemplo.
+```toml
+starting_directory = 'C:\ruta\a\mi\carpeta'
+default_shell = "Git Bash"
+```
 
-**Teclado, IME y emoji** (hito 3.2b):
+| Opción | Por defecto | Qué hace |
+| --- | --- | --- |
+| `starting_directory` | Carpeta del perfil | Dónde arranca la shell. Si la carpeta no existe, usa la del perfil. |
+| `default_shell` | PowerShell 7 o, si no está, Windows PowerShell | La shell que se abre, por su nombre. `cargo run -p dolf-probe -- --list-shells` lista las tuyas. |
+| `scrollback_lines` | `10000` | Líneas de historial por sesión, hasta 100 000. |
+| `clipboard` | `"copy-only"` | Si una aplicación de consola puede copiar al portapapeles con una secuencia de la terminal (OSC 52). `"disabled"` lo impide. |
+| `agent_usage` | `true` | Si Agent usage lee los registros de los agentes. |
+| `shell_integration` | `true` | Si `cmd`, PowerShell y Git Bash avisan de su carpeta en cada prompt. |
 
-- **Teclado completo**: cuando la aplicación de consola lo pide (`win32-input-mode`, como hacen
-  PowerShell y cmd bajo ConPTY), DolfTerm envía cada pulsación con todos sus datos: teclas
-  muertas (´+e), `AltGr` (@), Alt+numpad (Alt+0233), teclado numérico y `Ctrl+C` que interrumpe.
-- **IME**: la composición (japonés, chino, coreano) se ve en el cursor y la ventana de
-  candidatos aparece a su lado. Sólo se envía el texto confirmado; Esc cancela sin enviar nada.
-- **Emoji en color**: se dibujan desde un atlas de color que sólo existe mientras haya emoji en
-  pantalla, así que sin ellos no cuesta memoria. Las familias sin un glifo usan el respaldo de
-  fuentes del sistema.
+<details>
+<summary><b>Detalles de la integración de shell, los datos guardados y los flags</b></summary>
 
-**Pegado seguro**: un texto con saltos de línea (incluido uno final) pide confirmación, con una
-vista previa de hasta 5 líneas, salvo que la aplicación haya activado *bracketed paste*. El botón
-por defecto es Cancelar. Un pegado de más de 4 MiB se rechaza con un aviso.
+- **Integración de shell**: no toca tu perfil ni cambia tu prompt. En `cmd`, la salida de un `.bat` con el eco puesto lleva esos avisos aunque vaya a un archivo.
+- **`%LOCALAPPDATA%\DolfTerm\state.toml`**: el último agente elegido y las carpetas recientes. Nunca contenido de la terminal.
+- **`%LOCALAPPDATA%\DolfTerm\usage.json`**: las sumas de Agent usage. Recuerda también lo que el agente ya borró de sus registros.
+- **`--config <ruta>`** usa otro archivo de configuración y **`--log-dir <carpeta>`** escribe los logs en otra carpeta. Las dos rutas son absolutas.
 
-## Comandos
+</details>
+
+## Agentes
+
+**Lanzarlos.** New session abre Claude Code o Codex con tu petición y, al terminar, el panel sigue con tu shell. Los permisos empiezan siempre en *Ask before changes*, que pregunta lo que tu configuración del agente no permita ya. Si la carpeta ya no está o el agente no arranca, vuelves a la vista con tu texto. Gemini CLI, Copilot CLI, OpenCode y los demás se abren desde una terminal.
+
+**Medirlos.** Agent usage se actualiza al abrirla, con `F5` y cuando un agente termina con la vista delante. Un clic en un agente filtra por él.
+
+- **Est. cost** es lo que costarían esos tokens a precio de lista de la API, no lo que paga una suscripción. Un modelo sin precio conocido muestra «—» y el total lleva «≥».
+- **Plan limits** sólo aparece con Codex, que deja escrito el porcentaje usado. Claude Code no lo escribe en sus registros.
+
+## Privacidad y seguridad
+
+| Tema | Cómo funciona |
+| --- | --- |
+| **Consumo de los agentes** | Se lee sólo de los registros locales. No usa la red, no abre credenciales y no guarda el texto de las conversaciones. |
+| **Peticiones a un agente** | El texto va directo al programa, sin que ninguna shell lo interprete. El acceso completo hay que elegirlo cada vez. |
+| **Repositorios ajenos** | DolfTerm lee el repositorio él mismo: no ejecuta `git`, ni *hooks*, ni nada que el repositorio configure, y no escribe en él. |
+| **Pegado** | Con saltos de línea pide confirmación y el botón por defecto es Cancelar, salvo que la aplicación use *bracketed paste*. Más de 4 MiB se rechaza. |
+| **Portapapeles** | DolfTerm sólo lo lee cuando tú pegas. Una secuencia de la terminal nunca puede pedir su contenido. |
+| **Logs** | Guardan recuentos y tiempos, no el contenido de la terminal. |
+| **Permisos** | Se instala y se ejecuta sin administrador. |
+
+Las reglas completas están en la [sección 9 de la arquitectura](docs/architecture/ARCHITECTURE.md#9-seguridad-y-fiabilidad).
+
+## Rendimiento
+
+Un solo proceso nativo, sin navegador ni WebView. Cada sesión tiene sus propios hilos y la ventana sólo redibuja cuando algo cambia.
+
+`cargo xtask bench` mide la compilación de release y falla si se pasa de estos límites:
+
+| Medida | Límite |
+| --- | --- |
+| Primer fotograma | 200 ms |
+| Latencia de una tecla (p95) | 20,7 ms |
+| Memoria en reposo de `dolfterm.exe` | 60 MiB |
+| Memoria por pestaña adicional | 8 MiB |
+| CPU en 10 s de reposo | 10 ms |
+| Fotogramas en reposo | 0 |
+
+La lista completa está en [`benches/budgets.toml`](benches/budgets.toml).
+
+## Desarrollo
+
+Rust 1.100.0 con el target `x86_64-pc-windows-msvc` queda fijado en `rust-toolchain.toml`. `cargo xtask ci` necesita además [`cargo-deny`](https://github.com/EmbarkStudios/cargo-deny).
 
 ```powershell
-cargo xtask ci          # longitud de archivos, fmt, clippy (pedantic), tests, cargo-deny, shaders e iconos
-cargo xtask bench       # benchmarks contra los presupuestos de benches/budgets.toml
-cargo xtask dist        # crea el instalador en target/dist
+cargo xtask ci        # formato, clippy, pruebas, dependencias, shaders e iconos
+cargo xtask bench     # benchmarks contra los límites
+cargo xtask dist      # instalador en target/dist
+
+# Agent usage con datos de ejemplo (sólo en depuración)
+cargo run -p dolf-app -- --dev-usage-fixture
+
+# Shells detectadas, y una orden de prueba sin ventana
 cargo run -p dolf-probe -- --list-shells
 cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r\n"
 ```
 
+## Estado de la beta
+
+La terminal, las vistas, los agentes, la barra del proyecto y el instalador ya funcionan. Falta:
+
+- [ ] Firmar el ejecutable y el instalador
+- [ ] Probar el instalador en un equipo limpio
+- [ ] *Waiting*, actividad, el globo y la carpeta: se ven en la interfaz, pero aún no hacen nada
+- [ ] Texto de la terminal para lectores de pantalla (hoy se dice el título y la carpeta de cada panel), y probar con el Narrador y NVDA
+- [ ] Auditoría de la fase 3
+- [ ] Fase 6: auditoría de seguridad, optimización y compatibilidad con vim, htop, ssh, Python, Node y git
+
+El detalle está en el [roadmap](docs/roadmap.md). Todavía no se ha elegido una licencia.
+
 ## Documentación
 
-- [Arquitectura](docs/architecture/ARCHITECTURE.md): módulos, decisiones, presupuestos y seguridad
-- [Roadmap](docs/roadmap.md)
-- [Referencia visual](docs/design/REFERENCIA-VISUAL.md)
-- [Auditoría de las Fases 1-2](docs/audits/2026-fase-1-2.md)
-- Auditorías: [3.3a](docs/audits/2026-fase-3-3a.md), [3.4](docs/audits/2026-fase-3-4.md),
-  [3.3b-1](docs/audits/2026-fase-3-3b-1.md) y [consumo de los agentes](docs/audits/2026-consumo-de-agentes.md)
+| Documento | Contenido |
+| --- | --- |
+| [Arquitectura](docs/architecture/ARCHITECTURE.md) | Módulos, decisiones, presupuestos y seguridad |
+| [Roadmap](docs/roadmap.md) | Fases, hitos y lo que falta |
+| [Referencia visual](docs/design/REFERENCIA-VISUAL.md) | Colores, medidas y componentes de la interfaz |
+| Auditorías | [Fases 1-2](docs/audits/2026-fase-1-2.md), [3.1](docs/audits/2026-fase-3-1.md), [3.2a](docs/audits/2026-fase-3-2a.md), [3.2b](docs/audits/2026-fase-3-2b.md), [3.3a](docs/audits/2026-fase-3-3a.md), [3.3b-1](docs/audits/2026-fase-3-3b-1.md), [3.4](docs/audits/2026-fase-3-4.md) y [consumo de los agentes](docs/audits/2026-consumo-de-agentes.md) |
