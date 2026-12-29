@@ -76,6 +76,9 @@ impl UserFiles {
             self.home.as_ref().map(|h| h.join(".gitconfig")),
         ];
         for file in files.into_iter().flatten() {
+            // The user may keep it elsewhere and have a link here.
+            let real = links::resolve(&file).filter(|real| is_on_drive(real));
+            let file = real.unwrap_or(file);
             let added = match read(&file, MAX_SETTINGS) {
                 Ok(Some(text)) => config.add(&text, Source::User),
                 Ok(None) => Ok(()),

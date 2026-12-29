@@ -265,3 +265,45 @@ fn settings_of_the_user_that_are_not_understood_make_nothing_up() {
     assert!(changes.is_partial(), "{changes:?}");
     assert_eq!(changes.files, 0);
 }
+
+/// Git for Windows takes a byte that is not UTF-8 for the character with that number.
+#[test]
+fn paths_and_names_that_are_not_utf_8() {
+    let repo = Repo::with(&[("a.txt", CRLF)]);
+    append(&repo, "a.txt", "4\r\n");
+    let folder = repo.outside().join("\u{c1}ngel");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("attrs"), "*.txt text\n").unwrap();
+    let outside = repo.outside().to_str().unwrap().replace('\\', "/");
+    let mut setting = format!("[core]\nattributesfile = {outside}/").into_bytes();
+    setting.extend(b"\xc1ngel/attrs\n");
+    let own = repo.path(".git/config");
+    let config = std::fs::read(&own).unwrap();
+    std::fs::write(&own, [&config[..], &setting].concat()).unwrap();
+    assert_eq!(repo.same_as_git(), (1, 4, 3));
+    // The name of a filter, with a program that is never run.
+    let filter = b"[filter \"\xe1\"]\nclean = tr -d 2\n";
+    std::fs::write(&own, [&config[..], filter].concat()).unwrap();
+    repo.write(".git/info/attributes", b"*.txt filter=\xe1\n");
+    let changes = repo.changes().unwrap();
+    assert!(changes.is_partial(), "{changes:?}");
+}
+
+/// Whoever keeps `.gitconfig` in a repository of their own has a link at home. Making one needs a
+/// permission that Windows does not give by default: without it, nothing is checked.
+#[test]
+fn settings_of_the_user_through_a_link() {
+    let repo = Repo::new();
+    repo.user_config("[core]\nautocrlf = true\n");
+    repo.write("a.txt", CRLF);
+    repo.commit();
+    append(&repo, "a.txt", "4\r\n");
+    let config = repo.outside().join("home/.gitconfig");
+    let moved = repo.outside().join("moved");
+    std::fs::rename(&config, &moved).unwrap();
+    if std::os::windows::fs::symlink_file(&moved, &config).is_err() {
+        eprintln!("not checked: this user cannot make links");
+        return;
+    }
+    assert_eq!(repo.same_as_git(), (1, 1, 0));
+}

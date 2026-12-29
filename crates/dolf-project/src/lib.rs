@@ -36,6 +36,7 @@ mod renames;
 mod repo;
 #[cfg(test)]
 mod stored;
+mod text;
 mod tree;
 mod user;
 

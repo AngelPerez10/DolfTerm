@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use gix_imara_diff::Algorithm;
 
 use crate::error::{Error, Result};
+use crate::text::decode;
 
 /// What of a submodule does not count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,8 +206,7 @@ struct Setting<'a> {
 }
 
 fn parse(text: &[u8], each: &mut dyn FnMut(&Setting<'_>)) -> Result<()> {
-    // Git reads bytes: one in the name of the user has nothing to do with what is looked for.
-    let text = String::from_utf8_lossy(text);
+    let text = decode(text);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let mut section = String::new();
     let mut subsection = String::new();

@@ -4,6 +4,7 @@ use gix_attributes::StateRef;
 
 use crate::config::Config;
 use crate::content::Eol;
+use crate::text::decode;
 
 /// The attributes that are asked for.
 pub(super) const NAMES: [&str; 7] = [
@@ -57,12 +58,12 @@ impl Rules {
 }
 
 fn program(name: Option<&[u8]>, config: &Config) -> Filter {
-    let Some(name) = name.and_then(|n| std::str::from_utf8(n).ok()) else {
+    let Some(name) = name.map(decode) else {
         return Filter::None;
     };
     // One without a program does nothing.
-    match name {
-        _ if !config.has_filter(name) => Filter::None,
+    match &*name {
+        name if !config.has_filter(name) => Filter::None,
         "lfs" => Filter::Lfs,
         _ => Filter::Other,
     }
