@@ -10,7 +10,7 @@
 Pestañas, paneles, el estado de tu repositorio y lo que consumen Claude Code y Codex, en una sola ventana.
 
 <p>
-  <img alt="Estado: beta" src="https://img.shields.io/badge/estado-BETA-f5a623?style=flat-square&labelColor=0d1117">
+  <img alt="Estado: pre-alpha" src="https://img.shields.io/badge/estado-PRE--ALPHA-f5a623?style=flat-square&labelColor=0d1117">
   <img alt="Versión 0.1.0" src="https://img.shields.io/badge/versión-0.1.0-1b6fe0?style=flat-square&labelColor=0d1117">
   <img alt="Windows 11 22H2 o posterior" src="https://img.shields.io/badge/Windows_11-22H2+-1b6fe0?style=flat-square&labelColor=0d1117">
   <img alt="Rust 1.100" src="https://img.shields.io/badge/Rust-1.100-1b6fe0?style=flat-square&labelColor=0d1117&logo=rust&logoColor=white">
@@ -22,7 +22,7 @@ Pestañas, paneles, el estado de tu repositorio y lo que consumen Claude Code y 
 </div>
 
 > [!WARNING]
-> **DolfTerm está en BETA.** Ya se puede usar a diario, pero puede tener errores y cambiar entre versiones. El instalador aún no está firmado y [faltan algunas cosas](#estado-de-la-beta).
+> **DolfTerm está en pre-alpha.** Es una versión temprana para pruebas: puede tener errores y sus funciones pueden cambiar. El instalador aún no está firmado. Consulta [qué falta](#estado-de-la-pre-alpha).
 
 DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de programación abiertos a la vez. La barra lateral dice cuál trabaja y cuál terminó, la barra del proyecto muestra la rama y los cambios, y Agent usage suma los tokens a partir de los registros que ya hay en tu equipo, sin usar la red.
 
@@ -236,7 +236,7 @@ cargo run -p dolf-probe -- --list-shells
 cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r\n"
 ```
 
-## Estado de la beta
+## Estado de la pre-alpha
 
 La terminal, las vistas, los agentes, la barra del proyecto y el instalador ya funcionan. Falta:
 
