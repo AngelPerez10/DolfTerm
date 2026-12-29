@@ -109,9 +109,11 @@ fn join_all(handles: Vec<JoinHandle<()>>) {
     }
 }
 
-/// Validates `size` against the terminal limits (`1..=MAX_COLS` x `1..=MAX_ROWS`).
+/// Validates `size` against the terminal limits (`MIN_TERM_COLS..=MAX_COLS` x
+/// `1..=MAX_ROWS`), so that both sides have the same.
 fn pty_size(size: GridSize) -> Result<PtySize, PtyError> {
-    if size.cols > dolf_term::MAX_COLS || size.rows > dolf_term::MAX_ROWS {
+    let cols = dolf_term::MIN_TERM_COLS..=dolf_term::MAX_COLS;
+    if !cols.contains(&size.cols) || size.rows > dolf_term::MAX_ROWS {
         return Err(PtyError::InvalidSize);
     }
     PtySize::new(size.cols, size.rows)

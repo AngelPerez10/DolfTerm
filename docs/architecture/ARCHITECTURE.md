@@ -1051,6 +1051,7 @@ DolfTerm se cae, conhost detecta el pipe roto y cierra a sus clientes.
 | Título con secuencias de control o texto engañoso | El título se sanea (sin C0/C1, sin controles bidi ni caracteres que no se ven, máx. 256 caracteres) antes de salir de `dolf-term` (D17) |
 | Scrollback infinito | Tope configurable (defecto 10 000); además `dolf_term::MAX_SCROLLBACK_LINES` = 100 000 recorta en `Terminal::new` sea cual sea el llamador; una aserción `const` en `dolf-probe` exige que sea igual a `dolf_config::MAX_SCROLLBACK` |
 | Grid gigante (reserva de miles de millones de celdas) | `MAX_COLS` = 1000, `MAX_ROWS` = 500 en `dolf-term`; `Session` rechaza tamaños fuera de rango (D19) |
+| Un carácter ancho en una sola columna (el motor no acaba nunca de recolocarlo y agota la memoria) | `MIN_TERM_COLS` = 2 en `dolf-term`, `dolf-session` y la rejilla de cada panel, para que ConPTY y el motor tengan siempre el mismo ancho |
 | Consultas que fuerzan respuestas en bucle | Respuestas acotadas a 4 KiB por bloque leído; las respuestas de color se insertan en el orden de su consulta |
 | Inundación de BEL / títulos / OSC 52 (canal de eventos sin límite) | Coalescido por tipo (§5.3) |
 

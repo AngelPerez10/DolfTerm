@@ -28,6 +28,9 @@ pub const MAX_SCROLLBACK_LINES: u32 = 100_000;
 
 /// Largest number of columns a terminal accepts; larger requests are clamped.
 pub const MAX_COLS: u16 = 1000;
+/// Fewest columns of a terminal: a wide character takes two, and the engine never ends laying
+/// one out again in a single column (it takes all the memory).
+pub const MIN_TERM_COLS: u16 = 2;
 /// Largest number of rows a terminal accepts; larger requests are clamped.
 pub const MAX_ROWS: u16 = 500;
 
@@ -122,10 +125,10 @@ impl Dimensions for Dims {
     }
 }
 
-/// Cols in `1..=MAX_COLS` and rows in `1..=MAX_ROWS`.
+/// Cols in `MIN_TERM_COLS..=MAX_COLS` and rows in `1..=MAX_ROWS`.
 fn clamp(size: GridSize) -> GridSize {
     GridSize {
-        cols: size.cols.clamp(1, MAX_COLS),
+        cols: size.cols.clamp(MIN_TERM_COLS, MAX_COLS),
         rows: size.rows.clamp(1, MAX_ROWS),
         ..size
     }
@@ -133,7 +136,7 @@ fn clamp(size: GridSize) -> GridSize {
 
 fn dims(size: GridSize) -> Dims {
     Dims {
-        cols: usize::from(size.cols.max(1)),
+        cols: usize::from(size.cols.max(MIN_TERM_COLS)),
         rows: usize::from(size.rows.max(1)),
     }
 }
@@ -168,7 +171,7 @@ impl fmt::Debug for Terminal {
 }
 
 impl Terminal {
-    /// Creates a terminal; `size` is clamped to `1..=MAX_COLS` x `1..=MAX_ROWS` (see
+    /// Creates a terminal; `size` is clamped to `MIN_TERM_COLS..=MAX_COLS` x `1..=MAX_ROWS` (see
     /// [`Terminal::size`]) and `config.scrollback_lines` to [`MAX_SCROLLBACK_LINES`].
     #[must_use]
     pub fn new(size: GridSize, config: &TerminalConfig) -> Terminal {
@@ -453,6 +456,7 @@ impl Terminal {
         if self.sync_deadline().is_some_and(|d| now >= d) {
             lock(&self.outbox).begin_advance();
             self.processor.stop_sync(&mut self.term);
+            history::keep_view_inside(&mut self.term);
             self.numbering.settle(&self.term);
             self.absorb();
         }

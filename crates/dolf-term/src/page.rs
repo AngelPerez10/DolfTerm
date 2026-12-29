@@ -69,6 +69,9 @@ fn shown(cell: &Cell) -> char {
     }
 }
 
+/// Most combining marks copied of one character; no writing needs so many.
+const MAX_MARKS: usize = 16;
+
 impl Terminal {
     /// The visible text, line by line.
     #[must_use]
@@ -132,7 +135,7 @@ impl Terminal {
             let c = shown(cell);
             text.push(c);
             if !cell.flags.contains(Flags::HIDDEN) {
-                text.extend(cell.zerowidth().into_iter().flatten());
+                text.extend(cell.zerowidth().into_iter().flatten().take(MAX_MARKS));
             }
             if wraps || c != ' ' || keep.is_some_and(|keep| column(col) <= keep) {
                 (bytes, chars, end) = (text.len(), starts.len(), next);

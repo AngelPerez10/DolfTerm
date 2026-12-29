@@ -212,3 +212,42 @@ fn a_view_at_the_top_of_the_history_stays_in_it() {
     assert_eq!(t.first_visible_line(), 0);
     assert_eq!(t.page().lines[0].text, "line 0");
 }
+
+/// The engine never ends laying out again in one column a character that needs two.
+#[test]
+fn a_terminal_always_has_room_for_a_wide_character() {
+    for start in [80, 1] {
+        let mut t = term(start, 24);
+        t.resize(GridSize::new(1, 24));
+        assert_eq!(t.size().cols, 2, "one column would hang here");
+        t.resize(GridSize::new(start, 24));
+        t.advance("hola 漢 mundo 😀\r\n".repeat(40).as_bytes());
+        for cols in [1, 0, 3, 1, 80] {
+            t.resize(GridSize::new(cols, 24));
+        }
+        assert!(t.screen_text().contains('漢'));
+    }
+}
+
+/// The end of the time of a synchronized update runs what it held, as any other output.
+#[test]
+fn a_view_stays_in_the_history_when_an_update_expires() {
+    let mut t = term(20, 5);
+    t.advance(b"1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n7\r\n8");
+    t.scroll(Scroll::Lines(1_000));
+    t.advance(b"\x1b[?2026h\x1b[3;1H\x1b[M\x1b[M");
+    let end = t.sync_deadline().expect("an open update");
+    t.flush_expired_sync(end);
+    assert_eq!(t.display_offset(), t.scrollback_len());
+    assert_eq!(t.page().lines[0].text, "1");
+}
+
+/// A character takes any number of marks over it, and the page is copied in every frame.
+#[test]
+fn a_page_has_a_few_marks_of_each_character() {
+    let mut t = term(20, 5);
+    t.advance(format!("e\u{301}x{}", "\u{301}".repeat(100_000)).as_bytes());
+    let text = &t.page().lines[0].text;
+    assert!(text.starts_with("e\u{301}x\u{301}"));
+    assert!(text.chars().count() < 50, "{}", text.chars().count());
+}

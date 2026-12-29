@@ -141,7 +141,7 @@ fn new_clamps_oversized_grid() {
 fn resize_clamps_to_valid_range() {
     let mut t = term(80, 24);
     t.resize(GridSize::new(0, 0));
-    assert_eq!((t.size().cols, t.size().rows), (1, 1));
+    assert_eq!((t.size().cols, t.size().rows), (2, 1));
     t.resize(GridSize::new(65535, 65535));
     assert_eq!((t.size().cols, t.size().rows), (1000, 500));
 }

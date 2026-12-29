@@ -1,7 +1,9 @@
 //! Grid layout: how many cells fit in the terminal pane, and which cell is under a point.
 
+use std::ops::RangeInclusive;
+
 use dolf_render::CellMetrics;
-use dolf_term::{GridSize, MAX_COLS, MAX_ROWS, Side};
+use dolf_term::{GridSize, MAX_COLS, MAX_ROWS, MIN_TERM_COLS, Side};
 
 /// Terminal padding in physical pixels: 10 DIP at `dpi`.
 #[must_use]
@@ -20,8 +22,8 @@ pub fn grid_for(area_px: (u32, u32), cell: CellMetrics, padding_px: f32) -> Opti
     if w == 0 || h == 0 {
         return None;
     }
-    let cols = cells_along(w, cell.width_px, padding_px, MAX_COLS);
-    let rows = cells_along(h, cell.height_px, padding_px, MAX_ROWS);
+    let cols = cells_along(w, cell.width_px, padding_px, MIN_TERM_COLS..=MAX_COLS);
+    let rows = cells_along(h, cell.height_px, padding_px, 1..=MAX_ROWS);
     Some(GridSize {
         cols,
         rows,
@@ -81,14 +83,17 @@ pub fn cell_at(
     CellHit { row, col, side }
 }
 
-/// `floor((dim - 2 * padding) / cell)` clamped to `1..=max`.
-fn cells_along(dim_px: u32, cell_px: f32, padding_px: f32, max: u16) -> u16 {
+/// `floor((dim - 2 * padding) / cell)` clamped to `limits`.
+fn cells_along(dim_px: u32, cell_px: f32, padding_px: f32, limits: RangeInclusive<u16>) -> u16 {
     #[allow(clippy::cast_precision_loss)]
     let usable = dim_px as f32 - 2.0 * padding_px;
     if cell_px.is_nan() || cell_px < 1.0 || usable.is_nan() {
-        return 1;
+        return *limits.start();
     }
-    let n = (usable / cell_px).floor().clamp(1.0, f32::from(max));
+    let (min, max) = limits.into_inner();
+    let n = (usable / cell_px)
+        .floor()
+        .clamp(f32::from(min), f32::from(max));
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let n = n as u16;
     n
@@ -201,7 +206,7 @@ mod tests {
         let g = grid_for((100_000, 100_000), cell(10.0, 20.0), 0.0).expect("grid");
         assert_eq!((g.cols, g.rows), (MAX_COLS, MAX_ROWS));
         let g = grid_for((5, 5), cell(10.0, 20.0), 10.0).expect("grid");
-        assert_eq!((g.cols, g.rows), (1, 1));
+        assert_eq!((g.cols, g.rows), (2, 1), "room for a wide character");
     }
 
     #[test]
