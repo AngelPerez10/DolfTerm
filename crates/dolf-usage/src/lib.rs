@@ -8,7 +8,7 @@
 
 mod cache;
 mod claude;
-pub mod claude_status;
+pub mod claude_plan;
 mod clock;
 mod codex;
 mod lenient;

@@ -9,7 +9,6 @@
 
 mod agent_cli;
 mod app;
-mod claude_status;
 mod host;
 mod metrics;
 mod shell;
@@ -159,10 +158,6 @@ fn load_config(path: Option<&Path>) -> Config {
 
 fn main() -> ExitCode {
     let hardening = [("process", harden_process()), ("gui", harden_gui_process())];
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(claude_status::FLAG)) {
-        claude_status::receive();
-        return ExitCode::SUCCESS;
-    }
     if os::check_supported_os().is_err() {
         show_error(
             CAPTION,

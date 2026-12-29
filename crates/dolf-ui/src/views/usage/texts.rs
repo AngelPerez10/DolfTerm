@@ -128,10 +128,12 @@ pub(super) fn limit_name(data: &UsageData, limit: &UsageLimit) -> Option<String>
 /// How much of a limit is spent, and when it starts again.
 pub(super) fn limit_state(limit: &UsageLimit) -> [String; 2] {
     let percent = limit.used_permille.saturating_add(5) / 10;
-    [
-        format!("{percent}% used"),
-        format!("resets {}", limit.resets),
-    ]
+    let when = if limit.resets.is_empty() {
+        "not started".to_owned()
+    } else {
+        format!("resets {}", limit.resets)
+    };
+    [format!("{percent}% used"), when]
 }
 
 pub(super) fn provider_name(p: Provider) -> &'static str {

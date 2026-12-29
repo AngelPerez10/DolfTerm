@@ -68,6 +68,7 @@ fn read_limits(r: &RateLimits<'_>, at_ms: i64, limits: &mut Limits) {
             window_minutes,
             used_permille,
             resets_at,
+            started: true,
             seen_ms: at_ms,
         });
     }

@@ -61,7 +61,6 @@ pub(crate) struct Start {
     pub(crate) cwd: Option<PathBuf>,
     /// The agent that has the terminal until it ends; then the shell does.
     pub(crate) agent: Option<AgentStart>,
-    pub(crate) supply_status: bool,
 }
 
 /// Resolves the shell (S19: the same `shell::resolve` for every tab) and spawns its session
@@ -86,10 +85,7 @@ fn start_session(
         Some(agent) => {
             let folder = start.cwd.clone().filter(|dir| shell::usable(dir));
             let folder = folder.ok_or(StartError::AgentFolder)?;
-            let mut program = agent_cli::command(agent, &RealSystem).ok_or(StartError::NoAgent)?;
-            if start.supply_status && agent.agent == "claude" {
-                crate::claude_status::supply(&mut program, &folder);
-            }
+            let program = agent_cli::command(agent, &RealSystem).ok_or(StartError::NoAgent)?;
             (program, Some(shell), Some(folder))
         }
     };

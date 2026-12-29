@@ -185,13 +185,13 @@ default_shell = "Git Bash"
 **Medirlos.** Agent usage se actualiza al abrirla, con `F5` y cuando un agente termina con la vista delante. Un clic en un agente filtra por él.
 
 - **Est. cost** es lo que costarían esos tokens a precio de lista de la API, no lo que paga una suscripción. Un modelo sin precio conocido muestra «—» y el total lleva «≥».
-- **Plan limits**: Codex deja escrito el porcentaje usado en sus registros. Claude Code se lo da a su línea de estado, así que sus límites aparecen cuando lo abres desde New session.
+- **Plan limits**: Codex deja escrito el porcentaje usado en sus registros. A Claude Code se lo pregunta DolfTerm con su propio `/usage`, que no gasta plan: al abrir la ventana, cuando termina un turno y al ir a verlos. Hace falta Claude Code 2.1.273 o posterior, con la sesión iniciada en un plan.
 
 ## Privacidad y seguridad
 
 | Tema | Cómo funciona |
 | --- | --- |
-| **Consumo de los agentes** | Se lee de los registros locales y, para los límites de Claude Code, de los números que él mismo da a su línea de estado. No usa la red, no abre credenciales y no guarda el texto de las conversaciones. |
+| **Consumo de los agentes** | Se lee de los registros locales. Los límites de Claude Code los pide el propio Claude Code con tu sesión; DolfTerm no usa la red, no ve credenciales y no guarda el texto de las conversaciones. Se apaga con `agent_usage = false`. |
 | **Peticiones a un agente** | El texto va directo al programa, sin que ninguna shell lo interprete. El acceso completo hay que elegirlo cada vez. |
 | **Repositorios ajenos** | DolfTerm lee el repositorio él mismo: no ejecuta `git`, ni *hooks*, ni nada que el repositorio configure, y no escribe en él. |
 | **Pegado** | Con saltos de línea pide confirmación y el botón por defecto es Cancelar, salvo que la aplicación use *bracketed paste*. Más de 4 MiB se rechaza. |

@@ -64,7 +64,7 @@ fn window(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit, selected: bool) {
         TEXT,
         Align::Start,
     );
-    let reset = format!("Resets {}", limit.resets);
+    let reset = limit.when();
     c.text(
         rect(r.x + 60.0, r.y, r.w - pct_w - 68.0, 18.0),
         &reset,

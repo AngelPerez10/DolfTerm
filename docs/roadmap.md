@@ -61,7 +61,8 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   dependencia nueva: `unicode-segmentation`.
 - **Consumo real de los agentes — completado** (fases 4 y 5, adelantadas). Agent usage lee los
   registros locales de Claude Code y Codex: tokens, tareas, tiempo, coste estimado a precio de
-  lista y los límites del plan que Codex deja escritos. Sin red ni credenciales (S26), nada en
+  lista y los límites del plan: los que Codex deja escritos y los que Claude Code contesta a su
+  `/usage` (D116). DolfTerm no usa la red ni credenciales (S26), y no hace nada en
   reposo. §4.16 y D81-D86 en la arquitectura; auditoría en
   [`audits/2026-consumo-de-agentes.md`](audits/2026-consumo-de-agentes.md).
 - **Integración de shell — completado.** `cmd`, PowerShell y Git Bash dicen en qué carpeta están;

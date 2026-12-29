@@ -5,6 +5,8 @@
 //! - when installed agents are first known, at the end of a turn, or when a
 //!   footer tooltip opens with a stale reading.
 //!
+//! The same thread then asks Claude Code for the limits of the plan, if it is time ([`claude`]).
+//!
 //! One thread at a time; a request made meanwhile is served when it ends. The thread runs below
 //! the normal priority, hands its result to the UI through [`Shared::usage`] and ends: nothing is
 //! left at rest. It is detached, since a slow disk must not hold up closing the window, and
@@ -12,18 +14,19 @@
 //!
 //! Only counts, bytes and milliseconds are logged, never a model, a path or an amount (D24).
 
+mod claude;
 mod data;
 
 use dolf_ui::chrome::sidebar::quota::Meters;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dolf_config::Config;
-use dolf_platform::paths;
+use dolf_platform::{RealSystem, paths};
 use dolf_ui::views::usage::{UsageData, UsageSource};
 use dolf_usage::{LocalClock, Roots, scan};
 use dolf_window::{Control, Waker};
@@ -32,6 +35,7 @@ use tracing::{info, warn};
 use super::tabs::Tab;
 use super::{Shared, Terminal, lock};
 use crate::Options;
+use claude::Claude;
 use data::{time, view_data};
 
 /// Current Unix seconds for expiry, fail closed on an invalid clock.
@@ -49,8 +53,23 @@ pub(crate) struct Logs {
     roots: Roots,
     /// `usage.json`; `None` without a data folder.
     cache: Option<PathBuf>,
-    /// Only a normal window can start a status line. Never a test or a measurement.
-    claude_status: bool,
+    /// Claude Code, to ask it for the limits of the plan. `None` in a test.
+    claude: Option<Arc<Claude>>,
+}
+
+impl Logs {
+    fn folder(&self) -> Option<&Path> {
+        self.cache.as_deref().and_then(Path::parent)
+    }
+
+    /// Whether Claude Code said the limits of the plan now.
+    fn ask_claude(&self, stop: &AtomicBool) -> bool {
+        let (Some(claude), Some(dir)) = (&self.claude, self.folder()) else {
+            return false;
+        };
+        let ask = AssertUnwindSafe(|| claude.ask(&RealSystem, dir, stop));
+        catch_unwind(ask).unwrap_or(false)
+    }
 }
 
 /// The logs to read: the user's, or those under `home` in the test directory (a test never reads
@@ -73,13 +92,13 @@ pub(crate) fn logs(config: &Config, options: &Options) -> Option<Logs> {
         return Some(Logs {
             roots: Roots::new(&dir.join("home"), None, None),
             cache: Some(dir.join("usage.json")),
-            claude_status: false,
+            claude: None,
         });
     }
     Some(Logs {
         roots: Roots::from_env(&paths::home_dir()?),
         cache: paths::data_dir().map(|dir| dir.join("usage.json")),
-        claude_status: true,
+        claude: Some(Arc::default()),
     })
 }
 
@@ -140,12 +159,6 @@ impl Reader {
                 .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(15))
     }
 
-    pub(super) fn supply_status(&self) -> bool {
-        self.logs
-            .as_ref()
-            .is_some_and(|logs| logs.claude_status && logs.cache.is_some())
-    }
-
     /// Where the data of a view just opened stands.
     pub(crate) fn source(&self) -> UsageSource {
         match self.logs {
@@ -190,6 +203,11 @@ fn spawn(shared: &Arc<Shared>, waker: &Waker, logs: Logs) {
             }
             *lock(&thread_shared.usage) = Some(reading);
             thread_waker.wake();
+            // What is known is on the screen already; this takes seconds.
+            if logs.ask_claude(stop) && !stop.load(Ordering::Relaxed) {
+                thread_shared.plan_read.store(true, Ordering::Relaxed);
+                thread_waker.wake();
+            }
         });
     if let Err(err) = spawned {
         warn!(code = err.raw_os_error(), "usage reader not started");
@@ -230,8 +248,8 @@ fn read(logs: &Logs, stop: &AtomicBool) -> Reading {
         ms = started.elapsed().as_millis(),
         "agent logs read"
     );
-    if let Some(dir) = logs.cache.as_deref().and_then(std::path::Path::parent) {
-        let limits = dolf_usage::claude_status::limits(dir, now_ms / 1000);
+    if let Some(dir) = logs.folder() {
+        let limits = dolf_usage::claude_plan::limits(dir, now_ms / 1000);
         usage.limits.extend(limits);
     }
     let data = view_data(&usage, &mut clock);
@@ -270,6 +288,9 @@ impl Terminal {
 
     /// Takes the reading that ended, if any, to the open view.
     pub(super) fn on_usage(&mut self) -> Control {
+        if self.shared.plan_read.swap(false, Ordering::Relaxed) {
+            self.read_usage();
+        }
         let Some(reading) = lock(&self.shared.usage).take() else {
             return Control::Idle;
         };

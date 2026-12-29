@@ -29,7 +29,7 @@ impl Meters {
 
 fn limit(c: &mut dyn Canvas, r: RectF, q: &UsageLimit) {
     let style = TextStyle::Small;
-    let reset = format!("Resets {}", q.resets);
+    let reset = q.when();
     let value = format!("{} used", percentage(q.used_permille));
     let period_w = c.measure(&q.window, style);
     let amount_w = c.measure(&value, style);

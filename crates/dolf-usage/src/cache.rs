@@ -156,6 +156,7 @@ fn parse(l: LogLine) -> Option<((Agent, u64), Entry)> {
             window_minutes: x.1,
             used_permille: x.2.min(MAX_PERMILLE),
             resets_at: x.3,
+            started: true,
             seen_ms: x.4,
         })
         .collect();
@@ -263,6 +264,7 @@ mod tests {
             window_minutes: 300,
             used_permille: 75,
             resets_at: 1_799_000_000,
+            started: true,
             seen_ms: 1_798_480_436_045,
         };
         let entry = Entry {

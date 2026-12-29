@@ -21,6 +21,8 @@ pub struct PlanLimit {
     pub used_permille: u32,
     /// When the window starts again, in Unix seconds.
     pub resets_at: i64,
+    /// Whether it started. If not, nothing is spent and `resets_at` is the earliest it could be.
+    pub started: bool,
     /// When the agent wrote it, in Unix milliseconds.
     pub seen_ms: i64,
 }

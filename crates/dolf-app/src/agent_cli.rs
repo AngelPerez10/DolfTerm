@@ -92,6 +92,12 @@ fn can_start(name: &str, system: &dyn SystemView) -> bool {
         .is_some_and(|cli| locate(cli, system).is_some())
 }
 
+/// The agent called `name` as it is started from here, without arguments. It reads the disk.
+pub(crate) fn installed(name: &str, system: &dyn SystemView) -> Option<Program> {
+    let cli = CLIS.iter().find(|cli| cli.name == name)?;
+    locate(cli, system)
+}
+
 /// The program that starts the agent, and its arguments. `None` if it cannot be started.
 pub(crate) fn command(start: &AgentStart, system: &dyn SystemView) -> Option<Program> {
     let cli = CLIS.iter().find(|cli| cli.name == start.agent)?;

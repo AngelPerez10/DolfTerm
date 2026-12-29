@@ -80,7 +80,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-uiprobe` | **Sólo pruebas y medición**: helpers FFI para enviar mensajes a ventanas propias y leer métricas de proceso. Nunca se enlaza en `dolfterm` (lo comprueba un test sobre `cargo tree`). Desde el 3.6, `AccessClient`, un cliente real de UI Automation (§4.20). | Sí | 3.1 |
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `tools/dolf-setup` (binario `dolfterm-setup`) | Instalador y desinstalador por usuario (§4.21, S32); la app va dentro. Usa `create_shortcut`, `ask` y `show_info` de `dolf-window`. | No | 6, adelantado |
-| `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas. | No | 4-5, adelantado |
+| `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas; lo que contesta Claude Code sobre su plan se lo da la app. | No | 4-5, adelantado |
 | `dolf-project` | De una carpeta: raíz del repositorio, rama, lo que cambió desde el último commit y lenguaje (§4.17, S29). Sólo lee y nunca lanza `git`. La app lo muestra en la barra del proyecto (§4.22). | No | 3.5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
@@ -631,18 +631,22 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   recorta.
 - **Apagarlo**: `agent_usage = false` en `config.toml`. Las ejecuciones con `--metrics-dir` y los
   tests nunca leen los registros del usuario.
-- **Límites del plan de Claude Code** (D114, S26): no están en sus registros, pero se los da a su
-  línea de estado. A la sesión que abre New session se le pasa `--settings` con una que es el propio
-  `dolfterm.exe --claude-status-line`: recibe el JSON por la entrada, guarda sólo los dos porcentajes
-  y cuándo se renuevan (`claude-quota.json`) y no escribe nada. Sólo vale para esa sesión; no se toca
-  ningún archivo de Claude Code. No se hace si el usuario o el proyecto tienen configuración que
-  pueda decir otra cosa, con `CLAUDE_CONFIG_DIR`, con `agent_usage = false` ni si la ruta del
-  ejecutable lleva espacios u otros caracteres que una shell pueda cambiar.
+- **Límites del plan de Claude Code** (`usage::claude`, D116, S26): no están en sus registros, así
+  que se le preguntan a él con su propio `/usage` (`claude -p /usage --output-format stream-json`).
+  Lo contesta Claude Code con la sesión que el usuario tiene en él, sin turno de ningún modelo; no
+  gasta plan. Tarda unos 2 s, en el hilo `dolf-usage` y después de enseñar lo que ya se sabía. Se
+  pregunta al abrir la ventana, cuando un agente termina un turno y al ir a ver los límites, con 3
+  minutos como mínimo entre dos; nunca con un reloj propio. Da igual desde dónde se abra Claude Code
+  y qué línea de estado tenga. Los dos porcentajes y cuándo se renuevan quedan en
+  `claude-quota.json`, así que al abrir salen al momento los últimos que no hayan caducado. Una
+  ventana de 5 horas que aún no ha empezado sale como 0 % y «Not started».
+- **Versiones**: hace falta Claude Code 2.1.273 o posterior; con una anterior no se pregunta, porque
+  podría tomar la orden por una tarea. Si alguna vez lo hace, no se le vuelve a preguntar.
 - **Consumo en cada panel**: bajo la rejilla de un panel con un agente, o de una pestaña con un solo
   panel, una franja con los límites que se conocen. La rejilla se encoge para dejarle sitio, y si no
   cabe no sale. El ratón sobre ella no llega al programa.
-- **Límites conocidos**: los límites de Claude Code sólo se conocen después de usarlo desde New
-  session; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
+- **Límites conocidos**: los límites de Claude Code no salen si se instaló con npm como `.cmd` ni con
+  una clave de API en vez de un plan; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
 
 ### 4.17 Datos del proyecto (hito 3.5)
 
@@ -1505,10 +1509,13 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     vez. `write_atomic` crea siempre un archivo nuevo, así que no escribe a través de un enlace
     dejado con el nombre del temporal. El contenido es
     ajeno: el nombre del modelo se acota a 64 caracteres ASCII visibles y las sumas saturan. El
-    texto de los mensajes no se guarda ni se muestra. Lo que Claude Code manda a su línea de estado
-    (D114) se lee hasta 256 KiB y sólo se guardan números comprobados; de la configuración del
-    usuario sólo se mira si ya dice `statusLine`, y de la del proyecto, si existe. Tests: los de
-    `claude_status`. La clave de la caché es un hash porque la
+    texto de los mensajes no se guarda ni se muestra. A Claude Code
+    (D116) se le pregunta con su ejecutable, buscado como en S28, sin shell, sin ventana, sin
+    herramientas y sin la configuración, los *hooks* ni los servidores MCP del usuario o de un
+    proyecto (`--safe-mode`, `--strict-mcp-config`, `--tools ""`), en la carpeta de datos de
+    DolfTerm. Las credenciales no salen de él. De la respuesta se lee hasta 1 MiB, durante 30 s como
+    mucho, y sólo se guardan números comprobados. Tests: los de `claude_plan` y `usage::claude`; el
+    que pregunta al de verdad se corre a mano. La clave de la caché es un hash porque la
     ruta contiene el nombre del proyecto. Los logs llevan recuentos, bytes y milisegundos (D24).
 - **Búsqueda y campos de texto (hito 3.3b-2)**:
   - **S27 — Texto de los campos**: lo que se escribe en un campo (patrón, filtro o prompt) no se
@@ -1749,5 +1756,6 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
 | D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |
 | D113 | 2026-12-28 | El texto visible de cada panel se publica con la lista de accesibilidad, y lo nuevo se anuncia con una notificación | Leer la sesión desde los hilos de UI Automation: esperarían al candado del emulador y verían un texto distinto del dibujado. Publicar también el historial: hasta 100 000 líneas por frame. Avisar sólo de que el texto cambió: ningún lector lo diría en voz alta |
+| D116 | 2026-12-29 | Los límites de Claude Code se le preguntan con `claude -p /usage`; sustituye a D114 | La línea de estado (D114) sólo valía en sesiones abiertas desde New session, y nunca si el usuario ya tenía una suya o el proyecto tenía configuración: quien más lo usa no veía sus límites. Poner DolfTerm en su `settings.json` cambiaría Claude Code también fuera de aquí. Llamar al servidor con su credencial obligaría a leerla. Cuesta un proceso de 2 s cada 3 minutos como mucho, mientras se usa |
 | D115 | 2026-12-29 | Se quitan los botones sin función (actividad, globo y Archived). `Waiting` es un agente que terminó su turno y no ha vuelto a trabajar | Dejarlos apagados: ocupan sitio y parecen un fallo. Que `Waiting` sean sólo los permisos: ningún agente dice de forma fiable si espera un permiso o la siguiente tarea |
-| D114 | 2026-12-29 | Los límites de Claude Code se reciben por su línea de estado, sólo en las sesiones que abre New session | Pedirlos por la red: haría falta la credencial del usuario. Escribir la línea de estado en `settings.json`: cambiaría Claude Code también fuera de DolfTerm |
+| D114 | 2026-12-29 | (Sustituida por D116.) Los límites de Claude Code se reciben por su línea de estado, sólo en las sesiones que abre New session | Pedirlos por la red: haría falta la credencial del usuario. Escribir la línea de estado en `settings.json`: cambiaría Claude Code también fuera de DolfTerm |

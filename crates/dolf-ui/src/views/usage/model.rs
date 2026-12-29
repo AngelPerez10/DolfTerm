@@ -41,11 +41,20 @@ pub struct UsageLimit {
     pub window: String,
     /// Spent, in thousandths; it can go over 1000.
     pub used_permille: u32,
-    /// When it starts again: "Sun 14:05".
+    /// When it starts again: "Sun 14:05". Empty while it has not started.
     pub resets: String,
 }
 
 impl UsageLimit {
+    /// When it starts again, in words.
+    pub(crate) fn when(&self) -> String {
+        if self.resets.is_empty() {
+            "Not started".to_owned()
+        } else {
+            format!("Resets {}", self.resets)
+        }
+    }
+
     /// Whether little is left: 90 % or more is spent. Every bar and ring warns from there.
     #[must_use]
     pub fn is_high(&self) -> bool {

@@ -107,7 +107,9 @@ pub(super) fn view_limit(limit: &PlanLimit, clock: &mut LocalClock) -> Option<Us
             None => window,
         },
         used_permille: limit.used_permille,
-        resets: if at.day == today.day {
+        resets: if !limit.started {
+            String::new()
+        } else if at.day == today.day {
             time(at)
         } else {
             format!("{} {}", date(at.day), time(at))

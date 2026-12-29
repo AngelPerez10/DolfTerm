@@ -68,6 +68,8 @@ pub(crate) struct Shared {
     pub(super) projects: Mutex<Vec<project::Reading>>,
     /// What the last `dolf-usage` thread read for Agent usage.
     pub(super) usage: Mutex<Option<usage::Reading>>,
+    /// A `dolf-usage` thread got new limits of a plan: they are to be read.
+    pub(super) plan_read: AtomicBool,
     /// The window closed: a `dolf-usage` thread still reading gives up.
     pub(super) usage_stop: AtomicBool,
     /// Starter and closer threads, joined by [`Shared::shutdown`]. All are bounded but a start,

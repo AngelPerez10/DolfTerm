@@ -83,6 +83,7 @@ fn limits_are_told_in_local_time_until_they_reset() {
         window_minutes,
         used_permille: 20,
         resets_at,
+        started: true,
         seen_ms: NOW,
     };
     let now = NOW / 1000;
@@ -118,7 +119,7 @@ fn one_reading_at_a_time_and_none_is_lost() {
     let logs = Logs {
         roots: Roots::default(),
         cache: None,
-        claude_status: false,
+        claude: None,
     };
     let mut r = Reader::new(Some(logs));
     assert_eq!(r.source(), UsageSource::Reading);
@@ -164,7 +165,7 @@ fn the_users_logs_are_left_alone_when_they_must_be() {
         let logs = logs(&on, &options).unwrap();
         assert_eq!(logs.roots, Roots::new(&dir.join("home"), None, None));
         assert_eq!(logs.cache, Some(dir.join("usage.json")));
-        assert!(!Reader::new(Some(logs)).supply_status());
+        assert!(logs.claude.is_none(), "the real one is never asked");
     }
 }
 
@@ -173,7 +174,7 @@ fn meter_reads_are_event_driven_and_reused_between_hovers() {
     let mut reader = Reader::new(Some(Logs {
         roots: Roots::default(),
         cache: None,
-        claude_status: false,
+        claude: None,
     }));
     assert!(reader.stale(Instant::now()));
     assert!(reader.start().is_some());
@@ -194,6 +195,7 @@ fn meters_drop_expired_data_even_if_the_window_was_idle() {
         window_minutes,
         used_permille,
         resets_at,
+        started: true,
         seen_ms: NOW,
     };
     let usage = Usage {
@@ -249,27 +251,36 @@ fn fixture_logos_use_samples_and_never_open_user_files() {
 }
 
 #[test]
-fn a_local_status_payload_reaches_both_the_sidebar_and_the_full_view() {
+fn the_limits_of_claude_reach_both_the_sidebar_and_the_full_view() {
     let dir = tempfile::tempdir().unwrap();
     let logs = Logs {
         roots: Roots::default(),
         cache: Some(dir.path().join("usage.json")),
-        claude_status: false,
+        claude: None,
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
     let now = i64::try_from(now).unwrap();
-    let input = serde_json::json!({"rate_limits":{"five_hour":{"used_percentage":52.7,"resets_at":now+600}}});
-    dolf_usage::claude_status::receive(input.to_string().as_bytes(), dir.path(), now).unwrap();
+    let quota = serde_json::json!({
+        "seen": now,
+        "five_hour": {"used_permille": 527, "resets_at": now + 600},
+        "seven_day": {"used_permille": 0, "resets_at": null},
+    });
+    std::fs::write(dir.path().join("claude-quota.json"), quota.to_string()).unwrap();
     let reading = read(&logs, &AtomicBool::new(false));
     let claude = dolf_render::LogoId::Claude;
-    assert_eq!(reading.data.limits.len(), 1);
+    assert_eq!(reading.data.limits.len(), 2);
     assert_eq!(reading.data.limits[0].used_permille, 527);
+    assert_eq!(reading.data.limits[1].resets, "", "it has not started");
     assert_eq!(
         reading.meters.primary(claude, now),
         reading.data.limits.first()
     );
-    assert_eq!(reading.meters.primary(claude, now + 600), None);
+    // Over, only the other one is left.
+    assert_eq!(
+        reading.meters.primary(claude, now + 600),
+        reading.data.limits.last()
+    );
 }
