@@ -392,7 +392,10 @@ ni salida) y no hay adaptadores.
     Las secuencias que llegan antes de que la UI las recoja se juntan en un `ProgressReport` que
     recuerda si alguna era de trabajo, así que un `9;4;3` y un `9;4;0` en la misma lectura dan
     Working y luego Done (D74);
-  - sin `OSC 9;4`, la salida (o un cambio de título) pasa a Working y 3 s sin salida a Done;
+  - sin `OSC 9;4`, la salida pasa a Working y 3 s sin salida a Done, pero sólo si se le ha mandado
+    algo: un prompt desde New session, o un Enter con texto escrito o pegado antes. Así una sesión
+    recién abierta no sale como terminada. Sólo se cuentan los caracteres, no se guardan. Límite: un
+    Enter sin texto delante (repetir con la flecha arriba, aceptar un permiso) no cuenta;
   - la salida de los 500 ms siguientes a una tecla, un pegado, un cambio de tamaño, un cambio de
     foco, un reporte de ratón, la rueda convertida en flechas en la pantalla alternativa o la
     activación de la pestaña es eco, no trabajo. Mientras la salida manda, esa entrada también
@@ -609,8 +612,9 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   los identificadores de las respuestas dicen qué es copia. En Codex, un hilo bifurcado empieza
   con la historia del padre: sus turnos propios se reconocen por el UUIDv7 o, en versiones que los
   numeran, por la hora, y los límites que trae la copia no cuentan.
-- **Cuándo se lee** (D85): al abrir o activar la vista, con `F5` y cuando un agente termina de
-  trabajar con la vista delante. Un hilo `dolf-usage` de prioridad baja por lectura, uno a la
+- **Cuándo se lee** (D85): al abrir o activar la vista, con `F5`, cuando un agente termina de
+  trabajar, al saber qué agentes hay instalados y al dejar el puntero en uno de los logos del pie si
+  la última lectura tiene más de 15 s. Un hilo `dolf-usage` de prioridad baja por lectura, uno a la
   vez, con `catch_unwind`; deja el resultado en `Shared::usage`, despierta la UI y termina. No se
   une al cerrar: `Shared::shutdown` le pide que pare. En reposo no queda nada.
 - **Vista** (D86): tarjeta EST. COST y columna `est. cost`; en una lista estrecha se quita
@@ -622,8 +626,18 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   recorta.
 - **Apagarlo**: `agent_usage = false` en `config.toml`. Las ejecuciones con `--metrics-dir` y los
   tests nunca leen los registros del usuario.
-- **Límites conocidos**: Claude Code no escribe los límites del plan en sus registros, así que no
-  se muestran; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
+- **Límites del plan de Claude Code** (D114, S26): no están en sus registros, pero se los da a su
+  línea de estado. A la sesión que abre New session se le pasa `--settings` con una que es el propio
+  `dolfterm.exe --claude-status-line`: recibe el JSON por la entrada, guarda sólo los dos porcentajes
+  y cuándo se renuevan (`claude-quota.json`) y no escribe nada. Sólo vale para esa sesión; no se toca
+  ningún archivo de Claude Code. No se hace si el usuario o el proyecto tienen configuración que
+  pueda decir otra cosa, con `CLAUDE_CONFIG_DIR`, con `agent_usage = false` ni si la ruta del
+  ejecutable lleva espacios u otros caracteres que una shell pueda cambiar.
+- **Consumo en cada panel**: bajo la rejilla de un panel con un agente, o de una pestaña con un solo
+  panel, una franja con los límites que se conocen. La rejilla se encoge para dejarle sitio, y si no
+  cabe no sale. El ratón sobre ella no llega al programa.
+- **Límites conocidos**: los límites de Claude Code sólo se conocen después de usarlo desde New
+  session; su tiempo de trabajo es una estimación por intervalos con tope de 10 minutos.
 
 ### 4.17 Datos del proyecto (hito 3.5)
 
@@ -1454,7 +1468,10 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     vez. `write_atomic` crea siempre un archivo nuevo, así que no escribe a través de un enlace
     dejado con el nombre del temporal. El contenido es
     ajeno: el nombre del modelo se acota a 64 caracteres ASCII visibles y las sumas saturan. El
-    texto de los mensajes no se guarda ni se muestra, y la clave de la caché es un hash porque la
+    texto de los mensajes no se guarda ni se muestra. Lo que Claude Code manda a su línea de estado
+    (D114) se lee hasta 256 KiB y sólo se guardan números comprobados; de la configuración del
+    usuario sólo se mira si ya dice `statusLine`, y de la del proyecto, si existe. Tests: los de
+    `claude_status`. La clave de la caché es un hash porque la
     ruta contiene el nombre del proyecto. Los logs llevan recuentos, bytes y milisegundos (D24).
 - **Búsqueda y campos de texto (hito 3.3b-2)**:
   - **S27 — Texto de los campos**: lo que se escribe en un campo (patrón, filtro o prompt) no se
@@ -1693,3 +1710,4 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D110 | 2026-12-28 | Cada tecla que sigue abajo se recuerda con el panel donde bajó, no sólo si fue en una vista o un campo; una que nadie vio bajar es del primer panel donde se repite | Al terminar una shell, el foco pasa al panel de al lado con la tecla todavía abajo, y su repetición era una orden que nadie dio. Una tecla abajo desde antes de que la ventana tuviera el foco no viene de ningún otro panel |
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
 | D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |
+| D114 | 2026-12-29 | Los límites de Claude Code se reciben por su línea de estado, sólo en las sesiones que abre New session | Pedirlos por la red: haría falta la credencial del usuario. Escribir la línea de estado en `settings.json`: cambiaría Claude Code también fuera de DolfTerm |
