@@ -28,7 +28,7 @@ pub use mouse::{
 pub use osc_guard::{MAX_OSC_BYTES, Progress, ProgressReport, ShellReport};
 pub use paste::encode_paste;
 pub use render::{CellFlags, CursorShape, RenderCell, RenderCursor, RenderFrame, Rgb};
-pub use sanitize::MAX_TITLE_CHARS;
+pub use sanitize::{MAX_TITLE_CHARS, is_hidden};
 pub use search::{
     LiteralPattern, MAX_LITERAL_CHARS, MAX_SEARCH_MATCHES, MatchPoint, SearchScan, TextMatch,
 };

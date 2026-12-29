@@ -9,17 +9,31 @@ pub const GIT_HEAD_MAX_BYTES: u64 = 4096;
 /// Maximum characters kept from a branch name.
 pub const BRANCH_MAX_CHARS: usize = 128;
 
-/// Invisible and bidirectional formatting characters stripped from branch names (kept in sync
-/// with `dolf-term`'s sanitiser, duplicated here to avoid a dependency).
-const fn is_invisible_format(c: char) -> bool {
+/// Whether `c` reorders or hides text, or ends a line: those of `Default_Ignorable_Code_Point`,
+/// but the two that choose how an emoji is drawn (U+FE0E and U+FE0F), and the two separators.
+/// It is the same as in `dolf-term`, which does not depend on this crate: a test of `dolf-app`
+/// compares both.
+#[must_use]
+pub const fn is_hidden(c: char) -> bool {
     matches!(
         c,
-        '\u{061C}'
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
             | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'
-            | '\u{2066}'..='\u{2069}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0D}'
             | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFF8}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
     )
 }
 
@@ -88,7 +102,7 @@ fn target_of(folder: &Path, text: &str) -> Option<PathBuf> {
 fn sanitise(raw: &str) -> Option<String> {
     let name: String = raw
         .chars()
-        .filter(|c| !c.is_control() && !is_invisible_format(*c))
+        .filter(|c| !c.is_control() && !is_hidden(*c))
         .take(BRANCH_MAX_CHARS)
         .collect();
     let name = name.trim().to_owned();
@@ -106,7 +120,8 @@ pub fn branch_of(folder: &Path) -> Option<String> {
     }
     let head = read_bounded(&head_path, GIT_HEAD_MAX_BYTES).ok()??;
     let line = head.lines().next()?.trim();
-    if let Some(branch) = line.strip_prefix("ref: refs/heads/") {
+    let branch = line.strip_prefix("ref:").map(str::trim_start);
+    if let Some(branch) = branch.and_then(|name| name.strip_prefix("refs/heads/")) {
         // What a repository with `reftable` references leaves here: the branch is elsewhere.
         return sanitise(branch).filter(|b| b != ".invalid");
     }
@@ -129,6 +144,29 @@ mod tests {
     fn branch_from_head_ref() {
         let d = repo_with_head("ref: refs/heads/feat/x\n");
         assert_eq!(branch_of(d.path()).as_deref(), Some("feat/x"));
+    }
+
+    #[test]
+    fn a_reference_may_have_any_space_before_it() {
+        for head in ["ref:refs/heads/x\n", "ref:  \trefs/heads/x \n"] {
+            let d = repo_with_head(head);
+            assert_eq!(branch_of(d.path()).as_deref(), Some("x"), "{head:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_hidden_is_left_in_a_branch() {
+        for hidden in [
+            '\u{ad}',
+            '\u{34f}',
+            '\u{2028}',
+            '\u{2061}',
+            '\u{3164}',
+            '\u{e0041}',
+        ] {
+            let d = repo_with_head(&format!("ref: refs/heads/a{hidden}b\n"));
+            assert_eq!(branch_of(d.path()).as_deref(), Some("ab"), "{hidden:?}");
+        }
     }
 
     #[test]
