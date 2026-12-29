@@ -48,10 +48,12 @@ fn sides(
     }
 }
 
-fn header(c: &mut dyn Canvas, r: RectF, logo: LogoId, name: &str, source: &UsageSource) {
+fn header(c: &mut dyn Canvas, r: RectF, logo: LogoId, meters: &Meters, now: i64) {
     c.logo(logo, rect(r.x, r.y, 20.0, 20.0));
-    let stamp = match source {
-        UsageSource::Read(t) => t.as_str(),
+    let meter = meters.get(logo);
+    let limits = meter.filter(|m| m.primary(now).is_some());
+    let stamp = match &meters.source {
+        UsageSource::Read(t) => limits.and_then(|m| m.seen.as_ref()).unwrap_or(t),
         UsageSource::Off => "Off",
         UsageSource::Reading => "Reading…",
         UsageSource::Failed => "Unavailable",
@@ -59,7 +61,7 @@ fn header(c: &mut dyn Canvas, r: RectF, logo: LogoId, name: &str, source: &Usage
     sides(
         c,
         rect(r.x + 30.0, r.y, r.w - 30.0, 20.0),
-        (name, TextStyle::Title, TEXT),
+        (label(logo, meter), TextStyle::Title, TEXT),
         (stamp, TextStyle::Small, TEXT_SECONDARY),
     );
 }
@@ -276,7 +278,7 @@ pub(super) fn draw(
     c.fill_round_rect(panel, RADIUS, METER_BG);
     c.stroke_round_rect(panel, RADIUS, 1.0, METER_STROKE);
     let mut row = rect(x + PAD, panel.y + 14.0, w - 2.0 * PAD, 20.0);
-    header(c, row, logo, label(logo, meters.get(logo)), &meters.source);
+    header(c, row, logo, meters, now);
     row.y = panel.y + HEAD;
     for part in parts {
         row.h = part.height();

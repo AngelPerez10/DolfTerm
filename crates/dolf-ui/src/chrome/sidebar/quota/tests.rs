@@ -143,6 +143,11 @@ fn the_card_appears_only_on_the_matching_logo_and_stays_above_it() {
             let p = center(&parts, 1);
             assert_eq!(meter_at(&l, &LOGOS, p), Some(LogoId::OpenAi));
             assert_eq!(meter_at(&l, &LOGOS, (p.0, p.1 + 22.0)), None);
+            let first = center(&parts, 0).0;
+            for x in 0..=33_u8 {
+                let at = (first + f32::from(x), p.1);
+                assert!(meter_at(&l, &LOGOS, at).is_some(), "a gap at {x}");
+            }
             assert_eq!(meter_at(&l, &LOGOS, center(&parts, 2)), None);
             draw_meters(&mut c, &l, &LOGOS, &m, None, 0);
             assert!(!c.ops.iter().any(|op| matches!(op, Op::Text { .. })));

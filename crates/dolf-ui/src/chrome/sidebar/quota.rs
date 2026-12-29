@@ -62,6 +62,8 @@ struct Meter {
     total: Tokens,
     today: usize,
     pace: Option<Pace>,
+    /// When its limits were read, in words.
+    seen: Option<String>,
 }
 
 impl Meter {
@@ -107,6 +109,7 @@ impl Meters {
                 total: Tokens::default(),
                 today: 0,
                 pace: None,
+                seen: None,
             })
             .collect();
         for record in &data.records {
@@ -150,6 +153,22 @@ impl Meters {
             meter.pace = Some(pace);
         }
         self
+    }
+
+    /// The same, with when the limits of `logo` were read: "Updated 14:05". It may be long before
+    /// the logs were.
+    #[must_use]
+    pub fn with_seen(mut self, logo: LogoId, seen: String) -> Self {
+        if let Some(meter) = self.agents.iter_mut().find(|m| m.logo == logo) {
+            meter.seen = Some(seen);
+        }
+        self
+    }
+
+    /// When the limits of `logo` were read, in words.
+    #[must_use]
+    pub fn seen(&self, logo: LogoId) -> Option<&str> {
+        self.get(logo)?.seen.as_deref()
     }
 
     /// Keep both plan meters discoverable with no open agent, even when a

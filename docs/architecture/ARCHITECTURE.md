@@ -1548,7 +1548,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
     orden del agente. El ejecutable se busca como en S18, sin la carpeta actual; del `.cmd` de npm
     se leen 64 KiB como mucho y sólo vale una ruta relativa que acabe en el script esperado. El
     acceso completo hay que elegirlo cada vez y la nota lo dice con todas las letras. Nunca arranca
-    en otra carpeta que la que muestra la vista. Los logs
+    en otra carpeta que la que muestra la vista. La única excepción es la pregunta de los límites
+    (S26): `claude -p /usage`, sin herramientas ni petición del usuario, y sólo si el ejecutable está
+    en una unidad fija de este equipo. Los logs
     llevan sólo si hubo agente. Mientras corre, el prompt es visible en la línea de órdenes del
     proceso para los demás programas del usuario, como al escribirlo en una shell. Tests: los de
     `agent_cli` y los e2e de `tests/app/ask.rs`.

@@ -284,3 +284,35 @@ fn the_limits_of_claude_reach_both_the_sidebar_and_the_full_view() {
         reading.data.limits.last()
     );
 }
+
+/// The limits may be older than the logs: Claude Code could not be asked since then.
+#[test]
+fn the_card_says_when_its_limits_were_read() {
+    use dolf_render::LogoId;
+    let two_days = 48 * 3_600_000;
+    let read = |agent, seen_ms| PlanLimit {
+        agent,
+        model: None,
+        window_minutes: 10_080,
+        used_permille: 111,
+        resets_at: NOW / 1000 + 1200,
+        started: true,
+        seen_ms,
+    };
+    let usage = Usage {
+        limits: vec![read(Agent::Claude, NOW - two_days), read(Agent::Codex, NOW)],
+        ..Usage::default()
+    };
+    let data = view_data(&usage, &mut clock());
+    let meters = data::meters(&usage, &data, "the logs", Vec::new(), &mut clock());
+    let today = data::time(clock().local(NOW));
+    assert_eq!(
+        meters.seen(LogoId::OpenAi),
+        Some(&*format!("Updated {today}"))
+    );
+    let old = meters.seen(LogoId::Claude).unwrap();
+    assert!(
+        old.ends_with(&today) && old.split(' ').count() == 5,
+        "{old}"
+    );
+}

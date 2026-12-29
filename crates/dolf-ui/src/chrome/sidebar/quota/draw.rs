@@ -23,13 +23,13 @@ pub(in crate::chrome::sidebar) fn center(parts: &SidebarParts, index: usize) -> 
     (parts.list.x + 20.0 + offset, parts.footer_y + 21.0)
 }
 
-/// Hover only. This does not turn the logo into a clickable button or take focus.
+/// Hover only, without a gap from one logo to the next. This does not turn the logo into a clickable button or take focus.
 #[must_use]
 pub fn meter_at(l: &ChromeLayout, logos: &[LogoId], at: (f32, f32)) -> Option<LogoId> {
     let parts = l.sidebar_parts?;
     logos.iter().enumerate().find_map(|(index, &logo)| {
         let (x, y) = center(&parts, index);
-        ((at.0 - x).abs() <= 15.0 && (at.1 - y).abs() <= 17.0).then_some(logo)
+        ((at.0 - x).abs() <= AGENT_STRIDE / 2.0 && (at.1 - y).abs() <= 17.0).then_some(logo)
     })
 }
 

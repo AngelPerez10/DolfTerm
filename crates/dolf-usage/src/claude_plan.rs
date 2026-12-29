@@ -56,11 +56,12 @@ struct Window {
 
 impl Window {
     fn of(report: &Report) -> Option<Window> {
-        if !(0.0..=100.0).contains(&report.percent) {
+        if !(0.0..).contains(&report.percent) {
             return None;
         }
+        // Over the limit nothing is left either.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 0 to 1000
-        let used_permille = (report.percent * 10.0).round() as u32;
+        let used_permille = (report.percent.min(100.0) * 10.0).round() as u32;
         let resets_at = match &report.resets_at {
             Some(at) => Some(parse_iso_ms(at)? / 1000),
             None => None,

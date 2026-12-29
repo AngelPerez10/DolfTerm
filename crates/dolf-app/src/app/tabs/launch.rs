@@ -74,6 +74,10 @@ impl Terminal {
     /// The folder button of the sidebar: the picker (modal, S22) and New session in what it
     /// gives. Nothing is opened if the user cancels it. The path is never logged.
     pub(in crate::app) fn open_session_in_folder(&mut self, window: &Window) -> Control {
+        if self.tabs.len() >= MAX_TABS {
+            // What the user picked would go nowhere.
+            return Control::Idle;
+        }
         let current = self.first_folder();
         let initial = views::is_drive_path(&current).then_some(current.as_path());
         match self.host.pick_folder(window, initial) {

@@ -13,6 +13,7 @@ pub mod drives;
 pub mod fsutil;
 pub mod git;
 mod harden;
+pub mod job;
 pub mod links;
 pub mod metrics;
 pub mod os;

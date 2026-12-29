@@ -99,8 +99,6 @@ pub(super) fn view_limit(limit: &PlanLimit, clock: &mut LocalClock) -> Option<Us
         m if m % 60 == 0 => format!("{} hours", m / 60),
         m => format!("{m} min"),
     };
-    let now = clock.now_ms();
-    let (today, at) = (clock.local(now), clock.local(resets_ms));
     Some(UsageLimit {
         agent: agent_index(limit.agent),
         window: match &limit.model {
@@ -109,14 +107,22 @@ pub(super) fn view_limit(limit: &PlanLimit, clock: &mut LocalClock) -> Option<Us
             None => window,
         },
         used_permille: limit.used_permille,
-        resets: if !limit.started {
-            String::new()
-        } else if at.day == today.day {
-            time(at)
+        resets: if limit.started {
+            when(resets_ms, clock)
         } else {
-            format!("{} {}", date(at.day), time(at))
+            String::new()
         },
     })
+}
+
+/// "14:05" today, "Sun 4 Jan 14:05" another day.
+fn when(at_ms: i64, clock: &mut LocalClock) -> String {
+    let (today, at) = (clock.local(clock.now_ms()), clock.local(at_ms));
+    if at.day == today.day {
+        time(at)
+    } else {
+        format!("{} {}", date(at.day), time(at))
+    }
 }
 
 pub(super) fn time(t: LocalTime) -> String {
@@ -167,7 +173,16 @@ pub(super) fn meters(
         limit.map(|limit| limit.resets_at)
     };
     let source = UsageSource::Read(format!("Updated {stamp}"));
-    let meters = Meters::new(data, source, reset);
+    let mut meters = Meters::new(data, source, reset);
+    for agent in Agent::ALL {
+        let of_plan = usage
+            .limits
+            .iter()
+            .filter(|l| l.agent == agent && l.model.is_none());
+        if let Some(seen_ms) = of_plan.map(|l| l.seen_ms).max() {
+            meters = meters.with_seen(face(agent).1, format!("Updated {}", when(seen_ms, clock)));
+        }
+    }
     paces.into_iter().fold(meters, |meters, readings| {
         let logo = face(readings.agent).1;
         meters.with_pace(logo, view_pace(readings, clock))

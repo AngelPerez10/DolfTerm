@@ -83,7 +83,6 @@ fn what_is_not_understood_says_nothing_and_keeps_what_was_there() {
         json!([]),
         json!([7, {"kind":"session"}]),
         json!([{"kind":"session","percent":-1,"resets_at":IN_5_MIN}]),
-        json!([{"kind":"session","percent":100.1,"resets_at":IN_5_MIN}]),
         json!([{"kind":"session","percent":"60","resets_at":IN_5_MIN}]),
         json!([{"kind":"session","percent":60,"resets_at":"tomorrow"}]),
         // Already over, and longer than the window.
@@ -139,5 +138,15 @@ fn the_file_is_not_trusted() {
     ] {
         fs::write(dir.path().join(CACHE), value).unwrap();
         assert_eq!(limits(dir.path(), NOW), [], "{value}");
+    }
+}
+
+#[test]
+fn a_window_that_was_exceeded_is_spent() {
+    for percent in [100.0, 100.4, 103.0, 1e300] {
+        let dir = tempfile::tempdir().unwrap();
+        let output = said(&json!([{"kind":"session","percent":percent,"resets_at":IN_5_MIN}]));
+        assert_eq!(keep(&output, dir.path(), NOW).unwrap(), Answer::Limits);
+        assert_eq!(limits(dir.path(), NOW)[0].used_permille, 1000, "{percent}");
     }
 }
