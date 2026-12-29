@@ -93,7 +93,15 @@ impl AgentTrack {
 
     /// The user acted on the session (a key, a paste, a resize, a focus change or the pointer).
     pub(crate) fn on_user_input(&mut self, now: Instant, kind: InputKind) {
-        self.input(now);
+        // The focus moves once; the rest can go on for as long as the user wants, hiding output.
+        self.input(
+            now,
+            if kind == InputKind::Focus {
+                ECHO_WINDOW
+            } else {
+                CALM
+            },
+        );
         if matches!(kind, InputKind::Key | InputKind::Paste) {
             self.clear_done();
         }
@@ -101,16 +109,16 @@ impl AgentTrack {
 
     /// The tab became the active one.
     pub(crate) fn on_activate(&mut self, now: Instant) {
-        self.input(now);
+        self.input(now, ECHO_WINDOW);
         self.clear_done();
     }
 
-    /// Opens the echo window. While output drives Working, the calm also runs from the input:
-    /// the output it hides is not counted, so the calm must not end in the middle of typing.
-    fn input(&mut self, now: Instant) {
+    /// Opens the echo window. While output drives Working, the calm ends at least `hold` after the
+    /// input: the output it hides is not counted, so the calm must not end in the middle of typing.
+    fn input(&mut self, now: Instant, hold: Duration) {
         self.quiet_until = Some(now + ECHO_WINDOW);
         if let Some(at) = &mut self.calm_at {
-            *at = (*at).max(now + CALM);
+            *at = (*at).max(now + hold);
         }
     }
 

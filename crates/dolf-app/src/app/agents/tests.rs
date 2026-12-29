@@ -179,6 +179,26 @@ fn typing_while_working_never_shows_done() {
     assert_eq!(a.activity(), Activity::Done);
 }
 
+/// Going from one window or one tab to another does not hold an agent that stopped in Working.
+#[test]
+fn the_focus_does_not_postpone_done() {
+    let t0 = Instant::now();
+    let mut a = AgentTrack::default();
+    a.on_agent(CLAUDE, t0);
+    a.on_output(t0);
+    for t in [ms(800), ms(1600), ms(2400)] {
+        a.on_user_input(t0 + t, InputKind::Focus);
+        a.on_activate(t0 + t);
+    }
+    assert_eq!(a.deadline(), Some(t0 + CALM));
+    // The output of the echo window is not seen: the calm does not end in the middle of it.
+    a.on_user_input(t0 + ms(2900), InputKind::Focus);
+    a.on_deadline(t0 + CALM);
+    assert_eq!(a.activity(), Activity::Working);
+    a.on_deadline(t0 + ms(2900) + ECHO_WINDOW);
+    assert_eq!(a.activity(), Activity::Done);
+}
+
 fn s(n: u64) -> Duration {
     Duration::from_secs(n)
 }
