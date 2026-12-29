@@ -66,7 +66,7 @@ DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de prog
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/agent-usage.webp" alt="Vista Agent usage: tarjetas con tokens de entrada y salida, coste, tareas y tiempo; límites de los planes de Claude Code y Codex, tokens por día y mapa de calor por hora">
+      <img src="docs/images/agent-usage.webp" alt="Vista Agent usage: arriba, los límites de los planes de Claude Code y Codex; debajo, tarjetas con tokens de entrada y salida, coste, tareas y tiempo, los tokens por día y el mapa de calor por hora">
       <br><b>Agent usage</b>
       <br><sub>Lo que consumen tus agentes en 7, 30 o 90 días, o desde el principio.</sub>
     </td>
