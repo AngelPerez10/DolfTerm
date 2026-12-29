@@ -107,13 +107,12 @@ pub(super) fn write_discard<T: Copy>(
 }
 
 impl GridRenderer {
-    /// Uploads `self.records` into a buffer of at least `capacity` records (grown as needed).
+    /// Grow the buffer for records actually uploaded, including any cursor overlay.
     pub(super) fn upload_records(
         &mut self,
         gpu: &Gpu,
-        capacity: usize,
     ) -> Result<ID3D11ShaderResourceView, RenderError> {
-        let needed = capacity.max(self.records.len());
+        let needed = self.records.len();
         if self.cells.as_ref().is_none_or(|c| c.capacity < needed) {
             self.cells = None;
             self.cells = Some(create_cell_buffer(

@@ -1,4 +1,4 @@
-//! The instance records of a frame: one per cell, as the shader reads them.
+//! The instance records of a frame: one per painted cell, as the shader reads them.
 
 use dolf_term::{CellFlags, CursorShape, RenderCell, RenderFrame, Rgb};
 
@@ -25,6 +25,10 @@ const CURSOR_BEAM: u32 = 3;
 
 /// One cell record: `glyph_xy`, `fg_rgba`, `bg_rgba`, `pos_flags`.
 pub(super) type Record = [u32; 4];
+
+/// Normal-width ASCII in the regular face. The first lookup pins the slot until
+/// the next atlas frame, so repeated text needs no more hash lookups in this pane.
+type AsciiSlots = [Option<(AtlasSlot, bool)>; 128];
 
 /// A cursor ready for the records: on the left half of a wide character, inside the grid.
 #[derive(Clone, Copy)]
@@ -73,6 +77,7 @@ impl GridRenderer {
         gpu: &Gpu,
         frame: &RenderFrame,
         focused: bool,
+        cleared: bool,
     ) -> Result<(), RenderError> {
         self.records.clear();
         let cols = usize::from(frame.cols);
@@ -89,23 +94,36 @@ impl GridRenderer {
         if let Some(color) = &mut self.color {
             color.begin_frame();
         }
-        self.records.reserve(total + 1);
-        for (i, cell) in cells.iter().enumerate() {
-            if cell.flags.contains(CellFlags::WIDE_SPACER) {
-                continue;
+        let mut ascii = [None; 128];
+        let block = cursor
+            .filter(|c| focused && c.shape == CursorShape::Block)
+            .map(|c| (c.row, c.col));
+        for (row, line) in cells.chunks(cols).enumerate() {
+            let row = index_u32(row);
+            for (index, cell) in line.iter().enumerate() {
+                if cell.flags.contains(CellFlags::WIDE_SPACER) {
+                    continue;
+                }
+                let col = index_u32(index);
+                let draw_block = block == Some((row, col));
+                // The clear already painted these pixels. Keep spaces with decorations,
+                // selection, a block cursor or possible coverage by a preceding wide cell.
+                if cleared
+                    && cell.ch == ' '
+                    && cell.flags == CellFlags::default()
+                    && cell.bg == BACKGROUND
+                    && !draw_block
+                    && (index == 0 || !line[index - 1].flags.contains(CellFlags::WIDE))
+                {
+                    continue;
+                }
+                let mut record = self.cell_record(gpu, cell, row, col, &mut ascii)?;
+                if draw_block {
+                    record[1] = pack(BACKGROUND);
+                    record[2] = pack(CURSOR_COLOR);
+                }
+                self.records.push(record);
             }
-            // `i < total <= 4096 * 4096`, so both fit in 12 bits.
-            let (row, col) = (index_u32(i / cols), index_u32(i % cols));
-            let mut record = self.cell_record(gpu, cell, row, col)?;
-            if let Some(c) = cursor
-                && focused
-                && c.shape == CursorShape::Block
-                && (c.row, c.col) == (row, col)
-            {
-                record[1] = pack(BACKGROUND);
-                record[2] = pack(CURSOR_COLOR);
-            }
-            self.records.push(record);
         }
         if let Some(c) = cursor {
             let kind = match c.shape {
@@ -134,6 +152,7 @@ impl GridRenderer {
         cell: &RenderCell,
         row: u32,
         col: u32,
+        ascii: &mut AsciiSlots,
     ) -> Result<Record, RenderError> {
         let f = cell.flags;
         let wide = f.contains(CellFlags::WIDE);
@@ -157,7 +176,7 @@ impl GridRenderer {
                 italic: f.contains(CellFlags::ITALIC),
                 wide,
             };
-            match self.glyph_slot(gpu, key) {
+            match self.cached_slot(gpu, key, ascii) {
                 Ok((slot, colour)) => {
                     glyph_xy = u32::from(slot.x) | (u32::from(slot.y) << 16);
                     if colour {
@@ -181,6 +200,24 @@ impl GridRenderer {
             cell.bg
         };
         Ok([glyph_xy, pack(fg), pack(bg), pos])
+    }
+
+    fn cached_slot(
+        &mut self,
+        gpu: &Gpu,
+        key: GlyphKey,
+        ascii: &mut AsciiSlots,
+    ) -> Result<(AtlasSlot, bool), RenderError> {
+        if !key.ch.is_ascii() || key.bold || key.italic || key.wide {
+            return self.glyph_slot(gpu, key);
+        }
+        let entry = &mut ascii[key.ch as usize];
+        if let Some(slot) = *entry {
+            return Ok(slot);
+        }
+        let slot = self.glyph_slot(gpu, key)?;
+        *entry = Some(slot);
+        Ok(slot)
     }
 
     /// The atlas slot of `key` and whether it is in the colour atlas. Glyphs already in either

@@ -1,4 +1,4 @@
-//! The terminal grid renderer: one instanced quad per cell, glyphs sampled from the atlas.
+//! The terminal grid renderer: one instanced quad per painted cell, glyphs sampled from the atlas.
 //!
 //! Colour glyphs (emoji) come from a second, colour atlas that is created only when the first
 //! colour glyph is drawn (`color_atlas.rs`).
@@ -99,6 +99,24 @@ impl RectPx {
             bottom,
         })
     }
+}
+
+/// Expand the bounds of earlier clips and report whether this clip is still clear.
+/// Overestimating the bounds only draws extra backgrounds in gaps between panes.
+fn include_clip(painted: &mut Option<RECT>, clip: RECT) -> bool {
+    let Some(bounds) = painted else {
+        *painted = Some(clip);
+        return true;
+    };
+    let separate = clip.left >= bounds.right
+        || clip.right <= bounds.left
+        || clip.top >= bounds.bottom
+        || clip.bottom <= bounds.top;
+    bounds.left = bounds.left.min(clip.left);
+    bounds.top = bounds.top.min(clip.top);
+    bounds.right = bounds.right.max(clip.right);
+    bounds.bottom = bounds.bottom.max(clip.bottom);
+    separate
 }
 
 /// One pane of `GridRenderer::draw_panes`.
@@ -348,12 +366,14 @@ impl GridRenderer {
         unsafe { ctx.ClearRenderTargetView(&rtv, &clear_color(BACKGROUND)) };
 
         let size = target.size_px();
-        let result = panes
-            .iter()
-            .try_for_each(|pane| match pane.clip_px.scissor(size) {
-                Some(scissor) => self.draw_pane(gpu, &rtv, size, pane, scissor),
-                None => Ok(()),
-            });
+        let mut painted = None;
+        let result = panes.iter().try_for_each(|pane| {
+            let Some(scissor) = pane.clip_px.scissor(size) else {
+                return Ok(());
+            };
+            let cleared = include_clip(&mut painted, scissor);
+            self.draw_pane(gpu, &rtv, size, pane, scissor, cleared)
+        });
         // SAFETY: resets the rasteriser state and the scissor rectangles of this device's
         // immediate context to their defaults (scissor test off); no resource is referenced.
         unsafe {
@@ -371,9 +391,10 @@ impl GridRenderer {
         (width, height): (u32, u32),
         pane: &PaneDraw<'_>,
         scissor: RECT,
+        cleared: bool,
     ) -> Result<(), RenderError> {
         let (frame, origin_px) = (pane.frame, pane.origin_px);
-        self.build_records(gpu, frame, pane.focused)?;
+        self.build_records(gpu, frame, pane.focused, cleared)?;
         if self.records.is_empty() {
             return Ok(());
         }
@@ -381,8 +402,7 @@ impl GridRenderer {
         if let Some(color) = &mut self.color {
             color.flush(gpu)?;
         }
-        let capacity = usize::from(frame.cols) * usize::from(frame.rows) + 1;
-        let cells_view = self.upload_records(gpu, capacity)?;
+        let cells_view = self.upload_records(gpu)?;
 
         let constants = self.constants(origin_px, (width, height));
         write_discard(

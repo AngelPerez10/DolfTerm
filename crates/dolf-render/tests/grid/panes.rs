@@ -266,3 +266,17 @@ fn draw_panes_rejects_a_non_finite_origin() {
     let result = r.draw_panes(&gpu, &target, &[pane]);
     assert!(matches!(result, Err(RenderError::Hresult(_))), "{result:?}");
 }
+
+#[test]
+fn black_spaces_in_an_overlapping_pane_cover_previous_text() {
+    let gpu = Gpu::new(GpuPreference::Warp).unwrap();
+    let mut r = renderer(&gpu);
+    let first = frame_without_cursor(12, 2, b"\x1b[41mhello\r\nworld");
+    let blank = frame_without_cursor(12, 2, b"");
+    let size = target_size(&r, &first);
+    let clip = whole(size.0, size.1);
+    let bottom = (&first, clip, false);
+    assert!(!all_black(&draw_panes_img(&gpu, &mut r, size, &[bottom])));
+    let covered = draw_panes_img(&gpu, &mut r, size, &[bottom, (&blank, clip, true)]);
+    assert!(all_black(&covered));
+}
