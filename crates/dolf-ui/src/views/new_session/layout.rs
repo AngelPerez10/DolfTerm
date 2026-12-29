@@ -8,9 +8,9 @@ use super::{
     rect,
 };
 
-const MAX_COLUMN_W: f32 = 720.0;
-const SIDE_MARGIN: f32 = 32.0;
-const GAP: f32 = 12.0;
+const MAX_COLUMN_W: f32 = 768.0;
+const SIDE_MARGIN: f32 = 28.0;
+const GAP: f32 = 8.0;
 const PROMPT_H: f32 = 120.0;
 /// Side of the button that starts the agent.
 const SEND: f32 = 28.0;
@@ -44,7 +44,9 @@ impl NewSessionLayout {
     #[must_use]
     pub fn prompt_in(pane: RectF) -> RectF {
         let w = MAX_COLUMN_W.min((pane.w - 2.0 * SIDE_MARGIN).max(0.0));
-        let top = pane.y + 48.0_f32.max((pane.h - 260.0) / 3.0);
+        let block_h = 2.0 * (ROW_H + GAP) + PROMPT_H;
+        // Leave more space below for the menus, even on short windows.
+        let top = pane.y + ((pane.h - block_h) * 0.42).max(0.0);
         rect(pane.x + (pane.w - w) / 2.0, top + ROW_H + GAP, w, PROMPT_H)
     }
 
@@ -67,7 +69,8 @@ impl NewSessionLayout {
         let after_folder = left + folder_w + 8.0;
         let branch = m.branch.as_deref().and_then(|b| {
             let free = open_terminal.x - GAP - after_folder;
-            let bw = (c.measure(b, TextStyle::Small) + 16.0).min(free);
+            let bw = (c.measure(b, TextStyle::Small) + 16.0 + crate::chrome::draw::BRANCH_MARK)
+                .min(free);
             (bw >= 40.0).then(|| rect(after_folder, top + 4.0, bw, ROW_H - 8.0))
         });
 
@@ -95,7 +98,11 @@ impl NewSessionLayout {
             if show_model { ROW_H } else { 0.0 },
         );
         let permissions = rect(
-            model.x + model.w + 8.0,
+            if show_model {
+                model.x + model.w + 8.0
+            } else {
+                model.x
+            },
             bottom_y,
             if show_perm { perm_w } else { 0.0 },
             if show_perm { ROW_H } else { 0.0 },

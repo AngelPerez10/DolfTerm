@@ -4,7 +4,8 @@ use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use super::{LOGO, NewSessionHit, NewSessionModel, Permissions, rect};
 use crate::chrome::theme::{
-    DISABLED, ICON_RADIUS, LIMIT_HIGH, ROW_HOVER, TEXT, TEXT_SECONDARY, TOOLTIP_BG, TOOLTIP_STROKE,
+    ICON_RADIUS, LIMIT_HIGH, MUTED_LABEL, ROW_HOVER, TEXT, TEXT_SECONDARY, TOOLTIP_BG,
+    TOOLTIP_STROKE,
 };
 
 /// Which menu is open.
@@ -71,7 +72,13 @@ pub(super) fn draw_menu(c: &mut dyn Canvas, rows: &[RectF], m: &NewSessionModel)
     let shade = |chosen| if chosen { TEXT } else { TEXT_SECONDARY };
     match menu {
         Menu::Agent if m.agents.is_empty() => {
-            c.text(*first, NO_AGENTS, TextStyle::Body, DISABLED, Align::Center);
+            c.text(
+                *first,
+                NO_AGENTS,
+                TextStyle::Body,
+                MUTED_LABEL,
+                Align::Center,
+            );
         }
         Menu::Agent => {
             for (i, ((name, logo), r)) in m.agents.iter().zip(rows).enumerate() {

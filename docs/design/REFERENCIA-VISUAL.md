@@ -121,3 +121,11 @@ La rama ocupa una etiqueta de 22 DIP de alto en grafito, con un icono de bifurca
 12 DIP cuando cabe el nombre completo. En ventanas estrechas se conserva primero el texto.
 Los recuentos de archivos, líneas añadidas y eliminadas tienen 10 DIP entre ellos.
 Se mantienen los signos ±, + y − además de los colores amarillo, verde y rojo.
+
+### New session
+
+La columna mide hasta 768 DIP, con márgenes laterales mínimos de 28 DIP. El bloque empieza
+al 42 % del espacio vertical libre para dejar sitio a los menús. Hay 8 DIP de separación entre
+las tres filas. El campo enfocado lleva un contorno claro. Agente y permisos se reconocen
+por sus botones con borde y el modelo inactivo se muestra en texto secundario, sin relieve.
+La rama usa el mismo símbolo que la barra del proyecto cuando hay espacio.
