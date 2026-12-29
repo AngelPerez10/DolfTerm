@@ -1013,6 +1013,26 @@ La resolución en `PATH` **excluye el directorio actual y las rutas relativas**.
 se hace a través del trait `SystemView` para poder probarla con un sistema falso.
 Perfil por defecto: PowerShell 7 si existe; si no, Windows PowerShell.
 
+### 5.6 Programas interactivos
+
+`dolf-session/tests/interactive.rs` usa los programas **de verdad** del equipo, cada uno en su carpeta
+temporal y sin la configuración ni el historial de quien corre las pruebas. Si falta uno, lo dice con
+`SKIP:`.
+
+| Programa | Qué se comprueba |
+|---|---|
+| `vim`, `nano` | Dibujan la pantalla, escriben con tildes y CJK, guardan el archivo y devuelven la pantalla de antes; `vim`, también un cambio de tamaño |
+| `less`, `git log` | Páginas, flechas, buscar, ir al final y salir |
+| Python, Node | Responden, recuperan la línea anterior y la editan; `Ctrl+C` en Python y `Tab` en Node |
+| `ping -t` | `Ctrl+C` lo termina y la shell sigue |
+
+- **Sin probar**: `htop`, que necesita una distribución de WSL, y una sesión de `ssh` con otro equipo
+  (de `ssh` sólo se prueba que arranca).
+- **Límite conocido**: el `vim` de Git para Windows deja a veces el tamaño nuevo para la tecla
+  siguiente, y si es una flecha puede tomarla por `Escape` y dos letras. Se vio también con sólo la
+  consola de Windows entre los dos, sin sesión ni emulador: en 17 de 60 veces con las teclas como las
+  envía DolfTerm (`win32-input-mode`).
+
 ## 6. Presupuestos de rendimiento
 
 Máquina de referencia: el equipo de desarrollo del usuario. `cargo xtask bench` falla si se supera un presupuesto.

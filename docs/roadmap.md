@@ -81,6 +81,9 @@ verde, actualización del registro de decisiones). No se empieza una fase sin ce
   §4.20, S31 y D104-D106 en la arquitectura; falta probarlo con el Narrador y NVDA.
 - **Auditoría de la fase 3 — completada.** Sin hallazgos críticos; los importantes, corregidos:
   [`audits/2026-fase-3.md`](audits/2026-fase-3.md). D110 y D111 en la arquitectura.
+- **Compatibilidad — en curso** (fase 6). `vim`, `nano`, `less`, `git log`, Python, Node y `Ctrl+C` se
+  prueban con los programas de verdad. §5.6 en la arquitectura. Faltan `htop` en WSL, una sesión de
+  `ssh` y otras versiones de Windows 11.
 - **Código en archivos pequeños — completado.** Ningún `.rs` pasa de 500 líneas y el CI lo
   comprueba (D87, §10).
 
