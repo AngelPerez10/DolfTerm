@@ -5,7 +5,7 @@ use dolf_render::{Align, Canvas, TextStyle};
 use super::clip::Clip;
 use super::{count, draw_head, ratio, rect};
 use crate::chrome::theme::{CHIP_BORDER, INPUT_BAR, OUTPUT_BAR, TEXT, TEXT_SECONDARY};
-use crate::views::usage::layout::{Section, TOKENS_IN_H, TOKENS_LABEL_Y, TOKENS_OUT_H, visible};
+use crate::views::usage::layout::{Section, TOKENS_IN_H, TOKENS_LABEL_Y, TOKENS_OUT_H};
 use crate::views::usage::model::UsageSummary;
 use crate::views::usage::texts;
 
@@ -14,7 +14,6 @@ const TOKENS_AXIS_W: f32 = 60.0;
 const TOKENS_AXIS_GAP: f32 = 16.0;
 
 pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empty: bool) {
-    let pane = c.pane;
     let days = sum.by_day.len();
     draw_head(
         c,
@@ -23,7 +22,7 @@ pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, em
         &texts::tokens_summary(sum, empty),
     );
     let b = sec.body;
-    if !visible(pane, b) {
+    if c.slice(b).is_none() {
         return;
     }
     let max_in = sum.by_day.iter().map(|d| d.0).max().unwrap_or(0);
@@ -97,11 +96,11 @@ pub(super) fn draw_tokens(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, em
         let x = cx + count(i) * slot + (slot - bw) / 2.0;
         let ih = TOKENS_IN_H * ratio(input, max_in);
         if ih > 0.0 {
-            c.fill_rect(rect(x, base - ih, bw, ih), INPUT_BAR);
+            c.plot(rect(x, base - ih, bw, ih), 0.0, INPUT_BAR);
         }
         let oh = TOKENS_OUT_H * ratio(output, max_out);
         if oh > 0.0 {
-            c.fill_rect(rect(x, base + 1.0, bw, oh), OUTPUT_BAR);
+            c.plot(rect(x, base + 1.0, bw, oh), 0.0, OUTPUT_BAR);
         }
     }
 }

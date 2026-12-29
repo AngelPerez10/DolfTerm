@@ -52,7 +52,7 @@ pub(super) fn draw_heat(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empt
     };
     for (w, row) in levels.iter().enumerate() {
         let y = b.y + count(w) * (HEAT_CELL_H + HEAT_GAP);
-        if !visible(pane, rect(b.x, y, b.w, HEAT_CELL_H)) {
+        if c.slice(rect(b.x, y, b.w, HEAT_CELL_H)).is_none() {
             continue;
         }
         c.text(
@@ -66,7 +66,7 @@ pub(super) fn draw_heat(c: &mut Clip<'_>, sec: Section, sum: &UsageSummary, empt
             continue;
         }
         for (h, &level) in row.iter().enumerate() {
-            c.fill_round_rect(
+            c.plot(
                 rect(cx + count(h) * (cell_w + HEAT_GAP), y, cell_w, HEAT_CELL_H),
                 2.0,
                 HEAT[level],

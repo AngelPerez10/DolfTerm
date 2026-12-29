@@ -129,3 +129,12 @@ al 42 % del espacio vertical libre para dejar sitio a los menús. Hay 8 DIP de s
 las tres filas. El campo enfocado lleva un contorno claro. Agente y permisos se reconocen
 por sus botones con borde y el modelo inactivo se muestra en texto secundario, sin relieve.
 La rama usa el mismo símbolo que la barra del proyecto cuando hay espacio.
+
+### Agent usage
+
+Las cinco tarjetas se separan 12 DIP. El relleno #0f0f10 y el borde #2a2a2c agrupan
+cada valor con su variación y sus barras. La tabla de modelos y la de agentes usan filas
+de 32 DIP, con pistas de fondo para comparar las proporciones. Los límites usan 30 DIP.
+El gráfico diario distingue entrada en gris #85888d y salida en azul #4c9ffe. Al desplazar,
+las barras, las celdas de actividad y las tarjetas muestran la fracción visible, manteniendo
+su escala. Las etiquetas solo aparecen cuando caben enteras.

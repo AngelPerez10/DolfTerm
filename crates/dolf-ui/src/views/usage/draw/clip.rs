@@ -4,7 +4,7 @@ use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use crate::views::usage::layout::visible;
 
-/// A canvas that drops every call not wholly inside `pane`: nothing is ever drawn outside it.
+/// All drawing stays inside `pane`. Non-interactive graphics can request a vertical slice.
 ///
 /// Dropping what crosses the top or bottom edge is intended (scrolling). Anything else it drops
 /// is a layout error, counted in `misplaced` so the tests catch it: an element with an area
@@ -16,6 +16,28 @@ pub(super) struct Clip<'a> {
 }
 
 impl Clip<'_> {
+    /// Retain the original horizontal bounds so clipping cannot hide layout mistakes.
+    pub(super) fn slice(&self, r: RectF) -> Option<RectF> {
+        let y = r.y.max(self.pane.y);
+        let end = (r.y + r.h).min(self.pane.y + self.pane.h);
+        (r.h > 0.0 && r.w > 0.0 && r.y.is_finite() && y < end).then_some(RectF {
+            y,
+            h: end - y,
+            ..r
+        })
+    }
+
+    /// Never rescale a partially visible bar or round the cut edge.
+    pub(super) fn plot(&mut self, r: RectF, radius: f32, color: Color) {
+        if let Some(part) = self.slice(r) {
+            if radius > 0.0 && visible(self.pane, r) {
+                self.fill_round_rect(r, radius, color);
+            } else {
+                self.fill_rect(part, color);
+            }
+        }
+    }
+
     fn point_inside(&self, p: (f32, f32)) -> bool {
         p.0 >= self.pane.x
             && p.1 >= self.pane.y

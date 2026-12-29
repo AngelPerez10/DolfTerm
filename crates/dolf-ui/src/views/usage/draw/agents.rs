@@ -8,7 +8,7 @@ use super::rows::{
     draw_values,
 };
 use super::{draw_head, lit, ratio, rect};
-use crate::chrome::theme::{AGENT_BAR, MINI_BAR, ROW_HOVER, TEXT, TEXT_SECONDARY};
+use crate::chrome::theme::{AGENT_BAR, MINI_BAR, ROW_HOVER, SESSION_ACTIVE, TEXT, TEXT_SECONDARY};
 use crate::views::usage::format::{format_cost, format_duration, format_tokens};
 use crate::views::usage::layout::{
     AGENT_ROW_H, HEAD_H, UsageHit, UsageLayout, UsageViewState, visible,
@@ -45,7 +45,11 @@ pub(super) fn draw_agents(
         let selected = st.agent == Some(a);
         let dimmed = st.agent.is_some() && !selected;
         if selected || lit(st, UsageHit::Agent(a)) {
-            c.fill_round_rect(row, ROW_RADIUS, ROW_HOVER);
+            c.fill_round_rect(
+                row,
+                ROW_RADIUS,
+                if selected { SESSION_ACTIVE } else { ROW_HOVER },
+            );
         }
         let cols = agent_columns(row);
         let (fg, bar) = if dimmed {
