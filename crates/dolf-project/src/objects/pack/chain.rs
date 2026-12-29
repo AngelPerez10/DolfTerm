@@ -85,27 +85,12 @@ mod tests {
     use gix_hash::{Kind as Hash, ObjectId};
 
     use super::*;
+    use crate::stored::zlib;
 
     const MIB: u64 = 1024 * 1024;
     const BLOB: u8 = 3;
     const BY_OFFSET: u8 = 6;
     const BY_ID: u8 = 7;
-
-    /// `content`, without compressing it (of at most 64 KiB).
-    fn zlib(content: &[u8]) -> Vec<u8> {
-        let len = u16::try_from(content.len()).unwrap();
-        let (mut a, mut b) = (1_u32, 0_u32);
-        for byte in content {
-            a = (a + u32::from(*byte)) % 65521;
-            b = (b + a) % 65521;
-        }
-        let mut out = vec![0x78, 0x01, 0x01];
-        out.extend(len.to_le_bytes());
-        out.extend((!len).to_le_bytes());
-        out.extend(content);
-        out.extend((b << 16 | a).to_be_bytes());
-        out
-    }
 
     fn number(mut n: u64) -> Vec<u8> {
         let mut out = Vec::new();

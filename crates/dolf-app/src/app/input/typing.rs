@@ -94,7 +94,8 @@ impl Terminal {
     /// A key-up: sent only in win32-input-mode.
     pub(in crate::app) fn on_key_up(&mut self, key: &KeyInput) -> Control {
         self.text_gate.key_up();
-        if self.view_key_up(key) {
+        let pane = self.focused_pane_id();
+        if self.held_keys.up(key.vk, pane) || !self.terminal_active() {
             return self.pending_frame();
         }
         let (win32, _) = self.keyboard_state();

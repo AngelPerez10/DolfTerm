@@ -34,6 +34,8 @@ mod objects;
 mod reader;
 mod renames;
 mod repo;
+#[cfg(test)]
+mod stored;
 mod tree;
 mod user;
 

@@ -35,13 +35,20 @@ fn thread_cycles() -> Result<u64, PlatformError> {
     Ok(cycles)
 }
 
-/// Cycles in a millisecond of work, to read [`super::ProcessMetrics::cpu_cycles`] as time. It
-/// keeps this thread busy for about 100 ms and takes the round that was interrupted the least.
+/// Milliseconds of work between two readings of [`super::ProcessMetrics::cpu_cycles`]. It keeps
+/// this thread busy for about 100 ms, to find out how many cycles one has.
 ///
 /// # Errors
 ///
 /// Returns [`PlatformError::Win32`] naming the Win32 call that failed.
-pub fn cycles_per_ms() -> Result<f64, PlatformError> {
+pub fn cpu_ms_between(before: u64, after: u64) -> Result<f64, PlatformError> {
+    #[allow(clippy::cast_precision_loss)] // far below 2^52
+    let used = after.saturating_sub(before) as f64;
+    Ok(used / cycles_per_ms()?)
+}
+
+/// Cycles in a millisecond of work: those of the round that was interrupted the least.
+fn cycles_per_ms() -> Result<f64, PlatformError> {
     let mut best = 0.0f64;
     for _ in 0..ROUNDS {
         let (start, before) = (Instant::now(), thread_cycles()?);

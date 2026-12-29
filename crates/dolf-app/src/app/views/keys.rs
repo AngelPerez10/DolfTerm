@@ -4,7 +4,6 @@ use dolf_window::{Control, KeyInput, Window};
 use tracing::debug;
 
 use super::new_session::NewSessionState;
-use crate::app::tabs::Tab;
 use crate::app::{Terminal, merge};
 use crate::host::chrome_click_accepted;
 
@@ -99,14 +98,6 @@ impl Terminal {
             }
         };
         merge(control, self.pending_frame())
-    }
-
-    /// Whether a key-up is the release of a key that went down in a view or in another pane (or
-    /// arrives while a view is active): then it is dropped.
-    pub(in crate::app) fn view_key_up(&mut self, key: &KeyInput) -> bool {
-        let pane = self.tabs.active().and_then(Tab::focused_pane_id);
-        let held = self.held_keys.up(key.vk, pane);
-        held || !self.tabs.active().is_some_and(Tab::is_terminal)
     }
 
     /// Enter in New session (S20: only while focused).

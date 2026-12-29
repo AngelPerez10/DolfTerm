@@ -157,6 +157,15 @@ fn shown_row(t: &mut Terminal, m: Option<TextMatch>) -> String {
     text.lines().nth(row).unwrap_or_default().to_owned()
 }
 
+/// A whole search of "row".
+fn scan(t: &Terminal) -> dolf_term::SearchScan {
+    let mut scan = dolf_term::SearchScan::new(LiteralPattern::new("row").unwrap());
+    while !scan.is_done() {
+        t.search_step(&mut scan);
+    }
+    scan
+}
+
 fn print(t: &mut Terminal, rows: std::ops::Range<u32>) {
     for i in rows {
         t.advance(format!("row {i:03}\r\n").as_bytes());
@@ -165,13 +174,7 @@ fn print(t: &mut Terminal, rows: std::ops::Range<u32>) {
 
 #[test]
 fn the_current_match_stays_once_the_history_is_full() {
-    let search = |t: &Terminal| {
-        let mut scan = dolf_term::SearchScan::new(LiteralPattern::new("row").unwrap());
-        while !scan.is_done() {
-            t.search_step(&mut scan);
-        }
-        scan.into_matches()
-    };
+    let search = |t: &Terminal| scan(t).into_matches();
     let config = TerminalConfig {
         scrollback_lines: 50,
         ..Default::default()
@@ -202,12 +205,8 @@ fn the_current_match_waits_while_a_program_has_the_screen() {
     let mut b = bar("row");
     b.edited();
     let search = |b: &mut SearchBar, t: &Terminal, reason| {
-        let mut scan = dolf_term::SearchScan::new(LiteralPattern::new("row").unwrap());
-        while !scan.is_done() {
-            t.search_step(&mut scan);
-        }
         b.begin(1, reason, Instant::now());
-        b.on_found(Found::new(1, scan));
+        b.on_found(Found::new(1, scan(t)));
     };
     search(&mut b, &t, Reason::Pattern);
     for _ in 0..10 {

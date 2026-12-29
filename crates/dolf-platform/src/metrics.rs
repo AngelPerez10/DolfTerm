@@ -18,7 +18,7 @@ use windows_sys::Win32::System::Threading::{
 
 use crate::PlatformError;
 
-pub use cycles::cycles_per_ms;
+pub use cycles::cpu_ms_between;
 
 /// Snapshot of resource usage of a process.
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +31,7 @@ pub struct ProcessMetrics {
     pub handle_count: u32,
     /// Total CPU time consumed (kernel + user), in whole clock ticks (~15.6 ms).
     pub cpu_time: Duration,
-    /// The same work in processor cycles, exact however little it is (see [`cycles_per_ms`]).
+    /// The same work in processor cycles, exact however little it is (see [`cpu_ms_between`]).
     pub cpu_cycles: u64,
 }
 

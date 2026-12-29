@@ -46,7 +46,7 @@ pub(crate) struct Config {
     /// Names of the filters with a program that git would run on the way in.
     filters: HashSet<String>,
     /// There are more settings, in files that are not read or not understood.
-    includes: bool,
+    unknown: bool,
     pub(crate) submodules: Option<Ignore>,
     /// By the name of the submodule.
     pub(crate) submodule: HashMap<String, Ignore>,
@@ -72,7 +72,7 @@ impl Default for Config {
             renames: true,
             algorithm: Algorithm::Myers,
             filters: HashSet::new(),
-            includes: false,
+            unknown: false,
             submodules: None,
             submodule: HashMap::new(),
             modules: HashMap::new(),
@@ -91,7 +91,7 @@ impl Config {
 
     /// There are settings that are not known, and could be any.
     pub(crate) fn miss(&mut self) {
-        self.includes = true;
+        self.unknown = true;
         self.crlf = None;
     }
 
@@ -105,7 +105,7 @@ impl Config {
 
     /// Whether git may run a program to store a file with the attribute `filter=name`.
     pub(crate) fn has_filter(&self, name: &str) -> bool {
-        self.includes || self.filters.contains(name)
+        self.unknown || self.filters.contains(name)
     }
 
     /// Whether the folder is looked at for a file that is recorded as not being there.

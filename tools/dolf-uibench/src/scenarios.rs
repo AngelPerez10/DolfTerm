@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use dolf_platform::cycles_per_ms;
+use dolf_platform::cpu_ms_between;
 
 use super::app::{App, Target, start};
 use super::flood::VK_RETURN;
@@ -44,9 +44,8 @@ pub(super) fn idle(app: &App, target: Target) -> Result<(f64, f64)> {
     thread::sleep(IDLE_WINDOW);
     let after = app.metrics()?;
     target.mark(MARK_IDLE_END)?;
-    let used = after.cpu_cycles.saturating_sub(before.cpu_cycles);
-    #[allow(clippy::cast_precision_loss)] // far below 2^52
-    let cpu_ms = used as f64 / cycles_per_ms().context("cannot read the processor's rate")?;
+    let cpu_ms = cpu_ms_between(before.cpu_cycles, after.cpu_cycles)
+        .context("cannot read the processor's rate")?;
     Ok((mib(after.private_bytes), cpu_ms))
 }
 
