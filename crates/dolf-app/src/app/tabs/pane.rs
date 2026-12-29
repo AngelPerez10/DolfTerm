@@ -6,6 +6,7 @@ use std::time::Instant;
 use dolf_render::CellMetrics;
 use dolf_session::{Session, SessionId};
 use dolf_term::{GridSize, KeyEvent, ShellReport};
+use dolf_ui::chrome::sidebar::quota::{Meters, PANE_HEIGHT, PANE_WIDTH, PaneUsage};
 use dolf_ui::{
     Composition, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerAction, PointerController, Separator,
     TerminalPane, grid_for,
@@ -108,6 +109,8 @@ pub(crate) struct Pane {
     pub(crate) id: PaneId,
     /// Where the pane lies in the client area, in pixels, from the last layout.
     pub(crate) rect: RectPx,
+    /// Outside the PTY clip. Pointer presses on it never reach the application.
+    pub(crate) usage_strip: Option<(RectPx, PaneUsage)>,
     /// The title the shell set (sanitised by `dolf-term`); empty if none. Never logged (S17).
     pub(crate) title: String,
     /// When the title last changed (or the pane opened).
@@ -155,6 +158,7 @@ impl Pane {
         Pane {
             id,
             rect: RectPx::default(),
+            usage_strip: None,
             title: String::new(),
             changed_at: Instant::now(),
             bell: false,
@@ -174,6 +178,54 @@ impl Pane {
             asked: None,
             unread: None,
         }
+    }
+
+    /// Called immediately after placement, before the grid and the PTY are resized.
+    /// Hide the strip first if a small split needs the space for its minimum grid.
+    pub(crate) fn reserve_usage(
+        &mut self,
+        meters: &Meters,
+        now: i64,
+        single: bool,
+        cell: CellMetrics,
+        dpi: u32,
+    ) {
+        self.usage_strip = None;
+        let display = match self.agent.agent() {
+            Some(i) => {
+                let Some(&(_, logo)) = dolf_ui::AGENTS.get(i) else {
+                    return;
+                };
+                if !meters.has_usage(logo, now) {
+                    return;
+                }
+                PaneUsage::Agent(logo)
+            }
+            None if single && meters.has_plan(now) => PaneUsage::Plan,
+            None => return,
+        };
+        let px = |dip: u32| {
+            i32::try_from((dip.saturating_mul(dpi).saturating_add(48)) / 96).unwrap_or(i32::MAX)
+        };
+        let h = px(PANE_HEIGHT);
+        if self.rect.w < px(u32::from(PANE_WIDTH)) || self.rect.h <= h || h <= 0 {
+            return;
+        }
+        let content = RectPx {
+            h: self.rect.h - h,
+            ..self.rect
+        };
+        let grid = grid_for(rect_size(content), cell, dolf_ui::padding_px(dpi));
+        if !grid.is_some_and(|g| g.rows >= MIN_ROWS && g.cols >= MIN_COLS) {
+            return;
+        }
+        let strip = RectPx {
+            y: content.y.saturating_add(content.h),
+            h,
+            ..self.rect
+        };
+        self.usage_strip = Some((strip, display));
+        self.rect = content;
     }
 
     /// Whether `key`, pressed `now`, is an Enter that the agent must not get (see [`Unread`]).

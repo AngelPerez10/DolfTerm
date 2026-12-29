@@ -56,9 +56,9 @@ fn golden_two_panes() {
     )]
     let (x, y) = ((MARGIN + 1.0) as u32, (MARGIN + 1.5 * m.height_px) as u32);
     let [lr, lg, lb, _] = pixel(&img, x, y);
-    assert!(lb > 100 && lr < 50 && lg < 50, "left pane background");
+    assert_eq!([lr, lg, lb], [0x4c, 0x9f, 0xfe], "left pane background");
     let [rr, rg, rb, _] = pixel(&img, pw + 1 + x, y);
-    assert!(rr > 100 && rg > 100 && rb < 50, "right pane background");
+    assert_eq!([rr, rg, rb], [0xef, 0xc8, 0x66], "right pane background");
 }
 
 #[test]

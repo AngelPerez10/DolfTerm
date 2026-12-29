@@ -4,11 +4,12 @@ use dolf_render::{Align, Canvas, RectF, TextStyle};
 
 use super::PAD;
 use super::list::{LOGO, ROW_TITLE_GAP, ROW_TITLE_X};
-use super::parts::{AGENT_STRIDE, SidebarParts};
+use super::parts::SidebarParts;
 use crate::chrome::ChromeState;
 use crate::chrome::draw::{glyph, hline};
 use crate::chrome::theme::{
-    DISABLED, GLYPH_ADD, HAIRLINE, SURFACE_2, SURFACE_3, TEXT, TEXT_SECONDARY,
+    DISABLED, GLYPH_EDIT, GLYPH_FOLDER, HAIRLINE, LABEL, MUTED_LABEL, SESSION_ACTIVE, SESSION_META,
+    SURFACE_2, TEXT,
 };
 
 /// Corner radius of the buttons, the search box and the segmented control.
@@ -21,7 +22,11 @@ pub const SEGMENT_RADIUS: f32 = 5.0;
 pub const SEGMENT_PAD: f32 = 3.0;
 
 pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
-    c.fill_round_rect(r, CONTROL_RADIUS, if hot { SURFACE_3 } else { SURFACE_2 });
+    c.fill_round_rect(
+        r,
+        CONTROL_RADIUS,
+        if hot { SESSION_ACTIVE } else { SURFACE_2 },
+    );
     glyph(
         c,
         RectF {
@@ -30,9 +35,9 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
             w: 20.0,
             h: r.h,
         },
-        GLYPH_ADD,
-        TextStyle::Glyph,
-        TEXT,
+        GLYPH_EDIT,
+        TextStyle::GlyphLarge,
+        LABEL,
     );
     let shortcut = "Ctrl+Shift+T";
     let shortcut_w = c.measure(shortcut, TextStyle::Small).ceil();
@@ -46,7 +51,7 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
         },
         shortcut,
         TextStyle::Small,
-        TEXT_SECONDARY,
+        SESSION_META,
         Align::End,
     );
     c.text(
@@ -57,7 +62,7 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
             h: r.h,
         },
         "New session",
-        TextStyle::Body,
+        TextStyle::BodySemi,
         TEXT,
         Align::Start,
     );
@@ -65,30 +70,20 @@ pub(super) fn draw_new_session(c: &mut dyn Canvas, r: RectF, hot: bool) {
 
 pub(super) fn draw_folder_button(c: &mut dyn Canvas, r: RectF) {
     c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_2);
-    c.stroke_round_rect(
-        RectF {
-            x: r.x + 11.0,
-            y: r.y + 13.0,
-            w: 16.0,
-            h: 12.0,
-        },
-        2.0,
-        1.5,
-        DISABLED,
-    );
+    glyph(c, r, GLYPH_FOLDER, TextStyle::GlyphLarge, DISABLED);
 }
 
 pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s: &ChromeState) {
     let x = sb.x + PAD;
-    hline(c, x, x + parts.list.w, parts.footer_y, HAIRLINE);
+    hline(c, sb.x, sb.x + sb.w, parts.footer_y, HAIRLINE);
+    hline(c, sb.x, sb.x + sb.w, parts.footer_y + 42.0, HAIRLINE);
     for (k, &id) in s.sidebar.agents.iter().enumerate() {
-        #[allow(clippy::cast_precision_loss)]
-        let cx = x + 4.0 + 15.0 + k as f32 * AGENT_STRIDE;
+        let (cx, cy) = super::quota::center(parts, k);
         c.logo(
             id,
             RectF {
                 x: cx - LOGO / 2.0,
-                y: parts.footer_y + 25.0 - LOGO / 2.0,
+                y: cy - LOGO / 2.0,
                 w: LOGO,
                 h: LOGO,
             },
@@ -97,36 +92,37 @@ pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s
     let y = parts.archived_y;
     c.stroke_round_rect(
         RectF {
-            x: x + 6.0,
-            y: y - 7.0,
+            x: x + 12.5,
+            y: y - 6.5,
             w: 15.0,
-            h: 5.0,
+            h: 4.0,
         },
         1.0,
-        1.5,
+        1.0,
         DISABLED,
     );
     c.stroke_round_rect(
         RectF {
-            x: x + 8.0,
-            y: y - 2.0,
-            w: 11.0,
+            x: x + 14.0,
+            y: y - 2.5,
+            w: 12.0,
             h: 9.0,
         },
         1.0,
-        1.5,
+        1.0,
         DISABLED,
     );
+    hline(c, x + 18.0, x + 22.0, y + 0.5, DISABLED);
     c.text(
         RectF {
-            x: x + 32.0,
+            x: x + ROW_TITLE_X,
             y: y - 10.0,
-            w: (parts.list.w - 32.0 - 6.0).max(0.0),
+            w: (parts.list.w - ROW_TITLE_X - 6.0).max(0.0),
             h: 20.0,
         },
         "Archived",
-        TextStyle::Body,
-        DISABLED,
+        TextStyle::Small,
+        MUTED_LABEL,
         Align::Start,
     );
 }

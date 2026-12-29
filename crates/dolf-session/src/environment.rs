@@ -47,8 +47,8 @@ fn of_the_user(system: &dyn SystemView) -> Vec<Change> {
     };
     let of_the_launcher = system
         .env_var("TERM")
-        .is_some_and(|term| term == NO_TERMINAL)
-        && saved("TERM").is_none_or(|term| term != NO_TERMINAL);
+        .is_some_and(|term| term.eq_ignore_ascii_case(NO_TERMINAL))
+        && saved("TERM").is_none_or(|term| !term.eq_ignore_ascii_case(NO_TERMINAL));
     if !of_the_launcher {
         return Vec::new();
     }
@@ -143,6 +143,37 @@ mod tests {
             assert_eq!(change(&computer, name), Some(None), "{name}");
         }
         assert_eq!(names(&computer).len(), OWN.len() + 5);
+    }
+
+    #[test]
+    fn a_graphical_terminal_does_not_inherit_the_launchers_dumb_display() {
+        for opened in [
+            &[][..],
+            &[("TERM", "")],
+            &[("TERM", "dumb")],
+            &[("TERM", "DUMB")],
+            &[("TERM", "xterm-direct")],
+        ] {
+            let computer = Computer {
+                opened,
+                ..Computer::default()
+            };
+            let launcher = matches!(opened, [("TERM", "dumb" | "DUMB")]);
+            let expected = launcher.then_some(None);
+            assert_eq!(
+                change(&computer, "COLORTERM"),
+                Some(Some("truecolor".into()))
+            );
+            assert_eq!(change(&computer, "TERM"), expected);
+            assert_eq!(change(&computer, "NO_COLOR"), expected);
+            assert_eq!(change(&computer, "FORCE_COLOR"), None);
+        }
+        let explicit = Computer {
+            opened: AGENT,
+            user: &[("TERM", "DUMB"), ("NO_COLOR", "1")],
+            ..Computer::default()
+        };
+        assert_eq!(names(&explicit), OWN);
     }
 
     #[test]

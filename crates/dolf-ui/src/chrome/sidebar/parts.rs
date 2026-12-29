@@ -22,7 +22,7 @@ pub const BUTTON_GAP: f32 = 8.0;
 pub const FIELD_H: f32 = 36.0;
 
 /// Vertical gap between the controls above the list.
-pub const CONTROL_GAP: f32 = 10.0;
+pub const CONTROL_GAP: f32 = 8.0;
 
 /// Distance from the bottom of the sidebar to the footer hairline.
 pub const FOOTER_H: f32 = 84.0;
@@ -64,7 +64,7 @@ impl SidebarParts {
         let new_w = (w - folder_w - BUTTON_GAP).max(0.0);
         let search_y = y + BUTTON_H + CONTROL_GAP;
         let segments_y = search_y + FIELD_H + CONTROL_GAP;
-        let list_y = segments_y + FIELD_H + CONTROL_GAP + 2.0;
+        let list_y = segments_y + FIELD_H + CONTROL_GAP + 6.0;
         let footer_y = sb.y + sb.h - FOOTER_H;
         SidebarParts {
             new_session: RectF {

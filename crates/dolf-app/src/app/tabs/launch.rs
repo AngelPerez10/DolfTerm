@@ -117,6 +117,11 @@ impl Terminal {
         let cwd = views::acceptable_folder(&view.folder).then(|| view.folder.clone());
         let with_agent = agent.is_some();
         if with_agent && let Some(pane) = self.tabs.pane_mut(id, pane) {
+            if let Some(start) = &agent
+                && !start.prompt.trim().is_empty()
+            {
+                pane.agent.launched_prompt(start.agent);
+            }
             pane.asked = Some(Box::new(view));
             pane.unread = Some(Unread::new(Instant::now()));
         }
@@ -127,7 +132,11 @@ impl Terminal {
             self.session_config.clone(),
             pane,
             grid,
-            Start { cwd, agent },
+            Start {
+                cwd,
+                agent,
+                supply_status: self.usage.supply_status(),
+            },
         );
         if let Err(err) = started {
             warn!(error = %err, "terminal not opened");

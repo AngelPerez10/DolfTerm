@@ -46,9 +46,9 @@ const CURSOR_COLOR: Rgb = Rgb {
 
 /// Background of a selected cell; its text keeps its own colour.
 pub const SELECTION_BG: Rgb = Rgb {
-    r: 0x26,
-    g: 0x4f,
-    b: 0x78,
+    r: 0x28,
+    g: 0x28,
+    b: 0x2a,
 };
 
 /// Background the target is cleared to.

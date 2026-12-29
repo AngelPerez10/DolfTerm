@@ -4,7 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use dolf_render::RectF;
+use dolf_render::{LogoId, RectF};
+use dolf_ui::chrome::sidebar::quota::meter_at;
 use dolf_ui::{
     ChromeHit, ChromeNow, OnEnter, START, SearchHit, StatusFilter, chrome_name, search_name,
 };
@@ -20,6 +21,7 @@ const DELAY: Duration = Duration::from_millis(500);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TipTarget {
     Chrome(ChromeHit),
+    Meter(LogoId),
     /// A button of the search bar.
     Search(SearchHit),
     /// The button of New session that starts the agent.
@@ -94,6 +96,13 @@ impl Tooltip {
         true
     }
 
+    pub(super) fn meter(&self) -> Option<LogoId> {
+        match self.shown() {
+            Some(TipTarget::Meter(logo)) => Some(logo),
+            _ => None,
+        }
+    }
+
     fn shown(&self) -> Option<TipTarget> {
         self.target.filter(|_| self.shown)
     }
@@ -123,7 +132,9 @@ fn has_tooltip(hit: ChromeHit) -> bool {
 impl Terminal {
     /// The pointer moved to `at`, over `target`; only a focused window shows tooltips.
     pub(super) fn tooltip_move(&mut self, target: Option<TipTarget>, at: (i32, i32)) {
-        let target = target.filter(|t| self.focused && self.tip_of(*t).is_some());
+        let target = target.filter(|t| {
+            self.focused && (matches!(t, TipTarget::Meter(_)) || self.tip_of(*t).is_some())
+        });
         self.needs_frame |= self.tooltip.on_move(target, at, Instant::now());
     }
 
@@ -153,9 +164,22 @@ impl Terminal {
         self.tabs.active().is_none_or(|t| t.panes().len() <= 1)
     }
 
+    pub(super) fn meter_target(&self, x: i32, y: i32) -> Option<TipTarget> {
+        if !self.chrome.is_free() || !self.chrome.sidebar_open {
+            return None;
+        }
+        meter_at(
+            self.chrome.layout(),
+            &self.chrome.meter_logos,
+            self.chrome.to_dip(x, y),
+        )
+        .map(TipTarget::Meter)
+    }
+
     /// The tooltip of `target`, if it has one and is on the screen.
     fn tip_of(&self, target: TipTarget) -> Option<Tip> {
         let (anchor, (name, detail)) = match target {
+            TipTarget::Meter(_) => return None,
             TipTarget::Chrome(hit) => {
                 let now = ChromeNow {
                     sidebar_open: self.chrome.sidebar_open,
@@ -191,6 +215,28 @@ mod tests {
 
     const PLUS: Option<TipTarget> = Some(TipTarget::Chrome(ChromeHit::NewTab));
     const USAGE: Option<TipTarget> = Some(TipTarget::Chrome(ChromeHit::Usage));
+
+    #[test]
+    fn usage_popover_changes_agent_and_closes_without_an_idle_deadline() {
+        let mut t = Tooltip::default();
+        let now = Instant::now();
+        t.on_move(Some(TipTarget::Meter(LogoId::Claude)), (30, 250), now);
+        assert_eq!(t.meter(), None);
+        assert!(t.on_clock(now + DELAY));
+        assert_eq!(t.meter(), Some(LogoId::Claude));
+        assert_eq!(t.due(), None);
+        assert!(t.on_move(
+            Some(TipTarget::Meter(LogoId::OpenAi)),
+            (63, 250),
+            now + DELAY
+        ));
+        assert_eq!(t.meter(), None);
+        assert!(t.on_clock(now + DELAY * 2));
+        assert_eq!(t.meter(), Some(LogoId::OpenAi));
+        assert!(t.leave(false));
+        assert_eq!(t.meter(), None);
+        assert_eq!(t.due(), None);
+    }
 
     #[test]
     fn it_shows_once_after_the_pointer_rests() {

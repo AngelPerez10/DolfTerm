@@ -5,8 +5,8 @@ use dolf_render::{Color, LogoId, RectF, TextStyle};
 use super::{NARROW, WIDE, assert_all_inside, centre, draw_checked, record, state, text_color};
 use crate::chrome::recorder::Op;
 use crate::chrome::theme::{
-    HEAT, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, ROW_HOVER, TEXT,
-    TEXT_SECONDARY, TOOLTIP_BG,
+    HEAT, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, SESSION_ACTIVE,
+    TEXT, TEXT_SECONDARY, TOOLTIP_BG,
 };
 use crate::views::usage::{
     Provider, Range, UsageData, UsageHit, UsageLayout, UsageLine, UsageRecord, fixture, summarize,
@@ -61,7 +61,7 @@ fn selected_agent_is_highlighted_and_others_dimmed() {
         .find(|(a, _)| *a == 1)
         .map(|(_, r)| *r)
         .unwrap();
-    assert!(c.fills().any(|(r, col)| r == row && col == ROW_HOVER));
+    assert!(c.fills().any(|(r, col)| r == row && col == SESSION_ACTIVE));
     assert_eq!(text_color(&c, &d.agents[1].0), Some(TEXT));
     for (i, (name, _)) in d.agents.iter().enumerate() {
         if i != 1 {
@@ -133,7 +133,7 @@ fn selected_agent_without_usage_keeps_its_row() {
     let l = UsageLayout::compute(WIDE, &s, &st);
     let row = l.agent_rows.iter().find(|(a, _)| *a == idle).unwrap().1;
     let c = draw_checked(&l, &s, &d, &st);
-    assert!(c.fills().any(|(r, col)| r == row && col == ROW_HOVER));
+    assert!(c.fills().any(|(r, col)| r == row && col == SESSION_ACTIVE));
     assert_eq!(text_color(&c, "idle"), Some(TEXT));
     // An index outside the data gets no row.
     st.agent = Some(99);
@@ -193,4 +193,28 @@ fn a_narrow_list_gives_up_its_output_and_keeps_the_cost() {
     // Only the axis of TOKENS BY DAY still says it.
     assert_eq!(c.texts_of("output").count(), 1);
     assert_eq!(record(WIDE, &s, &d, &st).texts_of("output").count(), 3);
+}
+
+#[test]
+fn token_bars_retain_the_visible_part_at_both_edges() {
+    use crate::chrome::theme::{INPUT_BAR, OUTPUT_BAR};
+    let data = fixture();
+    let mut st = state(Range::Days7);
+    let sum = view_summary(&data, &st);
+    let layout = UsageLayout::compute(WIDE, &sum, &st);
+    let body = layout.tokens.body;
+    let baseline = body.y + crate::views::usage::layout::TOKENS_IN_H;
+    // Only a strip across the zero line is in view.
+    let pane = RectF { h: 41.0, ..WIDE };
+    st.scroll = baseline - pane.y - 20.0;
+    let c = record(pane, &sum, &data, &st);
+    assert_all_inside(&c, pane);
+    for (color, top) in [(INPUT_BAR, pane.y), (OUTPUT_BAR, pane.y + 21.0)] {
+        assert!(
+            c.fills().any(|(r, col)| col == color
+                && (r.y - top).abs() < 0.01
+                && (r.h - 20.0).abs() < 0.01)
+        );
+    }
+    assert!(!c.has_text("input") && !c.has_text("output"));
 }

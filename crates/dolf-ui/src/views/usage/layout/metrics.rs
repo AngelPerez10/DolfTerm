@@ -9,12 +9,12 @@ pub(super) const BOTTOM: f32 = 32.0;
 /// Vertical space between blocks.
 pub(super) const SECTION_GAP: f32 = 26.0;
 /// Space between KPI cards.
-pub(super) const CARD_GAP: f32 = 16.0;
+pub(super) const CARD_GAP: f32 = 12.0;
 /// Space between the two columns of the middle and bottom rows.
 pub(super) const COLUMN_GAP: f32 = 36.0;
 pub(in crate::views::usage) const KPI_H: f32 = 140.0;
-pub(in crate::views::usage) const MODEL_ROW_H: f32 = 26.0;
-pub(in crate::views::usage) const AGENT_ROW_H: f32 = 28.0;
+pub(in crate::views::usage) const MODEL_ROW_H: f32 = 32.0;
+pub(in crate::views::usage) const AGENT_ROW_H: f32 = 32.0;
 /// Most model rows; the rest go into the "N more" row.
 pub(in crate::views::usage) const MAX_MODEL_ROWS: usize = 6;
 /// From this pane width the KPIs go in one row.
@@ -48,7 +48,7 @@ pub(in crate::views::usage) const PROVIDER_LEGEND_Y: f32 = 14.0;
 pub(in crate::views::usage) const MODEL_COLUMNS_Y: f32 = 40.0;
 pub(super) const MODEL_ROWS_Y: f32 = 62.0;
 /// PLAN LIMITS: one row per window.
-pub(in crate::views::usage) const LIMIT_ROW_H: f32 = 26.0;
+pub(in crate::views::usage) const LIMIT_ROW_H: f32 = 30.0;
 /// AGENTS: column titles, then the rows and the hint below them.
 pub(super) const AGENT_ROWS_Y: f32 = 20.0;
 pub(super) const AGENT_NOTE_GAP: f32 = 8.0;

@@ -289,3 +289,133 @@ fn usage_range_click_and_wheel_change_the_view() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit().is_some());
 }
+
+/// A plain shell, with no agent installed or running, still exposes the plan meters.
+#[cfg(debug_assertions)]
+#[test]
+fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
+    const REST_ON_CLAUDE: u32 = 16;
+    const REST_ON_CODEX: u32 = 17;
+    const LEAVE_LOGOS: u32 = 18;
+    let mut app = Dolfterm::launch_with_test_host_and(None, &["--dev-usage-fixture"]);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let parts = app.chrome(hwnd, 1, true).sidebar_parts.unwrap();
+    let chart = RectF {
+        x: 12.0,
+        y: parts.footer_y - 150.0,
+        w: 240.0,
+        h: 142.0,
+    };
+    let settle = || {
+        app.wait_stable_capture(hwnd, Duration::from_millis(750), Duration::from_secs(7))
+            .expect("footer did not settle")
+    };
+    // The blank frame between two different hover targets can be stable while
+    // the deadline is pending. Wait for the requested chart, then assert that
+    // it remains visible and differs from the previous agent.
+    let wait_for_chart = |previous: &ui_probe::Capture| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(7);
+        loop {
+            let shot = ui_probe::capture_client(hwnd, app.pid).unwrap();
+            if (shot.width, shot.height) == (previous.width, previous.height)
+                && changed_inside(hwnd, previous, &shot, chart)
+                && output_bar_blocks(hwnd, &shot, chart) > 0
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no new chart appeared"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        settle()
+    };
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    let before = settle();
+    assert_eq!(output_bar_blocks(hwnd, &before, chart), 0);
+    // Each provider has a progress bar in the account strip even in an empty shell.
+    let terminal = app.chrome(hwnd, 1, true).terminal;
+    let scale = common::scale(hwnd);
+    let y = common::px((terminal.y + terminal.h - 17.0) * scale);
+    assert!(terminal.w >= 420.0);
+    for offset in [0.0, terminal.w / 2.0] {
+        let start = common::px((terminal.x + offset) * scale);
+        let end = common::px((terminal.x + offset + terminal.w / 2.0) * scale);
+        let green = (start..end)
+            .filter(|&x| near_color(pixel(&before, (x, y)), dolf_ui::chrome::theme::DONE_GREEN.0));
+        assert!(green.count() > 20, "missing plan strip at {offset}");
+    }
+    app.tab_command(hwnd, REST_ON_CLAUDE);
+    let claude = wait_for_chart(&before);
+    assert!(
+        output_bar_blocks(hwnd, &claude, chart) > 0,
+        "Claude chart missing"
+    );
+    app.tab_command(hwnd, REST_ON_CODEX);
+    let codex = wait_for_chart(&claude);
+    assert!(
+        output_bar_blocks(hwnd, &codex, chart) > 0,
+        "Codex chart missing"
+    );
+    assert_eq!((claude.width, claude.height), (codex.width, codex.height));
+    assert!(changed_inside(hwnd, &claude, &codex, chart));
+    app.tab_command(hwnd, LEAVE_LOGOS);
+    let gone = settle();
+    assert_eq!(output_bar_blocks(hwnd, &gone, chart), 0);
+    assert_eq!(common::tab_title(&ui_probe::window_text(hwnd)), "DOLFREADY");
+    assert!(!app.host_dir().join("usage.json").exists());
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit().is_some());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn status_line_receives_json_without_opening_a_window_or_logging_the_payload() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let host = tempfile::tempdir().unwrap();
+    let mut helper = Command::new(common::exe())
+        .args(["--claude-status-line", "--test-host-dir"])
+        .arg(host.path())
+        .env("TERM_PROGRAM", "DolfTerm")
+        .env("DOLFTERM_SESSION", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let now = i64::try_from(now).unwrap();
+    let data = serde_json::json!({
+        "workspace":{"current_dir":"do not record this"},
+        "rate_limits":{"five_hour":{"used_percentage":33.4,"resets_at":now+1800}}
+    });
+    helper
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(data.to_string().as_bytes())
+        .unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while helper.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= end {
+            let _ = helper.kill();
+            let _ = helper.wait();
+            panic!("status helper did not finish");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let result = helper.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, [] as [u8; 0]);
+    assert_eq!(result.stderr, [] as [u8; 0]);
+    let limits = dolf_usage::claude_status::limits(host.path(), now);
+    assert_eq!(limits.len(), 1);
+    assert_eq!(limits[0].used_permille, 334);
+    assert_eq!(std::fs::read_dir(host.path()).unwrap().count(), 1);
+}

@@ -57,8 +57,10 @@ pub(crate) struct Chrome {
     caption_pressed: Option<CaptionButton>,
     /// Buttons the terminal owns.
     terminal: Held,
-    /// The agents found on `PATH` (the sidebar footer and New session).
+    /// Only installed agents are offered in New session.
     pub(crate) agents: FoundAgents,
+    /// The footer also shows supported plan meters with no active process.
+    pub(crate) meter_logos: Vec<dolf_render::LogoId>,
 }
 
 impl Chrome {
@@ -75,6 +77,7 @@ impl Chrome {
             caption_pressed: None,
             terminal: Held::default(),
             agents: FoundAgents::default(),
+            meter_logos: Vec::new(),
         }
     }
 

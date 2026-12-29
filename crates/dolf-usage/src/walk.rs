@@ -63,7 +63,7 @@ impl Roots {
     }
 }
 
-fn is_local(p: &Path) -> bool {
+pub(crate) fn is_local(p: &Path) -> bool {
     p.is_absolute()
         && matches!(
             p.components().next(),
@@ -264,7 +264,7 @@ fn is_jsonl(name: &OsStr) -> bool {
 }
 
 /// Whether the content is on this computer, and not only in the cloud (`OneDrive` and others).
-fn is_here(meta: &Metadata) -> bool {
+pub(crate) fn is_here(meta: &Metadata) -> bool {
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;

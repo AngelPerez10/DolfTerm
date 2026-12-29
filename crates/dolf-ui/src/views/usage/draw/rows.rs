@@ -4,7 +4,7 @@ use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use super::clip::Clip;
 use super::rect;
-use crate::chrome::theme::TEXT_SECONDARY;
+use crate::chrome::theme::{LABEL, SURFACE_3, TEXT_SECONDARY};
 use crate::views::usage::layout::visible;
 use crate::views::usage::texts::DASH;
 
@@ -77,7 +77,7 @@ pub(super) fn draw_columns_head(c: &mut Clip<'_>, row: RectF, cols: &Cols, last:
         .iter()
         .zip(["input", "output", "est. cost", last])
     {
-        c.text(*r, s, TextStyle::Small, TEXT_SECONDARY, Align::End);
+        c.text(*r, s, TextStyle::Small, LABEL, Align::End);
     }
 }
 
@@ -143,6 +143,10 @@ pub(super) fn draw_name(
 
 /// A bar of `fraction` of `area`, 6 DIP tall and centred.
 pub(super) fn draw_bar(c: &mut Clip<'_>, area: RectF, fraction: f32, color: Color) {
+    if area.w > 0.0 {
+        let track = rect(area.x, area.y + area.h / 2.0 - 3.0, area.w, 6.0);
+        c.fill_round_rect(track, 3.0, SURFACE_3);
+    }
     let w = area.w * fraction;
     if w >= 1.0 {
         c.fill_round_rect(

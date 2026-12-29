@@ -265,9 +265,9 @@ mod tests {
     fn named_dim_colours_are_the_dimmed_base_colours() {
         let colors = Colors::default();
         let red = Rgb {
-            r: 0xcd,
-            g: 0,
-            b: 0,
+            r: 0xf8,
+            g: 0x71,
+            b: 0x71,
         };
         assert_eq!(
             resolve_color(&colors, Color::Named(NamedColor::DimRed)),
@@ -275,7 +275,12 @@ mod tests {
         );
         assert_eq!(
             resolve_color(&colors, Color::Named(NamedColor::DimBlack)),
-            Rgb::default()
+            Rgb {
+                r: 0x92,
+                g: 0x92,
+                b: 0x95
+            }
+            .dimmed()
         );
         let white = Rgb {
             r: 0xe5,

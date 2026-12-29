@@ -1,5 +1,5 @@
 //! Drawing of Agent usage onto a `Canvas`. Nothing is drawn outside the pane: an element that
-//! crosses its edge is skipped whole, and every call goes through [`Clip`] as a last guard.
+//! crosses its edge is clipped for fills or skipped for text and controls by [`Clip`].
 
 mod agents;
 mod clip;
@@ -16,7 +16,7 @@ use dolf_render::{Align, Canvas, RectF, TextStyle};
 
 use super::layout::{UsageHit, UsageLayout, UsageViewState, visible};
 use super::model::{UsageData, UsageSummary};
-use crate::chrome::theme::{SEARCH_BORDER, TEXT_SECONDARY};
+use crate::chrome::theme::{CHIP_BORDER, LABEL, TEXT_SECONDARY};
 use agents::draw_agents;
 use clip::Clip;
 use header::{draw_empty_note, draw_header};
@@ -80,10 +80,13 @@ pub(super) fn draw_all(
     if st.empty {
         draw_empty_note(c, lay, &st.source);
     }
-    draw_kpis(c, lay, sum, st.empty);
+    // A plan window can be cached before any local token history exists.
+    // No history is different from an observed zero in a selected range.
+    let no_history = st.empty || (data.records.is_empty() && !data.limits.is_empty());
+    draw_kpis(c, lay, sum, no_history);
     draw_limits(c, lay, data);
-    draw_tokens(c, lay.tokens, sum, st.empty);
-    draw_heat(c, lay.heat, sum, st.empty);
+    draw_tokens(c, lay.tokens, sum, no_history);
+    draw_heat(c, lay.heat, sum, no_history);
     draw_models(c, lay, sum, data, st);
     draw_agents(c, lay, sum, data, st);
     if !st.empty {
@@ -102,7 +105,7 @@ fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
         rect(r.x, r.y, lw, r.h),
         label,
         TextStyle::Label,
-        TEXT_SECONDARY,
+        LABEL,
         Align::Start,
     );
     let sw = c
@@ -121,6 +124,6 @@ fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
     let to = r.x + r.w - if sw > 0.0 { sw + 12.0 } else { 0.0 };
     if to > from {
         let y = r.y + r.h / 2.0;
-        c.line((from, y), (to, y), 1.0, SEARCH_BORDER);
+        c.line((from, y), (to, y), 1.0, CHIP_BORDER);
     }
 }

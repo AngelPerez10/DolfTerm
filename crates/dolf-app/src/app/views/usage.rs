@@ -56,7 +56,7 @@ pub(crate) fn usage_action(hit: UsageHit) -> Option<UsageAction> {
 }
 
 impl UsageState {
-    /// The view of `data` over the last 7 days, unfiltered; with no records, the empty state.
+    /// The unfiltered week. A plan window can outlive every recorded turn.
     pub(crate) fn new(data: UsageData, source: UsageSource) -> UsageState {
         let view = UsageViewState {
             range: Range::Days7,
@@ -64,7 +64,7 @@ impl UsageState {
             hover: None,
             pressed: None,
             scroll: 0.0,
-            empty: data.records.is_empty(),
+            empty: data.records.is_empty() && data.limits.is_empty(),
             source,
         };
         UsageState {
@@ -82,7 +82,7 @@ impl UsageState {
             return;
         }
         self.view.source = source;
-        self.view.empty = data.records.is_empty();
+        self.view.empty = data.records.is_empty() && data.limits.is_empty();
         self.data = data;
         // They are indexes into the old data.
         self.forget_pointer();

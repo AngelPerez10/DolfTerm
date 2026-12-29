@@ -7,9 +7,9 @@ use super::{center, draw, near, row_rect, state};
 use crate::chrome::ChromeState;
 use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::sidebar::*;
-use crate::chrome::theme::TEXT;
 use crate::chrome::theme::TEXT_SECONDARY;
-use crate::chrome::theme::{DISABLED, TAB_ACTIVE};
+use crate::chrome::theme::{DISABLED, SESSION_ACTIVE};
+use crate::chrome::theme::{TEXT, WORKING_TEXT};
 
 /// Green of the `Done` dot and subtitle (#4ADE80).
 const GREEN: Color = Color(0x004a_de80);
@@ -92,11 +92,18 @@ fn working_row_has_subtitle_and_spinner() {
     let (l, c) = draw(&s);
     let rect = row_rect(&l, &s, 0).expect("row");
     let (sub, col, style) = text_of(&c, rect, "Working");
-    assert_eq!((col, style), (TEXT_SECONDARY, TextStyle::Small));
-    assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
+    assert_eq!((col, style), (WORKING_TEXT, TextStyle::Small));
+    assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 23.0) && near(sub.h, 16.0));
     let (title, _, _) = text_of(&c, rect, "Claude Code");
-    assert!(near(title.x, sub.x) && near(title.y, rect.y + 6.0) && near(title.h, 18.0));
-    let zone = overlay_rect(rect);
+    assert!(near(title.x, sub.x) && near(title.y, rect.y + 4.0) && near(title.h, 18.0));
+    let (age, _, _) = text_of(&c, rect, "now");
+    assert!(near(center(title).1, center(age).1));
+    assert!(c.ops.iter().any(|op| matches!(op, Op::Logo { id: LogoId::Claude, r } if inside(*r, rect) && near(center(*r).1,center(title).1))));
+    let zone = overlay_rect(RectF {
+        y: rect.y + 4.0,
+        h: 18.0,
+        ..rect
+    });
     let dots: Vec<(RectF, Color)> = c.fills().filter(|(r, _)| inside(*r, zone)).collect();
     assert_eq!(dots.len(), 8, "{dots:?}");
     for (k, (r, col)) in dots.iter().enumerate() {
@@ -114,7 +121,7 @@ fn working_row_has_subtitle_and_spinner() {
     let centre = center(zone);
     let disc = c.ops.iter().position(|op| {
         matches!(*op,
-        Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 10.0) && near(r.h, 10.0)
+        Op::FillRoundRect { r, c, .. } if c == SESSION_ACTIVE && near(r.w, 10.0) && near(r.h, 10.0)
             && near(center(r).0, centre.0) && near(center(r).1, centre.1))
     });
     let first_dot = c.ops.iter().position(|op| {
@@ -132,7 +139,12 @@ fn working_phase_wraps_around() {
         "Claude Code",
     );
     let (l, c) = draw(&s);
-    let zone = overlay_rect(row_rect(&l, &s, 0).expect("row"));
+    let row = row_rect(&l, &s, 0).expect("row");
+    let zone = overlay_rect(RectF {
+        y: row.y + 4.0,
+        h: 18.0,
+        ..row
+    });
     let cols: Vec<Color> = c
         .fills()
         .filter(|(r, _)| inside(*r, zone))
@@ -149,7 +161,7 @@ fn done_row_is_green() {
     let rect = row_rect(&l, &s, 0).expect("row");
     let (sub, col, style) = text_of(&c, rect, "Done");
     assert_eq!((col, style), (GREEN, TextStyle::Small));
-    assert!(near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
+    assert!(near(sub.y, rect.y + 23.0) && near(sub.h, 16.0));
     let (dot_at, dot, radius) = c
         .ops
         .iter()
@@ -160,11 +172,18 @@ fn done_row_is_green() {
         })
         .expect("green dot");
     assert!(near(dot.w, 7.0) && near(dot.h, 7.0) && near(radius, 3.5));
-    assert!(inside(dot, overlay_rect(rect)));
+    assert!(inside(
+        dot,
+        overlay_rect(RectF {
+            y: rect.y + 4.0,
+            h: 18.0,
+            ..rect
+        })
+    ));
     // Under it, a 1 DIP ring in the row's fill (the row is active), drawn before the dot.
     let ring_at = c.ops.iter().position(|op| {
         matches!(*op,
-        Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 9.0)
+        Op::FillRoundRect { r, c, .. } if c == SESSION_ACTIVE && near(r.w, 9.0)
             && near(r.x, dot.x - 1.0) && near(r.y, dot.y - 1.0))
     });
     assert!(
@@ -238,4 +257,39 @@ fn agent_row_title_drops_the_symbol_but_terminal_row_keeps_it() {
     let (l, c) = draw(&s);
     let rect = row_rect(&l, &s, 0).expect("row");
     assert_eq!(row_texts(&c, rect, "\u{2733} Claude Code").len(), 1);
+}
+
+#[test]
+fn the_footer_ring_tracks_usage_only_and_fits_above_the_archive_row() {
+    use crate::views::usage::{UsageSource, fixture};
+    let mut s = status_state(LogoId::Claude, RowStatus::Working { phase: 0 }, "trial");
+    s.sidebar.agents = vec![LogoId::Claude];
+    let (layout, mut canvas) = draw(&s);
+    let top = layout.sidebar_parts.unwrap().footer_y;
+    let rings = |c: &RecordingCanvas| {
+        c.ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::StrokeRoundRect { r, c, .. } if *c == GREEN && r.y >= top => Some(*r),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rings(&canvas), [] as [RectF; 0]);
+    let mut data = fixture();
+    data.limits[0].used_permille = 1000;
+    let meters = quota::Meters::new(&data, UsageSource::Read("14:05".into()), |_, _| Some(50));
+    quota::draw_meters(&mut canvas, &layout, &s.sidebar.agents, &meters, None, 1);
+    let marks = rings(&canvas);
+    assert_eq!(marks.len(), 1);
+    assert!(
+        near(marks[0].w, 25.0) && near(marks[0].h, 25.0) && marks[0].y + marks[0].h < top + 42.0
+    );
+    s.sidebar.rows[0].status = RowStatus::Done;
+    let (_, mut idle) = draw(&s);
+    quota::draw_meters(&mut idle, &layout, &s.sidebar.agents, &meters, None, 1);
+    assert_eq!(rings(&idle), marks);
+    let (_, mut expired) = draw(&s);
+    quota::draw_meters(&mut expired, &layout, &s.sidebar.agents, &meters, None, 50);
+    assert_eq!(rings(&expired), [] as [RectF; 0]);
 }

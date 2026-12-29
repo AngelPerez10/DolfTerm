@@ -106,7 +106,7 @@ impl Terminal {
     /// `Terminal::dump_rows`), 6 = `SplitRight`, 7 = `SplitDown`, 8 to 11 = `FocusPane` left,
     /// right, up and down, 12 = `Find`, 13 and 14 = the text fields' (debug builds only,
     /// `Terminal::on_field_test_command`), 15 = write what is known of the project (debug builds
-    /// only, `Terminal::dump_project`); anything else is ignored.
+    /// only, `Terminal::dump_project`), 16 to 18 = rest on either footer logo or leave the row.
     pub(super) fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -135,6 +135,8 @@ impl Terminal {
             }
             #[cfg(debug_assertions)]
             13 | 14 => return self.on_field_test_command(code),
+            #[cfg(debug_assertions)]
+            16..=18 => return self.rest_on_footer(window, code),
             _ => {
                 debug!(code, "unknown test command ignored");
                 return Control::Idle;

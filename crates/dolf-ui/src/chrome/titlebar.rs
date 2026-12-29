@@ -5,15 +5,15 @@
 use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 use dolf_window::CaptionButton;
 
-use super::draw::{centered_square, glyph, hline, vline};
+use super::draw::{centered_square, glyph, hline, shell_caption, vline};
 use super::layout::close_shown;
 use super::theme::{
-    ACCENT, AFTER_TOGGLE_X, BELL_DOT, BG, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER,
+    ACCENT, AFTER_TOGGLE_X, BELL_DOT, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER,
     CLOSE_HOVER, DISABLED, GLYPH_ADD, GLYPH_CHART, GLYPH_CLOSE, GLYPH_GLOBE, GLYPH_MAXIMIZE,
     GLYPH_MINIMIZE, GLYPH_PULSE, GLYPH_RESTORE, GLYPH_SIDEBAR, HAIRLINE, ICON, ICON_RADIUS, LABEL,
-    PLUS_HOVER, RIGHT_GAP, SIDEBAR_W, SURFACE_2, SURFACE_3, TAB_ACTIVE, TAB_CLOSE_RADIUS,
-    TAB_HOVER, TAB_LOGO, TAB_LOGO_X, TAB_TITLE_X, TEXT, TITLE_BAR_H, USAGE_ACTIVE_BG,
-    USAGE_ACTIVE_GLYPH,
+    PLUS_HOVER, RIGHT_GAP, SIDEBAR_W, SURFACE_1, SURFACE_2, SURFACE_3, TAB_ACTIVE,
+    TAB_CLOSE_RADIUS, TAB_HOVER, TAB_LOGO, TAB_LOGO_X, TAB_TITLE_X, TEXT, TITLE_BAR_H,
+    USAGE_ACTIVE_BG, USAGE_ACTIVE_GLYPH,
 };
 use super::{ChromeHit, ChromeLayout, ChromeState, TabKind};
 
@@ -35,7 +35,7 @@ pub fn tab_label<'a>(title: &'a str, fallback: &'a str) -> &'a str {
 /// yet. A caption button shows its hover fill (and a brighter glyph) while it
 /// is under the pointer; pressing does not change its look.
 pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
-    c.fill_rect(l.title_bar, BG);
+    c.fill_rect(l.title_bar, SURFACE_1);
 
     if s.hover == Some(ChromeHit::SidebarToggle) {
         c.fill_round_rect(l.sidebar_toggle, ICON_RADIUS, SURFACE_2);
@@ -68,7 +68,7 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
             SURFACE_2,
         );
     }
-    glyph(c, l.new_tab, GLYPH_ADD, TextStyle::Glyph, ICON);
+    glyph(c, l.new_tab, GLYPH_ADD, TextStyle::GlyphLarge, ICON);
 
     let usage = l.right_icons[0];
     let (fill, fg) = if s.usage_active {
@@ -82,6 +82,12 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
         c.fill_round_rect(usage, ICON_RADIUS, fill);
     }
     glyph(c, usage, GLYPH_CHART, TextStyle::GlyphLarge, fg);
+    // Separate the two unavailable tools from the live usage view.
+    let gap = l.right_icons[1].x - (usage.x + usage.w);
+    if gap >= 2.0 {
+        let x = usage.x + usage.w + (gap - 1.0) / 2.0;
+        vline(c, x, usage.y + 8.0, usage.y + usage.h - 8.0, SURFACE_3);
+    }
     for (r, g) in l.right_icons[1..].iter().zip([GLYPH_PULSE, GLYPH_GLOBE]) {
         glyph(c, *r, g, TextStyle::GlyphLarge, DISABLED);
     }
@@ -112,6 +118,8 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
     };
     if active {
         c.fill_rect(fill, TAB_ACTIVE);
+        let y = rect.y + rect.h - 2.0;
+        c.line((rect.x + 1.0, y), (rect.x + rect.w - 1.0, y), 2.0, TEXT);
     } else if hovered {
         c.fill_rect(fill, TAB_HOVER);
     }
@@ -124,9 +132,27 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
         h: TAB_LOGO,
     };
     match view.kind {
-        TabKind::Terminal => c.logo(view.logo, icon),
-        TabKind::NewSession => glyph(c, icon, GLYPH_ADD, TextStyle::Glyph, fg),
-        TabKind::Usage => glyph(c, icon, GLYPH_CHART, TextStyle::Glyph, fg),
+        TabKind::Terminal => {
+            c.logo(view.logo, icon);
+            if view.logo != dolf_render::LogoId::Terminal
+                && let Some(row) = s
+                    .sidebar
+                    .rows
+                    .iter()
+                    .find(|row| row.tab == tab && row.focused && row.logo == view.logo)
+            {
+                let bg = if active {
+                    TAB_ACTIVE
+                } else if hovered {
+                    TAB_HOVER
+                } else {
+                    SURFACE_1
+                };
+                super::sidebar::draw_badge(c, icon, row.status, bg);
+            }
+        }
+        TabKind::NewSession => glyph(c, icon, GLYPH_ADD, TextStyle::GlyphLarge, fg),
+        TabKind::Usage => glyph(c, icon, GLYPH_CHART, TextStyle::GlyphLarge, fg),
     }
     let mut text_x = rect.x + TAB_TITLE_X;
     if view.bell {
@@ -147,7 +173,12 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
         w: (close.x - text_x).max(0.0),
         h: TITLE_BAR_H,
     };
-    c.text(title, &view.title, TextStyle::Body, fg, Align::Start);
+    let caption = if view.kind == TabKind::Terminal && view.logo == dolf_render::LogoId::Terminal {
+        shell_caption(&view.title)
+    } else {
+        &view.title
+    };
+    c.text(title, caption, TextStyle::Body, fg, Align::Start);
 
     if close_shown(s, tab) {
         if s.hover == Some(ChromeHit::TabClose(tab)) {
@@ -155,7 +186,8 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
         }
         glyph(c, close, GLYPH_CLOSE, TextStyle::Glyph, fg);
     }
-    vline(c, rect.x + rect.w, 0.0, TITLE_BAR_H, HAIRLINE);
+    let inset = if active { 0.0 } else { 13.0 };
+    vline(c, rect.x + rect.w, inset, TITLE_BAR_H - inset, HAIRLINE);
 }
 
 /// Minimise, maximise (or restore) and close.

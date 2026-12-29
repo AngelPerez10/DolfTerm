@@ -121,8 +121,8 @@ pub(super) fn seen(track: &AgentTrack) -> (Option<usize>, Activity) {
     (track.agent(), track.activity())
 }
 
-/// The agent bookkeeping of one session event of `pane`: output and title changes are
-/// activity and ask the `dolf-procs` worker which agent runs in the session; `OSC 9;4`
+/// The agent bookkeeping of one session event of `pane`: output and title changes
+/// ask the `dolf-procs` worker which agent runs in the session; `OSC 9;4`
 /// progress goes to the agent's status (taking it also lets the next progress send a new
 /// event). True if what the pane's row shows changed.
 pub(super) fn track_event(
@@ -137,7 +137,9 @@ pub(super) fn track_event(
         SessionEvent::Output(id)
         | SessionEvent::TitleChanged(id, _)
         | SessionEvent::TitleReset(id) => {
-            term.agent.on_output(now);
+            if matches!(event, SessionEvent::Output(_)) {
+                term.agent.on_output(now);
+            }
             if let Some(pid) = with_session(shared, Some(*id), Session::pid) {
                 procs.request(term.id, pid);
             }

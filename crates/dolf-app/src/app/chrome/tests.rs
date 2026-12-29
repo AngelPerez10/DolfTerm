@@ -253,8 +253,10 @@ fn rows_show_the_agent_logo_and_status() {
     let claude = dolf_ui::AGENTS.iter().position(|(n, _)| *n == "claude");
     let codex = dolf_ui::AGENTS.iter().position(|(n, _)| *n == "codex");
     // Tab 1: Claude working; tab 2: Codex done; tab 0: no agent.
+    track(&mut tabs, ids[1]).launched_prompt("claude");
     track(&mut tabs, ids[1]).on_agent(claude, t0);
     track(&mut tabs, ids[1]).on_output(t0);
+    track(&mut tabs, ids[2]).launched_prompt("codex");
     track(&mut tabs, ids[2]).on_agent(codex, t0);
     track(&mut tabs, ids[2]).on_output(t0);
     track(&mut tabs, ids[2]).on_deadline(t0 + CALM);

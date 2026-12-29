@@ -17,7 +17,7 @@ use super::sidebar::{
     SidebarParts, display_title,
 };
 use super::theme::{
-    BAR_BORDER, CHIP_BORDER, DISABLED, ICON, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT,
+    CHIP_BORDER, CONTROL_INSET, DISABLED, ICON, LABEL, MUTED_LABEL, SEARCH_BORDER, SURFACE_3, TEXT,
     TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
@@ -185,14 +185,20 @@ pub(super) fn label(status: StatusFilter) -> &'static str {
 /// field is in use.
 pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) -> FieldLayout {
     let used = search.focused || !search.field.is_empty();
-    let border = if search.focused {
-        BAR_BORDER
-    } else {
-        SEARCH_BORDER
-    };
-    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
+    let border = if search.focused { TEXT } else { SEARCH_BORDER };
+    c.fill_round_rect(r, CONTROL_RADIUS, CONTROL_INSET);
     c.stroke_round_rect(r, CONTROL_RADIUS, 1.0, border);
-    draw_magnifier(c, (r.x + 13.0, r.y + 12.0), ICON);
+    super::draw::glyph(
+        c,
+        RectF {
+            x: r.x + 10.0,
+            w: 20.0,
+            ..r
+        },
+        '\u{E721}',
+        TextStyle::GlyphLarge,
+        ICON,
+    );
     let end = if used { SEARCH_END } else { SEARCH_END_CHIP };
     let text = RectF {
         x: r.x + ROW_TITLE_X,
@@ -213,19 +219,6 @@ pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) 
     laid
 }
 
-/// The magnifier whose lens starts at `at`.
-fn draw_magnifier(c: &mut dyn Canvas, at: (f32, f32), color: Color) {
-    let (x, y) = at;
-    let lens = RectF {
-        x,
-        y,
-        w: 10.0,
-        h: 10.0,
-    };
-    c.stroke_round_rect(lens, 5.0, 1.5, color);
-    c.line((x + 8.5, y + 8.5), (x + 12.0, y + 12.0), 1.5, color);
-}
-
 /// Draws the control in `r`, with the count of every segment that has sessions.
 pub(super) fn draw_segments(
     c: &mut dyn Canvas,
@@ -233,24 +226,56 @@ pub(super) fn draw_segments(
     view: &FilterView,
     hover: Option<ChromeHit>,
 ) {
-    c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
+    c.fill_round_rect(r, CONTROL_RADIUS, CONTROL_INSET);
     for (i, (status, label)) in SEGMENTS.into_iter().enumerate() {
         let seg = segment_rect(r, i);
         let (color, count) = match status {
-            StatusFilter::Waiting => (DISABLED, 0),
+            StatusFilter::Waiting => {
+                let width = c.measure(label, TextStyle::Small);
+                let shift = if seg.w >= width + 12.0 { 6.0 } else { 0.0 };
+                if shift > 0.0 {
+                    let dot = RectF {
+                        x: seg.x + (seg.w - width) / 2.0 - shift,
+                        y: seg.y + seg.h / 2.0 - 3.0,
+                        w: 6.0,
+                        h: 6.0,
+                    };
+                    c.fill_round_rect(dot, 3.0, DISABLED);
+                }
+                let text = RectF {
+                    x: seg.x + 2.0 * shift,
+                    w: seg.w - 2.0 * shift,
+                    ..seg
+                };
+                c.text(text, label, TextStyle::Small, MUTED_LABEL, Align::Center);
+                continue;
+            }
             s if s == view.selected => {
                 c.fill_round_rect(seg, SEGMENT_RADIUS, SURFACE_3);
                 (TEXT, view.counts.of(s))
             }
             s if hover == Some(ChromeHit::Status(s)) => (TEXT, view.counts.of(s)),
-            s => (ICON, view.counts.of(s)),
+            s => (LABEL, view.counts.of(s)),
         };
-        draw_label(c, seg, label, count, color);
+        let spinner =
+            (status == StatusFilter::Working && count > 0).then_some(if status == view.selected {
+                SURFACE_3
+            } else {
+                CONTROL_INSET
+            });
+        draw_label(c, seg, label, count, color, spinner);
     }
 }
 
 /// `label` and, if there is any, the `count` after it, centred together in `seg`.
-fn draw_label(c: &mut dyn Canvas, seg: RectF, label: &str, count: usize, color: Color) {
+fn draw_label(
+    c: &mut dyn Canvas,
+    seg: RectF,
+    label: &str,
+    count: usize,
+    color: Color,
+    spinner: Option<Color>,
+) {
     if count == 0 {
         c.text(seg, label, TextStyle::Body, color, Align::Center);
         return;
@@ -258,7 +283,18 @@ fn draw_label(c: &mut dyn Canvas, seg: RectF, label: &str, count: usize, color: 
     let count = count.to_string();
     let label_w = c.measure(label, TextStyle::Body);
     let count_w = c.measure(&count, TextStyle::Small);
-    let x = seg.x + ((seg.w - label_w - COUNT_GAP - count_w) / 2.0).max(0.0);
+    let extra = (seg.w - label_w - COUNT_GAP - count_w).max(0.0);
+    let mut x = seg.x + extra / 2.0;
+    if let Some(bg) = spinner.filter(|_| extra >= 15.0) {
+        let mark = RectF {
+            x: x - 7.0,
+            y: seg.y + seg.h / 2.0 - 4.0,
+            w: 8.0,
+            h: 8.0,
+        };
+        super::sidebar::draw_spinner(c, mark, 1, bg);
+        x += 7.0;
+    }
     let label_r = RectF {
         x,
         w: label_w,

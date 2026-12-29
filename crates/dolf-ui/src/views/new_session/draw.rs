@@ -8,19 +8,17 @@ use super::{
     LOGO, MODEL, NewSessionHit, NewSessionLayout, NewSessionModel, OPEN_TERMINAL, OnEnter,
     PROMPT_PAD, Permissions, PromptState, ROW_H, rect,
 };
-use crate::chrome::draw::glyph;
+use crate::chrome::draw::{branch_chip, glyph};
 use crate::chrome::theme::{
-    DISABLED, GLYPH_DOWN, LIMIT_HIGH, OPEN_HOVER, SEARCH_BORDER, SURFACE_1, SURFACE_2, SURFACE_3,
-    TEXT, TEXT_SECONDARY,
+    BAR_BORDER, DISABLED, GLYPH_DOWN, GLYPH_FOLDER, LIMIT_HIGH, MUTED_LABEL, OPEN_HOVER,
+    SESSION_META, SURFACE_1, SURFACE_2, SURFACE_3, TEXT, TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
 
 const BTN_RADIUS: f32 = 8.0;
-const CHIP_RADIUS: f32 = 6.0;
 const PROMPT_RADIUS: f32 = 10.0;
 /// Height of the prompt's text: three lines, over the logo and the note.
 const PROMPT_TEXT_H: f32 = 54.0;
-const GLYPH_FOLDER: char = '\u{E8B7}';
 /// An arrow up.
 const GLYPH_SEND: char = '\u{E74A}';
 
@@ -53,7 +51,7 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
             c,
             rect(l.folder.x + 8.0, l.folder.y, LOGO, l.folder.h),
             GLYPH_FOLDER,
-            TextStyle::Glyph,
+            TextStyle::GlyphLarge,
             TEXT_SECONDARY,
         );
     }
@@ -69,8 +67,7 @@ fn draw_top_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
 
     // Branch chip.
     if let (Some(r), Some(b)) = (l.branch, m.branch.as_deref()) {
-        c.fill_round_rect(r, CHIP_RADIUS, SURFACE_2);
-        c.text(r, b, TextStyle::Small, TEXT_SECONDARY, Align::Center);
+        branch_chip(c, r, b);
     }
 
     // Open terminal.
@@ -98,7 +95,12 @@ fn draw_prompt(
     prompt: &FieldView<'_>,
 ) -> FieldLayout {
     c.fill_round_rect(l.prompt, PROMPT_RADIUS, SURFACE_1);
-    c.stroke_round_rect(l.prompt, PROMPT_RADIUS, 1.0, SEARCH_BORDER);
+    let border = if prompt.focused {
+        SESSION_META
+    } else {
+        BAR_BORDER
+    };
+    c.stroke_round_rect(l.prompt, PROMPT_RADIUS, 1.0, border);
     let inner = l.prompt.inset(PROMPT_PAD);
     let laid = prompt.draw(
         c,
@@ -132,15 +134,14 @@ fn draw_send(c: &mut dyn Canvas, r: RectF, m: &NewSessionModel) {
         (false, _) => (SURFACE_2, DISABLED),
     };
     c.fill_round_rect(r, BTN_RADIUS, fill);
-    glyph(c, r, GLYPH_SEND, TextStyle::Glyph, arrow);
+    glyph(c, r, GLYPH_SEND, TextStyle::GlyphLarge, arrow);
 }
 
 /// Agent and permissions selectors, and the disabled model selector.
 fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel) {
     let open = |menu| m.menu == Some(menu);
-    if lit(m, NewSessionHit::AgentSelector) || open(Menu::Agent) {
-        c.fill_round_rect(l.agent, BTN_RADIUS, SURFACE_2);
-    }
+    let agent_hot = lit(m, NewSessionHit::AgentSelector) || open(Menu::Agent);
+    draw_selector(c, l.agent, agent_hot);
     let x = l.agent.x + 10.0;
     if let Some((_, logo)) = m.selected.and_then(|i| m.agents.get(i))
         && l.agent.w >= 10.0 + LOGO
@@ -150,12 +151,11 @@ fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel
     let room = l.agent.w - AGENT_CHROME_W;
     draw_selected(c, (x + LOGO + 6.0, l.agent.y), room, m.agent_name(), TEXT);
     if l.model.w > 0.0 {
-        c.text(l.model, MODEL, TextStyle::Body, DISABLED, Align::Center);
+        c.text(l.model, MODEL, TextStyle::Small, MUTED_LABEL, Align::Center);
     }
     if l.permissions.w > 0.0 {
-        if lit(m, NewSessionHit::PermissionsSelector) || open(Menu::Permissions) {
-            c.fill_round_rect(l.permissions, BTN_RADIUS, SURFACE_2);
-        }
+        let permissions_hot = lit(m, NewSessionHit::PermissionsSelector) || open(Menu::Permissions);
+        draw_selector(c, l.permissions, permissions_hot);
         let color = match m.permissions {
             Permissions::Full => LIMIT_HIGH,
             Permissions::Ask | Permissions::Settings => TEXT,
@@ -164,6 +164,12 @@ fn draw_bottom_row(c: &mut dyn Canvas, l: &NewSessionLayout, m: &NewSessionModel
         let room = l.permissions.w - SELECTOR_CHROME_W;
         draw_selected(c, at, room, m.permissions.label(), color);
     }
+}
+
+fn draw_selector(c: &mut dyn Canvas, r: RectF, hot: bool) {
+    let fill = if hot { SURFACE_3 } else { SURFACE_1 };
+    c.fill_round_rect(r, BTN_RADIUS, fill);
+    c.stroke_round_rect(r, BTN_RADIUS, 1.0, BAR_BORDER);
 }
 
 /// What a selector shows, at `at` and in `room` wide, and the chevron after it. Nothing if there

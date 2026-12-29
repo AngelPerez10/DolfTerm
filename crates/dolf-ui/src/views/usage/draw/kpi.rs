@@ -5,7 +5,8 @@ use dolf_render::{Align, Canvas, RectF, TextStyle};
 use super::clip::Clip;
 use super::{count, ratio, rect};
 use crate::chrome::theme::{
-    CARD_BG, CARD_STROKE, DELTA_BG, DELTA_FG, MINI_BAR, SURFACE_2, SURFACE_3, TEXT, TEXT_SECONDARY,
+    CARD_BG, CARD_STROKE, DELTA_BG, DELTA_FG, LABEL, MINI_BAR, SURFACE_2, SURFACE_3, TEXT,
+    TEXT_SECONDARY,
 };
 use crate::views::usage::cards::{Card, kpi_cards};
 use crate::views::usage::format::format_delta;
@@ -29,7 +30,7 @@ pub(super) fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary,
     let spot = pill_spot(c, &cards, &lay.kpis);
     let size = value_style(c, &cards, &lay.kpis);
     for ((card, &r), series) in cards.iter().zip(&lay.kpis).zip(&sum.mini) {
-        if !visible(lay.pane, r) {
+        if c.slice(r).is_none() {
             continue;
         }
         draw_kpi_card(c, r, card, spot, size);
@@ -125,8 +126,10 @@ fn draw_pill(c: &mut Clip<'_>, inner: RectF, card: &Card, delta: i32, spot: Pill
 
 /// A KPI card without its mini-bars.
 fn draw_kpi_card(c: &mut Clip<'_>, r: RectF, card: &Card, spot: PillSpot, size: TextStyle) {
-    c.fill_round_rect(r, CARD_RADIUS, CARD_BG);
-    c.stroke_round_rect(r, CARD_RADIUS, 1.0, CARD_STROKE);
+    c.plot(r, CARD_RADIUS, CARD_BG);
+    if visible(c.pane, r) {
+        c.stroke_round_rect(r, CARD_RADIUS, 1.0, CARD_STROKE);
+    }
     let inner = inner(r);
     if let Some(delta) = card.delta {
         draw_pill(c, inner, card, delta, spot);
@@ -137,7 +140,7 @@ fn draw_kpi_card(c: &mut Clip<'_>, r: RectF, card: &Card, spot: PillSpot, size: 
         _ => &card.sub,
     };
     let rows = [
-        (0.0, 18.0, label, TextStyle::Label, TEXT_SECONDARY),
+        (0.0, 18.0, label, TextStyle::Label, LABEL),
         (20.0, 40.0, card.value.as_str(), size, TEXT),
         (60.0, 16.0, sub, TextStyle::Small, TEXT_SECONDARY),
     ];
@@ -174,7 +177,7 @@ fn draw_mini_bars(c: &mut Clip<'_>, r: RectF, spot: PillSpot, series: &[u64]) {
     for (j, &v) in series.iter().enumerate() {
         let h = area.h * ratio(v, max);
         if h > 0.0 {
-            c.fill_round_rect(
+            c.plot(
                 rect(
                     area.x + count(j) * step + gap / 2.0,
                     area.y + area.h - h,

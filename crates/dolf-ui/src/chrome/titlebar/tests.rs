@@ -156,12 +156,12 @@ fn active_usage_icon_is_highlighted() {
     s.usage_active = true;
     let (l, c) = draw(&s);
     assert_eq!(fill_in(&c, l.right_icons[0]), vec![USAGE_ACTIVE_BG]);
-    assert_eq!(USAGE_ACTIVE_BG, Color(0x001d_2a3d));
+    assert_eq!(USAGE_ACTIVE_BG, Color(0x0024_2425));
     assert_eq!(
         text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
         Some(USAGE_ACTIVE_GLYPH)
     );
-    assert_eq!(USAGE_ACTIVE_GLYPH, Color(0x008a_b8ff));
+    assert_eq!(USAGE_ACTIVE_GLYPH, Color(0x00ed_eded));
 }
 
 #[test]
@@ -186,6 +186,23 @@ fn active_and_hovered_tabs_are_filled() {
     s.hover = Some(ChromeHit::Tab(2));
     let (l, c) = draw(&s);
     assert_eq!(fill_in(&c, l.tabs[0]), vec![TAB_ACTIVE]);
+    let selected = l.tabs[0];
+    let marks: Vec<_> = c
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Line { from, to, c, .. } if *c == TEXT => Some((*from, *to)),
+            _ => None,
+        })
+        .collect();
+    let mark_y = selected.y + selected.h - 2.0;
+    assert_eq!(
+        marks,
+        vec![(
+            (selected.x + 1.0, mark_y),
+            (selected.x + selected.w - 1.0, mark_y)
+        )]
+    );
     assert!(no_fill_in(&c, l.tabs[1]));
     assert_eq!(fill_in(&c, l.tabs[2]), vec![TAB_HOVER]);
     assert_eq!(text_color_in(&c, "a", l.tabs[0]), Some(TEXT));
@@ -312,4 +329,56 @@ fn overflowing_active_tab_is_drawn_in_the_last_slot() {
     assert_eq!(text_color_in(&c, "t39", last), Some(TEXT));
     assert_eq!(fill_in(&c, last), vec![TAB_ACTIVE]);
     assert!(!c.has_text(&format!("t{}", l.tabs.len() - 1)));
+}
+
+#[test]
+fn a_tab_only_marks_its_focused_agent() {
+    use crate::chrome::theme::DONE_GREEN;
+    use crate::chrome::{RowStatus, SessionRow};
+    let mut s = state(&["order", "test"], 0, true);
+    for tab in &mut s.tabs {
+        tab.logo = LogoId::OpenAi;
+    }
+    let make_row = |pane, focused, status| SessionRow {
+        tab: 0,
+        pane: crate::PaneId(pane),
+        focused,
+        title: "order".into(),
+        group: "demo".into(),
+        logo: LogoId::OpenAi,
+        status,
+        age: std::time::Duration::ZERO,
+    };
+    s.sidebar.rows = vec![
+        make_row(1, false, RowStatus::Done),
+        make_row(2, true, RowStatus::Working { phase: 3 }),
+    ];
+    let (layout, canvas) = draw(&s);
+    let icon = layout.tabs[0];
+    let x = icon.x + TAB_LOGO_X + TAB_LOGO - 1.0;
+    let y = (TITLE_BAR_H - TAB_LOGO) / 2.0 + 1.0;
+    let is_dot = |r: RectF| near(r.w, 2.0) && near(r.h, 2.0);
+    let dots: Vec<_> = canvas.fills().filter(|(r, _)| is_dot(*r)).collect();
+    assert_eq!(dots.len(), 8);
+    assert!(
+        dots.iter()
+            .all(|(r, _)| (r.x + 1.0 - x).abs() <= 3.01 && (r.y + 1.0 - y).abs() <= 3.01)
+    );
+    assert_eq!(dots[3].1, TEXT);
+    assert!(!canvas.fills().any(|(_, col)| col == DONE_GREEN));
+    s.sidebar.rows[1].status = RowStatus::Done;
+    let (_, done) = draw(&s);
+    assert_eq!(
+        done.fills()
+            .filter(|(r, col)| *col == DONE_GREEN && near(r.w, 7.0))
+            .count(),
+        1
+    );
+    s.sidebar.rows.clear();
+    let (_, filtered) = draw(&s);
+    assert!(
+        !filtered
+            .fills()
+            .any(|(r, col)| is_dot(r) || col == DONE_GREEN)
+    );
 }

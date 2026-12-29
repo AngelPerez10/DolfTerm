@@ -60,7 +60,7 @@ pub struct Section {
 }
 
 /// Where everything of the view sits. Rectangles are moved by the scroll offset and may lie
-/// partly or wholly outside `pane`; `draw_usage` skips those.
+/// partly or wholly outside `pane`; graphics are clipped and controls must fit.
 #[derive(Debug, Clone)]
 pub struct UsageLayout {
     pub pane: RectF,
@@ -92,7 +92,7 @@ pub struct UsageLayout {
     pub agent_note: RectF,
 }
 
-/// Whether `r` has an area and lies wholly inside `pane`; only those are drawn and hit.
+/// Whether `r` has an area and lies wholly inside `pane`; required for text and hit testing.
 pub(super) fn visible(pane: RectF, r: RectF) -> bool {
     r.w > 0.0
         && r.h > 0.0

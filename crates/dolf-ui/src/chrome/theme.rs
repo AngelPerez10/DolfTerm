@@ -4,11 +4,12 @@ use dolf_render::Color;
 
 // --- Colours -------------------------------------------------------------------------------
 
-/// Background of the window, the title bar and the sidebar.
+/// Background of the terminal and content views.
 pub const BG: Color = Color(0x0000_0000);
 /// Raised surfaces, from the lowest to the highest.
 pub const SURFACE_1: Color = Color(0x000d_0d0d);
-pub const SURFACE_2: Color = Color(0x0014_1414);
+pub(crate) const CONTROL_INSET: Color = Color(0x0008_0809);
+pub const SURFACE_2: Color = Color(0x0019_191a);
 pub const SURFACE_3: Color = Color(0x001f_1f1f);
 /// Hairlines and separators.
 pub const HAIRLINE: Color = Color(0x001a_1a1a);
@@ -17,17 +18,24 @@ pub const PANE_SEPARATOR: Color = Color(0x0026_2626);
 /// Primary text.
 pub const TEXT: Color = Color(0x00ed_eded);
 /// Secondary text.
-pub const TEXT_SECONDARY: Color = Color(0x008a_8a8a);
+pub const TEXT_SECONDARY: Color = Color(0x0096_9699);
 /// Icons and the text of an inactive tab.
-pub const ICON: Color = Color(0x009a_9a9a);
+pub const ICON: Color = Color(0x00af_afb2);
 /// The `DolfTerm` label next to the sidebar button.
 pub const LABEL: Color = Color(0x00cf_cfcf);
-/// A disabled control: [`ICON`] at 45 % opacity over [`BG`].
-pub const DISABLED: Color = Color(0x0045_4545);
+/// Disabled symbols and the faint dots of the working indicator.
+pub const DISABLED: Color = Color(0x0052_5254);
+/// Disabled labels stay readable on dark surfaces.
+pub(crate) const MUTED_LABEL: Color = Color(0x0082_8284);
+pub(crate) const SESSION_ACTIVE: Color = Color(0x0024_2425);
+pub(crate) const SESSION_TEXT: Color = Color(0x00de_dee0);
+pub(crate) const SESSION_META: Color = Color(0x00a2_a2a4);
+pub(crate) const GLYPH_EDIT: char = '\u{E70F}';
+pub(crate) const GLYPH_FOLDER: char = '\u{E8B7}';
 /// Fill of the active tab.
-pub const TAB_ACTIVE: Color = Color(0x000f_0f0f);
+pub const TAB_ACTIVE: Color = Color(0x0024_2425);
 /// Fill of a tab under the pointer.
-pub const TAB_HOVER: Color = Color(0x000a_0a0a);
+pub const TAB_HOVER: Color = Color(0x001b_1b1d);
 /// Fill of a caption button under the pointer.
 pub const CAPTION_HOVER: Color = Color(0x001a_1a1a);
 /// Fill of the close button under the pointer.
@@ -36,15 +44,15 @@ pub const CLOSE_HOVER: Color = Color(0x00c4_2b1c);
 pub const CLOSE_GLYPH_HOVER: Color = Color(0x00ff_ffff);
 /// Caption glyphs while the window is not focused.
 pub const CAPTION_UNFOCUSED: Color = Color(0x005a_5a5a);
-/// Border of the (disabled) search box.
+/// Border of the unfocused search box.
 pub const SEARCH_BORDER: Color = Color(0x001c_1c1c);
 /// Border of the key chip in the search box.
 pub const CHIP_BORDER: Color = Color(0x002a_2a2a);
 /// Border of the search bar over a terminal.
 pub const BAR_BORDER: Color = Color(0x0033_3333);
 /// Fill of the selected text of a text field.
-pub const FIELD_SELECTION: Color = Color(0x0026_4f78);
-/// Accent: the bell dot of a tab.
+pub const FIELD_SELECTION: Color = Color(0x0048_484a);
+/// Accent for actions and notifications.
 pub const ACCENT: Color = Color(0x004c_9ffe);
 /// What changed in a repository: files, added lines and removed lines.
 pub const CHANGED_FILES: Color = Color(0x00fa_cc15);
@@ -54,15 +62,16 @@ pub const REMOVED_LINES: Color = Color(0x00f8_7171);
 pub const DONE_GREEN: Color = Color(0x004a_de80);
 
 /// Active Agent usage icon: fill and glyph.
-pub const USAGE_ACTIVE_BG: Color = Color(0x001d_2a3d);
-pub const USAGE_ACTIVE_GLYPH: Color = Color(0x008a_b8ff);
+pub const USAGE_ACTIVE_BG: Color = Color(0x0024_2425);
+pub const USAGE_ACTIVE_GLYPH: Color = TEXT;
+pub(crate) const WORKING_TEXT: Color = SESSION_META;
 
 // --- Agent usage view ----------------------------------------------------------------------
 
-pub const CARD_BG: Color = Color(0x000b_0b0b);
-pub const CARD_STROKE: Color = Color(0x0016_1616);
-pub const MINI_BAR: Color = Color(0x004a_4a4a);
-pub const INPUT_BAR: Color = Color(0x003f_3f3f);
+pub const CARD_BG: Color = Color(0x000f_0f10);
+pub const CARD_STROKE: Color = Color(0x002a_2a2c);
+pub const MINI_BAR: Color = Color(0x006d_7177);
+pub const INPUT_BAR: Color = Color(0x0085_888d);
 pub const OUTPUT_BAR: Color = Color(0x004c_9ffe);
 pub const AGENT_BAR: Color = Color(0x008a_8a8a);
 /// A plan window with 90 % or more spent.
@@ -70,17 +79,17 @@ pub const LIMIT_HIGH: Color = Color(0x00f5_a524);
 /// Heat map, from fewer to more.
 pub const HEAT: [Color; 6] = [
     Color(0x0014_1414),
-    Color(0x001f_1f1f),
-    Color(0x003a_3a3a),
-    Color(0x006a_6a6a),
-    Color(0x00a8_a8a8),
-    Color(0x00d6_d6d6),
+    Color(0x0034_3436),
+    Color(0x0059_595c),
+    Color(0x0080_8083),
+    Color(0x00ab_abae),
+    Color(0x00dc_dcde),
 ];
 pub const DELTA_BG: Color = Color(0x000f_2418);
 pub const DELTA_FG: Color = Color(0x004a_de80);
 pub const TOOLTIP_BG: Color = Color(0x0016_1616);
-pub const TOOLTIP_STROKE: Color = Color(0x0026_2626);
-pub const ROW_HOVER: Color = Color(0x000f_0f0f);
+pub const TOOLTIP_STROKE: Color = Color(0x003e_3e40);
+pub const ROW_HOVER: Color = Color(0x001c_1c1e);
 /// Fill of the New session Open terminal button under the pointer.
 pub const OPEN_HOVER: Color = Color(0x002a_2a2a);
 pub const PROVIDER_ANTHROPIC: Color = Color(0x00d9_775b);
@@ -151,3 +160,55 @@ pub const GLYPH_SIDEBAR: char = '\u{E700}';
 pub const GLYPH_CHART: char = '\u{E9D2}';
 pub const GLYPH_PULSE: char = '\u{E95E}';
 pub const GLYPH_GLOBE: char = '\u{E774}';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(color: Color) -> f64 {
+        let [_, r, g, b] = color.0.to_be_bytes();
+        let linear = |channel: u8| {
+            let c = f64::from(channel) / 255.0;
+            if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+
+    #[test]
+    fn labels_retain_contrast_on_their_darkest_and_lightest_surfaces() {
+        for (fg, bg) in [
+            (MUTED_LABEL, BG),
+            (MUTED_LABEL, CONTROL_INSET),
+            (SESSION_META, SURFACE_2),
+            (SESSION_META, SURFACE_1),
+            (MUTED_LABEL, SURFACE_1),
+            (MUTED_LABEL, TOOLTIP_BG),
+            (TEXT_SECONDARY, CARD_BG),
+            (TEXT_SECONDARY, OPEN_HOVER),
+            (TEXT_SECONDARY, SESSION_ACTIVE),
+            (TEXT_SECONDARY, ROW_HOVER),
+            (ICON, TAB_HOVER),
+            (TEXT, TAB_ACTIVE),
+            (TEXT, FIELD_SELECTION),
+            (LABEL, SURFACE_3),
+            (SESSION_META, SESSION_ACTIVE),
+            (SESSION_TEXT, TAB_HOVER),
+            (WORKING_TEXT, SESSION_ACTIVE),
+            (DONE_GREEN, SESSION_ACTIVE),
+            (DELTA_FG, DELTA_BG),
+            (OUTPUT_BAR, BG),
+            (CHANGED_FILES, BG),
+            (ADDED_LINES, BG),
+            (REMOVED_LINES, BG),
+        ] {
+            let contrast = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
+            assert!(contrast >= 4.5, "{fg:?} on {bg:?}: {contrast}");
+        }
+        assert!(luminance(DISABLED) < luminance(MUTED_LABEL));
+        assert!(luminance(MUTED_LABEL) < luminance(TEXT_SECONDARY));
+    }
+}

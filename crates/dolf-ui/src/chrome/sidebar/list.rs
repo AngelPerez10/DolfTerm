@@ -4,9 +4,13 @@ use dolf_render::{Align, Canvas, Color, LogoId, RectF, TextStyle};
 
 use super::parts::SidebarParts;
 use super::rows::{ListItem, display_title, list_items, live_groups, relative_age};
-use super::status::{STATUS, STATUS_OFFSET, draw_done_dot, draw_spinner};
+use super::status::draw_badge;
 use super::{RowStatus, SessionRow};
-use crate::chrome::theme::{BG, DONE_GREEN, ICON, TAB_ACTIVE, TAB_HOVER, TEXT, TEXT_SECONDARY};
+use crate::chrome::draw::{glyph, shell_caption};
+use crate::chrome::theme::{
+    DONE_GREEN, GLYPH_FOLDER, SESSION_ACTIVE, SESSION_META, SESSION_TEXT, SURFACE_1, TAB_HOVER,
+    TEXT, TEXT_SECONDARY, WORKING_TEXT,
+};
 use crate::chrome::{ChromeHit, ChromeState, filter};
 
 /// What the list says without sessions.
@@ -22,10 +26,10 @@ pub const ROW_RADIUS: f32 = 8.0;
 pub const LOGO: f32 = 16.0;
 
 /// Offset of the row logo from the left edge of the row.
-pub const ROW_LOGO_X: f32 = 12.0;
+pub const ROW_LOGO_X: f32 = 16.0;
 
 /// Offset of the row title (and of the button and search labels) from the left edge.
-pub const ROW_TITLE_X: f32 = 36.0;
+pub const ROW_TITLE_X: f32 = 42.0;
 
 /// Space between the age and the right edge of a row.
 pub const ROW_AGE_PAD: f32 = 12.0;
@@ -34,11 +38,11 @@ pub const ROW_AGE_PAD: f32 = 12.0;
 pub const ROW_TITLE_GAP: f32 = 8.0;
 
 /// Offset and height of the title of a row with a status.
-const STATUS_TITLE_Y: f32 = 6.0;
+const STATUS_TITLE_Y: f32 = 4.0;
 const STATUS_TITLE_H: f32 = 18.0;
 
 /// Offset and height of the status subtitle.
-const SUBTITLE_Y: f32 = 22.0;
+const SUBTITLE_Y: f32 = 23.0;
 const SUBTITLE_H: f32 = 16.0;
 
 pub(super) fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeState) {
@@ -56,15 +60,26 @@ pub(super) fn draw_list(c: &mut dyn Canvas, parts: &SidebarParts, s: &ChromeStat
         match item {
             ListItem::Header { group, rect } => {
                 let name = groups.get(group).map_or("", |(name, _)| name.as_str());
+                glyph(
+                    c,
+                    RectF {
+                        x: rect.x + 4.0,
+                        w: 20.0,
+                        ..rect
+                    },
+                    GLYPH_FOLDER,
+                    TextStyle::Glyph,
+                    SESSION_META,
+                );
                 c.text(
                     RectF {
-                        x: rect.x + 6.0,
-                        w: (rect.w - 12.0).max(0.0),
+                        x: rect.x + 28.0,
+                        w: (rect.w - 36.0).max(0.0),
                         ..rect
                     },
                     name,
                     TextStyle::Label,
-                    TEXT_SECONDARY,
+                    SESSION_META,
                     Align::Start,
                 );
             }
@@ -96,33 +111,38 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         });
     let active = is_active(s, view);
     let fill = if active {
-        TAB_ACTIVE
+        SESSION_ACTIVE
     } else if hovered {
         TAB_HOVER
     } else {
-        BG
+        SURFACE_1
     };
-    if fill != BG {
+    if fill != SURFACE_1 {
         c.fill_round_rect(r, ROW_RADIUS, fill);
     }
-    let logo = RectF {
-        x: r.x + ROW_LOGO_X,
-        y: r.y + (r.h - LOGO) / 2.0,
-        w: LOGO,
-        h: LOGO,
-    };
-    c.logo(view.logo, logo);
-    let status = RectF {
-        x: logo.x + logo.w - STATUS + STATUS_OFFSET,
-        y: logo.y - STATUS_OFFSET,
-        w: STATUS,
-        h: STATUS,
-    };
-    match view.status {
-        RowStatus::None => {}
-        RowStatus::Working { phase } => draw_spinner(c, status, phase, fill),
-        RowStatus::Done => draw_done_dot(c, status, fill),
+    if active {
+        c.fill_round_rect(
+            RectF {
+                x: r.x + 4.0,
+                y: r.y + (r.h - 18.0) / 2.0,
+                w: 3.0,
+                h: 18.0,
+            },
+            1.5,
+            TEXT,
+        );
     }
+    // The icon and timestamp share the title's centre, even with a second line.
+    let title_row = if view.status == RowStatus::None {
+        r
+    } else {
+        RectF {
+            y: r.y + STATUS_TITLE_Y,
+            h: STATUS_TITLE_H,
+            ..r
+        }
+    };
+    draw_session_logo(c, view, title_row, fill);
     let age = relative_age(view.age);
     let age_w = c.measure(&age, TextStyle::Small).ceil();
     let age_x = r.x + r.w - ROW_AGE_PAD - age_w;
@@ -130,29 +150,33 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         RectF {
             x: age_x,
             w: age_w,
-            ..r
+            ..title_row
         },
         &age,
         TextStyle::Small,
-        TEXT_SECONDARY,
+        SESSION_META,
         Align::End,
     );
-    let fg: Color = if active { TEXT } else { ICON };
+    let fg: Color = if active { TEXT } else { SESSION_TEXT };
     let column = RectF {
         x: r.x + ROW_TITLE_X,
         w: (age_x - ROW_TITLE_GAP - r.x - ROW_TITLE_X).max(0.0),
         ..r
     };
-    let title = display_title(&view.title, view.logo != LogoId::Terminal);
+    let title = if view.logo == LogoId::Terminal {
+        shell_caption(&view.title)
+    } else {
+        display_title(&view.title, true)
+    };
     let Some(label) = status_label(view.status) else {
         c.text(column, title, TextStyle::Body, fg, Align::Start);
         return;
     };
     c.text(
         RectF {
-            y: r.y + STATUS_TITLE_Y,
-            h: STATUS_TITLE_H,
-            ..column
+            x: column.x,
+            w: column.w,
+            ..title_row
         },
         title,
         TextStyle::Body,
@@ -170,10 +194,21 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         if view.status == RowStatus::Done {
             DONE_GREEN
         } else {
-            TEXT_SECONDARY
+            WORKING_TEXT
         },
         Align::Start,
     );
+}
+
+fn draw_session_logo(c: &mut dyn Canvas, view: &SessionRow, r: RectF, fill: Color) {
+    let logo = RectF {
+        x: r.x + ROW_LOGO_X,
+        y: r.y + (r.h - LOGO) / 2.0,
+        w: LOGO,
+        h: LOGO,
+    };
+    c.logo(view.logo, logo);
+    draw_badge(c, logo, view.status, fill);
 }
 
 fn draw_empty(c: &mut dyn Canvas, list: RectF) {

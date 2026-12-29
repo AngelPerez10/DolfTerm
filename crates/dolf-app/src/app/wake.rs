@@ -38,11 +38,15 @@ impl Terminal {
         }
         let agents = lock(&self.shared.agents).take();
         if let Some(agents) = agents {
-            // The sidebar's footer and New session's agent picker show them.
+            // Quota history belongs to the account, not to an open agent tab.
+            let logos = self.usage.meters.footer_logos(&agents.on_path);
             let shown =
                 self.chrome.sidebar_open || self.tabs.active().and_then(Tab::new_session).is_some();
-            let redraw = agents != self.chrome.agents && shown;
+            let redraw =
+                (agents != self.chrome.agents || logos != self.chrome.meter_logos) && shown;
             self.chrome.agents = agents;
+            self.chrome.meter_logos = logos;
+            self.refresh_meters(Instant::now());
             if redraw {
                 control = merge(control, self.redraw());
             }
@@ -53,10 +57,16 @@ impl Terminal {
             }
         }
         control = merge(control, self.on_branches());
-        control = merge(control, self.on_usage());
+        let usage = self.on_usage();
+        control = merge(control, usage);
         control = merge(control, self.on_project());
         let working = self.tabs.working();
         let mut agents_changed = self.on_agent_results(Instant::now());
+        if agents_changed || matches!(usage, Control::Redraw) {
+            // A new agent or quota can add or remove a reserved strip. Spinner
+            // frames and pointer movement do not recalculate the grid.
+            self.relayout(window, self.client);
+        }
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
         while let Some(event) = self.inbox.pop_front() {
             control = merge(control, self.on_session_event(window, event));
@@ -70,13 +80,18 @@ impl Terminal {
         }
         let now = Instant::now();
         control = merge(control, self.on_search_wake(now));
-        agents_changed |= self.tooltip.on_clock(now);
+        if self.tooltip.on_clock(now) {
+            agents_changed = true;
+            if self.tooltip.meter().is_some() {
+                self.refresh_meters(now);
+            }
+        }
         agents_changed |= self.on_agent_clock(now);
         if agents_changed {
             control = merge(control, self.redraw());
         }
         if self.tabs.ended_turn(&working) {
-            self.refresh_usage();
+            self.read_usage();
             // It may have changed files.
             self.touch_projects();
         }

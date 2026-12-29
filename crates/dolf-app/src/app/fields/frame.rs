@@ -1,7 +1,11 @@
 //! What a frame draws of the fields and over the panes (the search bar and the tooltip), and
 //! where it drew them, kept for the pointer and the IME.
 
-use dolf_render::Canvas;
+use std::sync::Arc;
+
+use dolf_render::{Canvas, LogoId, RectF};
+use dolf_ui::chrome::sidebar::quota::PaneUsage;
+use dolf_ui::chrome::sidebar::quota::{Meters, draw_meters};
 use dolf_ui::{
     ChromeLayout, ChromeState, FieldLayout, FieldView, SearchBarLayout, SearchBarView, TextField,
     draw_search_bar, draw_sidebar, draw_title_bar, draw_tooltip,
@@ -25,6 +29,10 @@ pub(crate) struct Overlay {
     /// The bar's place and its count.
     bar: Option<(SearchBarLayout, String)>,
     tip: Option<Tip>,
+    meters: Arc<Meters>,
+    meter_hover: Option<LogoId>,
+    strips: Vec<(RectF, PaneUsage)>,
+    now: i64,
 }
 
 /// The fields as a frame drew them.
@@ -61,12 +69,23 @@ impl Overlay {
         search: Option<&SearchBar>,
         laid: &mut Laid,
     ) {
+        for &(area, kind) in &self.strips {
+            kind.draw(c, area, &self.meters, self.now);
+        }
         laid.search = self
             .bar(search)
             .map(|(layout, view)| draw_search_bar(c, layout, &view));
         draw_title_bar(c, layout, state);
         if state.sidebar_open {
             laid.sidebar = draw_sidebar(c, layout, state, &self.sidebar_search(fields));
+            draw_meters(
+                c,
+                layout,
+                &state.sidebar.agents,
+                &self.meters,
+                self.meter_hover,
+                self.now,
+            );
         }
         if let Some(tip) = &self.tip {
             draw_tooltip(c, layout.client, tip.anchor, tip.name, tip.detail);
@@ -104,6 +123,19 @@ impl Terminal {
             focused: self.focused_field().filter(|_| self.focused),
             bar: self.search_layout().zip(self.search.as_ref().map(count)),
             tip: self.tip(),
+            meters: Arc::clone(&self.usage.meters),
+            meter_hover: self.tooltip.meter(),
+            now: crate::app::usage::now_seconds(),
+            strips: self
+                .tabs
+                .active()
+                .into_iter()
+                .flat_map(Tab::panes)
+                .filter_map(|p| {
+                    p.usage_strip
+                        .map(|(r, kind)| (self.chrome.rect_to_dip(r), kind))
+                })
+                .collect(),
         }
     }
 

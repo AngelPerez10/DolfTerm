@@ -164,11 +164,11 @@ fn open_terminal_is_right_aligned_in_the_column() {
 fn column_is_centered_and_bounded() {
     let mut c = RecordingCanvas::new(1.0);
     let l = NewSessionLayout::compute(pane(1000.0), &model(), &mut c);
-    assert!((l.column.w - 720.0).abs() < 0.01);
-    assert!((l.column.x - 140.0).abs() < 0.01);
+    assert!((l.column.w - 768.0).abs() < 0.01);
+    assert!((l.column.x - 116.0).abs() < 0.01);
     let l = NewSessionLayout::compute(pane(400.0), &model(), &mut c);
-    assert!((l.column.w - 336.0).abs() < 0.01);
-    assert!((l.column.x - 32.0).abs() < 0.01);
+    assert!((l.column.w - 344.0).abs() < 0.01);
+    assert!((l.column.x - 28.0).abs() < 0.01);
 }
 
 #[test]

@@ -5,11 +5,11 @@ use std::time::Duration;
 use dolf_render::{LogoId, RectF, TextStyle};
 
 use super::super::recorder::{Op, RecordingCanvas};
-use super::super::theme::{DISABLED, HAIRLINE, SURFACE_2, TAB_ACTIVE, TAB_HOVER};
+use super::super::theme::{HAIRLINE, MUTED_LABEL, SESSION_ACTIVE, SURFACE_2, TAB_HOVER};
 use super::super::{ChromeHit, ChromeLayout, ChromeState, StatusFilter, TabKind, TabView};
 use super::rows::{ListItem, list_items};
 use super::*;
-use crate::chrome::theme::TEXT_SECONDARY;
+use crate::chrome::theme::SESSION_META;
 use crate::text_field::TextField;
 
 const CLIENT: (f32, f32) = (1280.0, 800.0);
@@ -151,7 +151,10 @@ fn active_row_is_highlighted() {
     let hovered = row_rect(&l, &s, 2).expect("hovered row");
     let idle = row_rect(&l, &s, 0).expect("idle row");
     assert!(near(active.h, 44.0));
-    assert!(c.fills().any(|(r, col)| r == active && col == TAB_ACTIVE));
+    assert!(
+        c.fills()
+            .any(|(r, col)| r == active && col == SESSION_ACTIVE)
+    );
     assert!(c.fills().any(|(r, col)| r == hovered && col == TAB_HOVER));
     assert!(!c.fills().any(|(r, _)| r == idle));
     // Every row shows its logo (16), title and age.
@@ -162,11 +165,11 @@ fn active_row_is_highlighted() {
         .filter(|op| matches!(op, Op::Logo { id: LogoId::Terminal, r } if near(r.w, 16.0)))
         .count();
     assert_eq!(logos, 3);
-    // Group headers carry the folder names, in the secondary colour.
+    // Group headers carry the folder names, in the metadata colour.
     for name in ["dev", "other"] {
         assert!(
             c.texts_of(name).any(|op| matches!(op,
-                Op::Text { style: TextStyle::Label, c, .. } if *c == TEXT_SECONDARY)),
+                Op::Text { style: TextStyle::Label, c, .. } if *c == SESSION_META)),
             "{name}"
         );
     }
@@ -186,7 +189,10 @@ fn only_the_focused_pane_of_the_active_tab_is_highlighted() {
     let (l, c) = draw(&s);
     let unfocused = row_rect_at(&l, &s, 0).expect("row of the first pane");
     let focused = row_rect_at(&l, &s, 1).expect("row of the second pane");
-    assert!(c.fills().any(|(r, col)| r == focused && col == TAB_ACTIVE));
+    assert!(
+        c.fills()
+            .any(|(r, col)| r == focused && col == SESSION_ACTIVE)
+    );
     assert!(c.fills().any(|(r, col)| r == unfocused && col == TAB_HOVER));
     // Each row's hit names its pane.
     assert_eq!(
@@ -275,7 +281,7 @@ fn disabled_controls_do_not_hover() {
         assert!(
             plain
                 .texts_of(t)
-                .all(|op| matches!(op, Op::Text { c, .. } if *c == DISABLED)),
+                .all(|op| matches!(op, Op::Text { c, .. } if *c == MUTED_LABEL)),
             "{t}"
         );
         assert!(plain.has_text(t), "{t}");
@@ -354,7 +360,7 @@ fn overflowing_rows_keep_the_active_one_visible() {
         let list = l.sidebar_parts.expect("parts").list;
         let rect = row_rect(&l, &s, active).expect("active row visible");
         assert!(rect.y >= list.y && rect.y + rect.h <= list.y + list.h);
-        assert!(c.fills().any(|(r, col)| r == rect && col == TAB_ACTIVE));
+        assert!(c.fills().any(|(r, col)| r == rect && col == SESSION_ACTIVE));
         // Nothing is drawn over the footer.
         let items = list_items(list, &s);
         assert!(items.len() < 40);

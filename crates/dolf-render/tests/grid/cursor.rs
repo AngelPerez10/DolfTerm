@@ -143,7 +143,7 @@ fn selected_cell_uses_selection_background() {
         m.width_px as u32,
         m.height_px as u32,
     );
-    let sel = [0x26, 0x4f, 0x78, 255];
+    let sel = [0x28, 0x28, 0x2a, 255];
     let black = [0, 0, 0, 255];
     // Top-left corners carry no glyph coverage.
     assert_eq!(pixel(&img, x0 + cw, y0), sel, "selected");
@@ -180,4 +180,32 @@ fn cursor_draws_over_the_selection() {
     )]
     let (x0, y0, cw) = (MARGIN as u32, MARGIN as u32, m.width_px as u32);
     assert_eq!(pixel(&img, x0 + cw, y0), [0xed, 0xed, 0xed, 255]);
+}
+
+#[test]
+fn ansi_text_has_contrast_on_default_and_selected_cells() {
+    fn linear(channel: u8) -> f64 {
+        let c = f64::from(channel) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    }
+    fn luminance(c: dolf_term::Rgb) -> f64 {
+        0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+    }
+
+    let frame = frame_of(
+        16,
+        2,
+        b"\x1b[30mX\x1b[31mX\x1b[32mX\x1b[33mX\x1b[34mX\x1b[35mX\x1b[36mX\x1b[37mX\
+          \x1b[90mX\x1b[91mX\x1b[92mX\x1b[93mX\x1b[94mX\x1b[95mX\x1b[96mX\x1b[97mX",
+    );
+    for (index, cell) in frame.row(0).iter().enumerate() {
+        for bg in [cell.bg, dolf_render::SELECTION_BG] {
+            let contrast = (luminance(cell.fg) + 0.05) / (luminance(bg) + 0.05);
+            assert!(contrast >= 4.5, "ANSI {index} on {bg:?}: {contrast}");
+        }
+    }
 }

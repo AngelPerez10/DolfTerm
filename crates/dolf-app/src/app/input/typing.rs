@@ -151,6 +151,9 @@ impl Terminal {
         let bytes: Vec<u8> = records.iter().flat_map(encode_win32_key).collect();
         match with_session(&self.shared, self.session(), |s| s.write(bytes)) {
             Some(Ok(())) => {
+                if let Some(pane) = self.tabs.focused_pane_mut() {
+                    pane.agent.sent_records(records);
+                }
                 if let (true, Some(metrics), Some(at)) = (input, self.metrics.as_mut(), typed) {
                     metrics.on_key(at);
                 }
@@ -190,6 +193,9 @@ impl Terminal {
                 false
             }
             Some(Ok(())) => {
+                if let Some(pane) = self.tabs.focused_pane_mut() {
+                    pane.agent.sent_key(&key);
+                }
                 if let (Some(metrics), Some(at)) = (self.metrics.as_mut(), typed) {
                     metrics.on_key(at);
                 }
