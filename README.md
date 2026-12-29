@@ -26,7 +26,7 @@ Pestañas, paneles, el estado de tu repositorio y lo que consumen Claude Code y 
 
 DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de programación abiertos a la vez. La barra lateral dice cuál trabaja y cuál terminó, la barra del proyecto muestra la rama y los cambios, y Agent usage suma los tokens a partir de los registros que ya hay en tu equipo, sin usar la red.
 
-<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, la barra del proyecto con la rama y los cambios, y una terminal con el historial y las diferencias de git" width="100%">
+<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, la barra del proyecto con la rama y los cambios, una terminal con el historial y las diferencias de git, y una franja con el uso de los límites de Claude Code y de Codex" width="100%">
 
 <sub>Capturas de la aplicación con proyectos y datos de ejemplo.</sub>
 
@@ -50,6 +50,7 @@ DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de prog
 | **Barra lateral** | Agrupa las sesiones por carpeta y marca los agentes con *Working* o *Done*. |
 | **New session** | Escribe qué quieres y abre Claude Code o Codex con esa petición, en la carpeta y con los permisos que elijas. |
 | **Agent usage** | Tokens, coste estimado, tareas y tiempo de Claude Code y Codex, por día, modelo y agente. |
+| **Límites del plan** | Cuánto llevas gastado de tu límite de 5 horas y del semanal, y cuándo se renuevan, debajo de cada panel. |
 | **Barra del proyecto** | Carpeta, rama, lenguaje y lo que cambió desde el último commit (`±3 +18 −2`). |
 
 ### Ventana
@@ -57,7 +58,7 @@ DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de prog
 | Función | Qué hace |
 | --- | --- |
 | **Integración con Windows 11** | Barra de título propia con Snap Layouts, escala distinta por monitor y menú del sistema. |
-| **Accesibilidad** | Botones, pestañas, campos y vistas se exponen por UI Automation, que es lo que leen el Narrador y NVDA. |
+| **Accesibilidad** | Botones, pestañas, campos, vistas y el texto de la terminal se exponen por UI Automation, que es lo que leen el Narrador y NVDA. |
 | **Reposo** | Sin actividad no redibuja. |
 
 ## Pantallas
@@ -65,7 +66,7 @@ DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de prog
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/agent-usage.webp" alt="Vista Agent usage: tarjetas con tokens de entrada y salida, coste, tareas y tiempo; límites del plan de Codex, tokens por día y mapa de calor por hora">
+      <img src="docs/images/agent-usage.webp" alt="Vista Agent usage: tarjetas con tokens de entrada y salida, coste, tareas y tiempo; límites de los planes de Claude Code y Codex, tokens por día y mapa de calor por hora">
       <br><b>Agent usage</b>
       <br><sub>Lo que consumen tus agentes en 7, 30 o 90 días, o desde el principio.</sub>
     </td>
@@ -184,13 +185,13 @@ default_shell = "Git Bash"
 **Medirlos.** Agent usage se actualiza al abrirla, con `F5` y cuando un agente termina con la vista delante. Un clic en un agente filtra por él.
 
 - **Est. cost** es lo que costarían esos tokens a precio de lista de la API, no lo que paga una suscripción. Un modelo sin precio conocido muestra «—» y el total lleva «≥».
-- **Plan limits** sólo aparece con Codex, que deja escrito el porcentaje usado. Claude Code no lo escribe en sus registros.
+- **Plan limits**: Codex deja escrito el porcentaje usado en sus registros. Claude Code se lo da a su línea de estado, así que sus límites aparecen cuando lo abres desde New session.
 
 ## Privacidad y seguridad
 
 | Tema | Cómo funciona |
 | --- | --- |
-| **Consumo de los agentes** | Se lee sólo de los registros locales. No usa la red, no abre credenciales y no guarda el texto de las conversaciones. |
+| **Consumo de los agentes** | Se lee de los registros locales y, para los límites de Claude Code, de los números que él mismo da a su línea de estado. No usa la red, no abre credenciales y no guarda el texto de las conversaciones. |
 | **Peticiones a un agente** | El texto va directo al programa, sin que ninguna shell lo interprete. El acceso completo hay que elegirlo cada vez. |
 | **Repositorios ajenos** | DolfTerm lee el repositorio él mismo: no ejecuta `git`, ni *hooks*, ni nada que el repositorio configure, y no escribe en él. |
 | **Pegado** | Con saltos de línea pide confirmación y el botón por defecto es Cancelar, salvo que la aplicación use *bracketed paste*. Más de 4 MiB se rechaza. |
@@ -241,9 +242,11 @@ La terminal, las vistas, los agentes, la barra del proyecto y el instalador ya f
 - [ ] Firmar el ejecutable y el instalador
 - [ ] Probar el instalador en un equipo limpio
 - [ ] *Waiting*, actividad, el globo y la carpeta: se ven en la interfaz, pero aún no hacen nada
-- [ ] Texto de la terminal para lectores de pantalla (hoy se dice el título y la carpeta de cada panel), y probar con el Narrador y NVDA
+- [ ] Probar con el Narrador y NVDA el texto de la terminal, que ya se expone
 - [x] Auditoría de la fase 3
-- [ ] Fase 6: auditoría de seguridad, optimización y compatibilidad con vim, htop, ssh, Python, Node y git
+- [x] Compatibilidad con vim, nano, less, Python, Node y git
+- [ ] Compatibilidad con htop en WSL y con ssh
+- [ ] Fase 6: auditoría de seguridad y optimización
 
 El detalle está en el [roadmap](docs/roadmap.md). Todavía no se ha elegido una licencia.
 
