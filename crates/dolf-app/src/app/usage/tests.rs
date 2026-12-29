@@ -165,3 +165,82 @@ fn the_users_logs_are_left_alone_when_they_must_be() {
         assert_eq!(logs.cache, Some(dir.join("usage.json")));
     }
 }
+
+#[test]
+fn meter_reads_are_event_driven_and_reused_between_hovers() {
+    let mut reader = Reader::new(Some(Logs {
+        roots: Roots::default(),
+        cache: None,
+    }));
+    assert!(reader.stale(Instant::now()));
+    assert!(reader.start().is_some());
+    let now = Instant::now();
+    assert!(!reader.stale(now + Duration::from_secs(90)));
+    assert!(!reader.finish());
+    assert!(!reader.stale(now));
+    assert!(reader.stale(now + Duration::from_secs(16)));
+}
+
+#[test]
+fn meters_drop_expired_data_even_if_the_window_was_idle() {
+    use dolf_render::LogoId;
+    let now = NOW / 1000;
+    let limit = |agent, window_minutes, resets_at, used_permille| PlanLimit {
+        agent,
+        model: None,
+        window_minutes,
+        used_permille,
+        resets_at,
+        seen_ms: NOW,
+    };
+    let usage = Usage {
+        limits: vec![
+            limit(Agent::Codex, 300, now + 300, 124),
+            limit(Agent::Codex, 10_080, now + 1200, 111),
+            limit(Agent::Claude, 300, now + 60, 602),
+        ],
+        ..Usage::default()
+    };
+    let d = view_data(&usage, &mut clock());
+    let meters = data::meters(&usage, &d, "14:05");
+    assert_eq!(
+        meters.primary(LogoId::Claude, now).unwrap().used_permille,
+        602
+    );
+    assert_eq!(meters.primary(LogoId::Claude, now + 60), None);
+    assert_eq!(
+        meters
+            .primary(LogoId::OpenAi, now + 301)
+            .unwrap()
+            .used_permille,
+        111
+    );
+    assert_eq!(meters.primary(LogoId::OpenAi, now + 1200), None);
+}
+
+#[test]
+fn fixture_logos_use_samples_and_never_open_user_files() {
+    use dolf_render::LogoId;
+    let options = Options {
+        dev_usage_fixture: true,
+        ..Options::default()
+    };
+    let mut reader = Reader::for_window(&Config::default(), &options);
+    assert!(reader.start().is_none());
+    assert_eq!(
+        reader
+            .meters
+            .primary(LogoId::Claude, 0)
+            .unwrap()
+            .used_permille,
+        640
+    );
+    assert_eq!(
+        reader
+            .meters
+            .primary(LogoId::OpenAi, 0)
+            .unwrap()
+            .used_permille,
+        920
+    );
+}

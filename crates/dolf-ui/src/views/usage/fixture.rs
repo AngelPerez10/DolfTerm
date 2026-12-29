@@ -40,8 +40,14 @@ pub fn fixture() -> UsageData {
         }
         let weekday = (TODAY_WEEKDAY + 7 * 18 - d) % 7;
         let sessions: u8 = if weekday >= 5 { 1 } else { 4 };
-        for s in 0..sessions {
-            let agent = (usize::from(d) + usize::from(s) * 3 + usize::from(d / 7)) % n_agents;
+        // Keep both metered agents visible across the sample week, including a quiet day.
+        let extra = if d < 7 { 2 } else { 0 };
+        for s in 0..sessions + extra {
+            let agent = if s >= sessions {
+                usize::from(s - sessions)
+            } else {
+                (usize::from(d) + usize::from(s) * 3 + usize::from(d / 7)) % n_agents
+            };
             let model = (usize::from(d) + usize::from(s) * 2 + agent) % n_models;
             let hour = u8::try_from(9 + (u32::from(d) * 5 + u32::from(s) * 4) % 12).unwrap_or(9);
             let size = 1
@@ -59,7 +65,11 @@ pub fn fixture() -> UsageData {
                 model,
                 input,
                 cached_input: input / 10 * (7 + u64::from(s % 3)),
-                output: input / 25,
+                output: if s >= sessions {
+                    input / (4 + u64::from(d % 5))
+                } else {
+                    input / 25
+                },
                 turns,
                 tasks: 1 + u32::from(s % 2),
                 ms: 600_000 + size * 30_000,
@@ -79,6 +89,8 @@ pub fn fixture() -> UsageData {
         models,
         records,
         limits: vec![
+            limit(0, "5 hours", 640, "15:40"),
+            limit(0, "weekly", 315, "Fri 2 Jan 09:00"),
             limit(1, "5 hours", 380, "18:20"),
             limit(1, "weekly", 920, "Sun 4 Jan 14:05"),
         ],

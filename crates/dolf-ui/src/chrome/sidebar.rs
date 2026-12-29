@@ -14,6 +14,7 @@
 mod controls;
 mod list;
 mod parts;
+pub mod quota;
 mod rows;
 mod status;
 

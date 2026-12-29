@@ -43,6 +43,14 @@ impl Terminal {
                 self.chrome.sidebar_open || self.tabs.active().and_then(Tab::new_session).is_some();
             let redraw = agents != self.chrome.agents && shown;
             self.chrome.agents = agents;
+            if self.chrome.agents.on_path.iter().any(|logo| {
+                matches!(
+                    logo,
+                    dolf_render::LogoId::Claude | dolf_render::LogoId::OpenAi
+                )
+            }) {
+                self.refresh_meters(Instant::now());
+            }
             if redraw {
                 control = merge(control, self.redraw());
             }
@@ -70,13 +78,18 @@ impl Terminal {
         }
         let now = Instant::now();
         control = merge(control, self.on_search_wake(now));
-        agents_changed |= self.tooltip.on_clock(now);
+        if self.tooltip.on_clock(now) {
+            agents_changed = true;
+            if self.tooltip.meter().is_some() {
+                self.refresh_meters(now);
+            }
+        }
         agents_changed |= self.on_agent_clock(now);
         if agents_changed {
             control = merge(control, self.redraw());
         }
         if self.tabs.ended_turn(&working) {
-            self.refresh_usage();
+            self.read_usage();
             // It may have changed files.
             self.touch_projects();
         }

@@ -172,7 +172,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         spinner_at: Instant::now(),
         spinner_frames: 0,
         projects: project::Projects::new(options),
-        usage: usage::Reader::new(usage::logs(config, options)),
+        usage: usage::Reader::for_window(config, options),
         #[cfg(debug_assertions)]
         usage_fixture: options.dev_usage_fixture,
         #[cfg(debug_assertions)]

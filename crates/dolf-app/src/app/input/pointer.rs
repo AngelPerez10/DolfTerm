@@ -175,7 +175,10 @@ impl Terminal {
         };
         if moved {
             let in_view = || self.view_tip((x, y)).filter(|_| in_pane);
-            let target = hit.map(TipTarget::Chrome).or_else(in_view);
+            let target = hit
+                .map(TipTarget::Chrome)
+                .or_else(in_view)
+                .or_else(|| self.meter_target(x, y));
             self.tooltip_move(target, (x, y));
         }
         let routed = match *event {

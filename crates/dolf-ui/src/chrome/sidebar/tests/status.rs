@@ -260,9 +260,11 @@ fn agent_row_title_drops_the_symbol_but_terminal_row_keeps_it() {
 }
 
 #[test]
-fn the_footer_ring_tracks_work_and_fits_above_the_archive_row() {
+fn the_footer_ring_tracks_usage_only_and_fits_above_the_archive_row() {
+    use crate::views::usage::{UsageSource, fixture};
     let mut s = status_state(LogoId::Claude, RowStatus::Working { phase: 0 }, "trial");
-    let (layout, canvas) = draw(&s);
+    s.sidebar.agents = vec![LogoId::Claude];
+    let (layout, mut canvas) = draw(&s);
     let top = layout.sidebar_parts.unwrap().footer_y;
     let rings = |c: &RecordingCanvas| {
         c.ops
@@ -273,10 +275,21 @@ fn the_footer_ring_tracks_work_and_fits_above_the_archive_row() {
             })
             .collect::<Vec<_>>()
     };
+    assert_eq!(rings(&canvas), [] as [RectF; 0]);
+    let mut data = fixture();
+    data.limits[0].used_permille = 1000;
+    let meters = quota::Meters::new(&data, UsageSource::Read("14:05".into()), |_, _| Some(50));
+    quota::draw_meters(&mut canvas, &layout, &s.sidebar.agents, &meters, None, 1);
     let marks = rings(&canvas);
     assert_eq!(marks.len(), 1);
-    assert!(near(marks[0].w, 6.0) && near(marks[0].h, 6.0) && marks[0].y + marks[0].h < top + 42.0);
+    assert!(
+        near(marks[0].w, 25.0) && near(marks[0].h, 25.0) && marks[0].y + marks[0].h < top + 42.0
+    );
     s.sidebar.rows[0].status = RowStatus::Done;
-    let (_, idle) = draw(&s);
-    assert_eq!(rings(&idle), [] as [RectF; 0]);
+    let (_, mut idle) = draw(&s);
+    quota::draw_meters(&mut idle, &layout, &s.sidebar.agents, &meters, None, 1);
+    assert_eq!(rings(&idle), marks);
+    let (_, mut expired) = draw(&s);
+    quota::draw_meters(&mut expired, &layout, &s.sidebar.agents, &meters, None, 50);
+    assert_eq!(rings(&expired), [] as [RectF; 0]);
 }

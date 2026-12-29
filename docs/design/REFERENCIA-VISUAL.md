@@ -167,8 +167,21 @@ de inicio, los cambios de título y las pulsaciones sin enviar no bastan para ma
 como Working o Done. Se respeta el progreso explícito del agente. En su ausencia,
 la actividad se deduce de la salida posterior al envío de una tarea.
 
-Un separador divide los logos de agentes de la fila Archived. Los indicadores de trabajo
-reutilizan el estado del fotograma y no necesitan relojes ni repintados adicionales.
+### Cuotas en la barra lateral
+
+Un separador divide los logos de agentes de la fila Archived. En el pie, un aro verde
+de 25 DIP de diámetro y 2 DIP de grosor indica la proporción consumida de la cuota
+más próxima a agotarse. El periodo de cinco horas tiene prioridad si hay empate.
+Solo cuentan las cuotas generales vigentes del plan. La pista de un dato desconocido
+es gris y fina. Los estados de trabajo pertenecen a las filas de sesión.
+
+Tras medio segundo sobre el logo aparece un panel de hasta 312 DIP con cada ventana,
+el porcentaje usado y su reinicio local. Resalta en verde la misma cuota que el aro.
+La gráfica compara los tokens diarios de entrada y salida de ese agente durante los
+últimos siete días, de izquierda a derecha. Si hay poca altura se conservan las cifras
+y se omite la gráfica. Al retirarse el puntero, pulsar una tecla o perder el foco se
+cierra el panel. Comparte el lector de Agent usage, sin sondeo periódico ni animación.
+La muestra de depuración se identifica como **Sample data**.
 
 La propuesta de consumo por panel reserva 34 DIP bajo la última fila del terminal.
 El diseño identifica al agente y muestra su ventana de cuota, el porcentaje usado y

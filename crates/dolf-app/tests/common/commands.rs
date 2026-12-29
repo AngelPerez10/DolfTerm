@@ -47,7 +47,7 @@ impl Dolfterm {
     }
 
     /// [`Dolfterm::launch_with_test_host_and`] in `dir`, which may have files already.
-    pub(super) fn launch_with_test_host_in(
+    pub(crate) fn launch_with_test_host_in(
         dir: TempDir,
         clipboard: Option<&str>,
         extra: &[&str],

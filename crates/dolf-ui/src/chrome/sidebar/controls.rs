@@ -2,14 +2,14 @@
 
 use dolf_render::{Align, Canvas, RectF, TextStyle};
 
+use super::PAD;
 use super::list::{LOGO, ROW_TITLE_GAP, ROW_TITLE_X};
-use super::parts::{AGENT_STRIDE, SidebarParts};
-use super::{PAD, RowStatus};
+use super::parts::SidebarParts;
 use crate::chrome::ChromeState;
 use crate::chrome::draw::{glyph, hline};
 use crate::chrome::theme::{
-    DISABLED, DONE_GREEN, GLYPH_EDIT, GLYPH_FOLDER, HAIRLINE, LABEL, MUTED_LABEL, SESSION_ACTIVE,
-    SESSION_META, SURFACE_1, SURFACE_2, TEXT,
+    DISABLED, GLYPH_EDIT, GLYPH_FOLDER, HAIRLINE, LABEL, MUTED_LABEL, SESSION_ACTIVE, SESSION_META,
+    SURFACE_2, TEXT,
 };
 
 /// Corner radius of the buttons, the search box and the segmented control.
@@ -78,9 +78,7 @@ pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s
     hline(c, sb.x, sb.x + sb.w, parts.footer_y, HAIRLINE);
     hline(c, sb.x, sb.x + sb.w, parts.footer_y + 42.0, HAIRLINE);
     for (k, &id) in s.sidebar.agents.iter().enumerate() {
-        #[allow(clippy::cast_precision_loss)]
-        let cx = x + 20.0 + k as f32 * AGENT_STRIDE;
-        let cy = parts.footer_y + 21.0;
+        let (cx, cy) = super::quota::center(parts, k);
         c.logo(
             id,
             RectF {
@@ -90,21 +88,6 @@ pub(super) fn draw_footer(c: &mut dyn Canvas, sb: RectF, parts: &SidebarParts, s
                 h: LOGO,
             },
         );
-        // A hollow ring means this agent has visible work. It is not a usage estimate.
-        if s.sidebar
-            .rows
-            .iter()
-            .any(|row| row.logo == id && matches!(row.status, RowStatus::Working { .. }))
-        {
-            let mark = RectF {
-                x: cx + 2.0,
-                y: cy - 11.0,
-                w: 9.0,
-                h: 9.0,
-            };
-            c.fill_round_rect(mark, 4.5, SURFACE_1);
-            c.stroke_round_rect(mark.inset(1.5), 3.0, 1.5, DONE_GREEN);
-        }
     }
     let y = parts.archived_y;
     c.stroke_round_rect(

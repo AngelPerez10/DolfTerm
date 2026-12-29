@@ -289,3 +289,55 @@ fn usage_range_click_and_wheel_change_the_view() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit().is_some());
 }
+
+/// The real pointer path, with two empty stand-ins on PATH. No executable is run.
+#[cfg(debug_assertions)]
+#[test]
+fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
+    const REST_ON_CLAUDE: u32 = 16;
+    const REST_ON_CODEX: u32 = 17;
+    const LEAVE_LOGOS: u32 = 18;
+    let dir = tempfile::tempdir().unwrap();
+    let agents = dir.path().join("agents");
+    std::fs::create_dir(&agents).unwrap();
+    for exe in ["claude.exe", "codex.exe"] {
+        std::fs::write(agents.join(exe), b"stand-in").unwrap();
+    }
+    let mut app = Dolfterm::launch_with_test_host_in(dir, None, &["--dev-usage-fixture"]);
+    let hwnd = app.window();
+    wait_shell_ready(&app, hwnd);
+    let parts = app.chrome(hwnd, 1, true).sidebar_parts.unwrap();
+    let chart = RectF {
+        x: 12.0,
+        y: parts.footer_y - 150.0,
+        w: 240.0,
+        h: 142.0,
+    };
+    let settle = || {
+        app.wait_stable_capture(hwnd, Duration::from_millis(750), Duration::from_secs(7))
+            .expect("footer did not settle")
+    };
+    ui_probe::post_focus(hwnd, app.pid).unwrap();
+    let before = settle();
+    assert_eq!(output_bar_blocks(hwnd, &before, chart), 0);
+    app.tab_command(hwnd, REST_ON_CLAUDE);
+    let claude = settle();
+    assert!(
+        output_bar_blocks(hwnd, &claude, chart) > 0,
+        "Claude chart missing"
+    );
+    app.tab_command(hwnd, REST_ON_CODEX);
+    let codex = settle();
+    assert!(
+        output_bar_blocks(hwnd, &codex, chart) > 0,
+        "Codex chart missing"
+    );
+    assert!(changed_inside(hwnd, &claude, &codex, chart));
+    app.tab_command(hwnd, LEAVE_LOGOS);
+    let gone = settle();
+    assert_eq!(output_bar_blocks(hwnd, &gone, chart), 0);
+    assert_eq!(common::tab_title(&ui_probe::window_text(hwnd)), "DOLFREADY");
+    assert!(!app.host_dir().join("usage.json").exists());
+    ui_probe::post_close(hwnd, app.pid).unwrap();
+    assert!(app.wait_exit().is_some());
+}

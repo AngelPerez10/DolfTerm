@@ -1,7 +1,11 @@
 //! What a frame draws of the fields and over the panes (the search bar and the tooltip), and
 //! where it drew them, kept for the pointer and the IME.
 
-use dolf_render::Canvas;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use dolf_render::{Canvas, LogoId};
+use dolf_ui::chrome::sidebar::quota::{Meters, draw_meters};
 use dolf_ui::{
     ChromeLayout, ChromeState, FieldLayout, FieldView, SearchBarLayout, SearchBarView, TextField,
     draw_search_bar, draw_sidebar, draw_title_bar, draw_tooltip,
@@ -25,6 +29,9 @@ pub(crate) struct Overlay {
     /// The bar's place and its count.
     bar: Option<(SearchBarLayout, String)>,
     tip: Option<Tip>,
+    meters: Arc<Meters>,
+    meter_hover: Option<LogoId>,
+    now: i64,
 }
 
 /// The fields as a frame drew them.
@@ -67,6 +74,14 @@ impl Overlay {
         draw_title_bar(c, layout, state);
         if state.sidebar_open {
             laid.sidebar = draw_sidebar(c, layout, state, &self.sidebar_search(fields));
+            draw_meters(
+                c,
+                layout,
+                &state.sidebar.agents,
+                &self.meters,
+                self.meter_hover,
+                self.now,
+            );
         }
         if let Some(tip) = &self.tip {
             draw_tooltip(c, layout.client, tip.anchor, tip.name, tip.detail);
@@ -104,6 +119,13 @@ impl Terminal {
             focused: self.focused_field().filter(|_| self.focused),
             bar: self.search_layout().zip(self.search.as_ref().map(count)),
             tip: self.tip(),
+            meters: Arc::clone(&self.usage.meters),
+            meter_hover: self.tooltip.meter(),
+            now: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()
+                .and_then(|d| i64::try_from(d.as_secs()).ok())
+                .unwrap_or(i64::MAX),
         }
     }
 

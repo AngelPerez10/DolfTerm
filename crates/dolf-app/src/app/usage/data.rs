@@ -132,3 +132,27 @@ fn date(day: i32) -> String {
         name(&MONTHS, month.saturating_sub(1))
     )
 }
+
+pub(super) fn meters(
+    usage: &Usage,
+    data: &UsageData,
+    stamp: &str,
+) -> dolf_ui::chrome::sidebar::quota::Meters {
+    use dolf_ui::chrome::sidebar::quota::Meters;
+    use dolf_ui::views::usage::UsageSource;
+    Meters::new(
+        data,
+        UsageSource::Read(format!("Updated {stamp}")),
+        |logo, minutes| {
+            usage
+                .limits
+                .iter()
+                .find(|limit| {
+                    limit.model.is_none()
+                        && face(limit.agent).1 == logo
+                        && limit.window_minutes == minutes
+                })
+                .map(|limit| limit.resets_at)
+        },
+    )
+}

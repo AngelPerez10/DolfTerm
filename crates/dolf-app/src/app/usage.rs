@@ -2,7 +2,8 @@
 //! this computer (security rule S26) on a `dolf-usage` thread, only when it is asked to:
 //!
 //! - when the view is opened or becomes the active tab, and with F5;
-//! - when an agent in a pane stops working while the view is the active tab.
+//! - when installed agents are first known, at the end of a turn, or when a
+//!   footer tooltip opens with a stale reading.
 //!
 //! One thread at a time; a request made meanwhile is served when it ends. The thread runs below
 //! the normal priority, hands its result to the UI through [`Shared::usage`] and ends: nothing is
@@ -13,12 +14,13 @@
 
 mod data;
 
+use dolf_ui::chrome::sidebar::quota::Meters;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use dolf_config::Config;
 use dolf_platform::paths;
@@ -73,6 +75,7 @@ pub(crate) fn logs(config: &Config, options: &Options) -> Option<Logs> {
 pub(crate) struct Reading {
     data: UsageData,
     source: UsageSource,
+    meters: Arc<Meters>,
 }
 
 /// The readings of the logs; at most one at a time.
@@ -83,14 +86,45 @@ pub(crate) struct Reader {
     running: bool,
     /// Asked for while one was running.
     again: bool,
+    pub(super) meters: Arc<Meters>,
+    last_read: Option<Instant>,
 }
 
 impl Reader {
     pub(crate) fn new(logs: Option<Logs>) -> Reader {
+        let source = if logs.is_some() {
+            UsageSource::Reading
+        } else {
+            UsageSource::Off
+        };
         Reader {
+            meters: Arc::new(Meters::new(&UsageData::default(), source, |_, _| None)),
             logs,
             ..Reader::default()
         }
+    }
+
+    pub(super) fn for_window(config: &Config, options: &Options) -> Self {
+        #[cfg(debug_assertions)]
+        if options.dev_usage_fixture && config.agent_usage {
+            let meters = Meters::new(
+                &dolf_ui::views::usage::fixture(),
+                UsageSource::Read("Sample data".into()),
+                |_, _| Some(i64::MAX),
+            );
+            return Self {
+                meters: Arc::new(meters),
+                ..Self::default()
+            };
+        }
+        Self::new(logs(config, options))
+    }
+
+    fn stale(&self, now: Instant) -> bool {
+        !self.running
+            && self
+                .last_read
+                .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(15))
     }
 
     /// Where the data of a view just opened stands.
@@ -109,6 +143,7 @@ impl Reader {
             return None;
         }
         self.running = true;
+        self.last_read = Some(Instant::now());
         Some(logs.clone())
     }
 
@@ -148,6 +183,11 @@ fn failed() -> Reading {
     Reading {
         data: UsageData::default(),
         source: UsageSource::Failed,
+        meters: Arc::new(Meters::new(
+            &UsageData::default(),
+            UsageSource::Failed,
+            |_, _| None,
+        )),
     }
 }
 
@@ -171,9 +211,13 @@ fn read(logs: &Logs, stop: &AtomicBool) -> Reading {
         ms = started.elapsed().as_millis(),
         "agent logs read"
     );
+    let data = view_data(&usage, &mut clock);
+    let stamp = time(clock.local(now_ms));
+    let meters = data::meters(&usage, &data, &stamp);
     Reading {
-        data: view_data(&usage, &mut clock),
-        source: UsageSource::Read(time(clock.local(now_ms))),
+        data,
+        source: UsageSource::Read(stamp),
+        meters: Arc::new(meters),
     }
 }
 
@@ -184,6 +228,18 @@ impl Terminal {
         if self.tabs.active().and_then(Tab::usage).is_none() {
             return;
         }
+        self.read_usage();
+    }
+
+    /// Reuse the same worker and cached totals as Agent usage. A hover is a
+    /// single event, not a timer, and moving between icons reuses the reading.
+    pub(super) fn refresh_meters(&mut self, now: Instant) {
+        if self.usage.stale(now) {
+            self.read_usage();
+        }
+    }
+
+    pub(super) fn read_usage(&mut self) {
         if let Some(logs) = self.usage.start() {
             spawn(&self.shared, &self.waker, logs);
         }
@@ -194,18 +250,17 @@ impl Terminal {
         let Some(reading) = lock(&self.shared.usage).take() else {
             return Control::Idle;
         };
+        self.usage.meters = reading.meters;
         if self.usage.finish() {
-            self.refresh_usage();
+            self.read_usage();
         }
-        let active = self.tabs.active().map(|tab| tab.id);
         let Some(tab) = self.tabs.usage_tab_mut() else {
-            return Control::Idle;
+            return self.redraw();
         };
-        let shown = active == Some(tab.id);
         if let Some(view) = tab.usage_mut() {
             view.set_data(reading.data, reading.source);
         }
-        if shown { self.redraw() } else { Control::Idle }
+        self.redraw()
     }
 }
 

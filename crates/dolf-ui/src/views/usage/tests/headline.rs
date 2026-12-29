@@ -242,9 +242,15 @@ fn plan_limits_show_what_is_spent_and_when_it_resets() {
     }
     let high = c.fills().filter(|(_, col)| *col == LIMIT_HIGH).count();
     assert_eq!(high, 1, "only the window over 90 %");
-    // Another agent's usage has no limits, and no empty block either.
     let mut other = st.clone();
     other.agent = Some(0);
+    let s = view_summary(&d, &other);
+    let claude = record(WIDE, &s, &d, &other);
+    assert!(claude.has_text("PLAN LIMITS"));
+    assert!(claude.has_text("64% used") && claude.has_text("resets 15:40"));
+    assert!(!claude.has_text("92% used"));
+    // A third agent has no reported limit, and no empty block either.
+    other.agent = Some(2);
     let s = view_summary(&d, &other);
     assert!(!record(WIDE, &s, &d, &other).has_text("PLAN LIMITS"));
 }

@@ -26,6 +26,33 @@ impl Terminal {
         self.pending_frame()
     }
 
+    /// Dispatch a pointer move inside the app. Posting `WM_MOUSEMOVE` to a hidden
+    /// test window immediately triggers `WM_MOUSELEAVE` at the physical cursor.
+    pub(in crate::app) fn rest_on_footer(
+        &mut self,
+        window: &dolf_window::Window,
+        code: u32,
+    ) -> Control {
+        let Some(parts) = self.chrome.layout().sidebar_parts else {
+            return Control::Idle;
+        };
+        let at = self.to_px(dolf_render::RectF {
+            x: parts.list.x + if code == 16 { 20.0 } else { 53.0 },
+            y: parts.footer_y + if code == 18 { 51.0 } else { 21.0 },
+            w: 1.0,
+            h: 1.0,
+        });
+        self.on_pointer(
+            window,
+            &dolf_window::WindowEvent::MouseMove {
+                x: at.x,
+                y: at.y,
+                mods: dolf_window::KeyMods::default(),
+                buttons: dolf_window::MouseButtons::default(),
+            },
+        )
+    }
+
     /// Writes one line of `name=value` pairs to `fields.txt` in the test host's folder: lengths
     /// and counts, never the text (S27).
     fn dump_fields(&self) {
