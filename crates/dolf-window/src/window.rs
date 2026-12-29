@@ -11,7 +11,8 @@
 //! through the type-erased [`Driver`] that `run` registers. The `delivering` flag guarantees at
 //! most one `&mut` to the driver at a time: whoever sets it (run, or the window procedure) is
 //! the only one that dereferences the driver until it clears it, and a nested attempt only
-//! queues.
+//! queues. Only `WM_SIZE` waits for the swap chain to take a frame; the others leave the frame
+//! for the next tick, because the thread that would wait is the one that moves the window.
 //!
 //! A panic in the app during such a tick cannot unwind through the window procedure (an
 //! `extern "system"` function aborts instead). The tick catches it, stores the payload in the
@@ -40,8 +41,11 @@
 //! - `WM_DPICHANGED`: the `RECT` is read only from a synchronous send (the system refuses to
 //!   post it). A spoof can resize the window and change the DPI the app renders at.
 //! - `WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE`, `WM_ENTERMENULOOP`/`WM_EXITMENULOOP`: only change
-//!   the (saturating) modal depth and the pacing timer. A spoof makes the app tick from the
+//!   the (saturating) modal depth and the pacing timer, and tell the app that a move
+//!   ended, when it releases the drivers of the other displays. A spoof makes the app tick from the
 //!   window procedure (still under the delivery guard) or keeps a 16 ms timer alive.
+//! - `WM_MOVE`: during a move, asks where the window is (nothing is read from the message). A
+//!   spoof makes the app load the drivers of the other displays, once per run.
 //! - The registered marker (`"DolfTerm.MetricsMark"`): becomes an event, which the app ignores
 //!   unless metrics were requested on the command line (S3).
 //! - The registered test command (`"DolfTerm.TestCommand"`): registered and turned into an

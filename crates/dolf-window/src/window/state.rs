@@ -15,6 +15,7 @@ use crate::access::Access;
 use crate::chrome::{CaptionButton, ChromeRegions};
 use crate::events::{EventQueue, Utf16Decoder};
 use crate::mouse::{ClickCounter, DragTimer};
+use crate::run::FrameWait;
 use crate::waker::WakeShared;
 use crate::{KeyMods, MouseButtons, WindowEvent};
 
@@ -35,6 +36,10 @@ pub(crate) struct State {
     pub(super) delivering: Cell<bool>,
     /// Nesting depth of modal size/move and menu loops.
     pub(super) modal_depth: Cell<u32>,
+    /// The app was told that the window reached a second display in the current move.
+    pub(super) second_display: Cell<bool>,
+    /// The display the window was on when the current move started.
+    pub(super) move_start: Cell<isize>,
     /// A panic caught in a modal tick, waiting for `run` to resume it.
     pub(super) panic: RefCell<Option<Box<dyn Any + Send>>>,
     /// The I-beam cursor shown over the client area (`HCURSOR` bits).
@@ -113,7 +118,7 @@ pub(crate) struct Driver {
     /// # Safety
     /// `data` must be the live driver this function was instantiated for, and the caller must
     /// hold the `delivering` guard.
-    pub(crate) tick: unsafe fn(NonNull<()>) -> std::thread::Result<()>,
+    pub(crate) tick: unsafe fn(NonNull<()>, FrameWait) -> std::thread::Result<()>,
 }
 
 impl State {
@@ -134,6 +139,8 @@ impl State {
             driver: Cell::new(None),
             delivering: Cell::new(false),
             modal_depth: Cell::new(0),
+            second_display: Cell::new(false),
+            move_start: Cell::new(0),
             panic: RefCell::new(None),
             ibeam: globals.ibeam,
             size_cursors: (globals.size_we, globals.size_ns),
@@ -215,16 +222,16 @@ impl State {
     }
 
     /// Ticks the app from inside a modal loop, unless no loop is running (see [`State::drive`]).
-    pub(super) fn drive_modal(&self) {
+    pub(super) fn drive_modal(&self, patience: FrameWait) {
         if self.modal_depth.get() > 0 {
-            self.drive();
+            self.drive(patience);
         }
     }
 
     /// Ticks the app from inside the window procedure, unless `run` is not active, the driver is
     /// already in use (then the events stay queued) or an earlier tick panicked (the app is not
     /// called again before `run` resumes that panic).
-    pub(super) fn drive(&self) {
+    pub(super) fn drive(&self, patience: FrameWait) {
         if self.destroyed() || self.panic.borrow().is_some() {
             return;
         }
@@ -236,7 +243,7 @@ impl State {
         };
         // SAFETY: `run` registered `driver` and clears the registration before the driver goes
         // out of scope; `_guard` makes this the only live `&mut` to it.
-        if let Err(payload) = unsafe { (driver.tick)(driver.data) } {
+        if let Err(payload) = unsafe { (driver.tick)(driver.data, patience) } {
             *self.panic.borrow_mut() = Some(payload);
         }
     }

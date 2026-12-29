@@ -10,14 +10,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_DPICHANGED, WM_ENTERMENULOOP, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITMENULOOP,
     WM_EXITSIZEMOVE, WM_GETOBJECT, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_TIMER,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_MOVE, WM_NCCREATE, WM_NCDESTROY,
+    WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SIZE, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 
 use super::CREATING;
 use super::frame::{WM_MOUSELEAVE, custom_frame_message, set_cursor};
-use super::geometry::{dpi_changed, track_maximized};
+use super::geometry::{display_of, dpi_changed, reached_second_display, track_maximized};
 use super::keyboard::key_message;
 use super::pointer::{
     DRAG_TIMER_ID, button_message, cancel_press, drag_tick, mouse_button, mouse_leave, mouse_move,
@@ -27,6 +27,7 @@ use super::state::State;
 use crate::WindowEvent;
 use crate::access::{WM_ACCESS, asks_provider};
 use crate::events::low_word;
+use crate::run::FrameWait;
 use crate::waker::WM_WAKE;
 
 /// Timer that paces the app while a modal size/move or menu loop runs (and only then).
@@ -39,6 +40,22 @@ pub(super) fn loword(v: usize) -> u32 {
 
 fn hiword(v: usize) -> u32 {
     u32::from(low_word(v >> 16))
+}
+
+/// A modal loop starts or ends; the app is told only about the end of a move or resize.
+fn modal_loop(state: &State, hwnd: HWND, msg: u32) {
+    if matches!(msg, WM_ENTERSIZEMOVE | WM_ENTERMENULOOP) {
+        state.second_display.set(false);
+        state.move_start.set(display_of(hwnd));
+        enter_modal(state, hwnd);
+    } else {
+        exit_modal(state, hwnd);
+    }
+    if msg == WM_EXITSIZEMOVE {
+        state.push(WindowEvent::MoveEnded {
+            crossed: display_of(hwnd) != state.move_start.get(),
+        });
+    }
 }
 
 fn enter_modal(state: &State, hwnd: HWND) {
@@ -67,7 +84,7 @@ fn get_object(state: &State, hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Opti
     }
     if state.access.start(hwnd) {
         state.push(WindowEvent::AccessStarted);
-        state.drive();
+        state.drive(FrameWait::None);
     }
     state.access.answer(hwnd, wparam, lparam)
 }
@@ -77,7 +94,25 @@ fn access_requests(state: &State) {
     for request in state.access.requests() {
         state.push(WindowEvent::Access(request));
     }
-    state.drive_modal();
+    state.drive_modal(FrameWait::None);
+}
+
+fn sized(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) {
+    if state.custom_frame {
+        track_maximized(state, hwnd, wp);
+    }
+    if wp == SIZE_MINIMIZED as usize {
+        state.push(WindowEvent::Minimized);
+    } else {
+        // lParam carries the client size in its low and high words.
+        #[allow(clippy::cast_sign_loss)]
+        let size = lparam.0 as usize;
+        state.push(WindowEvent::Resized {
+            width_px: loword(size),
+            height_px: hiword(size),
+        });
+    }
+    state.drive_modal(FrameWait::Bounded);
 }
 
 /// Handles a message for `state`; `None` means "pass to `DefWindowProcW`".
@@ -87,7 +122,7 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
         WM_WAKE => {
             state.wake.clear_pending();
             state.push(WindowEvent::Wake);
-            state.drive_modal();
+            state.drive_modal(FrameWait::None);
         }
         WM_GETOBJECT => return get_object(state, hwnd, wparam, lparam),
         WM_ACCESS => access_requests(state),
@@ -158,22 +193,13 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             }
             return set_cursor(state, hwnd, hit);
         }
-        WM_SIZE => {
-            if state.custom_frame {
-                track_maximized(state, hwnd, wp);
+        WM_SIZE => sized(state, hwnd, wp, lparam),
+        WM_MOVE => {
+            if reached_second_display(state, hwnd) {
+                // At once: the sooner the app knows, the more it has ready by the crossing.
+                state.drive_modal(FrameWait::None);
             }
-            if wp == SIZE_MINIMIZED as usize {
-                state.push(WindowEvent::Minimized);
-            } else {
-                // lParam carries the client size in its low and high words.
-                #[allow(clippy::cast_sign_loss)]
-                let size = lparam.0 as usize;
-                state.push(WindowEvent::Resized {
-                    width_px: loword(size),
-                    height_px: hiword(size),
-                });
-            }
-            state.drive_modal();
+            return None;
         }
         WM_DPICHANGED => dpi_changed(state, hwnd, wp, lparam),
         WM_ERASEBKGND => return Some(LRESULT(1)),
@@ -181,11 +207,12 @@ fn handle(state: &State, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -
             // Nothing is drawn with GDI; validating stops WM_PAINT from repeating.
             // SAFETY: a window owned by this thread; a null rect validates the client area.
             let _ = unsafe { ValidateRect(Some(hwnd), None) };
-            state.drive_modal();
+            state.drive_modal(FrameWait::None);
         }
-        WM_ENTERSIZEMOVE | WM_ENTERMENULOOP => enter_modal(state, hwnd),
-        WM_EXITSIZEMOVE | WM_EXITMENULOOP => exit_modal(state, hwnd),
-        WM_TIMER if wp == MODAL_TIMER_ID => state.drive_modal(),
+        WM_ENTERSIZEMOVE | WM_ENTERMENULOOP | WM_EXITSIZEMOVE | WM_EXITMENULOOP => {
+            modal_loop(state, hwnd, msg);
+        }
+        WM_TIMER if wp == MODAL_TIMER_ID => state.drive_modal(FrameWait::None),
         WM_TIMER if wp == DRAG_TIMER_ID => drag_tick(state),
         WM_CLOSE => state.push(WindowEvent::CloseRequested),
         _ if state.custom_frame => return custom_frame_message(state, hwnd, msg, wparam, lparam),

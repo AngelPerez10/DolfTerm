@@ -19,6 +19,7 @@
 //! The session manager lives in [`Shared`], outside the UI thread's stack, so that `main` can
 //! close every session even after a panic in the UI thread (security rule S7).
 
+mod displays;
 mod events;
 mod frame;
 mod gfx;
@@ -132,6 +133,8 @@ struct Terminal {
     needs_frame: bool,
     /// Graphics recoveries since the last successful present.
     recoveries: u32,
+    /// The drivers of the displays of other graphics adapters.
+    other_drivers: displays::OtherDisplays,
     /// A frame-latency wait succeeded for a frame that has not been presented yet (see
     /// `frame`); the next frame is drawn without waiting.
     frame_token: bool,

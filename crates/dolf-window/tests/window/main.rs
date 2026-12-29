@@ -14,6 +14,7 @@ mod frame;
 mod ime;
 mod keyboard;
 mod lifetime;
+mod modal;
 mod mouse;
 mod size;
 mod support;

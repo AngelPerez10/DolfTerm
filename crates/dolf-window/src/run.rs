@@ -15,9 +15,28 @@ use crate::window::{Driver, State};
 use crate::{Control, Window, WindowError, WindowEvent};
 
 const INFINITE: u32 = u32::MAX;
-/// Longest wait for the frame waitable inside a modal loop, which must keep pumping; on timeout
-/// the frame stays pending for the next modal tick.
-const MODAL_FRAME_WAIT_MS: u32 = 50;
+/// Longest wait for the frame waitable after a new size inside a modal loop, which must keep
+/// pumping; on timeout the frame stays pending for the next modal tick.
+const RESIZE_FRAME_WAIT_MS: u32 = 50;
+
+/// What a modal tick does when the frame waitable is not signalled yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameWait {
+    /// Waits a short bound: a new size without its frame shows nothing in the new area.
+    Bounded,
+    /// Leaves the frame for the next tick. The window's thread also moves the window: waiting
+    /// here for every piece of text that arrives makes the move stutter (D119).
+    None,
+}
+
+impl FrameWait {
+    fn ms(self) -> u32 {
+        match self {
+            Self::Bounded => RESIZE_FRAME_WAIT_MS,
+            Self::None => 0,
+        }
+    }
+}
 
 /// The application driven by [`run`].
 pub trait App {
@@ -177,8 +196,8 @@ impl<A: App> Loop<'_, A> {
     }
 
     /// One synchronous step inside a modal loop: deliver, then draw if a frame is due and the
-    /// waitable (if any) signals within a short bound.
-    fn modal_tick(&mut self) {
+    /// waitable (if any) signals within `patience`.
+    fn modal_tick(&mut self, patience: FrameWait) {
         if self.deliver() || !self.redraw {
             return;
         }
@@ -187,7 +206,7 @@ impl<A: App> Loop<'_, A> {
             Some(h) => matches!(
                 wait(
                     &[HANDLE(h as *mut c_void)],
-                    MODAL_FRAME_WAIT_MS,
+                    patience.ms(),
                     QUEUE_STATUS_FLAGS(0)
                 ),
                 Ok(r) if r == WAIT_OBJECT_0
@@ -207,10 +226,10 @@ impl<A: App> Loop<'_, A> {
 /// # Safety
 /// `data` must point to a live `Loop<'_, A>` and the caller must hold the delivery guard, so
 /// this is the only `&mut` to it.
-unsafe fn tick<A: App>(data: NonNull<()>) -> std::thread::Result<()> {
+unsafe fn tick<A: App>(data: NonNull<()>, patience: FrameWait) -> std::thread::Result<()> {
     // SAFETY: guaranteed by the caller (see above).
     let l = unsafe { data.cast::<Loop<'_, A>>().as_mut() };
-    std::panic::catch_unwind(AssertUnwindSafe(|| l.modal_tick()))
+    std::panic::catch_unwind(AssertUnwindSafe(|| l.modal_tick(patience)))
 }
 
 /// Registers a `Loop` with the window for the duration of `run`. After registration the loop

@@ -251,6 +251,14 @@ impl Terminal {
                 self.minimized = true;
                 Control::Idle
             }
+            WindowEvent::SecondDisplay => {
+                self.on_second_display();
+                Control::Idle
+            }
+            WindowEvent::MoveEnded { crossed } => {
+                self.other_drivers.move_ended(crossed);
+                Control::Idle
+            }
             WindowEvent::DpiChanged { dpi } => self.on_dpi(window, dpi),
             WindowEvent::Focus(focused) => self.on_focus(window, focused),
             WindowEvent::CloseRequested => self.on_close(),

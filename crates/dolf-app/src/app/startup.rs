@@ -19,6 +19,7 @@ use tracing::{info, warn};
 
 use super::chrome::Chrome;
 use super::deadline::Deadlines;
+use super::displays::OtherDisplays;
 use super::fields::Fields;
 use super::gfx::Gfx;
 use super::input::TextGate;
@@ -152,6 +153,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         access_builds: Cell::new(0),
         needs_frame: true,
         recoveries: 0,
+        other_drivers: OtherDisplays::default(),
         frame_token: false,
         fatal: None,
         metrics: options.metrics_dir.clone().map(Recorder::new),

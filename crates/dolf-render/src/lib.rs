@@ -6,6 +6,7 @@
 mod atlas;
 mod boxdraw;
 mod color_atlas;
+mod drivers;
 mod error;
 mod gpu;
 mod grid;
@@ -15,6 +16,7 @@ pub mod testing;
 mod text;
 mod ui;
 
+pub use drivers::{AdapterId, OtherDrivers};
 pub use error::RenderError;
 pub use gpu::{Gpu, GpuPreference};
 pub use grid::{GridRenderer, PaneDraw, RectPx, SELECTION_BG};

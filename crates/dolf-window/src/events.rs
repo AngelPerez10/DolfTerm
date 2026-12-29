@@ -68,6 +68,14 @@ pub enum WindowEvent {
         height_px: u32,
     },
     Minimized,
+    /// While the user moves it, the window began to cover part of a second display. At most once
+    /// per move, and before [`WindowEvent::DpiChanged`], which comes halfway through.
+    SecondDisplay,
+    /// A move or resize by the user ended (`WM_EXITSIZEMOVE`).
+    MoveEnded {
+        /// The window ended on another display.
+        crossed: bool,
+    },
     /// The window moved to a monitor with this DPI; the suggested rectangle is already applied.
     DpiChanged {
         dpi: u32,
@@ -165,6 +173,11 @@ impl std::fmt::Debug for WindowEvent {
                 .field("height_px", height_px)
                 .finish(),
             Self::Minimized => f.write_str("Minimized"),
+            Self::SecondDisplay => f.write_str("SecondDisplay"),
+            Self::MoveEnded { crossed } => f
+                .debug_struct("MoveEnded")
+                .field("crossed", crossed)
+                .finish(),
             Self::DpiChanged { dpi } => f.debug_struct("DpiChanged").field("dpi", dpi).finish(),
             Self::Focus(focused) => f.debug_tuple("Focus").field(focused).finish(),
             Self::CloseRequested => f.write_str("CloseRequested"),

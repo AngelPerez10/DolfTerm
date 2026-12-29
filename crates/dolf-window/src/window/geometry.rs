@@ -5,13 +5,17 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
 };
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromWindow,
+};
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, IsZoomed, MINMAXINFO, SIZE_MINIMIZED, SM_CXFRAME, SM_CXPADDEDBORDER,
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
+    GetClientRect, GetWindowRect, IsZoomed, MINMAXINFO, SIZE_MINIMIZED, SM_CXFRAME,
+    SM_CXPADDEDBORDER, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos,
 };
+use windows::core::BOOL;
 
 use super::icon::set_icons;
 use super::options::WindowError;
@@ -141,6 +145,52 @@ pub(super) fn dpi_changed(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) 
     }
 }
 
+/// `WM_MOVE`: queues, once per move by the user, that the window reached a second display, and
+/// says whether it did now. Moves by the app or the system change display at once: there is
+/// nothing to prepare.
+pub(super) fn reached_second_display(state: &State, hwnd: HWND) -> bool {
+    if state.modal_depth.get() == 0 || state.second_display.get() {
+        return false;
+    }
+    let mut rect = RECT::default();
+    // SAFETY: valid out pointer; an invalid handle only makes the call fail.
+    if unsafe { GetWindowRect(hwnd, &raw mut rect) }.is_err() {
+        return false;
+    }
+    // The window rectangle includes the invisible resize borders: a window that only touches
+    // the edge of its display is not on the next one.
+    let border = 2 * frame_px(state.dpi.get());
+    rect.left += border;
+    rect.right -= border;
+    if displays_under(&rect) < 2 {
+        return false;
+    }
+    state.second_display.set(true);
+    state.push(WindowEvent::SecondDisplay);
+    true
+}
+
+/// How many displays `rect` covers a part of.
+fn displays_under(rect: &RECT) -> usize {
+    unsafe extern "system" fn count(_: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
+        // SAFETY: `data` is the `&mut usize` below, alive and unshared for the whole call.
+        unsafe { *(data.0 as *mut usize) += 1 };
+        true.into()
+    }
+    let mut displays = 0_usize;
+    let data = LPARAM(&raw mut displays as isize);
+    // SAFETY: a valid rectangle, and a callback that runs only during this call and does not
+    // unwind (it adds at most one per display).
+    let _ = unsafe { EnumDisplayMonitors(None, Some(rect), Some(count), data) };
+    displays
+}
+
+/// The display that holds most of the window.
+pub(super) fn display_of(hwnd: HWND) -> isize {
+    // SAFETY: plain query on a window handle.
+    unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }.0 as isize
+}
+
 pub(super) fn is_zoomed(hwnd: HWND) -> bool {
     // SAFETY: plain query on a window of this thread.
     unsafe { IsZoomed(hwnd) }.as_bool()
@@ -186,5 +236,39 @@ pub(super) fn track_maximized(state: &State, hwnd: HWND, wp: usize) {
     let maximized = is_zoomed(hwnd);
     if state.maximized.replace(maximized) != maximized {
         state.push(WindowEvent::Maximized(maximized));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CMONITORS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+    };
+
+    use super::displays_under;
+
+    fn at(left: i32, top: i32, width: i32, height: i32) -> RECT {
+        RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        }
+    }
+
+    #[test]
+    fn displays_are_counted_by_what_the_rectangle_covers() {
+        // SAFETY: plain queries.
+        let metric = |index| unsafe { GetSystemMetrics(index) };
+        let (x, y) = (metric(SM_XVIRTUALSCREEN), metric(SM_YVIRTUALSCREEN));
+        let (w, h) = (metric(SM_CXVIRTUALSCREEN), metric(SM_CYVIRTUALSCREEN));
+        let all = usize::try_from(metric(SM_CMONITORS)).unwrap();
+        // Larger than every display on each side: no corner is on any of them.
+        assert_eq!(displays_under(&at(x - 50, y - 50, w + 100, h + 100)), all);
+        // The primary display starts at the origin.
+        assert_eq!(displays_under(&at(0, 0, 100, 100)), 1);
+        assert_eq!(displays_under(&at(x - 500, y - 500, 100, 100)), 0);
     }
 }
