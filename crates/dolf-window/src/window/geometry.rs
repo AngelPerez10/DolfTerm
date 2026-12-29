@@ -122,7 +122,8 @@ pub(super) fn dpi_changed(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) 
     if !suggested.is_null() {
         // SAFETY: WM_DPICHANGED always arrives through a synchronous send (the system
         // refuses to post it, see the test `posted_dpi_change_is_refused`) whose
-        // non-null lParam points to the suggested RECT, alive for the whole send.
+        // non-null lParam points to the suggested RECT, alive for the whole send. From
+        // another process Windows copies the RECT, whose values may then be any.
         // Unaligned read: nothing guarantees a sender's alignment.
         let rect = unsafe { suggested.read_unaligned() };
         // SAFETY: a window owned by this thread; no pointers.
@@ -132,8 +133,8 @@ pub(super) fn dpi_changed(state: &State, hwnd: HWND, wp: usize, lparam: LPARAM) 
                 None,
                 rect.left,
                 rect.top,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
+                rect.right.saturating_sub(rect.left),
+                rect.bottom.saturating_sub(rect.top),
                 SWP_NOZORDER | SWP_NOACTIVATE,
             )
         };

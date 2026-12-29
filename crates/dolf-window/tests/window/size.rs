@@ -80,6 +80,30 @@ fn dpi_change_applies_the_suggested_rect() {
     assert_eq!(events.first(), Some(&WindowEvent::DpiChanged { dpi: 144 }));
 }
 
+/// Another program of the user can send this message with any rectangle.
+#[test]
+fn a_dpi_change_with_an_impossible_rect_is_safe() {
+    let suggested = RECT {
+        left: i32::MIN,
+        top: i32::MIN,
+        right: i32::MAX,
+        bottom: i32::MAX,
+    };
+    let events = record(|w| {
+        assert_owned(w.hwnd());
+        // SAFETY: the window belongs to this thread; lParam points to a live RECT.
+        unsafe {
+            SendMessageW(
+                HWND(w.hwnd() as *mut _),
+                WM_DPICHANGED,
+                Some(WPARAM(0x90 | (0x90 << 16))),
+                Some(LPARAM(std::ptr::from_ref(&suggested) as isize)),
+            );
+        }
+    });
+    assert_eq!(events.first(), Some(&WindowEvent::DpiChanged { dpi: 144 }));
+}
+
 #[test]
 fn posted_dpi_change_is_refused() {
     // WM_DPICHANGED carries a pointer; the system refuses to queue it, so its lParam always
