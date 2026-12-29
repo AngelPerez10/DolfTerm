@@ -59,3 +59,66 @@ pub(in crate::app) fn side_by_side(space: RectPx) -> (Tabs, TabId, PaneId, PaneI
     tabs.by_id(a).unwrap().terminal_mut().unwrap().place(space);
     (tabs, a, first, second)
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn plan_and_agent_strips_reserve_room_before_the_terminal_is_resized() {
+    use dolf_render::LogoId;
+    use dolf_ui::chrome::sidebar::quota::{Meters, PaneUsage};
+    use dolf_ui::views::usage::{UsageSource, fixture};
+    let meters = Meters::new(&fixture(), UsageSource::Read("12:00".into()), |_, _| {
+        Some(50)
+    });
+    for (dpi, height) in [(96, 34), (120, 43), (144, 51)] {
+        let mut terminal = TerminalTab::new(PaneId(1), grid());
+        let space = RectPx {
+            x: 260,
+            y: 36,
+            ..area(800, 500)
+        };
+        for _ in 0..2 {
+            terminal.place(space);
+            let p = &mut terminal.panes[0];
+            p.reserve_usage(&meters, 1, true, cell(), dpi);
+            assert_eq!(
+                p.rect,
+                RectPx {
+                    h: 500 - height,
+                    ..space
+                }
+            );
+            let (r, kind) = p.usage_strip.unwrap();
+            assert_eq!(kind, PaneUsage::Plan);
+            assert_eq!(
+                r,
+                RectPx {
+                    y: 536 - height,
+                    h: height,
+                    ..space
+                }
+            );
+            let _ = p.screen.on_layout(rect_size(p.rect), cell(), dpi);
+            assert_eq!(
+                p.screen.grid(),
+                dolf_ui::grid_for(rect_size(p.rect), cell(), dolf_ui::padding_px(dpi)).unwrap()
+            );
+        }
+        terminal.place(space);
+        let p = &mut terminal.panes[0];
+        p.reserve_usage(&meters, 50, true, cell(), dpi);
+        assert_eq!(p.usage_strip, None);
+        assert_eq!(p.rect, space);
+        p.reserve_usage(&meters, 1, false, cell(), dpi);
+        assert_eq!(p.usage_strip, None);
+        p.agent.on_agent(Some(0), std::time::Instant::now());
+        p.reserve_usage(&meters, 1, false, cell(), dpi);
+        assert_eq!(p.usage_strip.unwrap().1, PaneUsage::Agent(LogoId::Claude));
+        for small in [area(800, 110), area(215, 500)] {
+            terminal.place(small);
+            let p = &mut terminal.panes[0];
+            p.reserve_usage(&meters, 1, true, cell(), dpi);
+            assert_eq!(p.usage_strip, None);
+            assert_eq!(p.rect, small);
+        }
+    }
+}

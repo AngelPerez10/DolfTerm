@@ -34,6 +34,15 @@ use super::{Shared, Terminal, lock};
 use crate::Options;
 use data::{time, view_data};
 
+/// Current Unix seconds for expiry, fail closed on an invalid clock.
+pub(super) fn now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(i64::MAX)
+}
+
 /// What is read, and where the sums are kept.
 #[derive(Clone, Debug)]
 pub(crate) struct Logs {

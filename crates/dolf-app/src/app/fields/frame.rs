@@ -2,9 +2,9 @@
 //! where it drew them, kept for the pointer and the IME.
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use dolf_render::{Canvas, LogoId};
+use dolf_render::{Canvas, LogoId, RectF};
+use dolf_ui::chrome::sidebar::quota::PaneUsage;
 use dolf_ui::chrome::sidebar::quota::{Meters, draw_meters};
 use dolf_ui::{
     ChromeLayout, ChromeState, FieldLayout, FieldView, SearchBarLayout, SearchBarView, TextField,
@@ -31,6 +31,7 @@ pub(crate) struct Overlay {
     tip: Option<Tip>,
     meters: Arc<Meters>,
     meter_hover: Option<LogoId>,
+    strips: Vec<(RectF, PaneUsage)>,
     now: i64,
 }
 
@@ -68,6 +69,9 @@ impl Overlay {
         search: Option<&SearchBar>,
         laid: &mut Laid,
     ) {
+        for &(area, kind) in &self.strips {
+            kind.draw(c, area, &self.meters, self.now);
+        }
         laid.search = self
             .bar(search)
             .map(|(layout, view)| draw_search_bar(c, layout, &view));
@@ -121,11 +125,17 @@ impl Terminal {
             tip: self.tip(),
             meters: Arc::clone(&self.usage.meters),
             meter_hover: self.tooltip.meter(),
-            now: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()
-                .and_then(|d| i64::try_from(d.as_secs()).ok())
-                .unwrap_or(i64::MAX),
+            now: crate::app::usage::now_seconds(),
+            strips: self
+                .tabs
+                .active()
+                .into_iter()
+                .flat_map(Tab::panes)
+                .filter_map(|p| {
+                    p.usage_strip
+                        .map(|(r, kind)| (self.chrome.rect_to_dip(r), kind))
+                })
+                .collect(),
         }
     }
 

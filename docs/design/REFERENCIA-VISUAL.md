@@ -202,10 +202,14 @@ disponibles en el plan. Se guardan únicamente cifras validadas y tiempos en
 `%LOCALAPPDATA%\DolfTerm\claude-quota.json`. Los tokens de los registros locales
 no se usan para inferir porcentajes. La lectura no requiere red ni credenciales.
 
-La propuesta de consumo por panel reserva 34 DIP bajo la última fila del terminal.
-El diseño identifica al agente y muestra su ventana de cuota, el porcentaje usado y
-el reinicio. En ausencia de cuota puede mostrar los tokens de entrada y salida del
-agente durante siete días, con el periodo explícito. Se omite si no hay datos.
-La aplicación actual solo entrega estos datos a Agent usage. La integración queda
-pendiente hasta que la capa de aplicación pueda entregar los datos al panel y reservar
-el espacio correspondiente sin superponer la barra al cursor.
+La franja de consumo reserva 34 DIP bajo la última fila. En una terminal sin
+agente se ven los límites vigentes de ambas cuentas si están disponibles. Al
+trabajar con un agente, cada panel muestra la ventana con mayor porcentaje usado
+de ese agente, con el reinicio si cabe. Sin cuota vigente se muestran los tokens
+de entrada y salida de sus últimos siete días. Son totales por agente y cuenta,
+no cifras atribuidas al panel.
+
+En espacios estrechos se acortan primero los detalles. La franja se omite cuando
+no hay datos útiles o si dejaría la cuadrícula por debajo de su tamaño mínimo.
+Los indicadores de la barra lateral siguen disponibles sin sesiones de agente.
+La franja queda fuera del área interactiva del terminal y no tapa el cursor.

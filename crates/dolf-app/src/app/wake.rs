@@ -57,10 +57,16 @@ impl Terminal {
             }
         }
         control = merge(control, self.on_branches());
-        control = merge(control, self.on_usage());
+        let usage = self.on_usage();
+        control = merge(control, usage);
         control = merge(control, self.on_project());
         let working = self.tabs.working();
         let mut agents_changed = self.on_agent_results(Instant::now());
+        if agents_changed || matches!(usage, Control::Redraw) {
+            // A new agent or quota can add or remove a reserved strip. Spinner
+            // frames and pointer movement do not recalculate the grid.
+            self.relayout(window, self.client);
+        }
         std::mem::swap(&mut self.inbox, &mut *lock(&self.shared.events));
         while let Some(event) = self.inbox.pop_front() {
             control = merge(control, self.on_session_event(window, event));

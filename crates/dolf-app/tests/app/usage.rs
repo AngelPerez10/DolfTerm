@@ -335,6 +335,18 @@ fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
     ui_probe::post_focus(hwnd, app.pid).unwrap();
     let before = settle();
     assert_eq!(output_bar_blocks(hwnd, &before, chart), 0);
+    // Each provider has a progress bar in the account strip even in an empty shell.
+    let terminal = app.chrome(hwnd, 1, true).terminal;
+    let scale = common::scale(hwnd);
+    let y = common::px((terminal.y + terminal.h - 17.0) * scale);
+    assert!(terminal.w >= 420.0);
+    for offset in [0.0, terminal.w / 2.0] {
+        let start = common::px((terminal.x + offset) * scale);
+        let end = common::px((terminal.x + offset + terminal.w / 2.0) * scale);
+        let green = (start..end)
+            .filter(|&x| near_color(pixel(&before, (x, y)), dolf_ui::chrome::theme::DONE_GREEN.0));
+        assert!(green.count() > 20, "missing plan strip at {offset}");
+    }
     app.tab_command(hwnd, REST_ON_CLAUDE);
     let claude = wait_for_chart(&before);
     assert!(

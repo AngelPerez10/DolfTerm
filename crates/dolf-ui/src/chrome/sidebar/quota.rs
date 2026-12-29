@@ -3,6 +3,7 @@
 
 mod card;
 mod draw;
+mod pane;
 #[cfg(test)]
 mod tests;
 
@@ -11,6 +12,7 @@ use dolf_render::LogoId;
 use crate::views::usage::{UsageData, UsageLimit, UsageSource};
 pub(super) use draw::center;
 pub use draw::{draw_meters, meter_at};
+pub use pane::{PANE_HEIGHT, PANE_WIDTH, PaneUsage};
 
 /// A plan window, distinct from a model-specific limit.
 #[derive(Debug, Clone)]

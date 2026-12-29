@@ -211,3 +211,82 @@ fn both_plan_meters_are_present_before_an_agent_has_started() {
     let off = Meters::new(&UsageData::default(), UsageSource::Off, |_, _| None);
     assert_eq!(off.footer_logos(&[LogoId::OpenAi]), [LogoId::OpenAi]);
 }
+
+#[test]
+fn a_plain_shell_shows_both_plans_but_a_split_only_shows_its_agent() {
+    use dolf_render::{Canvas, RectF};
+    let meters = demo(&fixture());
+    for width in [224.0, 320.0, 375.0, 376.0, 420.0, 600.0, 840.0, 1320.0] {
+        let area = RectF {
+            x: 20.0,
+            y: 650.0,
+            w: width,
+            h: 34.0,
+        };
+        let mut c = RecordingCanvas::new(1.0);
+        PaneUsage::Plan.draw(&mut c, area, &meters, 1);
+        let mut texts = Vec::new();
+        for op in &c.ops {
+            if let Op::Text {
+                r, s, style, drawn, ..
+            } = op
+            {
+                assert!(r.x >= area.x && r.x + r.w <= area.x + width + 0.01);
+                assert!(r.y >= area.y && r.y + r.h <= area.y + area.h);
+                assert!(
+                    r.w >= *drawn && *drawn >= RecordingCanvas::new(1.0).measure(s, *style),
+                    "{width} {s} {r:?}"
+                );
+                texts.push(s.as_str());
+            }
+        }
+        let row = texts.join(" ");
+        for text in ["64%", "92%"] {
+            assert!(row.contains(text), "{row}");
+        }
+        if width >= 600.0 {
+            for text in ["Claude Code", "Codex CLI", "5 hours", "weekly"] {
+                assert!(row.contains(text), "{row}");
+            }
+        }
+        let mut c = RecordingCanvas::new(1.0);
+        PaneUsage::Agent(LogoId::Claude).draw(&mut c, area, &meters, 1);
+        assert!(
+            c.ops
+                .iter()
+                .any(|op| matches!(op,Op::Text{s,..} if s=="64% used"))
+        );
+        assert!(
+            !c.ops
+                .iter()
+                .any(|op| matches!(op,Op::Text{s,..} if s.contains("92%")))
+        );
+    }
+}
+
+#[test]
+fn expired_limits_leave_real_tokens_but_never_imply_a_quota() {
+    use dolf_render::RectF;
+    let meters = demo(&fixture());
+    let area = RectF {
+        x: 20.0,
+        y: 650.0,
+        w: 500.0,
+        h: 34.0,
+    };
+    let mut c = RecordingCanvas::new(1.0);
+    assert!(!meters.has_plan(7));
+    PaneUsage::Plan.draw(&mut c, area, &meters, 7);
+    assert_eq!(c.ops, [] as [Op; 0]);
+    PaneUsage::Agent(LogoId::Claude).draw(&mut c, area, &meters, 7);
+    assert!(
+        c.ops
+            .iter()
+            .any(|op| matches!(op,Op::Text{s,..} if s.starts_with("7 days")))
+    );
+    assert!(
+        !c.ops
+            .iter()
+            .any(|op| matches!(op,Op::Text{s,..} if s.contains('%')))
+    );
+}

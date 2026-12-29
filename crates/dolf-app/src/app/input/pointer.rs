@@ -22,6 +22,7 @@ use crate::host::{chrome_click_accepted, right_click_accepted};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Under {
     Pane(PaneId),
+    Meter,
     /// Within the grab zone of this separator (of the tab's current layout).
     Separator(Separator),
 }
@@ -52,6 +53,14 @@ pub(in crate::app) fn under_pointer(
 ) -> Option<Under> {
     let layout = term.tree.layout(area, SEPARATOR_PX);
     match PaneTree::hit(&layout, p, grab_px)? {
+        PaneHit::Pane(id)
+            if term
+                .pane(id)
+                .and_then(|pane| pane.usage_strip)
+                .is_some_and(|(rect, _)| rect.contains(p)) =>
+        {
+            Some(Under::Meter)
+        }
         PaneHit::Pane(id) => Some(Under::Pane(id)),
         PaneHit::Separator(i) => layout.separators.get(i).copied().map(Under::Separator),
     }
@@ -66,6 +75,7 @@ pub(in crate::app) fn wheel_target(
     grab_px: u32,
 ) -> Option<PaneId> {
     match under_pointer(term, area, p, grab_px)? {
+        Under::Meter => None,
         Under::Pane(id) => Some(id),
         Under::Separator(_) => Some(term.focused),
     }
@@ -147,6 +157,7 @@ impl Terminal {
         } else {
             None
         };
+        let in_pane = in_pane && !matches!(under, Some(Under::Meter));
         let mut control = Control::Idle;
         if let WindowEvent::MouseDown { button, .. } = *event {
             match under {
@@ -236,7 +247,7 @@ impl Terminal {
             }
             WindowEvent::MouseMove { .. } if !self.chrome.terminal_held() => match under {
                 Some(Under::Pane(pane)) => Some(pane),
-                Some(Under::Separator(_)) => None,
+                Some(Under::Separator(_) | Under::Meter) => None,
                 None => self.focused_pane_id(),
             },
             _ => self.focused_pane_id(),
