@@ -271,14 +271,20 @@ impl Session {
         }
     }
 
-    /// Queues a resize of the pseudoconsole and the terminal (applied together).
+    /// Asks for a size of the pseudoconsole and the terminal (applied together). Only the last
+    /// one asked for matters, and it is applied however full the input queue is.
     ///
     /// # Errors
-    /// [`SessionError::Spawn`] with [`PtyError::InvalidSize`] for an out-of-range size; else as
-    /// [`Session::write`].
+    /// [`SessionError::Spawn`] with [`PtyError::InvalidSize`] for an out-of-range size;
+    /// [`SessionError::Closed`] if the session has finished.
     pub fn resize(&self, size: GridSize) -> Result<(), SessionError> {
         pty_size(size)?;
-        self.send(Control::Resize(size))
+        self.shared.ask_size(size);
+        match self.send(Control::SizeAsked) {
+            // The control thread looks after each of the messages it has yet to take.
+            Err(SessionError::InputBackpressure) => Ok(()),
+            sent => sent,
+        }
     }
 
     fn send(&self, message: Control) -> Result<(), SessionError> {
@@ -313,6 +319,8 @@ impl Session {
                 }
             }
             self.shared.publish(terminal.take_events());
+            // `f` may not draw, and the control thread finds nothing to announce any more.
+            self.shared.wake();
         }
         f(&mut terminal)
     }
