@@ -11,7 +11,8 @@ mod shaders;
 use std::process::{Command, ExitCode};
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 
@@ -122,6 +123,13 @@ const CRITERION_METRICS: &[(&str, &str)] = &[
     ("parse_sgr", "parse_sgr_mb_s"),
 ];
 
+/// Where cargo and Criterion write, given `CARGO_TARGET_DIR`. Reading `target` whatever it says
+/// could take the results of an earlier run for those of this one.
+fn target_dir(configured: Option<OsString>) -> PathBuf {
+    let configured = configured.filter(|dir| !dir.is_empty());
+    configured.map_or_else(|| PathBuf::from("target"), PathBuf::from)
+}
+
 fn bench() -> anyhow::Result<ExitCode> {
     let budgets: BTreeMap<String, Bound> = toml::from_str(
         &std::fs::read_to_string("benches/budgets.toml")
@@ -138,9 +146,11 @@ fn bench() -> anyhow::Result<ExitCode> {
         "--bench",
         "parse",
     ])?;
+    let target = target_dir(std::env::var_os("CARGO_TARGET_DIR"));
     let mut report = BTreeMap::new();
     for (group, metric) in CRITERION_METRICS {
-        let path = Path::new("target/criterion")
+        let path = target
+            .join("criterion")
             .join(group)
             .join("advance_1mib/new/estimates.json");
         let json = std::fs::read_to_string(&path)
@@ -169,9 +179,10 @@ fn bench() -> anyhow::Result<ExitCode> {
     report.extend(system);
     report.extend(gui_bench()?);
 
-    std::fs::create_dir_all("target/bench")?;
+    let dir = target.join("bench");
+    std::fs::create_dir_all(&dir)?;
     std::fs::write(
-        "target/bench/report.json",
+        dir.join("report.json"),
         serde_json::to_string_pretty(&report)?,
     )?;
 
@@ -232,4 +243,17 @@ fn run_step(step: &[&str]) -> anyhow::Result<()> {
         bail!("`{line}` failed with {status}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn results_are_read_where_cargo_writes_them() {
+        assert_eq!(target_dir(None), Path::new("target"));
+        assert_eq!(target_dir(Some(OsString::new())), Path::new("target"));
+        let other = OsString::from(r"D:\build");
+        assert_eq!(target_dir(Some(other)), Path::new(r"D:\build"));
+    }
 }
