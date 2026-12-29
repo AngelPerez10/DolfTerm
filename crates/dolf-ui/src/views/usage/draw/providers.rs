@@ -71,25 +71,45 @@ pub(super) fn draw_providers(c: &mut Clip<'_>, b: RectF, sum: &UsageSummary, emp
         }
     }
 
-    // Legend: a dot and "Provider N%" for each part.
+    if empty || parts.is_empty() {
+        return;
+    }
     let legend = providers_legend(b);
-    if !empty && visible(c.pane, legend) {
-        let mut x = legend.x;
-        for &(p, share) in &parts {
-            let txt = provider_share(p, share);
-            let tw = c.measure(&txt, TextStyle::Small);
-            if x + 14.0 + tw > legend.x + legend.w {
-                break;
-            }
-            c.fill_round_rect(rect(x, legend.y + 4.0, 8.0, 8.0), 4.0, provider_color(p));
+    let wrap = legend.h > 16.0 && parts.len() > 2;
+    let mut x = legend.x;
+    for (index, &(provider, share)) in parts.iter().enumerate() {
+        let label = provider_share(provider, share);
+        let w = c.measure(&label, TextStyle::Small);
+        let (left, top, room) = if wrap {
+            let half = legend.w * 0.5;
+            let left = if index % 2 == 0 {
+                legend.x
+            } else {
+                legend.x + half
+            };
+            (left, legend.y + count(index / 2) * 16.0, half)
+        } else {
+            (
+                x,
+                legend.y + (legend.h - 16.0) * 0.5,
+                legend.x + legend.w - x,
+            )
+        };
+        let line = rect(left, top, (14.0 + w).min(room), 16.0);
+        if line.w >= 14.0 && visible(c.pane, line) {
+            c.fill_round_rect(
+                rect(left, top + 4.0, 8.0, 8.0),
+                4.0,
+                provider_color(provider),
+            );
             c.text(
-                rect(x + 14.0, legend.y, tw, legend.h),
-                &txt,
+                rect(left + 14.0, top, line.w - 14.0, line.h),
+                &label,
                 TextStyle::Small,
                 TEXT_SECONDARY,
                 Align::Start,
             );
-            x += 14.0 + tw + 18.0;
         }
+        x += 14.0 + w + 16.0;
     }
 }

@@ -14,9 +14,7 @@ mod tokens;
 
 use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 
-use super::layout::{
-    LIMIT_PAD, Section, UsageHit, UsageLayout, UsageViewState, chart_pad, visible,
-};
+use super::layout::{HEAD_H, Section, UsageHit, UsageLayout, UsageViewState, section_pad, visible};
 use super::model::{UsageData, UsageSummary};
 use crate::chrome::theme::{CARD_BG, CARD_STROKE, LABEL, USAGE_BG, USAGE_MUTED};
 use agents::draw_agents;
@@ -86,12 +84,18 @@ pub(super) fn draw_all(
     // A plan window can be cached before any local token history exists.
     // No history is different from an observed zero in a selected range.
     let no_history = st.empty || (data.records.is_empty() && !data.limits.is_empty());
-    panel(c, lay.limits, LIMIT_PAD);
+    let pad = section_pad(lay.pane.w);
+    if lay.limits.head.w > 0.0 {
+        let area = panel_bounds(lay.limits, lay.limits, pad);
+        panel_layer(c, area, 12.0, CARD_BG);
+    }
     draw_limits(c, lay, data);
     draw_kpis(c, lay, sum, no_history);
-    let pad = chart_pad(lay.pane.w);
-    panel(c, lay.tokens, pad);
-    panel(c, lay.heat, pad);
+    if lay.tokens.head.w > 0.0 {
+        let area = panel_bounds(lay.tokens, lay.heat, pad);
+        panel_layer(c, area, 12.0, CARD_STROKE);
+        panel_layer(c, area.inset(1.0), 11.0, CARD_BG);
+    }
     draw_tokens(c, lay.tokens, sum, no_history);
     draw_heat(c, lay.heat, sum, no_history);
     draw_models(c, lay, sum, data, st);
@@ -102,19 +106,29 @@ pub(super) fn draw_all(
     c.misplaced
 }
 
-/// Section titles stay on the same baseline as their right-aligned summaries.
+/// In a narrow plot the summary has a line of its own below the heading.
 fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
     if !visible(c.pane, r) {
         return;
     }
     let lw = c.measure(label, TextStyle::Label).min(r.w);
     c.text(
-        rect(r.x, r.y, lw, r.h),
+        rect(r.x, r.y, lw, HEAD_H),
         label,
         TextStyle::Label,
         LABEL,
         Align::Start,
     );
+    if r.h > HEAD_H {
+        c.text(
+            rect(r.x, r.y + r.h - HEAD_H, r.w, HEAD_H),
+            summary,
+            TextStyle::Small,
+            USAGE_MUTED,
+            Align::Start,
+        );
+        return;
+    }
     let room = (r.w - lw - 12.0).max(0.0);
     if room > 0.0 && !summary.is_empty() {
         let style = if c.measure(summary, TextStyle::Small) <= room {
@@ -132,21 +146,13 @@ fn draw_head(c: &mut Clip<'_>, r: RectF, label: &str, summary: &str) {
     }
 }
 
-/// One outline around a group, clipped together with its contents when scrolling.
-fn panel(c: &mut Clip<'_>, section: Section, pad: f32) {
-    if section.head.w <= 0.0 {
-        return;
-    }
-    let top = section.head.y - pad;
-    let bottom = section.body.y + section.body.h + pad;
-    let r = rect(
-        section.head.x - pad,
-        top,
-        section.head.w + 2.0 * pad,
-        bottom - top,
-    );
-    panel_layer(c, r, 12.0, CARD_STROKE);
-    panel_layer(c, r.inset(1.0), 11.0, CARD_BG);
+/// Both plots share a continuous background, even when stacked.
+fn panel_bounds(first: Section, last: Section, pad: f32) -> RectF {
+    let x = first.head.x - pad;
+    let y = first.head.y - pad;
+    let right = last.head.x + last.head.w + pad;
+    let bottom = (first.body.y + first.body.h).max(last.body.y + last.body.h) + pad;
+    rect(x, y, right - x, bottom - y)
 }
 
 /// Keep the visible corners rounded when the opposite edge scrolls out of the pane.

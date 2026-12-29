@@ -1,43 +1,26 @@
 //! Title, range, segmented control and the empty state.
 
-use dolf_render::{Align, Canvas, RectF, TextStyle};
+use dolf_render::{Align, Canvas, TextStyle};
 
 use super::clip::Clip;
 use super::{lit, rect};
 use crate::chrome::theme::{
-    CARD_BG, CARD_STROKE, INPUT_BAR, SURFACE_2, TEXT, USAGE_ACTIVE, USAGE_MUTED, USAGE_TRACK,
+    CARD_BG, CARD_STROKE, SURFACE_2, TEXT, USAGE_ACTIVE, USAGE_MUTED, USAGE_TRACK,
 };
 use crate::views::usage::layout::{UsageHit, UsageLayout, UsageSource, UsageViewState, visible};
 use crate::views::usage::texts;
 
 /// Title, range, segmented control and the esc chip.
 pub(super) fn draw_header(c: &mut Clip<'_>, lay: &UsageLayout, st: &UsageViewState) {
-    let title = lay.title;
-    let icon = title.w >= 168.0;
-    let indent = if icon { 31.0 } else { 0.0 };
-    if icon && visible(lay.pane, title) {
-        let x = title.x + 3.0;
-        let y = title.y + 20.0;
-        for (offset, height) in [(2.0, 7.0), (9.0, 14.0), (16.0, 10.0)] {
-            c.line(
-                (x + offset, y - 4.0),
-                (x + offset, y - height),
-                2.0,
-                INPUT_BAR,
-            );
-        }
-        c.line((x, y), (x + 18.0, y), 1.5, INPUT_BAR);
-    }
-    let inset = |r: RectF| rect(r.x + indent, r.y, (r.w - indent).max(0.0), r.h);
     c.text(
-        inset(title),
+        lay.title,
         texts::TITLE,
         TextStyle::KpiSmall,
         TEXT,
         Align::Start,
     );
     c.text(
-        inset(lay.subtitle),
+        lay.subtitle,
         &texts::subtitle(st),
         TextStyle::Small,
         USAGE_MUTED,
@@ -49,9 +32,9 @@ pub(super) fn draw_header(c: &mut Clip<'_>, lay: &UsageLayout, st: &UsageViewSta
         for &(range, r) in &lay.segments {
             let active = range == st.range;
             if active {
-                c.fill_round_rect(r, 6.0, USAGE_ACTIVE);
+                c.fill_round_rect(r, 5.0, USAGE_ACTIVE);
             } else if lit(st, UsageHit::Range(range)) {
-                c.fill_round_rect(r, 6.0, SURFACE_2);
+                c.fill_round_rect(r, 5.0, SURFACE_2);
             }
             let color = if active { TEXT } else { USAGE_MUTED };
             c.text(
@@ -78,18 +61,34 @@ pub(super) fn draw_empty_note(c: &mut Clip<'_>, lay: &UsageLayout, source: &Usag
         return;
     }
     let (title, note) = texts::empty_note(source);
+    // The layout leaves a second line for the longest explanation in a compact pane.
+    let mut lines = [note, ""];
+    if c.measure(note, TextStyle::Small) > r.w
+        && let Some((at, _)) = note
+            .match_indices(' ')
+            .take_while(|(at, _)| *at < note.len() / 2)
+            .last()
+    {
+        lines = [&note[..at], &note[at + 1..]];
+    }
+    let height = if lines[1].is_empty() { 42.0 } else { 60.0 };
+    let y = r.y + (r.h - height).max(0.0) * 0.5;
     c.text(
-        rect(r.x, r.y, r.w, 22.0),
+        rect(r.x, y, r.w, 22.0),
         title,
         TextStyle::BodyMed,
         TEXT,
         Align::Center,
     );
-    c.text(
-        rect(r.x, r.y + 24.0, r.w, 18.0),
-        note,
-        TextStyle::Small,
-        USAGE_MUTED,
-        Align::Center,
-    );
+    let mut top = y + 24.0;
+    for line in lines.into_iter().filter(|s| !s.is_empty()) {
+        c.text(
+            rect(r.x, top, r.w, 18.0),
+            line,
+            TextStyle::Small,
+            USAGE_MUTED,
+            Align::Center,
+        );
+        top += 18.0;
+    }
 }

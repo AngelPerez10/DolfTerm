@@ -65,7 +65,7 @@ pub(super) fn draw_models(
             cols.name,
             provider_logo(*provider),
             provider_color(*provider),
-            17.0,
+            18.0,
             name,
             TEXT,
         );
@@ -87,7 +87,7 @@ pub(super) fn draw_models(
         let more = sum.models.len().saturating_sub(lay.model_rows.len());
         let name = model_columns(lay.more).name;
         c.text(
-            rect(name.x + 26.0, name.y, (lay.more.w - 34.0).max(0.0), name.h),
+            rect(name.x + 28.0, name.y, (lay.more.w - 36.0).max(0.0), name.h),
             &texts::more(more),
             TextStyle::Small,
             TEXT_SECONDARY,

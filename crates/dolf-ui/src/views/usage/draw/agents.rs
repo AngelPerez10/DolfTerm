@@ -59,7 +59,7 @@ pub(super) fn draw_agents(
         } else {
             (TEXT, agent_color(*logo))
         };
-        draw_name(c, cols.name, Some(*logo), fg, 20.0, name, fg);
+        draw_name(c, cols.name, Some(*logo), fg, 18.0, name, fg);
         draw_bar(c, cols.bar, ratio(line.input, max_input), bar);
         let values = [
             (format_tokens(line.input), fg),
@@ -72,7 +72,7 @@ pub(super) fn draw_agents(
     let note = lay.agent_note;
     if !st.empty && visible(pane, note) {
         c.text(
-            rect(note.x + 8.0, note.y, (note.w - 8.0).max(0.0), note.h),
+            note,
             texts::AGENTS_NOTE,
             TextStyle::Small,
             TEXT_SECONDARY,

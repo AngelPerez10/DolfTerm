@@ -2,7 +2,9 @@
 
 use dolf_render::{Color, LogoId, RectF, TextStyle};
 
-use super::{NARROW, WIDE, assert_all_inside, centre, draw_checked, record, state, text_color};
+use super::{
+    NARROW, WIDE, assert_all_inside, centre, draw_checked, record, rect_inside, state, text_color,
+};
 use crate::chrome::recorder::Op;
 use crate::chrome::theme::{
     HEAT, PROVIDER_ANTHROPIC, PROVIDER_GOOGLE, PROVIDER_OPENAI, PROVIDER_OTHER, SESSION_ACTIVE,
@@ -233,7 +235,7 @@ fn quota_and_agent_bars_use_the_same_colors_until_the_warning_threshold() {
     let find = |cell, color| {
         canvas
             .fills()
-            .find(|&(r, c)| c == color && super::rect_inside(r, cell))
+            .find(|&(r, c)| c == color && rect_inside(r, cell))
             .unwrap_or_else(|| panic!("missing {color:?} in {cell:?}"))
             .0
     };
@@ -262,5 +264,81 @@ fn quota_and_agent_bars_use_the_same_colors_until_the_warning_threshold() {
             .unwrap()
             .1;
         assert!(find(row, color).w > 0.0);
+    }
+}
+
+#[test]
+fn every_provider_share_fits_the_narrow_legend() {
+    use crate::views::usage::{layout::providers_legend, texts::provider_share};
+    use dolf_render::Canvas;
+    let d = fixture();
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    for w in [320.0, 359.0, 448.0, 700.0, 1280.0] {
+        let pane = RectF {
+            w,
+            h: 2600.0,
+            ..WIDE
+        };
+        let l = UsageLayout::compute(pane, &s, &st);
+        let legend = providers_legend(l.models.body);
+        let mut c = draw_checked(&l, &s, &d, &st);
+        let mut labels: Vec<RectF> = Vec::new();
+        for (provider, share) in s.providers {
+            let label = provider_share(provider, share);
+            let Some(Op::Text {
+                r, drawn, style, ..
+            }) = c.texts_of(&label).next().cloned()
+            else {
+                panic!("missing {label} at {w}");
+            };
+            assert!(rect_inside(r, legend));
+            assert!(drawn >= c.measure(&label, style));
+            for old in &labels {
+                assert!(old.x + old.w <= r.x || old.y + old.h <= r.y);
+            }
+            labels.push(r);
+        }
+        assert_eq!(labels.len(), 4);
+    }
+}
+
+#[test]
+fn plan_percentages_anchor_to_the_track_at_each_scale() {
+    use crate::chrome::recorder::RecordingCanvas;
+    use crate::chrome::theme::USAGE_TRACK;
+    use crate::views::usage::{draw::draw_all, texts::limit_state};
+    use dolf_render::Canvas;
+    let mut d = fixture();
+    d.limits[3].used_permille = 1200;
+    let st = state(Range::Days7);
+    let s = view_summary(&d, &st);
+    for w in [359.0, 700.0, 1130.0, 1400.0] {
+        let pane = RectF { w, ..WIDE };
+        let l = UsageLayout::compute(pane, &s, &st);
+        for scale in [1.0, 1.25, 1.5] {
+            let mut c = RecordingCanvas::new(scale);
+            assert_eq!(draw_all(&mut c, &l, &s, &d, &st), 0);
+            for &(i, cell) in &l.limit_rows {
+                let [used, reset] = limit_state(&d.limits[i]);
+                let Some(Op::Text {
+                    r, style, drawn, ..
+                }) = c.texts_of(&used).next().cloned()
+                else {
+                    panic!("missing {used}");
+                };
+                assert_eq!(style, TextStyle::KpiSmall);
+                assert!(drawn >= c.measure(&used, style));
+                assert!(c.has_text(&reset));
+                let track = c
+                    .fills()
+                    .find(|&(bar, col)| col == USAGE_TRACK && rect_inside(bar, cell))
+                    .unwrap()
+                    .0;
+                assert!((r.x + r.w - track.x - track.w).abs() < 0.01);
+                assert!((track.w - cell.w).abs() < 0.01);
+                assert!(r.y + r.h <= track.y);
+            }
+        }
     }
 }

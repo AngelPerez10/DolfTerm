@@ -152,37 +152,48 @@ explicación dejan 8 DIP entre sí cuando caben en una línea. Si la columna mid
 
 ### Agent usage
 
-La vista usa grafito #0a0c0f, paneles #12161b y contornos #272c33. El título y su
-icono comparten el margen izquierdo con el periodo. La selección del periodo es
-grafito #303239. Al estrechar la ventana, el selector ocupa una fila completa.
+La vista usa grafito #0a0c0f y superficies #12161b. El título, las cuotas, los
+indicadores, las gráficas y las tablas comparten un margen lateral de 32 DIP,
+o de 16 DIP cuando el ancho es inferior a 600 DIP. El periodo seleccionado
+mantiene el fondo grafito #303239. El selector ocupa una fila propia si falta
+espacio. Los avisos sin historial pueden ocupar dos líneas en ventanas estrechas.
 
-**Plan limits** aparece antes de las métricas. Cada cuota muestra el logo, el
-intervalo, el porcentaje usado, una barra de 6 DIP y el momento de reinicio.
-Las cuotas forman hasta cuatro columnas según el ancho. Si hay cuatro y solo
-caben tres por fila, se distribuyen en dos filas de dos. En una columna compacta
-el reinicio queda a la derecha de la barra. El coral #f09a73 identifica a Claude
-y el verde #57d6b3 a Codex. Al alcanzar el 90 %, la barra y el porcentaje pasan
-a ámbar #ffca69. La barra termina en el 100 % y la cifra conserva el uso real.
+**Plan limits** va primero, en una superficie sin contorno. Cada límite muestra
+el logo de 24 DIP (22 en una columna compacta), el nombre del agente, el
+intervalo y el reinicio. El porcentaje queda alineado con el extremo derecho
+de la barra de 6 DIP. Usa Inter de 20 DIP y baja a 15 o 13 cuando hace falta.
+Los límites por modelo pueden repartir el nombre y el intervalo en dos líneas.
+
+Las cuotas forman hasta cuatro columnas. Si hay tres límites, caben en una
+fila a partir de 940 DIP. Si hay cuatro y solo caben tres por fila, se distribuyen
+en dos filas de dos. El coral #f09a73 identifica a Claude y el verde #57d6b3 a
+Codex. Al alcanzar el 90 % de consumo, la barra y el porcentaje pasan a ámbar
+#ffca69. La barra termina en el 100 % y la cifra conserva el valor informado.
 Los límites disponibles siguen visibles sin agentes abiertos. Si solo se conocen
 las cuotas, los totales muestran una raya.
 
-Los cinco indicadores comparten tamaño de cifra, alineación y posición de la
-variación. Usan Inter de 32 o 20 DIP y minigráficas a la derecha cuando caben.
-A partir de 940 DIP forman una fila. Entre 600 y 939 DIP se reparten en tres y
-dos. En anchos menores se distribuyen en dos, dos y uno.
+Los cinco indicadores se identifican por su etiqueta. Comparten tamaño de
+cifra, alineación y posición de la variación. Usan Inter de 32 o 20 DIP y
+minigráficas a la derecha cuando caben. A partir de 940 DIP forman una fila.
+Entre 600 y 939 DIP se reparten en tres y dos. En anchos menores se distribuyen
+en dos, dos y uno.
 
-**Tokens by day** distingue entrada en azul #78b9ff y salida en lavanda #b4a0ff.
-Las barras comparten una línea de base y cada serie tiene su propia escala.
-**When they work** distribuye las 24 horas de cada día en seis niveles de azul.
-La celda #202730 representa una hora sin actividad. Los dos paneles y las tablas
-se colocan en paralelo a partir de 1024 DIP de ancho. Al desplazar, se conserva
-la parte visible de las barras y celdas, sin cambiar su escala.
+Las gráficas comparten una superficie. **Tokens by day** distingue entrada
+en azul #78b9ff y salida en lavanda #b4a0ff. Las barras comparten una línea
+de base y cada serie tiene su propia escala. Con menos de 336 DIP de ancho
+útil, el resumen diario pasa debajo del título. **When they work** distribuye
+las 24 horas de cada día en seis niveles de azul. La celda #202730 representa
+una hora sin actividad. Al desplazar la vista, las partes visibles de las barras
+y celdas mantienen su escala.
 
-**Models** y **Agents** alinean las cifras a la derecha y separan las filas con
-líneas finas. Las filas miden 30 y 40 DIP respectivamente. Las barras repiten
-el color de cada proveedor. Con un filtro activo, la fila elegida se destaca en
-grafito y los demás agentes se atenúan. Si hay poco espacio, el costo permanece
-visible y se omite la columna de salida.
+**Models** y **Agents** usan filas de 32 DIP y cifras alineadas a la derecha.
+A partir de 1024 DIP, las gráficas y las tablas se presentan en dos columnas.
+La indicación del filtro de agentes comparte línea con la leyenda de proveedores,
+y coinciden los encabezados y las filas de ambas tablas. Si la tabla de modelos
+mide menos de 416 DIP, la leyenda admite dos filas de dos proveedores.
+Las barras conservan el color de cada proveedor. El agente seleccionado se
+destaca en grafito y los demás se atenúan. Si hay poco espacio se prioriza el
+costo y se omite la columna de salida.
 
 ### Terminal
 

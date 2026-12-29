@@ -10,13 +10,13 @@ use crate::chrome::theme::{
 };
 use crate::views::usage::cards::{Card, kpi_cards};
 use crate::views::usage::format::format_delta;
-use crate::views::usage::layout::{KPI_COMPACT_H, UsageLayout, visible};
+use crate::views::usage::layout::{KPI_TWO_ROWS_MIN_W, UsageLayout};
 use crate::views::usage::model::{KPIS, UsageSummary};
 
 pub(super) fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary, empty: bool) {
     let cards = kpi_cards(sum, empty);
     let spot = pill_spot(c, &cards, &lay.kpis);
-    let compact = lay.kpis[0].h <= KPI_COMPACT_H;
+    let compact = lay.pane.w < KPI_TWO_ROWS_MIN_W;
     let size = if compact {
         TextStyle::KpiSmall
     } else {
@@ -35,7 +35,7 @@ pub(super) fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary,
                 CARD_STROKE,
             );
         }
-        let inner = rect(r.x + 4.0, r.y + 2.0, (r.w - 8.0).max(0.0), r.h - 4.0);
+        let inner = rect(r.x, r.y + 2.0, r.w, r.h - 4.0);
         let series_color = match i {
             0 => INPUT_BAR,
             1 => OUTPUT_BAR,
@@ -51,15 +51,7 @@ pub(super) fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary,
         } else {
             card.label
         };
-        let icon_space = if c.measure(label, TextStyle::Label) + 21.0 + reserved <= inner.w {
-            let color = if i < 2 { series_color } else { USAGE_MUTED };
-            draw_symbol(c, rect(inner.x, inner.y + 1.0, 16.0, 16.0), i, color);
-            21.0
-        } else {
-            0.0
-        };
-        let label_w = (inner.w - icon_space - reserved).max(0.0);
-        let title = rect(inner.x + icon_space, inner.y, label_w, 18.0);
+        let title = rect(inner.x, inner.y, (inner.w - reserved).max(0.0), 18.0);
         c.text(title, label, TextStyle::Label, USAGE_LABEL, Align::Start);
         let value_h = if compact { 27.0 } else { 40.0 };
         let number = rect(inner.x, inner.y + 19.0, inner.w, value_h);
@@ -87,7 +79,7 @@ pub(super) fn draw_kpis(c: &mut Clip<'_>, lay: &UsageLayout, sum: &UsageSummary,
         );
         if !empty {
             let width = (inner.w - value_w - 12.0).min(64.0);
-            let mini_h = if compact { 20.0 } else { 25.0 };
+            let mini_h = if compact { 16.0 } else { 20.0 };
             let area = rect(
                 inner.x + inner.w - width,
                 number.y + (number.h - mini_h) * 0.5,
@@ -119,8 +111,8 @@ fn pill_spot(c: &mut Clip<'_>, cards: &[Card; KPIS], places: &[RectF; KPIS]) -> 
             card.delta.is_none_or(|delta| {
                 let label = if short { card.short } else { card.label };
                 let width = c.measure(label, TextStyle::Label);
-                let gap = if short { 8.0 } else { 29.0 };
-                width + gap + pill_w(c, delta) <= r.w - 8.0
+                let gap = if short { 8.0 } else { 32.0 };
+                width + gap + pill_w(c, delta) <= r.w
             })
         })
     };
@@ -138,7 +130,7 @@ fn value_style(c: &mut Clip<'_>, cards: &[Card; KPIS], places: &[RectF; KPIS]) -
     if cards
         .iter()
         .zip(places)
-        .all(|(card, &r)| c.measure(&card.value, TextStyle::Kpi) <= r.w - 8.0)
+        .all(|(card, &r)| c.measure(&card.value, TextStyle::Kpi) <= r.w)
     {
         TextStyle::Kpi
     } else {
@@ -154,7 +146,7 @@ fn draw_pill(c: &mut Clip<'_>, inner: RectF, card: &Card, delta: i32, spot: Pill
     }
     let own_line = spot == PillSpot::OwnLine;
     let at = if own_line {
-        rect(inner.x, inner.y + 81.0, w, PILL_H)
+        rect(inner.x, inner.y + inner.h - PILL_H, w, PILL_H)
     } else {
         rect(inner.x + inner.w - w, inner.y, w, PILL_H)
     };
@@ -187,43 +179,6 @@ fn draw_mini_bars(c: &mut Clip<'_>, area: RectF, series: &[u64], color: Color) {
             let x = area.x + count(i) * step + gap * 0.5;
             let bar = rect(x, area.y + area.h - h, step - gap, h);
             c.plot(bar, 1.5_f32.min(bar.w * 0.5).min(h * 0.5), color);
-        }
-    }
-}
-
-/// Inter has no matching set of line icons. Reuse the same native strokes at every DPI.
-fn draw_symbol(c: &mut Clip<'_>, r: RectF, i: usize, color: Color) {
-    if !visible(c.pane, r) {
-        return;
-    }
-    let at = |x, y| (r.x + x, r.y + y);
-    let mut line = |a, b| c.line(a, b, 1.25, color);
-    if i < 2 {
-        let (tip, tail, wing) = if i == 0 {
-            (10.0, 2.0, 6.0)
-        } else {
-            (2.0, 10.0, 6.0)
-        };
-        line(at(8., tail), at(8., tip));
-        line(at(4., wing), at(8., tip));
-        line(at(8., tip), at(12., wing));
-        line(at(2., 10.), at(2., 14.));
-        line(at(2., 14.), at(14., 14.));
-        line(at(14., 14.), at(14., 10.));
-        return;
-    }
-    c.stroke_round_rect(r.inset(1.), 7., 1.25, color);
-    match i {
-        2 => {
-            c.text(r, "$", TextStyle::Tiny, color, Align::Center);
-        }
-        3 => {
-            c.line(at(4.5, 8.), at(7., 10.5), 1.25, color);
-            c.line(at(7., 10.5), at(11.5, 5.5), 1.25, color);
-        }
-        _ => {
-            c.line(at(8., 3.5), at(8., 8.), 1.25, color);
-            c.line(at(8., 8.), at(11., 10.), 1.25, color);
         }
     }
 }

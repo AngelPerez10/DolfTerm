@@ -9,9 +9,9 @@ use super::model::{KPIS, Range, UsageData, UsageLine, UsageSummary, summarize};
 use metrics::PROVIDER_LEGEND_Y;
 pub(super) use metrics::{
     AGENT_ROW_H, AGENT_ROWS_Y, HEAD_H, HEAT_AXIS_Y, HEAT_BODY_H, HEAT_CELL_H, HEAT_GAP,
-    HEAT_LEGEND_Y, KPI_COMPACT_H, LIMIT_COMPACT_H, LIMIT_GAP, LIMIT_PAD, MODEL_COLUMNS_Y,
+    HEAT_LEGEND_Y, KPI_TWO_ROWS_MIN_W, LIMIT_COLUMN_MIN, LIMIT_COMPACT_H, MODEL_COLUMNS_Y,
     MODEL_ROW_H, PROVIDER_BAR_H, TOKENS_BODY_H, TOKENS_IN_H, TOKENS_LABEL_Y, TOKENS_OUT_H,
-    chart_pad,
+    section_pad,
 };
 
 /// What the view shows besides the data; the owner keeps it up to date.
@@ -106,9 +106,11 @@ pub(super) fn visible(pane: RectF, r: RectF) -> bool {
 
 /// Where the shares of the companies go, at the top of the body of MODELS.
 pub(super) fn providers_legend(body: RectF) -> RectF {
+    // Reserve two lines for the four possible shares in narrow tables.
+    let half = if body.w < 416.0 { 16.0 } else { 8.0 };
     RectF {
-        y: body.y + PROVIDER_LEGEND_Y,
-        h: 16.0,
+        y: body.y + PROVIDER_LEGEND_Y + 8.0 - half,
+        h: 2.0 * half,
         ..body
     }
 }

@@ -68,11 +68,11 @@ fn narrow_usage_layout_stacks_and_stays_inside() {
     assert!(l.kpis[2].y >= l.kpis[0].y + 68.0);
     assert!((l.kpis[0].x - l.kpis[2].x).abs() < f32::EPSILON);
     assert!((l.kpis[0].h - 68.0).abs() < f32::EPSILON);
-    assert!(l.kpis[4].y > l.kpis[3].y && (l.kpis[4].w - l.tokens.head.w - 24.0).abs() < 0.01);
+    assert!(l.kpis[4].y > l.kpis[3].y && (l.kpis[4].w - l.tokens.head.w).abs() < 0.01);
     // Rows stacked.
     assert!(l.heat.head.y >= l.tokens.body.y + l.tokens.body.h);
     assert!(l.agents.head.y >= l.models.body.y + l.models.body.h);
-    // 16 DIP side margins in compact panes and 24 DIP at medium widths.
+    // 16 DIP side margins in compact panes and 32 DIP at medium widths.
     assert!((l.kpis[0].x - (NARROW.x + 16.0)).abs() < f32::EPSILON);
     assert!(l.content_h > NARROW.h);
 
@@ -93,7 +93,7 @@ fn narrow_usage_layout_stacks_and_stays_inside() {
     assert!((mid.kpis[0].y - mid.kpis[2].y).abs() < f32::EPSILON);
     assert!(mid.kpis[3].y > mid.kpis[2].y);
     for last in [mid.kpis[2], mid.kpis[4]] {
-        assert!((last.x + last.w - (WIDE.x + 700.0 - 24.0)).abs() < 0.01);
+        assert!((last.x + last.w - (WIDE.x + 700.0 - 32.0)).abs() < 0.01);
     }
     // Wide: every KPI in a row and the rows side by side.
     let w = UsageLayout::compute(WIDE, &s, &st0);
@@ -267,6 +267,7 @@ fn limits_balance_across_rows_and_leave_room_for_the_charts() {
         (4, 1130.0, 2),
         (4, 1400.0, 4),
         (3, 1130.0, 3),
+        (3, 940.0, 3),
         (3, 368.0, 1),
     ] {
         data.limits.truncate(n);
@@ -337,5 +338,112 @@ fn chart_panels_scale_and_clip_at_fractional_positions() {
                     .any(|(r, col)| HEAT.contains(&col) && r.h >= cell_height)
             );
         }
+    }
+}
+
+#[test]
+fn usage_headings_and_paired_rows_share_their_edges() {
+    let data = fixture();
+    let view = state(Range::Days7);
+    let sum = view_summary(&data, &view);
+    for w in [359.0, 700.0, 1024.0, 1130.0, 1636.0] {
+        let pane = RectF {
+            w,
+            h: 2300.0,
+            ..WIDE
+        };
+        let l = UsageLayout::compute(pane, &sum, &view);
+        let c = draw_checked(&l, &sum, &data, &view);
+        for label in ["Agent usage", "PLAN LIMITS", "TOKENS BY DAY", "MODELS"] {
+            let Some(Op::Text { r, .. }) = c.texts_of(label).next() else {
+                panic!("missing {label} at {w}");
+            };
+            assert!((r.x - l.kpis[0].x).abs() < 0.01, "{w} {label}");
+        }
+        if w < 1024.0 {
+            continue;
+        }
+        let headers: Vec<_> = c
+            .texts_of("est. cost")
+            .filter_map(|op| match op {
+                Op::Text { r, .. } => Some(r.y),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(headers.len(), 2);
+        assert!((headers[0] - headers[1]).abs() < 0.01);
+        assert!((l.heat.head.x - l.agents.head.x).abs() < 0.01);
+        assert!(l.agent_note.y + l.agent_note.h <= headers[1]);
+        for (&(m, left), &(a, right)) in l.model_rows.iter().zip(&l.agent_rows) {
+            assert!((left.y - right.y).abs() < 0.01);
+            assert!((left.h - right.h).abs() < 0.01);
+            assert_eq!(l.hit(centre(left)), Some(UsageHit::Model(m)));
+            assert_eq!(l.hit(centre(right)), Some(UsageHit::Agent(a)));
+        }
+    }
+}
+
+#[test]
+fn narrow_explanation_and_daily_summary_keep_their_whole_text() {
+    use crate::views::usage::texts;
+    use dolf_render::Canvas;
+    for w in [320.0, 359.0] {
+        let pane = RectF {
+            w,
+            h: 2200.0,
+            ..WIDE
+        };
+        let mut view = state(Range::All);
+        let data = fixture();
+        let sum = view_summary(&data, &view);
+        let mut c = record(pane, &sum, &data, &view);
+        let summary = texts::tokens_summary(&sum, false);
+        let Some(Op::Text {
+            r, style, drawn, ..
+        }) = c.texts_of(&summary).next().cloned()
+        else {
+            panic!("missing daily summary");
+        };
+        assert!(drawn <= r.w && drawn >= c.measure(&summary, style));
+        view.empty = true;
+        let empty = UsageData::default();
+        let s = view_summary(&empty, &view);
+        let l = UsageLayout::compute(pane, &s, &view);
+        let c = draw_checked(&l, &s, &empty, &view);
+        let (title, detail) = texts::empty_note(&view.source);
+        let words: Vec<_> = c
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Text { r, s, .. } if rect_inside(*r, l.empty_note) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(words.join(" "), format!("{title} {detail}"));
+        assert!(l.empty_note.y + l.empty_note.h < l.limits.head.y);
+    }
+}
+
+#[test]
+fn four_models_and_two_agents_fit_without_scrolling_at_desktop_size() {
+    let mut data = fixture();
+    data.limits.truncate(3);
+    let view = state(Range::Days7);
+    let mut sum = view_summary(&data, &view);
+    sum.models.truncate(4);
+    sum.agents.truncate(2);
+    let pane = RectF {
+        w: 1130.0,
+        h: 760.0,
+        ..WIDE
+    };
+    let l = UsageLayout::compute(pane, &sum, &view);
+    assert_eq!(
+        (l.limit_rows.len(), l.model_rows.len(), l.agent_rows.len()),
+        (3, 4, 2)
+    );
+    assert!(l.content_h <= pane.h);
+    for &(_, row) in l.model_rows.iter().chain(&l.agent_rows) {
+        assert!(rect_inside(row, pane));
     }
 }
