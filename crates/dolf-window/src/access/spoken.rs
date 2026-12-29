@@ -32,9 +32,10 @@ const MAX_LATE_CHARS: usize = 400;
 /// The program stopped writing: nothing new for this long, or this long since it began.
 const QUIET: Duration = Duration::from_millis(60);
 const LONGEST: Duration = Duration::from_millis(300);
-/// Figures that do not change for this long are the last ones. Longer than a clock.
-const SETTLED: Duration = Duration::from_millis(1_500);
-/// What was typed shows up before this, or never will (a password).
+/// Figures that do not change for this long are the last ones. Longer than a clock, and than
+/// what repeats a command every two seconds.
+const SETTLED: Duration = Duration::from_millis(2_500);
+/// What was typed shows up before this, or never will (a password), and so does what a key does.
 const ECHO: Duration = Duration::from_millis(500);
 /// How long a character takes to be said, by a fast voice; and the longest wait for it.
 const PER_CHAR: Duration = Duration::from_millis(25);
@@ -81,6 +82,9 @@ struct Listened {
     /// Characters typed that have not appeared yet, and when the last one was typed.
     owed: u64,
     typed_at: Instant,
+    /// Keys pressed since the last lines that changed, and when the last one was.
+    keys: u64,
+    key_at: Instant,
     /// When something was last said, and when the voice must have ended.
     said_at: Instant,
     busy_until: Instant,
@@ -140,6 +144,8 @@ impl Listened {
             changed: None,
             owed: 0,
             typed_at: now,
+            keys: 0,
+            key_at: now,
             said_at: now,
             busy_until: now,
             figures: Vec::new(),
@@ -153,6 +159,8 @@ impl Listened {
         if text.keys != self.shown.keys {
             // A key silences the voice.
             self.busy_until = now;
+            self.keys += text.keys.saturating_sub(self.shown.keys);
+            self.key_at = now;
         }
         let typed = text.typed.saturating_sub(self.shown.typed);
         if typed > 0 {
@@ -173,7 +181,8 @@ impl Listened {
             .changed
             .map(|(first, last)| (last + QUIET).min(first + LONGEST));
         let settled = self.figures.iter().map(|f| f.since + SETTLED).min();
-        let due = written.into_iter().chain(settled).min()?;
+        // Figures that stop while something is written wait for it: it may be half of a drawing.
+        let due = written.or(settled)?;
         Some(due.max(self.busy_until.min(self.said_at + LONGEST_HOLD)))
     }
 
@@ -222,8 +231,16 @@ impl Listened {
         if now.saturating_duration_since(self.typed_at) > ECHO {
             self.owed = 0;
         }
+        let mut keys = new.keys.saturating_sub(old.keys);
+        if now.saturating_duration_since(self.key_at) <= ECHO {
+            // A program may take a moment to do what the key says.
+            keys = keys.max(self.keys);
+        }
+        if old.lines != new.lines {
+            self.keys = 0;
+        }
         let mut hands = Hands {
-            keys: new.keys.saturating_sub(old.keys),
+            keys,
             owed: self.owed,
         };
         let from = match (old.alternate, new.alternate) {
@@ -255,11 +272,18 @@ impl Listened {
     /// The lines whose figures stopped, as they are said.
     fn settled(&mut self, now: Instant) -> Vec<String> {
         let shown = Arc::clone(&self.shown);
-        let there = |f: &Figures| {
-            let line = shown.lines.iter().find(|l| l.number == f.line);
-            line.is_some_and(|l| l.text.trim_end() == f.text.trim_end())
-        };
-        self.figures.retain(there);
+        self.figures.retain_mut(|f| {
+            // The same line, maybe with more text, or the same text written again elsewhere.
+            let was = f.text.trim_end();
+            let mut lines = shown.lines.iter();
+            let same = lines.find(|l| l.number == f.line && l.text.starts_with(was));
+            let again = || shown.lines.iter().find(|l| l.text.trim_end() == was);
+            let line = same.or_else(again);
+            if let Some(line) = line {
+                (f.line, f.text) = (line.number, line.text.clone());
+            }
+            line.is_some()
+        });
         let done = |f: &mut Figures| f.since + SETTLED <= now;
         let texts = self.figures.extract_if(.., done);
         texts
@@ -269,8 +293,8 @@ impl Listened {
     }
 }
 
-/// Leaves the last `most` characters of `text`, from the beginning of a line if there is one: the
-/// end is where the errors and the prompt are.
+/// Leaves the last `most` characters of `text`, from the beginning of a line if that does not lose
+/// most of them: the end is where the errors and the prompt are.
 fn cut(text: &mut String, most: usize) {
     let Some((from, _)) = text.char_indices().rev().nth(most.saturating_sub(1)) else {
         return;
@@ -280,6 +304,7 @@ fn cut(text: &mut String, most: usize) {
     }
     let starts_line = text[..from].ends_with('\n');
     let line = text[from..].find('\n').map(|at| from + at + 1);
+    let line = line.filter(|line| line - from <= (text.len() - from) / 2);
     let from = if starts_line {
         from
     } else {

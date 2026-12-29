@@ -63,8 +63,8 @@ pub(super) fn in_order(old: &[AccessLine], new: &[AccessLine]) -> Vec<Option<usi
     pairs
 }
 
-/// Whether `line` is the status `old` further down, about something else: what the output pushes
-/// is written again below it.
-pub(super) fn is_moved(old: &AccessLine, line: &AccessLine) -> bool {
-    old.number < line.number && subject(old).is_some_and(|w| subject(line) == Some(w))
+/// What a line that keeps figures up to date is about: it is the same status further down, where
+/// the output pushed it, even if the rest of it is about something else.
+pub(super) fn status(line: &AccessLine) -> Option<&str> {
+    subject(line).filter(|_| line.text.contains(char::is_numeric))
 }

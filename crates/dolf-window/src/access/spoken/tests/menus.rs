@@ -130,3 +130,78 @@ fn a_picture_is_said_and_a_drawing_is_not() {
     ];
     assert_eq!(heard(&steps), ["\u{2705}\n\u{274c}"]);
 }
+
+#[test]
+fn other_marks_of_a_menu_are_marks_too() {
+    let rows = |a: &str, b: &str| hidden(text(0, &[a, b]));
+    for (on, off) in [
+        ("\u{bb}", " "),
+        ("->", "  "),
+        ("\u{279c}", " "),
+        ("\u{2502}", " "),
+        ("\u{276f}\u{25c9}", " \u{25ef}"),
+    ] {
+        let menu = |npm, pnpm| rows(&format!("{npm} npm"), &format!("{pnpm} pnpm"));
+        let steps = [menu(on, off), after(1, menu(off, on))];
+        let said = heard(&steps).remove(0);
+        assert!(
+            said.starts_with("latest: ") && said.ends_with(" pnpm"),
+            "{on}: {said}"
+        );
+        assert!(!said.contains('\n'), "{on}: {said}");
+    }
+}
+
+/// The program sees the key, and draws the menu again a moment later.
+#[test]
+fn a_menu_that_answers_late_is_said() {
+    let steps = [menu(0), after(1, menu(0)), after(1, menu(1))];
+    let said = timed(&steps, Duration::from_millis(200));
+    let option = "latest: \u{276f} 2. No, and tell it why";
+    assert_eq!(said, [(2, option.to_owned())]);
+}
+
+#[test]
+fn a_test_that_fails_now_is_said() {
+    let row = |mark| shown(0, &[&format!("{mark} login"), "x"], 0);
+    let steps = [row('\u{2713}'), row('\u{2717}')];
+    assert_eq!(heard(&steps), ["latest: \u{2717} login"]);
+}
+
+/// Two lines that begin with the same word are not the same status.
+#[test]
+fn an_error_like_the_one_above_is_said() {
+    let steps = [
+        shown(0, &["ERROR disk full", "x"], 0),
+        shown(0, &["one", "ERROR lost data", "x"], 0),
+    ];
+    let said = timed(&steps, Duration::from_millis(200));
+    assert!(said[0].1.contains("ERROR lost data"), "{said:?}");
+    let page = |rows: &[&str]| {
+        let mut t = shown(0, rows, 0);
+        t.alternate = true;
+        t
+    };
+    let steps = [
+        page(&["ERROR 1 disk full", "x"]),
+        page(&["one", "ERROR 2 lost data", "x"]),
+    ];
+    assert!(heard(&steps)[0].contains("ERROR 2 lost data"));
+}
+
+#[test]
+fn figures_that_stopped_are_said_wherever_the_line_is() {
+    let row = |first, n| shown(first, &["Report", &format!("tests: {n} failed"), "x"], 0);
+    // Written again under other numbers, with the same figures.
+    let steps = [row(0, 0), row(0, 7), row(3, 7)];
+    let said = timed(&steps, Duration::from_millis(500));
+    assert_eq!(said, [(2, "latest: tests: 7 failed".to_owned())]);
+    // The line goes on after them.
+    let steps = [
+        shown(0, &["tests: 0", "x"], 0),
+        shown(0, &["tests: 7", "x"], 0),
+        shown(0, &["tests: 7 failed", "x"], 0),
+    ];
+    let said = timed(&steps, Duration::from_millis(500));
+    assert_eq!(said.last().unwrap().1, "latest: tests: 7 failed");
+}

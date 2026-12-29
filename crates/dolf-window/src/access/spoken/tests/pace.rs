@@ -182,3 +182,53 @@ fn whatever_shows_it_ends_and_sleeps() {
         assert_ne!(timed(&steps, Duration::from_millis(every)), []);
     }
 }
+
+/// `cls`, and the same text with an empty line at its end.
+#[test]
+fn a_screen_written_again_after_an_empty_line_is_not_repeated() {
+    let rows = ["one two", "three four", "five six", ""];
+    let steps = [shown(0, &rows, 0), shown(3, &rows, 0)];
+    assert_eq!(heard(&steps), [""]);
+    // Something else is new, and what was already in its last line is not.
+    let steps = [
+        shown(0, &["a", "b", "Copying"], 0),
+        shown(2, &["Copying... done", "c"], 0),
+    ];
+    assert_eq!(heard(&steps), ["... done\nc"]);
+}
+
+#[test]
+fn the_end_of_a_very_long_line_is_not_lost() {
+    let long = format!("{}END", "x".repeat(MAX_SAID_CHARS));
+    let said = heard(&[shown(0, &["$"], 0), shown(0, &["$", &long, "done"], 0)]).remove(0);
+    assert!(said.contains("END"), "{said}");
+    assert!(said.chars().count() <= MAX_SAID_CHARS);
+}
+
+/// Figures that stopped do not make it look at a screen that is half drawn.
+#[test]
+fn half_of_a_drawing_is_not_heard_because_some_figures_stopped() {
+    let row = |n, rest: &str| shown(0, &[&format!("tests: {n} failed"), rest], 0);
+    let start = Instant::now();
+    let mut speaker = Speaker::default();
+    speaker.see(&tree(&row(0, "x"), AccessFocus::Has), start);
+    speaker.see(&tree(&row(7, "x"), AccessFocus::Has), start);
+    let first = speaker.due().unwrap();
+    assert!(speaker.speak(first).is_none());
+    // The figures stop just after a drawing begins.
+    let settled = speaker.due().unwrap();
+    let began = settled.checked_sub(Duration::from_millis(1)).unwrap();
+    speaker.see(&tree(&row(7, "half"), AccessFocus::Has), began);
+    assert_eq!(speaker.due(), Some(began + QUIET));
+}
+
+#[test]
+fn what_is_typed_in_a_box_is_not_taken_for_the_output_above_it() {
+    let row = |out: &str, input: &str, typed| {
+        let mut t = hidden(text(0, &[out, input]));
+        (t.typed, t.keys) = (typed, typed);
+        t
+    };
+    let steps = [row("Result:", "$", 0), row("Result: ok", "$ ls", 3)];
+    assert_eq!(heard(&steps), ["ok"]);
+}

@@ -840,8 +840,9 @@ de colores: `~\dev\app, Rust, branch main, 1 changed file, 4 lines added, 0 remo
     recuadro y lo vuelve a dibujar más abajo;
   - lo que ganó una línea, menos lo que tecleó el usuario, que ya se oye tecla a tecla;
   - la línea que se sustituyó si cambiaron sus letras, u otra orden del historial del shell;
-  - la opción de un menú que queda marcada (`❯`, `(*)`, `[x]`) tras pulsar una tecla;
-  - la línea en la que sólo cambian las cifras (un reloj, un contador), cuando lleva 1,5 s quieta. En
+  - la opción de un menú que queda marcada (`❯`, `(*)`, `[x]`) hasta 500 ms
+    después de pulsar una tecla;
+  - la línea en la que sólo cambian las cifras (un reloj, un contador), cuando lleva 2,5 s quieta. En
     un programa de pantalla completa, nunca.
 
   Se compara cuando el programa deja de escribir 60 ms, o a los 300 ms si no para: una pantalla a

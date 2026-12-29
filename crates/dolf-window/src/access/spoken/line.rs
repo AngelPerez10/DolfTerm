@@ -2,8 +2,7 @@
 
 use super::super::text::AccessLine;
 
-/// What a line has to say.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a line has to say. Without `Debug`: it is text of the user (S27).
 pub(super) enum Piece {
     New(String),
     /// The whole line, in the place of another.
@@ -47,11 +46,14 @@ pub(super) fn plain(text: &str, wraps: bool) -> String {
     if wraps { text } else { text.trim_end() }.to_owned()
 }
 
+fn is_picture(c: char) -> bool {
+    matches!(c, '\u{2705}' | '\u{2713}'..='\u{2718}' | '\u{274c}' | '\u{26a0}' | '\u{1f300}'..='\u{1faff}')
+}
+
 /// Whether there is something in `text` to be said: a letter, a figure or a picture of its own,
 /// but not only marks and drawings.
 pub(super) fn says_something(text: &str) -> bool {
-    let picture = |c| matches!(c, '\u{2705}' | '\u{2713}'..='\u{2718}' | '\u{274c}' | '\u{26a0}' | '\u{1f300}'..='\u{1faff}');
-    text.chars().any(|c| c.is_alphanumeric() || picture(c))
+    text.chars().any(|c| c.is_alphanumeric() || is_picture(c))
 }
 
 /// The marks of the option that is chosen in a menu, and of one that is not.
@@ -61,7 +63,9 @@ fn is_mark(c: char) -> bool {
         '>' | '*'
             | 'x'
             | 'X'
+            | '\u{bb}'
             | '\u{203a}'
+            | '\u{2502}'
             | '\u{276f}'
             | '\u{2192}'
             | '\u{25b6}'
@@ -76,6 +80,8 @@ fn is_mark(c: char) -> bool {
             | '\u{2612}'
             | '\u{2713}'
             | '\u{2714}'
+            | '\u{279c}'
+            | '\u{27a4}'
     )
 }
 
@@ -117,16 +123,19 @@ fn only(of: &[char], what: fn(char) -> bool) -> String {
 }
 
 impl Difference<'_> {
-    /// `Some(true)` if only the mark of the line came, and `Some(false)` if it went away.
+    /// `Some(true)` if only marks of the line came, and `Some(false)` if they went away.
     fn mark(&self) -> Option<bool> {
-        let (&[gone], &[came]) = (self.gone, self.came) else {
+        // A menu may have two, the one of the cursor and the one of what is chosen, or an arrow.
+        const MOST: usize = 3;
+        if self.gone.len() != self.came.len() || self.came.len() > MOST {
             return None;
-        };
-        if is_mark(came) && is_no_mark(gone) {
-            Some(true)
-        } else {
-            (is_no_mark(came) && is_mark(gone)).then_some(false)
         }
+        let marks = |of: &[char]| {
+            let all = of.iter().all(|&c| is_mark(c) || is_no_mark(c) || c == '-');
+            all.then(|| of.iter().filter(|&&c| is_mark(c)).count())
+        };
+        let (gone, came) = (marks(self.gone)?, marks(self.came)?);
+        (gone != came).then_some(came > gone)
     }
 
     /// Between brackets, `x` is a mark and not a letter that the user typed.
@@ -199,7 +208,7 @@ pub(super) fn changed(
 /// A line of which something was replaced: nothing if that was a drawing.
 fn figures(d: &Difference<'_>, whole: impl Fn() -> String) -> Option<Piece> {
     let differ = |what| only(d.gone, what) != only(d.came, what);
-    if differ(char::is_alphabetic) {
+    if differ(char::is_alphabetic) || differ(is_picture) {
         Some(Piece::Replaced(whole()))
     } else {
         differ(char::is_numeric).then(|| Piece::Figures(whole()))
