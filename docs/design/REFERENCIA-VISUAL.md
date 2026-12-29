@@ -101,7 +101,16 @@ Las medidas de esta sección se expresan en DIP. Prevalecen sobre la referencia 
 La columna mide 280 DIP. Los controles superiores se separan 8 DIP y dejan 14 antes de la
 lista. Una carpeta de Segoe Fluent Icons precede al nombre del grupo. En las filas de 44 DIP
 el logo empieza a 16 DIP del borde, el título y el estado a 42 y el tiempo termina a 12 del
-borde derecho. La sesión activa usa fondo #14202f con una marca azul #4c9ffe. El estado
+borde derecho. La sesión activa usa fondo #242425 con una marca blanca de 3 × 18 DIP. El estado
 Working se distingue en azul claro y Done en verde, ambos con texto e indicador.
 Al dibujar títulos de terminal que sean rutas absolutas se muestra el último componente
 sin la extensión .exe. Los títulos de agentes conservan sus nombres.
+
+### Barra de título y pestañas
+
+La pestaña activa se distingue por el fondo #242425 y un subrayado de 2 DIP en #ededed.
+El foco del buscador se marca en blanco y la selección de texto de los campos usa #48484a.
+El azul #4c9ffe queda reservado para acciones, avisos y las barras de salida.
+Los iconos de vista y de pestaña nueva miden 16 DIP y comparten eje con los logos.
+La pestaña de terminal abrevia las rutas igual que la sesión lateral. Los títulos de los
+agentes no se abrevian como rutas. Se reserva siempre el mismo espacio para cerrar.

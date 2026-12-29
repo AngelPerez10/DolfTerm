@@ -17,8 +17,7 @@ use super::sidebar::{
     SidebarParts, display_title,
 };
 use super::theme::{
-    ACCENT, CHIP_BORDER, ICON, MUTED_LABEL, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT,
-    TEXT_SECONDARY,
+    CHIP_BORDER, ICON, MUTED_LABEL, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT, TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
 
@@ -185,11 +184,7 @@ pub(super) fn label(status: StatusFilter) -> &'static str {
 /// field is in use.
 pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) -> FieldLayout {
     let used = search.focused || !search.field.is_empty();
-    let border = if search.focused {
-        ACCENT
-    } else {
-        SEARCH_BORDER
-    };
+    let border = if search.focused { TEXT } else { SEARCH_BORDER };
     c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
     c.stroke_round_rect(r, CONTROL_RADIUS, 1.0, border);
     super::draw::glyph(

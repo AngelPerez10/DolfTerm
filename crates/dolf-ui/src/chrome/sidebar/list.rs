@@ -8,8 +8,8 @@ use super::status::{STATUS, STATUS_OFFSET, draw_done_dot, draw_spinner};
 use super::{RowStatus, SessionRow};
 use crate::chrome::draw::{glyph, shell_caption};
 use crate::chrome::theme::{
-    ACCENT, BG, DONE_GREEN, GLYPH_FOLDER, SESSION_ACTIVE, SESSION_META, SESSION_TEXT, TAB_HOVER,
-    TEXT, TEXT_SECONDARY, USAGE_ACTIVE_GLYPH,
+    BG, DONE_GREEN, GLYPH_FOLDER, SESSION_ACTIVE, SESSION_META, SESSION_TEXT, TAB_HOVER, TEXT,
+    TEXT_SECONDARY, WORKING_TEXT,
 };
 use crate::chrome::{ChromeHit, ChromeState, filter};
 
@@ -129,7 +129,7 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
                 h: 18.0,
             },
             1.5,
-            ACCENT,
+            TEXT,
         );
     }
     draw_session_logo(c, view, r, fill);
@@ -184,7 +184,7 @@ fn draw_row(c: &mut dyn Canvas, s: &ChromeState, row: usize, r: RectF) {
         if view.status == RowStatus::Done {
             DONE_GREEN
         } else {
-            USAGE_ACTIVE_GLYPH
+            WORKING_TEXT
         },
         Align::Start,
     );

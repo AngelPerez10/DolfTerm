@@ -5,7 +5,7 @@
 use dolf_render::{Align, Canvas, Color, RectF, TextStyle};
 use dolf_window::CaptionButton;
 
-use super::draw::{centered_square, glyph, hline, vline};
+use super::draw::{centered_square, glyph, hline, shell_caption, vline};
 use super::layout::close_shown;
 use super::theme::{
     ACCENT, AFTER_TOGGLE_X, BELL_DOT, BG, CAPTION_HOVER, CAPTION_UNFOCUSED, CLOSE_GLYPH_HOVER,
@@ -68,7 +68,7 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
             SURFACE_2,
         );
     }
-    glyph(c, l.new_tab, GLYPH_ADD, TextStyle::Glyph, ICON);
+    glyph(c, l.new_tab, GLYPH_ADD, TextStyle::GlyphLarge, ICON);
 
     let usage = l.right_icons[0];
     let (fill, fg) = if s.usage_active {
@@ -112,6 +112,8 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
     };
     if active {
         c.fill_rect(fill, TAB_ACTIVE);
+        let y = rect.y + rect.h - 2.0;
+        c.line((rect.x + 1.0, y), (rect.x + rect.w - 1.0, y), 2.0, TEXT);
     } else if hovered {
         c.fill_rect(fill, TAB_HOVER);
     }
@@ -125,8 +127,8 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
     };
     match view.kind {
         TabKind::Terminal => c.logo(view.logo, icon),
-        TabKind::NewSession => glyph(c, icon, GLYPH_ADD, TextStyle::Glyph, fg),
-        TabKind::Usage => glyph(c, icon, GLYPH_CHART, TextStyle::Glyph, fg),
+        TabKind::NewSession => glyph(c, icon, GLYPH_ADD, TextStyle::GlyphLarge, fg),
+        TabKind::Usage => glyph(c, icon, GLYPH_CHART, TextStyle::GlyphLarge, fg),
     }
     let mut text_x = rect.x + TAB_TITLE_X;
     if view.bell {
@@ -147,7 +149,12 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
         w: (close.x - text_x).max(0.0),
         h: TITLE_BAR_H,
     };
-    c.text(title, &view.title, TextStyle::Body, fg, Align::Start);
+    let caption = if view.kind == TabKind::Terminal && view.logo == dolf_render::LogoId::Terminal {
+        shell_caption(&view.title)
+    } else {
+        &view.title
+    };
+    c.text(title, caption, TextStyle::Body, fg, Align::Start);
 
     if close_shown(s, tab) {
         if s.hover == Some(ChromeHit::TabClose(tab)) {

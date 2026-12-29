@@ -156,12 +156,12 @@ fn active_usage_icon_is_highlighted() {
     s.usage_active = true;
     let (l, c) = draw(&s);
     assert_eq!(fill_in(&c, l.right_icons[0]), vec![USAGE_ACTIVE_BG]);
-    assert_eq!(USAGE_ACTIVE_BG, Color(0x001d_2a3d));
+    assert_eq!(USAGE_ACTIVE_BG, Color(0x0024_2425));
     assert_eq!(
         text_color_in(&c, &glyph('\u{E9D2}'), l.right_icons[0]),
         Some(USAGE_ACTIVE_GLYPH)
     );
-    assert_eq!(USAGE_ACTIVE_GLYPH, Color(0x008a_b8ff));
+    assert_eq!(USAGE_ACTIVE_GLYPH, Color(0x00ed_eded));
 }
 
 #[test]
@@ -186,6 +186,23 @@ fn active_and_hovered_tabs_are_filled() {
     s.hover = Some(ChromeHit::Tab(2));
     let (l, c) = draw(&s);
     assert_eq!(fill_in(&c, l.tabs[0]), vec![TAB_ACTIVE]);
+    let selected = l.tabs[0];
+    let marks: Vec<_> = c
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Line { from, to, c, .. } if *c == TEXT => Some((*from, *to)),
+            _ => None,
+        })
+        .collect();
+    let mark_y = selected.y + selected.h - 2.0;
+    assert_eq!(
+        marks,
+        vec![(
+            (selected.x + 1.0, mark_y),
+            (selected.x + selected.w - 1.0, mark_y)
+        )]
+    );
     assert!(no_fill_in(&c, l.tabs[1]));
     assert_eq!(fill_in(&c, l.tabs[2]), vec![TAB_HOVER]);
     assert_eq!(text_color_in(&c, "a", l.tabs[0]), Some(TEXT));

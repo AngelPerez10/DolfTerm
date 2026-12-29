@@ -9,7 +9,7 @@ use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::sidebar::*;
 use crate::chrome::theme::TEXT_SECONDARY;
 use crate::chrome::theme::{DISABLED, SESSION_ACTIVE};
-use crate::chrome::theme::{TEXT, USAGE_ACTIVE_GLYPH};
+use crate::chrome::theme::{TEXT, WORKING_TEXT};
 
 /// Green of the `Done` dot and subtitle (#4ADE80).
 const GREEN: Color = Color(0x004a_de80);
@@ -92,7 +92,7 @@ fn working_row_has_subtitle_and_spinner() {
     let (l, c) = draw(&s);
     let rect = row_rect(&l, &s, 0).expect("row");
     let (sub, col, style) = text_of(&c, rect, "Working");
-    assert_eq!((col, style), (USAGE_ACTIVE_GLYPH, TextStyle::Small));
+    assert_eq!((col, style), (WORKING_TEXT, TextStyle::Small));
     assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 23.0) && near(sub.h, 16.0));
     let (title, _, _) = text_of(&c, rect, "Claude Code");
     assert!(near(title.x, sub.x) && near(title.y, rect.y + 4.0) && near(title.h, 18.0));
