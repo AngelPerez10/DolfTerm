@@ -84,7 +84,8 @@ impl Terminal {
                 | dolf_ui::Command::SplitAuto
                 | dolf_ui::Command::SplitDown
                 | dolf_ui::Command::SplitRight
-                | dolf_ui::Command::FocusPane(_) => Control::Idle,
+                | dolf_ui::Command::FocusPane(_)
+                | dolf_ui::Command::ToggleMaximize => Control::Idle,
             }
         } else {
             match view_key(key) {

@@ -50,7 +50,7 @@ fn chrome_is_drawn_around_the_terminal() {
     let after = app
         .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(5))
         .unwrap_or(after);
-    assert!(changed_inside(hwnd, &before, &after, l.terminal));
+    assert!(changed_inside(hwnd, &before, &after, common::content(&l)));
     let sidebar = l.sidebar.expect("the sidebar starts open");
     assert!(
         !changed_inside(hwnd, &before, &after, sidebar),

@@ -3,15 +3,19 @@
 //! `GetKeyState`).
 #![cfg(debug_assertions)]
 
+mod header;
+mod moving;
 mod pointer;
 
 use std::thread;
 use std::time::Duration;
 
 use dolf_render::RectF;
+use dolf_ui::chrome::theme::PANE_HEADER_H;
 
 use super::common::{
-    CLOSE_TAB, Dolfterm, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, SPLIT_DOWN, SPLIT_RIGHT,
+    self, CLOSE_TAB, Dolfterm, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, SPLIT_DOWN,
+    SPLIT_RIGHT,
 };
 use crate::support::{
     SHELL_START, changed_inside, keep_capture, open_new_session_view, pick_folder_in_view, rows,
@@ -172,7 +176,7 @@ fn unfocused_visible_pane_renders_its_output() {
     let before = app
         .wait_stable_capture(hwnd, Duration::from_millis(300), Duration::from_secs(2))
         .expect("the window did not settle");
-    let pane = app.chrome(hwnd, 1, true).terminal;
+    let pane = common::content(&app.chrome(hwnd, 1, true));
     let right = RectF {
         x: pane.x + pane.w / 2.0 + 2.0,
         w: pane.w / 2.0 - 2.0,
@@ -236,10 +240,13 @@ fn a_split_down_stacks_two_panes_beside_the_first() {
     let panes = panes.expect("three rows");
     let (left, top, bottom) = (panes[0], panes[1], panes[2]);
     // The left pane keeps the whole height; the right half is split top and bottom, with a
-    // 1 px line between them, and the new bottom pane has the focus.
+    // 1 px line and the header of the bottom one between them, which has the focus.
+    let header = common::px(PANE_HEADER_H * common::scale(hwnd));
     assert_eq!(top.rect.0, bottom.rect.0, "{panes:?}");
-    assert_eq!(top.rect.1 + top.rect.3 + 1, bottom.rect.1, "{panes:?}");
-    assert_eq!(left.rect.3, top.rect.3 + 1 + bottom.rect.3, "{panes:?}");
+    let below = top.rect.1 + top.rect.3 + 1 + header;
+    assert_eq!(below, bottom.rect.1, "{panes:?}");
+    let both = top.rect.3 + 1 + header + bottom.rect.3;
+    assert_eq!(left.rect.3, both, "{panes:?}");
     assert!(bottom.focused && !top.focused && !left.focused, "{panes:?}");
     thread::sleep(Duration::from_millis(500));
     keep_capture(&app, hwnd, "task-6-panes.bmp");

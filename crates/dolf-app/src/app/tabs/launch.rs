@@ -5,11 +5,12 @@ use std::time::Instant;
 
 use dolf_session::SessionState;
 use dolf_term::GridSize;
-use dolf_ui::{PaneId, grid_for, padding_px};
+use dolf_ui::PaneId;
 use dolf_window::{Control, Window};
 use tracing::{debug, info, warn};
 
 use super::list::{MAX_TABS, Tabs};
+use super::place::leaf_grid;
 use super::starter::{Launched, Start, spawn_starter};
 use super::tab::{Tab, TabContent, TabId};
 use super::unread::Unread;
@@ -58,7 +59,7 @@ impl Terminal {
     fn new_tab_grid(&self) -> GridSize {
         let full = self
             .metrics()
-            .and_then(|cell| grid_for(self.chrome.terminal_size(), cell, padding_px(self.dpi)));
+            .and_then(|cell| leaf_grid(self.chrome.terminal_rect(), cell, self.dpi));
         full.or_else(|| self.tabs.focused_pane().map(|pane| pane.screen.grid()))
             .unwrap_or(self.spawn_grid)
     }

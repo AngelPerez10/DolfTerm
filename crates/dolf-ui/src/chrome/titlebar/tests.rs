@@ -367,3 +367,29 @@ fn a_tab_only_marks_its_focused_agent() {
             .any(|(r, col)| is_dot(r) || col == DONE_GREEN)
     );
 }
+
+/// It follows the pointer over the others, which stay in their places.
+#[test]
+fn the_dragged_tab_is_drawn_last_and_where_it_is() {
+    let titles = ["one", "two", "three"];
+    let mut s = state(&titles, 1, true);
+    let title_x = |c: &RecordingCanvas, title: &str| {
+        let found = c.texts_of(title).find_map(|op| match op {
+            Op::Text { r, .. } => Some(r.x),
+            _ => None,
+        });
+        found.unwrap()
+    };
+    let (l, still) = draw(&s);
+    s.dragged_x = Some(l.tabs[1].x + 60.0);
+    let (_, moved) = draw(&s);
+    assert!(near(title_x(&moved, "two"), title_x(&still, "two") + 60.0));
+    for other in ["one", "three"] {
+        assert!(near(title_x(&moved, other), title_x(&still, other)));
+    }
+    let at = |title: &str| {
+        let is = |op: &Op| matches!(op, Op::Text { s, .. } if s == title);
+        moved.ops.iter().position(is).unwrap()
+    };
+    assert!(at("two") > at("three") && at("three") > at("one"));
+}

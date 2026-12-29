@@ -1,7 +1,7 @@
 //! What a key message means: shortcuts, pending keys and the text that follows them.
 
 use dolf_term::{KeyEvent, Win32Key};
-use dolf_ui::{Command, KeyTranslator, Win32KeyTranslator, pane_chord, tab_chord};
+use dolf_ui::{KeyTranslator, Win32KeyTranslator, pane_chord, tab_chord};
 use dolf_window::KeyInput;
 use tracing::info;
 
@@ -89,11 +89,10 @@ impl Keyboard {
 }
 
 /// Whether a key-down that is no shortcut ([`shortcut`] gave none) is still the UI's, so it never
-/// reaches the shell: an auto-repeated tab chord or pane split chord, and an auto-repeated
-/// `Alt+arrow` in a tab of `panes > 1` panes (with one pane, `Alt+arrows` belong to the shell).
+/// reaches the shell: an auto-repeated tab chord, or one of a pane that does something in a tab of
+/// `panes` panes.
 pub(super) fn chord_consumed(key: &KeyInput, panes: usize) -> bool {
-    tab_chord(key).is_some()
-        || pane_chord(key).is_some_and(|c| panes > 1 || !matches!(c, Command::FocusPane(_)))
+    tab_chord(key).is_some() || pane_chord(key).is_some_and(|c| c.acts_with(panes))
 }
 
 #[cfg(test)]
@@ -258,6 +257,15 @@ mod tests {
         split.repeat = true;
         assert!(super::chord_consumed(&split, 1));
         assert!(super::chord_consumed(&split, 8));
+        // Alt+Shift+Enter maximizes a pane: with one, it is the shell's.
+        let mut maximize = key(0x0D, None, false);
+        maximize.mods.alt = true;
+        maximize.mods.shift = true;
+        assert_eq!(shortcut(&maximize, false, 1), None);
+        assert!(!super::chord_consumed(&maximize, 1));
+        assert_eq!(shortcut(&maximize, false, 2), Some(Command::ToggleMaximize));
+        maximize.repeat = true;
+        assert!(super::chord_consumed(&maximize, 2));
         // Ctrl+Shift+T repeated, as before.
         let mut tab = key(0x54, None, false);
         tab.mods.ctrl = true;

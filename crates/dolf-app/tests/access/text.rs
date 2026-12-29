@@ -51,7 +51,13 @@ fn a_terminal_is_read_by_lines_and_its_output_is_said() {
     let at = lines.iter().position(|l| l == "first word\r\n");
     let at = at.unwrap_or_else(|| panic!("{lines:?}"));
     assert_eq!(lines[at + 1], "second line\r\n");
-    let cursor = reader.client.cursor(pane).unwrap();
+    // The prompt comes after the output that was said.
+    let deadline = std::time::Instant::now() + HEARD;
+    let mut cursor = reader.client.cursor(pane).unwrap();
+    while !cursor.before.ends_with('>') && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+        cursor = reader.client.cursor(pane).unwrap();
+    }
     assert!(cursor.active && cursor.before.ends_with('>'), "{cursor:?}");
     // It is drawn inside of its pane.
     let found = reader.client.find_text(pane, "second line").unwrap();

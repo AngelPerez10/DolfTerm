@@ -42,11 +42,8 @@ pub(crate) struct Chrome {
     layout: ChromeLayout,
     /// Pixels per DIP of the last layout.
     scale: f32,
-    /// Where the panes of a terminal tab go, in client pixels, from the last layout.
+    /// Where the panes of a terminal tab or a view go, in client pixels, from the last layout.
     terminal_px: RectPx,
-    /// The content of the active tab: `terminal_px`, or for a view also the place of the project
-    /// bar.
-    content_px: RectPx,
     pub(crate) sidebar_open: bool,
     pub(crate) maximized: bool,
     /// The element under the pointer, never a disabled one.
@@ -69,7 +66,6 @@ impl Chrome {
             layout: ChromeLayout::compute((0.0, 0.0), 0, true),
             scale: 1.0,
             terminal_px: RectPx::default(),
-            content_px: RectPx::default(),
             sidebar_open: true,
             maximized: false,
             hover: None,
@@ -81,15 +77,13 @@ impl Chrome {
         }
     }
 
-    /// Lays the chrome out for a client area of `client_px` at `dpi` with `tabs` tabs, the active
-    /// one a view if `in_view`; returns the regions the window hit-tests with. The place of the
-    /// terminals is the same behind a view: they do not change size.
+    /// Lays the chrome out for a client area of `client_px` at `dpi` with `tabs` tabs; returns the
+    /// regions the window hit-tests with.
     pub(crate) fn relayout(
         &mut self,
         client_px: (u32, u32),
         dpi: u32,
         tabs: usize,
-        in_view: bool,
     ) -> ChromeRegions {
         #[allow(clippy::cast_precision_loss)]
         let scale = dpi.max(1) as f32 / 96.0;
@@ -107,11 +101,6 @@ impl Chrome {
             h: terminal.h.min(bottom - terminal.y).max(0),
             ..terminal
         };
-        self.content_px = self.terminal_px;
-        if in_view {
-            self.content_px.y = regions.caption_h;
-            self.content_px.h = (bottom - regions.caption_h).max(0);
-        }
         regions
     }
 
@@ -119,27 +108,9 @@ impl Chrome {
         &self.layout
     }
 
-    /// The size in pixels of [`Chrome::terminal_rect`].
-    pub(crate) fn terminal_size(&self) -> (u32, u32) {
-        (
-            u32::try_from(self.terminal_px.w).unwrap_or(0),
-            u32::try_from(self.terminal_px.h).unwrap_or(0),
-        )
-    }
-
     /// Where a terminal tab lays out its panes, in client pixels.
     pub(crate) fn terminal_rect(&self) -> RectPx {
         self.terminal_px
-    }
-
-    /// The project bar in DIPs, down to the first pixel of the terminal at any scale.
-    pub(crate) fn project_bar(&self) -> dolf_render::RectF {
-        let bar = self.layout.project_bar;
-        let bottom = self.rect_to_dip(self.terminal_px).y;
-        dolf_render::RectF {
-            h: bottom - bar.y,
-            ..bar
-        }
     }
 
     /// The client pixel rectangle `r` in DIPs.
@@ -163,7 +134,7 @@ impl Chrome {
 
     /// Whether the client pixel (`x`, `y`) is of the active tab's content, not of the chrome.
     pub(crate) fn in_content(&self, x: i32, y: i32) -> bool {
-        self.content_px.contains((x, y))
+        self.terminal_px.contains((x, y))
     }
 
     /// Whether the terminal owns a button (a press inside the pane not yet released).
@@ -317,6 +288,19 @@ impl Chrome {
     /// The window was maximized or restored; `true` if it changed.
     pub(crate) fn on_maximized(&mut self, maximized: bool) -> bool {
         std::mem::replace(&mut self.maximized, maximized) != maximized
+    }
+
+    /// The pointer is over the tab at this index, which changed place under it (E18).
+    pub(crate) fn hover_tab(&mut self, index: Option<usize>) {
+        self.hover = index.map(ChromeHit::Tab);
+    }
+
+    /// The tab held with the left button, by its index.
+    pub(crate) fn pressed_tab(&self) -> Option<usize> {
+        match self.pressed {
+            Some((ChromeHit::Tab(index), MouseButton::Left)) => Some(index),
+            _ => None,
+        }
     }
 
     fn pressed_hit(&self) -> Option<ChromeHit> {

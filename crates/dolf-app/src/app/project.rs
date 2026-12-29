@@ -1,4 +1,4 @@
-//! The project of the folder of the focused pane, for the bar over the terminal (spec §6.7).
+//! The project of the folder of each pane that is seen, for its header (spec §6.7, E17).
 //!
 //! `dolf_project` reads it (security rule S29) on a `dolf-project` thread, and only after
 //! something that may have changed it:
@@ -30,6 +30,7 @@ use dolf_ui::ProjectView;
 use dolf_window::{Control, Waker};
 use tracing::{debug, warn};
 
+use super::tabs::Pane;
 use super::{Shared, Terminal, lock};
 pub(crate) use pane::PaneProject;
 use pane::folder_label;
@@ -69,7 +70,7 @@ fn spawn(shared: &Arc<Shared>, waker: &Waker, settings: Settings, start: Start) 
 }
 
 impl Terminal {
-    /// After every event: starts the reading that is due, if the bar needs one.
+    /// After every event: starts the reading that is due, if a header needs one.
     pub(super) fn check_project(&mut self) {
         let seen = !self.minimized && !self.closing;
         let start = self.projects.next(&mut self.tabs, seen, Instant::now());
@@ -102,18 +103,18 @@ impl Terminal {
         if redraw { self.redraw() } else { Control::Idle }
     }
 
-    /// What the bar over the active terminal says; `None` in a view.
-    pub(super) fn project_view(&self) -> Option<ProjectView> {
-        let pane = self.tabs.focused_pane()?;
+    /// What the header of `pane` says of its project.
+    pub(super) fn project_view(&self, pane: &Pane) -> ProjectView {
         let folder = match &pane.cwd {
             Some(folder) => folder_label(folder, self.projects.home.as_deref()),
             None => pane.folder.clone(),
         };
-        Some(pane.project.view(folder))
+        pane.project.view(folder)
     }
 
-    /// Test command 15 (debug builds with `--test-host-dir` only): writes what the bar says of the
-    /// project to `project.txt` in the test host's folder, without its folder or its branch.
+    /// Test command 15 (debug builds with `--test-host-dir` only): writes what the header of the
+    /// focused pane says of the project to `project.txt` in the test host's folder, without its
+    /// folder or its branch.
     #[cfg(debug_assertions)]
     pub(super) fn dump_project(&self) {
         let (Some(dir), Some(pane)) = (&self.rows_dir, self.tabs.focused_pane()) else {

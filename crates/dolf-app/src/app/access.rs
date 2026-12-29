@@ -59,8 +59,8 @@ impl Terminal {
             return tree;
         };
         if let Some(term) = tab.terminal() {
-            if let Some(project) = self.project_view() {
-                tree.add_project_bar(self.chrome.project_bar(), &project);
+            for header in self.pane_headers() {
+                tree.add_pane_header(&header);
             }
             self.access_panes(&mut tree, term, overlay);
         }
@@ -88,9 +88,7 @@ impl Terminal {
     }
 
     fn access_panes(&self, tree: &mut AccessTree, term: &TerminalTab, overlay: &Overlay) {
-        let leaves = term.tree.leaves();
-        let panes = leaves.into_iter().filter_map(|id| term.pane(id));
-        tree.add_panes(panes.map(|pane| {
+        tree.add_panes(term.visible().map(|pane| {
             let shown = PaneAccess {
                 id: pane.id,
                 title: display_title(views::pane_label(pane), pane.agent.agent().is_some()),
@@ -189,6 +187,7 @@ impl Terminal {
                     None => Control::Idle,
                 }
             }
+            AccessTarget::Header(pane, button) => self.run_header_button(window, pane, button),
             AccessTarget::Pane(_) | AccessTarget::View => self.access_focus(window, target),
         }
     }

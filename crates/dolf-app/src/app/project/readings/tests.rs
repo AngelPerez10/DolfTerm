@@ -45,6 +45,12 @@ impl Window {
         self.tabs.pane_mut(self.tab, id).unwrap()
     }
 
+    /// The pane with the focus gets the whole tab, or goes back to its place.
+    fn maximize(&mut self, maximized: bool) {
+        let term = self.tabs.by_id(self.tab).unwrap().terminal_mut().unwrap();
+        term.set_maximized(maximized);
+    }
+
     fn next(&mut self, ms: u64) -> Option<Start> {
         self.next_if(true, ms)
     }
@@ -120,13 +126,12 @@ fn a_reading_is_only_for_the_panes_in_its_folder() {
     let mut w = Window::new(ONE, TWO);
     let (left, right) = (w.left, w.right);
     let start = w.read(0);
-    assert_eq!(start.folder, Path::new(TWO), "the focused one");
+    assert_eq!(start.folder, Path::new(TWO), "the focused one goes first");
     assert!(w.end(&start, 310, 10, on("two")));
     assert_eq!(w.branch(left), None);
     assert_eq!(w.branch(right).as_deref(), Some("two"));
-    // The other one is read when it gets the focus.
-    assert!(w.tabs.focus(0, left));
-    let start = w.read(1000);
+    // The other one is seen too: it comes next.
+    let start = w.next(310).unwrap();
     assert_eq!(start.folder, Path::new(ONE));
     // Its shell went away meanwhile: what comes is of another folder.
     w.pane(left).cwd = Some(TWO.into());
@@ -134,34 +139,47 @@ fn a_reading_is_only_for_the_panes_in_its_folder() {
     assert_eq!(w.branch(left), None);
 }
 
+/// With the right pane maximized, nothing is read of the left one.
 #[test]
-fn what_the_bar_does_not_show_asks_for_no_frame() {
+fn what_no_header_shows_is_not_read_and_asks_for_no_frame() {
     let mut w = Window::new(ONE, TWO);
+    w.maximize(true);
     let start = w.read(0);
-    let left = w.left;
-    assert!(w.tabs.focus(0, left));
-    assert!(!w.end(&start, 310, 10, on("two")));
-    // The same as before does not either.
-    let start = w.read(1000);
-    assert!(w.end(&start, 1310, 10, on("one")));
-    w.pane(left).project.touch();
+    assert_eq!(start.folder, Path::new(TWO));
+    assert!(w.end(&start, 310, 10, on("two")));
+    assert!(w.next(2000).is_none());
+    assert_eq!(w.projects.due(), None);
+    // The same as before asks for none either.
+    let right = w.right;
+    w.pane(right).project.touch();
     let start = w.read(2000);
-    assert!(!w.end(&start, 2310, 10, on("one")));
+    assert!(!w.end(&start, 2310, 10, on("two")));
+    // Restored, the left one is read; behind again, what it says is not seen yet.
+    w.maximize(false);
+    let start = w.read(3000);
+    assert_eq!(start.folder, Path::new(ONE));
+    w.maximize(true);
+    assert!(!w.end(&start, 3310, 10, on("one")));
+    let left = w.left;
+    assert_eq!(w.branch(left).as_deref(), Some("one"));
 }
 
 #[test]
 fn a_reading_that_was_stopped_is_done_again() {
     let mut w = Window::new(ONE, TWO);
     let (left, right) = (w.left, w.right);
+    w.maximize(true);
     let two = w.read(0);
+    // Another pane has the whole tab: the one that is read is not seen any more.
     assert!(w.tabs.focus(0, left));
+    w.maximize(true);
     let one = w.read(310);
     assert!(two.stop.load(Ordering::Relaxed));
     assert!(w.end(&one, 620, 10, on("one")));
     // What it found until it was stopped is not said.
     assert!(!w.end(&two, 700, 400, on("half")));
     assert_eq!(w.branch(right), None);
-    assert!(w.tabs.focus(0, right));
+    w.maximize(false);
     assert_eq!(w.read(1000).folder, Path::new(TWO));
 }
 

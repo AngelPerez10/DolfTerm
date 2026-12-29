@@ -54,8 +54,17 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
         c.text(label, "DolfTerm", TextStyle::BodySemi, LABEL, Align::Start);
     }
 
+    let dragged = s
+        .dragged_x
+        .and_then(|x| Some((l.slot_of(s.active, s.active)?, x)));
     for slot in 0..l.tabs.len() {
-        draw_tab(c, l, s, slot);
+        if dragged.is_none_or(|(of, _)| of != slot) {
+            draw_tab(c, l, s, slot, 0.0);
+        }
+    }
+    // Over the others.
+    if let Some((slot, x)) = dragged {
+        draw_tab(c, l, s, slot, x - l.tabs[slot].x);
     }
 
     if s.hover == Some(ChromeHit::NewTab) {
@@ -89,14 +98,17 @@ pub fn draw_title_bar(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState) {
     }
 }
 
-/// One tab slot: fill, logo, bell dot, title, close glyph and the separator after it.
-fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) {
+/// One tab slot, moved `dx` to the right: fill, logo, bell dot, title, close glyph and the
+/// separator after it.
+fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize, dx: f32) {
     let tab = l.tab_in_slot(slot, s.active);
     let (Some(view), Some(&rect), Some(&close)) =
         (s.tabs.get(tab), l.tabs.get(slot), l.tab_close.get(slot))
     else {
         return;
     };
+    let moved = |r: RectF| RectF { x: r.x + dx, ..r };
+    let (rect, close) = (moved(rect), moved(close));
     let active = tab == s.active;
     let hovered = matches!(s.hover, Some(ChromeHit::Tab(i) | ChromeHit::TabClose(i)) if i == tab);
     // The fill leaves the bottom hairline visible.
@@ -176,6 +188,10 @@ fn draw_tab(c: &mut dyn Canvas, l: &ChromeLayout, s: &ChromeState, slot: usize) 
     }
     let inset = if active { 0.0 } else { 13.0 };
     vline(c, rect.x + rect.w, inset, TITLE_BAR_H - inset, HAIRLINE);
+    if dx != 0.0 {
+        // Its place has no line on this side.
+        vline(c, rect.x - 1.0, inset, TITLE_BAR_H - inset, HAIRLINE);
+    }
 }
 
 /// Minimise, maximise (or restore) and close.

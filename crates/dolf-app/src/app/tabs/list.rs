@@ -118,14 +118,25 @@ impl Tabs {
         true
     }
 
+    /// Takes the tab `id` to `index`, or to the end if there are fewer; the active tab is still
+    /// the same one. `false` if it is there already, or if there is no such tab.
+    pub(crate) fn move_tab(&mut self, id: TabId, index: usize) -> bool {
+        let Some(from) = self.index_of(id) else {
+            return false;
+        };
+        let active = self.active().map(|tab| tab.id);
+        let tab = self.list.remove(from);
+        let to = index.min(self.list.len());
+        self.list.insert(to, tab);
+        self.active = active.and_then(|id| self.index_of(id)).unwrap_or(0);
+        from != to
+    }
+
     /// Focuses the pane `pane` of the terminal tab at `index`; `false` if it has no such pane.
     pub(crate) fn focus(&mut self, index: usize, pane: PaneId) -> bool {
         match self.list.get_mut(index).and_then(Tab::terminal_mut) {
-            Some(term) if term.tree.contains(pane) => {
-                term.focused = pane;
-                true
-            }
-            _ => false,
+            Some(term) => term.focus(pane),
+            None => false,
         }
     }
 
@@ -198,6 +209,22 @@ impl Tabs {
     /// Every pane of every terminal tab.
     pub(crate) fn panes(&self) -> impl Iterator<Item = &Pane> {
         self.list.iter().flat_map(Tab::panes)
+    }
+
+    /// The panes that are seen, the one with the focus first.
+    pub(crate) fn seen(&self) -> impl Iterator<Item = &Pane> {
+        let term = self.active().and_then(Tab::terminal).into_iter();
+        term.flat_map(|term| {
+            let others = term.visible().filter(move |pane| pane.id != term.focused);
+            term.focused_pane().into_iter().chain(others)
+        })
+    }
+
+    /// Whether the pane `pane` of the tab `tab` is one of those.
+    pub(crate) fn is_seen(&self, tab: TabId, pane: PaneId) -> bool {
+        let active = self.active().filter(|active| active.id == tab);
+        let term = active.and_then(Tab::terminal);
+        term.is_some_and(|term| term.is_visible(pane))
     }
 
     /// The panes whose agent is at work.

@@ -114,8 +114,10 @@ pub const PROVIDER_OTHER: Color = Color(0x008a_8a8a);
 
 /// Height of the title bar.
 pub const TITLE_BAR_H: f32 = 44.0;
-/// Height of the project bar over a terminal, with the hairline under it.
-pub const PROJECT_BAR_H: f32 = 33.0;
+/// Height of the header of a pane, with the hairline under it.
+pub const PANE_HEADER_H: f32 = 32.0;
+/// The button under the pointer in the header of a pane, which may be as light as [`TAB_ACTIVE`].
+pub const PANE_BUTTON_HOVER: Color = Color(0x003a_3a3c);
 /// Width of the open sidebar; a 1 DIP separator follows it.
 pub const SIDEBAR_W: f32 = 280.0;
 /// Width of a caption button (its height is [`TITLE_BAR_H`]).
@@ -217,9 +219,19 @@ mod tests {
             (DONE_GREEN, SESSION_ACTIVE),
             (DELTA_FG, DELTA_BG),
             (OUTPUT_BAR, BG),
-            (CHANGED_FILES, BG),
-            (ADDED_LINES, BG),
-            (REMOVED_LINES, BG),
+            (ICON, TAB_ACTIVE),
+            (ICON, OPEN_HOVER),
+            (TEXT, PANE_BUTTON_HOVER),
+            (LABEL, TAB_ACTIVE),
+            (LABEL, SURFACE_1),
+            (TEXT_SECONDARY, TAB_ACTIVE),
+            (TEXT_SECONDARY, SURFACE_1),
+            (CHANGED_FILES, TAB_ACTIVE),
+            (CHANGED_FILES, SURFACE_1),
+            (ADDED_LINES, TAB_ACTIVE),
+            (ADDED_LINES, SURFACE_1),
+            (REMOVED_LINES, TAB_ACTIVE),
+            (REMOVED_LINES, SURFACE_1),
         ] {
             let contrast = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
             assert!(contrast >= 4.5, "{fg:?} on {bg:?}: {contrast}");

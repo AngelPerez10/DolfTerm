@@ -1,4 +1,4 @@
-//! The project bar over the terminal, with a repository in the folder of the shell.
+//! The project in the header of a pane, with a repository in the folder of the shell.
 #![cfg(debug_assertions)]
 
 use std::fs;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use dolf_uiprobe as ui_probe;
 
-use super::common::{Dolfterm, SC_MINIMIZE, SC_RESTORE};
+use super::common::{Dolfterm, SC_MINIMIZE, SC_RESTORE, header};
 use super::support::{changed_inside, keep_capture, wait_host_file, wait_shell_ready};
 
 /// Test command: write what is known of the project.
@@ -53,7 +53,7 @@ fn repository(app: &Dolfterm, folder: &Path) {
     git(app, folder, &["commit", "-q", "-m", "one"]);
 }
 
-/// Waits until the bar knows `wanted`.
+/// Waits until the header knows `wanted`.
 #[track_caller]
 fn wait_project(app: &Dolfterm, hwnd: isize, wanted: &str) {
     let asked = || app.tab_command(hwnd, DUMP_PROJECT);
@@ -72,14 +72,14 @@ const CLEAN: &str = "language=Some(Rust) branch=true changes=Some(Changes { file
 const NONE: &str = "language=None branch=false changes=None";
 
 #[test]
-fn the_bar_follows_the_shell_and_what_its_commands_change() {
+fn the_header_follows_the_shell_and_what_its_commands_change() {
     let app = Dolfterm::launch_with_test_host(None);
     let hwnd = app.window();
     wait_shell_ready(&app, hwnd);
     let repo = app.work_dir().join("demo");
     repository(&app, &repo);
     wait_project(&app, hwnd, NONE);
-    let bar = app.chrome(hwnd, 1, true).project_bar;
+    let bar = header(&app.chrome(hwnd, 1, true));
     let calm = Duration::from_millis(400);
     let shot = |what: &str| {
         app.wait_stable_capture(hwnd, calm, Duration::from_secs(5))
@@ -105,7 +105,7 @@ fn the_bar_follows_the_shell_and_what_its_commands_change() {
     wait_project(&app, hwnd, added);
     let two = shot("two files");
     assert!(changed_inside(hwnd, &clean, &two, bar));
-    keep_capture(&app, hwnd, "project-bar.bmp");
+    keep_capture(&app, hwnd, "pane-header.bmp");
 
     // Out of the repository, nothing of it is left.
     app.type_text(hwnd, "cd ..\r");
@@ -147,7 +147,7 @@ fn coming_back_to_the_window_reads_again() {
     wait_project(&app, hwnd, CLEAN);
     ui_probe::post_focus(hwnd, app.pid).unwrap();
     let before = wait_idle(&app);
-    let bar = app.chrome(hwnd, 1, true).project_bar;
+    let bar = header(&app.chrome(hwnd, 1, true));
     let calm = Duration::from_millis(400);
     let clean = app.wait_stable_capture(hwnd, calm, READ).unwrap();
     // An editor writes a file: nobody told the terminal.
@@ -158,7 +158,7 @@ fn coming_back_to_the_window_reads_again() {
     let limit = Instant::now() + READ;
     let shot = || ui_probe::capture_client(hwnd, app.pid).unwrap();
     while !changed_inside(hwnd, &clean, &shot(), bar) {
-        assert!(Instant::now() < limit, "the bar was not drawn again");
+        assert!(Instant::now() < limit, "the header was not drawn again");
         thread::sleep(Duration::from_millis(50));
     }
     let changed = "files: 1, lines: Some(Lines { added: 0, removed: 1 })";

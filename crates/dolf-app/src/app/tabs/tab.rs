@@ -3,11 +3,12 @@
 use dolf_render::CellMetrics;
 use dolf_session::SessionId;
 use dolf_term::GridSize;
-use dolf_ui::{MIN_COLS, MIN_ROWS, PaneId, PaneTree, SplitDir, grid_for};
+use dolf_ui::{MAX_PANES, NoSplit, PaneId, PaneLayout, PaneTree, SplitDir};
 use dolf_window::RectPx;
 
 use super::SEPARATOR_PX;
-use super::pane::{Pane, rect_size, whole_cell};
+use super::pane::Pane;
+use super::place::{has_room, split_header, whole_cell};
 use crate::app::views::{NewSessionState, UsageState};
 
 /// A tab's id: from 1, never reused. Not a [`SessionId`]: a tab exists before its session.
@@ -43,6 +44,9 @@ pub(crate) struct TerminalTab {
     pub(crate) panes: Vec<Pane>,
     /// Always a leaf of `tree`.
     pub(crate) focused: PaneId,
+    /// The focused pane has the whole tab, over the others, which go on behind it (E17). Never
+    /// with a single pane.
+    maximized: bool,
 }
 
 impl TerminalTab {
@@ -51,6 +55,7 @@ impl TerminalTab {
             tree: PaneTree::new(id),
             panes: vec![Pane::new(id, grid)],
             focused: id,
+            maximized: false,
         }
     }
 
@@ -70,42 +75,65 @@ impl TerminalTab {
         self.panes.iter_mut().find(|p| p.id == id)
     }
 
-    /// Splits the focused pane 50/50, putting the pane `new` (no session yet) to its right or
-    /// below it; the focus stays where it is. Refused, changing nothing, when the tab has
-    /// `MAX_PANES` already or when either half of the focused pane, laid out in `area`, would
-    /// hold fewer than [`MIN_COLS`] x [`MIN_ROWS`] cells of `cell` inside the padding `pad_px`.
-    pub(crate) fn split(
-        &mut self,
-        new: PaneId,
+    /// The tree with `target` split 50/50 and the pane `new` to its right or below it, or why it
+    /// can not be: the tab has `MAX_PANES` already, or either half, laid out in `area`, would have
+    /// less than the least a pane may (see [`has_room`]).
+    fn split_tree(
+        &self,
+        (target, new): (PaneId, PaneId),
         dir: SplitDir,
         area: RectPx,
         cell: CellMetrics,
-        pad_px: f32,
-    ) -> bool {
-        let Some(grid) = self.focused_pane().map(|p| p.screen.grid()) else {
-            return false;
-        };
-        // The tree checks whole cells without the padding; the padding is checked below.
+        dpi: u32,
+    ) -> Result<PaneTree, NoSplit> {
+        if self.tree.len() >= MAX_PANES {
+            return Err(NoSplit::PaneLimit);
+        }
         let mut tree = self.tree.clone();
-        if !tree.split(self.focused, dir, new, area, whole_cell(cell)) {
-            return false;
+        if !tree.split(target, dir, new, area, whole_cell(cell)) {
+            return Err(NoSplit::NoRoom);
         }
-        let fits = tree
-            .layout(area, SEPARATOR_PX)
-            .panes
-            .iter()
-            .filter(|(id, _)| *id == self.focused || *id == new)
-            .all(|&(_, r)| {
-                grid_for(rect_size(r), cell, pad_px)
-                    .is_some_and(|g| g.cols >= MIN_COLS && g.rows >= MIN_ROWS)
-            });
-        if !fits {
-            return false;
+        let panes = tree.layout(area, SEPARATOR_PX).panes;
+        let mut halves = panes.iter().filter(|(id, _)| *id == target || *id == new);
+        if halves.all(|&(_, leaf)| has_room(leaf, cell, dpi)) {
+            Ok(tree)
+        } else {
+            Err(NoSplit::NoRoom)
         }
+    }
+
+    /// Why the pane `target` can not be split, if it can not.
+    pub(crate) fn no_split(
+        &self,
+        target: PaneId,
+        dir: SplitDir,
+        area: RectPx,
+        cell: CellMetrics,
+        dpi: u32,
+    ) -> Option<NoSplit> {
+        // No pane has this id: they start from 1.
+        let halves = (target, PaneId(0));
+        self.split_tree(halves, dir, area, cell, dpi).err()
+    }
+
+    /// Splits `target` 50/50, putting the pane `new` (no session yet) to its right or below it;
+    /// the focus stays where it is, and every pane is seen again. Refused, changing nothing, when
+    /// [`TerminalTab::no_split`] says why.
+    pub(crate) fn split(
+        &mut self,
+        (target, new): (PaneId, PaneId),
+        dir: SplitDir,
+        area: RectPx,
+        cell: CellMetrics,
+        dpi: u32,
+    ) -> Result<(), NoSplit> {
+        let tree = self.split_tree((target, new), dir, area, cell, dpi)?;
+        let grid = self.pane(target).ok_or(NoSplit::NoRoom)?.screen.grid();
         self.tree = tree;
-        // The focused pane's grid until the next layout gives it its own.
+        self.maximized = false;
+        // The grid of the pane it comes from, until the next layout gives it its own.
         self.panes.push(Pane::new(new, grid));
-        true
+        Ok(())
     }
 
     /// Removes the pane `pane`: its sibling takes its place in the tree and, if `pane` had the
@@ -115,16 +143,64 @@ impl TerminalTab {
         let index = self.panes.iter().position(|p| p.id == pane)?;
         let sibling = self.tree.remove(pane)?;
         if self.focused == pane {
-            self.focused = sibling;
+            self.focus(sibling);
         }
-        Some(self.panes.swap_remove(index))
+        let removed = self.panes.swap_remove(index);
+        self.maximized &= self.panes.len() > 1;
+        Some(removed)
     }
 
-    /// Places every pane in `area` (the client pixels of the tab's pane area).
-    pub(crate) fn place(&mut self, area: RectPx) {
-        for (id, rect) in self.tree.layout(area, SEPARATOR_PX).panes {
+    /// Gives the focus to the pane `pane`; `false` if it is not in this tab. A maximized pane that
+    /// loses it is no longer maximized.
+    pub(crate) fn focus(&mut self, pane: PaneId) -> bool {
+        let there = self.tree.contains(pane);
+        if there && self.focused != pane {
+            self.focused = pane;
+            self.maximized = false;
+        }
+        there
+    }
+
+    pub(crate) fn is_maximized(&self) -> bool {
+        self.maximized
+    }
+
+    /// Maximizes the focused pane over the others, if there are, or restores it.
+    pub(crate) fn set_maximized(&mut self, maximized: bool) {
+        self.maximized = maximized && self.panes.len() > 1;
+    }
+
+    /// Whether the pane `pane` is seen while this tab is.
+    pub(crate) fn is_visible(&self, pane: PaneId) -> bool {
+        !self.maximized || self.focused == pane
+    }
+
+    /// The panes that are seen while this tab is, in reading order.
+    pub(crate) fn visible(&self) -> impl Iterator<Item = &Pane> {
+        let leaves = self.tree.leaves().into_iter();
+        leaves
+            .filter(|&id| self.is_visible(id))
+            .filter_map(|id| self.pane(id))
+    }
+
+    /// What is seen in `area`: every pane and separator, or only the maximized pane.
+    pub(crate) fn layout(&self, area: RectPx) -> PaneLayout {
+        if self.maximized {
+            PaneLayout {
+                panes: vec![(self.focused, area)],
+                separators: Vec::new(),
+            }
+        } else {
+            self.tree.layout(area, SEPARATOR_PX)
+        }
+    }
+
+    /// Places the panes that are seen in `area` (the client pixels of the tab's pane area). The
+    /// others keep the place, and so the size, they had.
+    pub(crate) fn place(&mut self, area: RectPx, dpi: u32) {
+        for (id, leaf) in self.layout(area).panes {
             if let Some(pane) = self.pane_mut(id) {
-                pane.rect = rect;
+                (pane.header, pane.rect) = split_header(leaf, dpi);
             }
         }
     }

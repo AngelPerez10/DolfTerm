@@ -11,7 +11,7 @@ Convertir el núcleo de las Fases 1-2 en una **app de escritorio de Windows 11 q
 abrir y usar a diario** con sus agentes de programación. Debe ser fiel al diseño de referencia:
 
 - negro puro;
-- Inter y Cascadia Mono;
+- Geist y JetBrains Mono (E19);
 - sidebar de agentes, pestañas y las vistas "New session" y "Agent usage";
 - logos oficiales.
 
@@ -128,12 +128,12 @@ otra.
 
 ### 5.3 Texto y fuentes
 
-- **Terminal:** Cascadia Mono 14 px (incluida en Windows 11), con Consolas como respaldo. Usa el
-  *fallback* de DirectWrite para glifos ausentes y celdas dobles para caracteres anchos.
+- **Terminal:** JetBrains Mono (OFL) 14 px embebida, con peso 500 y las negritas en 700 (E19), y
+  Consolas como respaldo. Usa el *fallback* de DirectWrite para glifos ausentes y celdas dobles para caracteres anchos.
   - Antialiasing en escala de grises por defecto (como Windows Terminal); ClearType opcional.
   - El atlas tiene expulsión LRU en lugar de vaciarse entero.
-- **UI:** Inter (OFL) embebida y cargada como colección privada. Cifras tabulares (`tnum`) en
-  números, y versalitas con *tracking* en las etiquetas de sección.
+- **UI:** Geist (OFL) embebida, en la misma colección privada (E19). Cifras tabulares (`tnum`) en
+  números.
 - **Shaders:** se compilan con `fxc` mediante `cargo xtask shaders` y los blobs `.cso` se
   versionan. CI comprueba que están al día. Así la compilación normal no necesita el SDK de
   Windows.
@@ -542,3 +542,11 @@ Cada hito termina con revisión, CI y bench en verde. Cada uno tiene su propio p
   lo del prompt: Intro con texto lanza el agente elegido con esa petición, y sin texto sigue siendo
   Open terminal. *Permissions* deja de estar deshabilitado y ofrece tres opciones; *Model* sigue
   deshabilitado, porque ningún CLI dice qué modelos tiene.
+- **E17 — Cada panel tiene su cabecera** (2026-12-29). Sustituye a la barra del proyecto: dice qué
+  corre en él y dónde, y tiene botones para dividirlo, maximizarlo y cerrarlo. Arrastrada, mueve el
+  panel a otro lado de la pestaña. Diseño: `2026-12-29-cabecera-de-panel-design.md`.
+- **E18 — Las pestañas se ordenan arrastrándolas** por la barra de título (2026-12-29). La sidebar
+  sigue el mismo orden.
+- **E19 — Geist y JetBrains Mono** (2026-12-29). Sustituyen a Inter y a Cascadia Mono (§5.3): las
+  pidió el usuario, que las conocía de herdr. En la interfaz destacan el color y un solo grado de
+  peso (500), nunca la negrita, y las etiquetas pierden el *tracking*.

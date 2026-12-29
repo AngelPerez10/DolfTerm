@@ -13,6 +13,8 @@ use super::keyboard::{Encoded, KeyboardEvent, MAX_PENDING_KEYS, chord_consumed};
 use crate::app::agents::InputKind;
 use crate::app::{Terminal, with_session};
 
+const VK_ESCAPE: u16 = 0x1B;
+
 /// Whether sending `records` first clears the selection and returns to the live screen, as a
 /// typed key does: only a key-down that is not a lone modifier or lock key (pressing Ctrl and
 /// Shift before Ctrl+Shift+C must keep the selection to copy).
@@ -77,6 +79,12 @@ impl Terminal {
     pub(in crate::app) fn on_key(&mut self, window: &Window, key: &KeyInput) -> Control {
         self.needs_frame |= self.tooltip.cancel();
         self.text_gate.key_down(key, self.key_target());
+        if key.vk == VK_ESCAPE && (self.end_pane_drag(window) || self.cancel_tab_drag()) {
+            // Nor its auto-repeats, nor its release, reach the shell or the view.
+            self.held_keys.elsewhere_down(key.vk);
+            self.text_gate.spend();
+            return self.pending_frame();
+        }
         if let Some(control) = self.on_field_key(window, key) {
             return control;
         }
@@ -274,7 +282,8 @@ impl Terminal {
             | Command::SplitAuto
             | Command::SplitDown
             | Command::SplitRight
-            | Command::FocusPane(_) => self.run_tab_command(window, command),
+            | Command::FocusPane(_)
+            | Command::ToggleMaximize => self.run_tab_command(window, command),
         }
     }
 

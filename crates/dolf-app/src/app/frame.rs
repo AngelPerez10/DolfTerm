@@ -3,8 +3,8 @@
 use std::time::Instant;
 
 use dolf_render::{Canvas, PaneDraw, RectF, RenderError};
-use dolf_ui::chrome::theme::PANE_SEPARATOR;
-use dolf_ui::{PaneId, ProjectView, draw_project_bar, overlay_composition};
+use dolf_ui::chrome::theme::{ACCENT, PANE_SEPARATOR};
+use dolf_ui::{PaneHeader, PaneId, draw_pane_header, overlay_composition};
 use dolf_window::{Control, Window};
 use tracing::{info, warn};
 
@@ -16,6 +16,10 @@ use super::{Terminal, agents, tabs};
 
 /// Graphics recoveries without a successful present before the app gives up.
 const MAX_GPU_RECOVERIES: u32 = 3;
+
+/// The box where a pane being moved goes, in DIPs.
+const DROP_LINE: f32 = 2.0;
+const DROP_RADIUS: f32 = 5.0;
 
 /// Draws one frame with `draw` and presents it with `present`, keeping `token` (the frame
 /// already holds the swap chain's frame-latency token, see `Terminal::frame`) up to date.
@@ -81,12 +85,11 @@ pub(super) fn rect_origin(r: dolf_window::RectPx) -> (f32, f32) {
     origin
 }
 
-/// What the grid renderer draws of the terminal tab `term`: every pane, its first cell at its
+/// What the grid renderer draws of the terminal tab `term`: every pane that is seen, its first cell at its
 /// rectangle's corner plus the padding `pad`, and nothing outside its rectangle. The focused pane
 /// draws the block cursor while the window has the focus (`focused`), the others a hollow one.
 pub(super) fn pane_draws(term: &tabs::TerminalTab, focused: bool, pad: f32) -> Vec<PaneDraw<'_>> {
-    term.panes
-        .iter()
+    term.visible()
         .map(|p| {
             let (x, y) = rect_origin(p.rect);
             PaneDraw {
@@ -103,8 +106,9 @@ pub(super) fn pane_draws(term: &tabs::TerminalTab, focused: bool, pad: f32) -> V
 pub(super) struct OverTerminal {
     /// The lines between the panes, in DIPs.
     separators: Vec<RectF>,
-    bar: RectF,
-    project: ProjectView,
+    headers: Vec<PaneHeader>,
+    /// Where the pane being moved goes.
+    drop_box: Option<RectF>,
 }
 
 impl OverTerminal {
@@ -112,7 +116,19 @@ impl OverTerminal {
         for &line in &self.separators {
             c.fill_rect(line, PANE_SEPARATOR);
         }
-        draw_project_bar(c, self.bar, &self.project);
+        for header in &self.headers {
+            draw_pane_header(c, header);
+        }
+        if let Some(r) = self.drop_box {
+            // The line is inside.
+            let line = RectF {
+                x: r.x + DROP_LINE / 2.0,
+                y: r.y + DROP_LINE / 2.0,
+                w: r.w - DROP_LINE,
+                h: r.h - DROP_LINE,
+            };
+            c.stroke_round_rect(line, DROP_RADIUS, DROP_LINE, ACCENT);
+        }
     }
 }
 
@@ -130,14 +146,12 @@ impl Terminal {
     /// What goes around the panes of the active tab; `None` in a view.
     pub(super) fn over_terminal(&self) -> Option<OverTerminal> {
         let term = self.tabs.active().and_then(Tab::terminal)?;
-        let layout = term
-            .tree
-            .layout(self.chrome.terminal_rect(), tabs::SEPARATOR_PX);
+        let layout = term.layout(self.chrome.terminal_rect());
         let lines = layout.separators.iter();
         Some(OverTerminal {
             separators: lines.map(|s| self.chrome.rect_to_dip(s.rect)).collect(),
-            bar: self.chrome.project_bar(),
-            project: self.project_view()?,
+            headers: self.pane_headers(),
+            drop_box: self.drop_box(),
         })
     }
 
@@ -154,14 +168,14 @@ impl Terminal {
         }
     }
 
-    /// Renders every pane of the active tab (all of them are visible), which then has no pane
-    /// left with output it has not shown.
+    /// Renders every pane of the active tab that is seen, which then has none of them left with
+    /// output it has not shown.
     pub(super) fn render_visible(&mut self) {
         let panes = self
             .tabs
             .active()
             .and_then(Tab::terminal)
-            .map_or_else(Vec::new, |t| t.tree.leaves());
+            .map_or_else(Vec::new, |t| t.visible().map(|p| p.id).collect());
         for pane in panes {
             self.render_pane(pane);
         }

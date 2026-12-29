@@ -55,6 +55,19 @@ pub const AGENTS: [(&str, LogoId); 8] = [
     ("junie", LogoId::Junie),
 ];
 
+/// What the agent with this logo is called where there is room for its whole name.
+#[must_use]
+pub fn agent_label(logo: LogoId) -> &'static str {
+    match logo {
+        LogoId::Claude => "Claude Code",
+        LogoId::OpenAi => "Codex CLI",
+        _ => {
+            let agent = AGENTS.iter().find(|(_, id)| *id == logo);
+            agent.map_or("Agent", |(name, _)| name)
+        }
+    }
+}
+
 /// Space between the sidebar edge and its controls.
 pub const PAD: f32 = 10.0;
 

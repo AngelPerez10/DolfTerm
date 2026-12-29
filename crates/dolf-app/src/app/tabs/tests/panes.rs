@@ -2,9 +2,9 @@
 
 use dolf_ui::Composition;
 use dolf_ui::MIN_COLS;
+use dolf_ui::NoSplit;
 use dolf_ui::PaneTree;
 use dolf_ui::SplitDir;
-use dolf_ui::grid_for;
 use dolf_window::RectPx;
 
 use super::{add_pane, area, cell, pane, side_by_side, three};
@@ -24,13 +24,14 @@ fn a_split_keeps_the_tree_and_the_panes_in_step() {
     assert_eq!(term.panes.len(), 2);
     assert_eq!(term.focused, first, "a split does not move the focus");
     // 350 px: a 174 px half holds 21 cells of 8 px, but only 19 inside the 10 px padding.
-    let id = tabs.next_pane_id();
+    let (id, only) = (tabs.next_pane_id(), pane(&tabs, b));
     let small = tabs.by_id(b).unwrap().terminal_mut().unwrap();
-    assert!(!small.split(id, SplitDir::Right, area(350, 600), cell(), 10.0));
-    // 5 rows of 16 px plus the padding: 100 px per half and the separator.
-    assert!(!small.split(id, SplitDir::Down, area(600, 200), cell(), 10.0));
-    assert_eq!((small.tree.len(), small.panes.len()), (1, 1));
-    assert!(small.split(id, SplitDir::Down, area(600, 201), cell(), 10.0));
+    let mut split = |dir, space| small.split((only, id), dir, space, cell(), 96);
+    let no_room = Err(NoSplit::NoRoom);
+    assert_eq!(split(SplitDir::Right, area(350, 600)), no_room);
+    // The header, 5 rows of 16 px and the padding: 132 px per half and the separator.
+    assert_eq!(split(SplitDir::Down, area(600, 264)), no_room);
+    assert_eq!(split(SplitDir::Down, area(600, 265)), Ok(()));
     assert_eq!((small.tree.len(), small.panes.len()), (2, 1 + 1));
     // At most eight panes.
     for _ in 2..dolf_ui::MAX_PANES {
@@ -38,7 +39,14 @@ fn a_split_keeps_the_tree_and_the_panes_in_step() {
     }
     let id = tabs.next_pane_id();
     let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
-    assert!(!term.split(id, SplitDir::Down, area(4000, 4000), cell(), 10.0));
+    let space = area(4000, 4000);
+    let limit = Some(NoSplit::PaneLimit);
+    assert_eq!(
+        term.no_split(first, SplitDir::Down, space, cell(), 96),
+        limit
+    );
+    let refused = term.split((first, id), SplitDir::Down, space, cell(), 96);
+    assert_eq!(refused.err(), limit);
     assert_eq!(term.panes.len(), dolf_ui::MAX_PANES);
     // Removing keeps them in step; the focus moves only off a removed focused pane.
     let removed = term.remove(second).unwrap();
@@ -173,25 +181,25 @@ fn a_separator_drag_stops_at_the_padded_minimum() {
             .unwrap()
             .1
     };
-    let cols = |r: RectPx| grid_for(rect_size(r), cell(), 10.0).unwrap().cols;
+    let cols = |leaf: RectPx| leaf_grid(leaf, cell(), 96).unwrap().cols;
     // A small move follows the pointer.
-    let tree = dragged_tree(term, &sep, sep.rect.x + 16, space, cell(), 10.0).unwrap();
+    let tree = dragged_tree(term, &sep, sep.rect.x + 16, space, cell(), 96).unwrap();
     assert!((rect(&tree, left).w - (sep.rect.x + 16)).abs() <= 1);
     // Far to the right: the right pane keeps 20 columns inside its padding (180 px), not
     // the 160 px of 20 bare cells the tree alone allows.
-    let tree = dragged_tree(term, &sep, 790, space, cell(), 10.0).unwrap();
+    let tree = dragged_tree(term, &sep, 790, space, cell(), 96).unwrap();
     assert_eq!(cols(rect(&tree, right)), MIN_COLS);
     assert!(rect(&tree, right).w <= 181, "{:?}", rect(&tree, right));
     // Far to the left, the left pane.
-    let tree = dragged_tree(term, &sep, 5, space, cell(), 10.0).unwrap();
+    let tree = dragged_tree(term, &sep, 5, space, cell(), 96).unwrap();
     assert_eq!(cols(rect(&tree, left)), MIN_COLS);
     // Where it already is, or with a split that is gone, nothing moves.
-    assert!(dragged_tree(term, &sep, sep.rect.x, space, cell(), 10.0).is_none());
+    assert!(dragged_tree(term, &sep, sep.rect.x, space, cell(), 96).is_none());
     let stale = dolf_ui::Separator {
         between: (right, left),
         ..sep
     };
-    assert!(dragged_tree(term, &stale, 400, space, cell(), 10.0).is_none());
+    assert!(dragged_tree(term, &stale, 400, space, cell(), 96).is_none());
 }
 
 #[test]
@@ -207,13 +215,17 @@ fn a_composing_pane_that_moves_needs_its_ime_window_moved() {
     let before = tabs.composing_origin();
     assert!(before.is_some());
     // A relayout that leaves the pane where it is moves no IME window.
-    tabs.by_id(a).unwrap().terminal_mut().unwrap().place(space);
+    tabs.by_id(a)
+        .unwrap()
+        .terminal_mut()
+        .unwrap()
+        .place(space, 96);
     assert!(!ime_moved(before, tabs.composing_origin()));
     // The separator on its left is dragged: the pane's corner moves, its cell does not.
     let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
     let sep = term.tree.layout(space, SEPARATOR_PX).separators[0];
-    term.tree = dragged_tree(term, &sep, sep.rect.x - 40, space, cell(), 10.0).unwrap();
-    term.place(space);
+    term.tree = dragged_tree(term, &sep, sep.rect.x - 40, space, cell(), 96).unwrap();
+    term.place(space, 96);
     assert!(ime_moved(before, tabs.composing_origin()));
     // The composition ended: nothing to move.
     tabs.pane_mut(a, right).unwrap().composition = None;

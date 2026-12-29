@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use dolf_render::RectF;
 use dolf_ui::ChromeLayout;
+use dolf_ui::chrome::theme::PANE_HEADER_H;
 
 use super::Dolfterm;
 use dolf_uiprobe as ui_probe;
@@ -32,6 +33,23 @@ pub(crate) fn px(v: f32) -> i32 {
     p
 }
 
+/// The content of the only pane of a tab, under its header.
+pub(crate) fn content(layout: &ChromeLayout) -> RectF {
+    RectF {
+        y: layout.pane.y + PANE_HEADER_H,
+        h: layout.pane.h - PANE_HEADER_H,
+        ..layout.pane
+    }
+}
+
+/// The header of the only pane of a tab.
+pub(crate) fn header(layout: &ChromeLayout) -> RectF {
+    RectF {
+        h: PANE_HEADER_H,
+        ..layout.pane
+    }
+}
+
 impl Dolfterm {
     /// A point (physical client pixels) a few pixels inside the first cell of the first row,
     /// with the sidebar open (as the app starts): the pane origin of the chrome layout plus the
@@ -44,7 +62,7 @@ impl Dolfterm {
     pub(crate) fn first_cell_with(hwnd: isize, sidebar_open: bool) -> (i32, i32) {
         let scale = scale(hwnd);
         // The pane origin does not depend on the client size or the tab count.
-        let pane = ChromeLayout::compute((1280.0, 800.0), 1, sidebar_open).terminal;
+        let pane = content(&ChromeLayout::compute((1280.0, 800.0), 1, sidebar_open));
         let pad = 10.0 * scale;
         let x = (pane.x * scale).round() + pad;
         let y = (pane.y * scale).round() + pad;

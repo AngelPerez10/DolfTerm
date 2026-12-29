@@ -24,8 +24,8 @@ pub use filter::{FilterView, RowFilter, StatusCounts, StatusFilter};
 pub use layout::ChromeLayout;
 pub use names::{ChromeNow, chrome_name};
 pub use sidebar::{
-    AGENTS, RowStatus, SessionRow, SidebarParts, SidebarView, display_title, draw_sidebar,
-    group_rows, relative_age,
+    AGENTS, RowStatus, SessionRow, SidebarParts, SidebarView, agent_label, display_title,
+    draw_sidebar, group_rows, relative_age,
 };
 pub use titlebar::{draw_title_bar, tab_label};
 pub use tooltip::draw_tooltip;
@@ -64,6 +64,8 @@ pub struct ChromeState {
     pub tabs: Vec<TabView>,
     /// Index of the active tab in `tabs`.
     pub active: usize,
+    /// Where the left edge of the active tab is, in DIPs, while it is dragged (E18).
+    pub dragged_x: Option<f32>,
     pub sidebar_open: bool,
     pub maximized: bool,
     /// The window has the keyboard focus.

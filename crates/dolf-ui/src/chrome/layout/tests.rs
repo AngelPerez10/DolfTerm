@@ -195,15 +195,15 @@ fn regions_mark_tabs_interactive_and_free_caption_not() {
     let gap = (l.caption[0].x - 4.0) as i32;
     assert!(!inside((gap, 22)));
     assert!(!r.minimize.contains((gap, 22)));
-    // The whole sidebar is interactive; the terminal is the text area, under the project bar.
+    // The whole sidebar is interactive; the terminal is the text area.
     assert!(inside((10, 700)));
     assert_eq!(
         r.text_area,
         Some(RectPx {
             x: 281,
-            y: 77,
+            y: 44,
             w: 999,
-            h: 723
+            h: 756
         })
     );
     assert_eq!(
@@ -309,27 +309,8 @@ fn regions_scale_to_pixels() {
     assert_eq!(r.minimize.x + r.minimize.w, r.maximize.x);
     assert_eq!(r.close.h, 66);
     let area = r.text_area.expect("pane");
-    assert_eq!((area.x, area.y), (422, 116));
+    assert_eq!((area.x, area.y), (422, 66));
     assert_eq!((area.x + area.w, area.y + area.h), (1280, 800));
-}
-
-/// The bar and the terminal share the pane, whole pixels each, at every scale.
-#[test]
-fn the_project_bar_is_over_the_terminal() {
-    for scale in [1.0, 1.25, 1.5, 1.75, 2.0_f32] {
-        for client in [(1280.0, 800.0), (640.0, 400.0), (300.0, 60.0), (0.0, 0.0)] {
-            let l = ChromeLayout::compute(client, 1, true);
-            let (pane, bar, terminal) = (l.pane, l.project_bar, l.terminal);
-            assert_eq!((bar.x, bar.y, bar.w), (pane.x, pane.y, pane.w));
-            assert_eq!((terminal.x, terminal.w), (pane.x, pane.w));
-            assert!(near(bar.y + bar.h, terminal.y));
-            assert!(near(terminal.y + terminal.h, pane.y + pane.h));
-            assert!(bar.h >= 0.0 && terminal.h >= 0.0);
-            let area = l.regions(scale).text_area.expect("terminal");
-            let y = f64::from(terminal.y) * f64::from(scale);
-            assert!((f64::from(area.y) - y).abs() <= 0.5, "{scale}");
-        }
-    }
 }
 
 #[test]
@@ -348,4 +329,19 @@ fn no_tabs_puts_new_tab_at_the_start() {
     let l = ChromeLayout::compute(CLIENT, 0, false);
     assert!(l.tabs.is_empty() && l.tab_close.is_empty());
     assert!(near(l.new_tab.x, 52.0));
+}
+
+#[test]
+fn a_dragged_tab_takes_the_slot_it_covers_most() {
+    let l = ChromeLayout::compute(CLIENT, 3, true);
+    let (first, step) = (l.tabs[0].x, l.tabs[1].x - l.tabs[0].x);
+    for (x, slot) in [(0.0, 0), (0.4, 0), (0.6, 1), (1.4, 1), (1.6, 2)] {
+        let x = first + x * step;
+        assert_eq!(l.slot_near(x), Some((slot, x)));
+    }
+    // It does not leave the tabs.
+    assert_eq!(l.slot_near(-500.0), Some((0, first)));
+    assert_eq!(l.slot_near(5000.0), Some((2, l.tabs[2].x)));
+    let none = ChromeLayout::compute(CLIENT, 0, true);
+    assert_eq!(none.slot_near(300.0), None);
 }

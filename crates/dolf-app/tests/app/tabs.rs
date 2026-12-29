@@ -1,5 +1,8 @@
 //! Several tabs.
 
+#[cfg(debug_assertions)]
+mod moving;
+
 use std::thread;
 use std::time::Duration;
 

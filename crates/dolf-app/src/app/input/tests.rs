@@ -78,6 +78,37 @@ fn a_press_finds_the_pane_or_the_separator_under_it() {
         Some(Under::Pane(right))
     );
     assert_eq!(under_pointer(term, space, (900, 300), 6), None);
+    // The top of each pane is its header, and the separator goes on between them.
+    for (pane, x) in [(left, x - 4), (right, x + 4)] {
+        let under = |y| under_pointer(term, space, (x, y), 6);
+        assert_eq!(under(0), Some(Under::Header(pane)));
+        assert_eq!(under(31), Some(Under::Header(pane)));
+        assert_eq!(under(32), Some(Under::Pane(pane)));
+    }
+    let over_line = under_pointer(term, space, (x, 10), 6);
+    assert_eq!(over_line, Some(Under::Separator(sep)));
+}
+
+/// What is behind the maximized pane is under no pointer, nor are the separators.
+#[test]
+fn a_maximized_pane_is_all_there_is() {
+    let space = area(800, 600);
+    let (mut tabs, a, left, _) = side_by_side(space);
+    let term = tabs.by_id(a).unwrap().terminal_mut().unwrap();
+    let line = term.layout(space).separators[0].rect.x;
+    term.focus(left);
+    term.set_maximized(true);
+    term.place(space, 96);
+    for x in [5, line, 790] {
+        assert_eq!(
+            under_pointer(term, space, (x, 300), 6),
+            Some(Under::Pane(left))
+        );
+        assert_eq!(
+            under_pointer(term, space, (x, 5), 6),
+            Some(Under::Header(left))
+        );
+    }
 }
 
 #[test]

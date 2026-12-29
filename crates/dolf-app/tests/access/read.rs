@@ -67,8 +67,12 @@ fn the_window_reads_as_a_tree_without_the_text_of_the_terminal() {
     let folder = folder.to_str().unwrap();
     let named = seen.named("terminal", &format!("SECOND, {folder}"));
     assert!(!named.is("focused"), "{seen:?}");
-    // The bar over them is of the one with the focus.
-    assert!(seen.one("project").name.ends_with(folder), "{seen:?}");
+    // Each one has its header, with its project and its buttons.
+    let projects = seen.names("project");
+    assert_eq!(projects.len(), 2, "{seen:?}");
+    assert!(projects.iter().all(|name| name.ends_with(folder)));
+    assert_eq!(seen.names("pane-split-right"), ["Split right"; 2]);
+    assert_eq!(seen.names("pane-close"), ["Close pane"; 2]);
     assert_nested(&seen);
     let dump = format!("{seen:?}");
     assert!(!dump.contains("password"), "{dump}");

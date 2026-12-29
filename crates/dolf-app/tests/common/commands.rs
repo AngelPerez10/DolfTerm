@@ -20,6 +20,8 @@ pub(crate) const FOCUS_LEFT: u32 = 8;
 pub(crate) const FOCUS_RIGHT: u32 = 9;
 pub(crate) const FOCUS_UP: u32 = 10;
 pub(crate) const FOCUS_DOWN: u32 = 11;
+/// Maximize the focused pane, or restore it.
+pub(crate) const MAXIMIZE: u32 = 19;
 
 /// The test host's directory inside the launch directory (`--test-host-dir`).
 const HOST_DIR: &str = "host";

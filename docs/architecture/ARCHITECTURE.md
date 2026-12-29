@@ -73,7 +73,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `dolf-session` | Une `Pty` + `Terminal`: hilos de I/O por sesión, eventos coalescidos, ciclo de vida, `SessionManager` multisesión. Desde el estado de agentes, `SessionEvent::Progress` (`OSC 9;4`, coalescido en un `ProgressReport`: el último valor y si alguno era de trabajo) y `Session::take_progress` (§4.13). | No | 2, estado de agentes |
 | `dolf-config` | Esquema de configuración, carga, validación, valores por defecto. Desde el 3.4, `state` (`State`: último agente y carpetas recientes de `state.toml`, S21) y `validate_starting_directory` público; depende de `dolf-platform` para la E/S acotada y atómica. | No | 1, 3.4 |
 | `dolf-diag` | Inicialización de `tracing`, logs rotativos, hook de pánico. | No | 1 |
-| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (Inter 32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). Desde el 3.3b-1, `GridRenderer::draw_panes` (varios paneles en un *frame*, cada uno recortado a su rectángulo, D76) y su propio `RectPx`. | Sí | 3.1, 3.3a, 3.4, 3.3b-1 |
+| `dolf-render` | Dispositivo D3D11/DXGI (swap chain *flip-model*), renderer del grid con atlas de glifos, DirectWrite y Direct2D. Expone una API segura; el COM queda dentro del crate. Desde el 3.3a, `Canvas` y `UiRenderer` (ver §4.11). Desde el 3.4, `TextStyle::Kpi` (32/500, *tracking* −0,32) y `Canvas::measure` redondeado hacia arriba a DIP enteros (D64). Desde el 3.3b-1, `GridRenderer::draw_panes` (varios paneles en un *frame*, cada uno recortado a su rectángulo, D76) y su propio `RectPx`. | Sí | 3.1, 3.3a, 3.4, 3.3b-1 |
 | `dolf-window` | Ventana Win32, bucle de mensajes con *resize* modal en vivo, DPI por monitor v2, traducción de teclado a eventos propios y despertar desde otros hilos. Desde el 3.3a, barra de título propia (`WM_NCCALCSIZE`/`WM_NCHITTEST` con regiones fijadas por la app, §4.11) y `WindowEvent::MouseLeave`. Desde el 3.2a, eventos de ratón (`MouseDown` con contador de clics 1..=3, `MouseUp`, `MouseMove` coalescido, `Wheel` en coordenadas de cliente, `MouseCancel`), captura del ratón, temporizador de arrastre de 50 ms sólo mientras hay captura fuera del área de cliente, cursor en I, `Window::confirm`/`notify` (`MessageBoxW`, provisional hasta que el 3.3 tenga diálogos propios) y `wheel_scroll_lines`. Desde el 3.4, `Window::pick_folder` (`IFileOpenDialog` en modo carpeta, S22). Desde el 3.3b-1, cursores de redimensionado sobre los separadores de paneles (`ChromeRegions.resize` y `drag_cursor`, §4.14). Desde el 3.3b-2, cursor en I sobre los campos de texto y flecha sobre la barra de búsqueda (`ChromeRegions.text_fields` y `over_text`). Desde el 3.6, `access`: los proveedores de UI Automation, `AccessNode` y `WindowEvent::Access` (§4.20). `WindowEvent::SecondDisplay` y `MoveEnded` avisan de que un arrastre toca otra pantalla y de que terminó (D119). | Sí | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
 | `dolf-ui` | Lógica segura de interfaz: teclas, layout, panel de terminal. Desde el 3.3a, `chrome` (`ChromeLayout`, dibujo de la barra de título, pestañas y sidebar, *hit testing*) y los atajos de pestañas. Sólo habla con eventos y con la API segura de `dolf-render`. Desde el 3.2a: `cell_at`, `PointerController` (sigue todos los botones reportados), `shortcut`, `plan_paste` (`MAX_PASTE_BYTES` = 4 MiB, vista previa de 5 líneas × 80) y `KeyTranslator::consumed` (el carácter de control de un atajo sigue tragado aunque un reinicio por pérdida de foco ocurra antes de su `WM_CHAR`, de modo que un `Ctrl+V` cuyo diálogo toma el foco nunca filtra `^V`). Desde el 3.4, `views`: New session (`NewSessionModel`/`Layout`/`Hit`, `draw_new_session`) y Agent usage (`views::usage`: modelo, `summarize`/`view_summary`, formatos, `UsageLayout`, `draw_usage` y el *fixture* tras la *feature* `usage-fixture`, D65); `TabKind` de visualización en el chrome y el icono de Agent usage activo. Desde el 3.3b-1, `panes` (`PaneTree`, `PaneId`, `Separator`, `PaneLayout`: el árbol de paneles en píxeles, D75) y los atajos de paneles (`pane_chord`). Desde el 3.3b-2, `text_field`, `search_bar`, `highlight`, `chrome::filter` y `chrome::tooltip` (§4.15); usa `unicode-segmentation` (D90). Desde el 3.6, `access` (`AccessTree`): lo dibujado, descrito para los lectores de pantalla (§4.20). | No | 3.1, 3.2a, 3.3a, 3.4, 3.3b-1, 3.3b-2 |
 | `dolf-app` (binario `dolfterm`) | Composición: configuración, diagnóstico, `SessionManager`, ventana y UI. Desde el 3.3a, `tabs` (pestañas, `MAX_TABS` = 32) y `chrome` (estado y enrutado del ratón entre chrome y terminal). Desde el 3.2a, el trait `Host` (`RealHost`, y `TestHost` sólo en debug con `--test-host-dir`) aísla portapapeles y diálogos; `prepare_paste` obtiene el plan y los bytes de una sola lectura de los modos (sin carrera con *bracketed paste*); OSC 52 sólo se aplica con foco. Desde el 3.4, `views` (pestañas de vista, `TabContent`, escritor de `state.toml`, lector de ramas; §4.12). Desde el estado de agentes, `agents` (`AgentTrack`, máquina de estados pura por pestaña), `procs` (hilo `dolf-procs`) y `deadline` (hilo `dolf-deadline`), §4.13. Desde el 3.3b-1, cada pestaña de terminal es un árbol de paneles (`TerminalTab`, `Pane`) y la entrada se enruta por panel (§4.14). Desde el 3.3b-2, `fields` (foco y enrutado de los campos de texto), `search` (barra e hilo `dolf-search`) y `tooltip` (§4.15). | No | 3.1, 3.2a, 3.3a, 3.4, estado de agentes, 3.3b-1, 3.3b-2 |
@@ -81,7 +81,7 @@ registra en la sección 12 (Registro de decisiones) con fecha y motivo.
 | `tools/dolf-uibench` | Medición de los presupuestos de GUI sobre `dolfterm.exe` en release; usa `dolf-uiprobe`. Desde el 3.4 abre la segunda pestaña por New session (D66). | No | 3.1, 3.4 |
 | `tools/dolf-setup` (binario `dolfterm-setup`) | Instalador y desinstalador por usuario (§4.21, S32); la app va dentro. Usa `create_shortcut`, `ask` y `show_info` de `dolf-window`. | No | 6, adelantado |
 | `dolf-usage` | Lee los registros locales de Claude Code y Codex y los suma por hora y modelo, con su coste estimado y la caché `usage.json` (§4.16, S26). Sin red, sin credenciales y sin dependencias nuevas; lo que contesta Claude Code sobre su plan se lo da la app. | No | 4-5, adelantado |
-| `dolf-project` | De una carpeta: raíz del repositorio, rama, lo que cambió desde el último commit y lenguaje (§4.17, S29). Sólo lee y nunca lanza `git`. La app lo muestra en la barra del proyecto (§4.22). | No | 3.5 |
+| `dolf-project` | De una carpeta: raíz del repositorio, rama, lo que cambió desde el último commit y lenguaje (§4.17, S29). Sólo lee y nunca lanza `git`. La app lo muestra en la cabecera de cada panel (§4.22). | No | 3.5 |
 | `tools/dolf-probe` | Herramienta de desarrollo: ejecuta un comando en una sesión y vuelca la pantalla. | No | 2 |
 | `tools/dolf-bench` | Benchmarks de sistema (spawn, throughput, memoria, idle CPU, fugas). | No | 2 |
 | `xtask` | Automatización: `ci`, `bench`, `shaders` e `icons` (genera el `.ico` y el `.res` del icono, §4.11). | No | 1, 3.3a |
@@ -181,7 +181,7 @@ códigos de error y tiempos.
 
 Referencia visual: [`docs/design/REFERENCIA-VISUAL.md`](../design/REFERENCIA-VISUAL.md)
 (sidebar de agentes, pestañas, vista "New session" con prompt, dashboard "Agent usage" con
-KPIs, barras divergentes, heatmap, tablas y tooltips; tipografía Inter en lugar de SF Pro).
+KPIs, barras divergentes, heatmap, tablas y tooltips; tipografía libre en lugar de SF Pro: Geist, D122).
 El spike de la Fase 3 midió los dos primeros candidatos sobre el mismo grid de terminal.
 Criterios en orden: memoria en reposo, latencia de entrada, calidad de texto en Windows,
 capacidad de reproducir la referencia, madurez, licencia.
@@ -245,8 +245,11 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
 ### 4.11 Chrome, pestañas y sidebar (hito 3.3a)
 
 - **`Canvas` y `UiRenderer`** (`dolf-render::ui`): API segura de dibujo 2D sobre Direct2D y
-  DirectWrite (rectángulos, texto con recorte «…», logos, iconos). La fuente de la UI es Inter
-  embebida, con «Segoe UI Variable Text» de respaldo, y los glifos de la barra salen de «Segoe
+  DirectWrite (rectángulos, texto con recorte «…», logos, iconos). La fuente de la UI es Geist
+  y la de las terminales JetBrains Mono (D122): van dentro del ejecutable, en una colección privada
+  (`dolf-render/src/embedded.rs`) que `TextSystem` busca antes que las instaladas. De respaldo quedan
+  «Segoe UI Variable Text» y Consolas. Lo que se hace con una fuente embebida la lee por un cargador
+  que vive con el `TextSystem`, así que quien lo guarda, guarda también un `TextSystem`. Los glifos de la barra salen de «Segoe
   Fluent Icons» («Segoe MDL2 Assets» de respaldo). Los textos se componen una vez y se guardan
   en una caché de diseños acotada. **Un solo dispositivo Direct2D por `Gpu`** (D56, sustituye a
   D49): `Gpu::d2d` crea la fábrica y el dispositivo en el primer uso y los comparten el atlas de
@@ -302,6 +305,12 @@ Sin base de datos. `state.toml` (§4.12) y `usage.json` (§4.16) se escriben ent
   pestaña con un clic enviado a la ventana propia sobre el botón `+`. Desde el 3.4 ese clic
   abre New session y el bench envía después Intro (Open terminal) a la ventana propia, sin
   `state.toml` (D66).
+
+- **Orden de las pestañas** (E18, D121): `input/tab_drag.rs`. La pestaña pulsada pasa delante a los
+  4 DIP, sigue al ratón sobre la barra y cambia de sitio en cuanto cubre más de medio hueco de otra
+  (`ChromeLayout::slot_near`, `Tabs::move_tab`). Esc o perder el foco la devuelve a donde estaba, y también
+  que otra pestaña pase al frente o que se cierre alguna. Se guarda por su `TabId`, porque los índices
+  cambian con cada paso.
 
 ### 4.12 Vistas New session y Agent usage (hito 3.4)
 
@@ -472,6 +481,15 @@ su shell; una pestaña de un solo panel se comporta exactamente como antes.
   perdidos), al perder el foco o si su separador desaparece (se cerró o dividió un panel, o
   cambió la pestaña activa); siempre se vuelven a publicar las regiones, porque la ventana nunca
   quita el cursor de arrastre por su cuenta.
+- **Panel maximizado** (E17): `TerminalTab::set_maximized` le da toda la pestaña. Los demás conservan
+  el tamaño y su salida se acepta sin dibujarla, como la de una pestaña de fondo; se pintan al
+  volver. Dividir, ir a otro panel o cerrar el maximizado restaura la división.
+- **Mover un panel** (E17, D121): `PaneTree::move_beside` y `PaneTree::swap` (`panes/moves.rs`)
+  cambian el árbol y nada más, así que ninguna sesión se entera salvo por su tamaño. Dónde cae lo
+  dice `tabs/moves.rs`: en el cuarto exterior de otro panel, a ese lado; más adentro, se intercambian.
+  El arrastre (`input/pane_drag.rs`) empieza a los 4 DIP y termina sin mover nada con Esc, al perder
+  el foco o la captura, o si cambia la pestaña o desaparece el panel. Mientras dura, los demás
+  gestos esperan y el recuadro azul se vuelve a calcular si cambia la división.
 - **Cierre** (E12): `Ctrl+Shift+W` cierra el panel enfocado y, si es el último, la pestaña.
   Cuando la shell de un panel termina, el panel se cierra y su hermano ocupa el sitio; recibe el
   foco sólo si el panel cerrado lo tenía (una shell de fondo que termina no desvía lo que se
@@ -793,8 +811,9 @@ vista. Al terminar el agente, el mismo panel sigue con la shell por defecto (`Se
 Un lector de pantalla (Narrador, NVDA) u otro cliente de UI Automation ve la ventana como un árbol:
 los botones de la barra de título, las pestañas, la sidebar, la barra de búsqueda, New session,
 Agent usage y cada panel. Puede activarlos y se entera de los cambios. De un panel dice el título, la
-carpeta y el texto que se ve. La barra del proyecto (§4.22) es un solo texto, con palabras en lugar
-de colores: `~\dev\app, Rust, branch main, 1 changed file, 4 lines added, 0 removed`.
+carpeta y el texto que se ve. La cabecera de un panel (§4.22) es un grupo con el nombre de lo que
+corre, un texto con palabras en lugar de colores (`~\dev\app, Rust, branch main, 1 changed file, 4
+lines added, 0 removed`) y sus botones, también los que sólo se ven con el ratón encima.
 
 - **Reparto** (D104):
 
@@ -904,33 +923,43 @@ administrador, sin red y sin scripts:
   un segundo instalador lo dice y no toca nada.
 - **Sin ventanas**: `--quiet`, y `--uninstall --quiet`; el código de salida dice el resultado.
 - **Avisos** (`xtask/src/notices.rs`): las licencias de lo que va dentro del ejecutable, leídas de
-  las fuentes con las que se compiló, más la de la fuente Inter y la de los logos.
+  las fuentes con las que se compiló, más las de las fuentes Geist y JetBrains Mono y la de los logos.
 - **Compilación**: en `target/dist/build`, para no chocar con una app abierta, y sin las carpetas de
   quien compila en los mensajes ni en la ruta de los símbolos. Las variables `RUSTFLAGS` de quien
   compila no se usan: anularían las protecciones de `.cargo/config.toml`.
 
-### 4.22 Barra del proyecto (hito 3.5)
+### 4.22 Cabecera de cada panel (hito 3.5, E17)
 
-Sobre los paneles de una pestaña de terminal, una barra de 33 DIP dice del panel con el foco: logo del
-lenguaje, carpeta (con `~` en lugar de la del usuario), rama y `±archivos +añadidas −eliminadas`. Sin
-repositorio sólo está la carpeta. En una vista no hay barra y el contenido llega hasta arriba; los
-terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `content_px`).
+Cada panel tiene la suya, de 32 DIP: qué corre (el agente o la shell), logo del lenguaje, carpeta (con
+`~` en lugar de la del usuario), rama y `±archivos +añadidas −eliminadas`; a la derecha, los botones
+de dividir, maximizar y cerrar. Sin repositorio sólo está la carpeta. `split_header`
+(`tabs/place.rs`) es el único sitio donde el hueco de un panel se parte en cabecera y contenido:
+`Pane::rect` es el contenido, y los tamaños mínimos (D78) se miden sin la cabecera.
 
-- **Dibujo** (`dolf-ui/src/project_bar.rs`): si falta sitio se estrecha primero la rama y después
-  la carpeta, que pierde los primeros nombres porque los últimos son los que dicen dónde está; si aún
-  no basta, se quitan los cambios y al final la rama. Cuántos nombres sobran se busca por mitades:
-  cualquier programa puede decir una carpeta con miles (S30), y medirlos de uno en uno en cada
-  *frame* congelaba la ventana. Con un resultado parcial (§4.17) no hay líneas
-  y tras los archivos va «…»: hay al menos esos (`±12…`, o `±…` si aún no se halló ninguno).
+- **Botones** (`dolf-ui/src/pane_header.rs`, `dolf-app/src/app/header.rs`): se ven siempre en el panel
+  con foco y en los demás con el ratón encima; un panel solo tiene únicamente los de dividir. Actúan
+  al soltar sobre el mismo botón, con la ventana enfocada (S20), y sobre su panel aunque no tenga el
+  foco. Si no se puede dividir, el botón sale apagado y su *tooltip* dice por qué. Nada de lo que
+  pasa en la cabecera llega a la aplicación del panel.
+- **Un segundo clic** sin mover el ratón 4 DIP sólo vale para el mismo botón del mismo panel
+  (`HeaderPointer::acted`). Los botones se mueven al dividir o cerrar: tras «Split down» en un panel
+  solo, su × queda justo bajo el puntero, y un doble clic mataba lo que corría en él.
+- **Si falta sitio** (`pane_header/fit.rs`) se quitan, por este orden, los cambios, el logo del
+  lenguaje, la rama, la carpeta y el nombre; los botones no encogen. La carpeta sale entera o sólo con
+  su último nombre: cualquier programa puede decir una con miles (S30), y así se mide como mucho dos
+  veces. Con un resultado parcial (§4.17) no hay líneas y tras los archivos va «…»: hay al menos esos
+  (`±12…`, o `±…` si aún no se halló ninguno).
 - **Cuándo se lee** (D109, `dolf-app/src/app/project.rs`): cuando algo pudo cambiarlo. Es decir, la
   shell mostró un prompt o cambió de carpeta (§4.18), un agente terminó su turno, o la ventana
-  recibió el foco, porque el usuario puede venir del editor. Sólo se lee lo del panel que se ve; los
-  demás quedan anotados y se leen al enfocarlos. Con la ventana minimizada, nada.
+  recibió el foco, porque el usuario puede venir del editor. Sólo se leen los paneles que se ven, con
+  el del foco primero; los demás quedan anotados y se leen al verlos. Con la ventana minimizada, nada.
 - **Con qué ritmo** (`project/schedule.rs`): 300 ms después del aviso y una lectura a la vez. Los
   avisos que lleguen mientras tanto no la retrasan. Después, esa carpeta descansa cuatro veces lo que
   tardó, con un tope de 10 s; las demás no esperan por ella.
 - **Si el disco no contesta**: al cambiar de carpeta, la lectura en marcha se manda parar y la
-  siguiente empieza sin esperarla. Con tres así, sin terminar, no se abre otra.
+  siguiente empieza sin esperarla. Con tres así, sin terminar, no se abre otra. Lo mismo si pasa de
+  4 s y otro panel que se ve espera la suya: una unidad de red caída no deja a los demás sin leer. La
+  carpeta que no contestó no se pide otra vez hasta que termine esa lectura.
 - **Si no dio tiempo a todo** (disco lento, equipo ocupado), se repite una sola vez tras el descanso.
 - **Reparto** (`project/readings.rs`): los paneles de la misma carpeta comparten el resultado. El de
   una lectura parada no se usa y su carpeta se lee otra vez cuando se vea.
@@ -938,7 +967,7 @@ terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `
   espera. Su prioridad es la normal: con todos los núcleos ocupados por una compilación, por debajo
   de ella agotaba los 2 s en un repositorio pequeño (5 de 10 veces; con la normal, ninguna).
 - **Al cambiar de carpeta** dentro del mismo repositorio se conserva lo que se sabía hasta la lectura
-  siguiente, para que la barra no parpadee con cada `cd`; fuera de él se borra al momento. Si dentro
+  siguiente, para que la cabecera no parpadee con cada `cd`; fuera de él se borra al momento. Si dentro
   hay otro repositorio (un submódulo, un clon), durante ese rato, unos 0,4 s, dice la rama del de
   fuera: saberlo antes exigiría mirar el disco desde el hilo de la interfaz.
 - **En los tests** (`project/settings.rs`) sólo se lee dentro de la carpeta de la prueba, y la
@@ -1664,7 +1693,7 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D7 | 2026-11-24 | Framework UI: spike GPUI vs D3D11 propio al inicio de la Fase 3 (preferencia GPUI) — **sustituida por D25** | §4.8 y referencia visual |
 | D8 | 2026-11-24 | Sólo dependencias permisivas | Licencia del proyecto sin decidir |
 | D9 | 2026-11-24 | Sin Codex; implementación y revisión con subagentes Claude | Decisión del usuario |
-| D10 | 2026-11-24 | Tipografía UI: Inter (OFL) en lugar de SF Pro | Licencia de SF Pro limitada a plataformas Apple |
+| D10 | 2026-11-24 | (Sustituida por D122.) Tipografía UI: Inter (OFL) en lugar de SF Pro | Licencia de SF Pro limitada a plataformas Apple |
 | D11 | 2026-11-24 | Barra de título propia con botones nativos de Windows a la derecha (no semáforo de macOS) | Convención de la plataforma y Snap Layouts |
 | D12 | 2026-11-24 | Sólo Windows 11 22H2+ (build ≥ 22621); se elimina Windows 10 | Decisión del usuario. 22H2 es el primer build con `DWMWA_SYSTEMBACKDROP_TYPE`, Cascadia Mono incluida y ConPTY más maduro |
 | D13 | 2026-11-24 | Memoria por sesión en reposo: presupuesto ≤ 6 MiB en las Fases 1-2 (antes ≤ 3 MiB) | Medido 5,2 MiB a 120 columnas: buffer de sync de `vte` 2,01 MiB (reserva anticipada), caché de filas de `alacritty_terminal` ~2,9 MiB (la activa el `ESC[2J` inicial de ConPTY), DolfTerm ~0,4 MiB. Sin fork ni filtrar `ESC[2J` (riesgo semántico). Fase 6: proponer cambios upstream (con permiso del usuario) para volver a ≤ 3 MiB |
@@ -1767,6 +1796,9 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
 | D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |
 | D113 | 2026-12-28 | El texto visible de cada panel se publica con la lista de accesibilidad, y lo nuevo se anuncia con una notificación | Leer la sesión desde los hilos de UI Automation: esperarían al candado del emulador y verían un texto distinto del dibujado. Publicar también el historial: hasta 100 000 líneas por frame. Avisar sólo de que el texto cambió: ningún lector lo diría en voz alta |
+| D122 | 2026-12-29 | Geist en la interfaz y JetBrains Mono en las terminales, las dos embebidas; en la interfaz nada pasa de peso 500 | Pedido del usuario, que las conocía de herdr. JetBrains Mono no viene con Windows, y Cascadia Mono sí: embeberla cuesta 0,6 MB y a cambio se ve igual en todos los equipos; sin Inter (0,9 MB), el ejecutable pesa menos que antes. En las terminales, el peso 400 queda delgado sobre negro: se usa 500, como herdr. La celda pasa de 16 a 18 px de alto al 100 %: caben menos filas |
+| D121 | 2026-12-29 | Un panel y una pestaña se mueven con el ratón, cada uno con su propio arrastre | Un solo arrastre con variantes: el de separadores, el de paneles y el de pestañas sólo comparten el umbral de 4 DIP y cuándo se cancelan. Mover el panel dibujado con el ratón en vez de marcar el destino: habría que redimensionar sus aplicaciones a cada paso. La pestaña sí se mueve en vivo, porque sólo cambia el orden de una lista |
+| D120 | 2026-12-29 | Cada panel tiene su cabecera, con los botones a la vista sólo en el que tiene el foco; sustituye a la barra del proyecto | El usuario la eligió entre tres maquetas. Con todos los botones siempre a la vista, como herdr, en un panel angosto no caben la carpeta ni la rama. Con un menú, dividir cuesta dos clics. Un panel de abajo pierde unas dos filas |
 | D118 | 2026-12-29 | Se quita la franja de los límites bajo cada panel | Lo pidió el usuario. Repetía lo que ya dicen los anillos y la tarjeta, y quitaba filas a la terminal |
 | D119 | 2026-12-29 | Mover la ventana no espera al dibujo, y al tocar una segunda pantalla se carga aparte el controlador de la otra tarjeta gráfica | En un arrastre, cada texto que llegaba dejaba el hilo de la ventana hasta 50 ms esperando turno para dibujar: entre 21 y 53 de los 81 pasos medidos pasaban de 30 ms y ahora, 0 o 1. Solo `WM_SIZE` espera, porque un tamaño nuevo sin su cuadro se ve vacío. Con cada pantalla en una tarjeta (portátil con AMD y NVIDIA), el primer cruce cargaba el controlador en ese mismo hilo: de unos 250 ms baja a entre 60 y 80. Se carga una vez por ejecución y no al arrancar ni en cada arrastre: cada carga deja unos 10 MB que Windows no devuelve. Se conserva hasta que la ventana cruza, y desde entonces la mantiene Windows; quien solo roza la otra pantalla gasta unos 50 MB hasta cruzar. Un salto con el teclado (`Win+Mayús+flecha`) no avisa antes y sigue pagando la carga la primera vez |
 | D117 | 2026-12-29 | La tarjeta de límites enseña lo que queda, en grande, y el ritmo de la semana; el anillo pasa a la esquina del logo | Pedido con una imagen de referencia. Los tokens de 7 días dejan la tarjeta si hay plan semanal: siguen en Agent usage. La previsión es la media desde que empezó la semana: con el último tramo, una tarde de trabajo daría un final distinto cada hora |

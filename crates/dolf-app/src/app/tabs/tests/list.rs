@@ -109,3 +109,23 @@ fn a_turn_that_ends_shows_even_if_another_starts() {
     let _ = tabs.close(ids[1]);
     assert!(tabs.ended_turn(&before));
 }
+
+#[test]
+fn a_tab_that_moves_is_still_the_active_one_or_not() {
+    let (mut tabs, [a, b, c]) = three();
+    let order = |tabs: &Tabs| tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+    assert!(tabs.activate(0));
+    assert!(tabs.move_tab(a, 2));
+    assert_eq!((order(&tabs), active(&tabs)), (vec![b, c, a], a));
+    // Another one passes over the active tab.
+    assert!(tabs.move_tab(b, 2));
+    assert_eq!((order(&tabs), active(&tabs)), (vec![c, a, b], a));
+    assert_eq!(tabs.active_index(), 1);
+    // To where it is, past the end, and one that is gone.
+    assert!(!tabs.move_tab(a, 1));
+    assert!(tabs.move_tab(c, 99));
+    assert_eq!((order(&tabs), active(&tabs)), (vec![a, b, c], a));
+    let _ = tabs.close(b);
+    assert!(!tabs.move_tab(b, 0));
+    assert_eq!((order(&tabs), active(&tabs)), (vec![a, c], a));
+}

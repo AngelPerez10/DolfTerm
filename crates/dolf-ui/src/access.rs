@@ -22,7 +22,7 @@ use dolf_window::{
 
 use crate::text_field::FieldView;
 use crate::views::usage::UsageHit;
-use crate::{ChromeHit, NewSessionHit, PaneId, SearchHit};
+use crate::{ChromeHit, HeaderButton, NewSessionHit, PaneId, SearchHit};
 
 /// What an element stands for: what a click on it hits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,8 @@ pub enum AccessTarget {
     Usage(UsageHit),
     /// A terminal pane of the active tab.
     Pane(PaneId),
+    /// A button of the header of that pane.
+    Header(PaneId, HeaderButton),
     /// The view of the active tab, where nothing else answers.
     View,
 }

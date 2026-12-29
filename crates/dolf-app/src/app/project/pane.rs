@@ -1,4 +1,4 @@
-//! What a pane knows of the project of its folder, and how the bar says it.
+//! What a pane knows of the project of its folder, and how its header says it.
 
 use std::path::{Component, Path};
 
@@ -34,7 +34,7 @@ impl PaneProject {
     }
 
     /// The shell went to `folder`. What is known stays while that is inside of the repository, so
-    /// that the bar does not blink with every `cd`: if there is another one inside, its reading
+    /// that the header does not blink with every `cd`: if there is another one inside, its reading
     /// says so in a moment.
     pub(crate) fn enter(&mut self, folder: &Path) {
         self.touch();
@@ -72,7 +72,7 @@ impl PaneProject {
         &self.known
     }
 
-    /// What the bar says over a pane in `folder`.
+    /// What the header of a pane in `folder` says.
     pub(super) fn view(&self, folder: String) -> ProjectView {
         let known = &self.known;
         ProjectView {
@@ -97,7 +97,7 @@ fn logo(language: Language) -> LogoId {
     }
 }
 
-/// `folder` as the bar says it: with `~` in the place of `home`, the folder of the user.
+/// `folder` as a header says it: with `~` in the place of `home`, the folder of the user.
 pub(super) fn folder_label(folder: &Path, home: Option<&Path>) -> String {
     let same =
         |a: Component<'_>, b: Component<'_>| a.as_os_str().eq_ignore_ascii_case(b.as_os_str());

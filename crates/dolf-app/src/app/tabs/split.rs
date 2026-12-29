@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use dolf_session::SessionId;
-use dolf_ui::{FocusDir, PaneId, PaneTree, SplitDir, padding_px};
+use dolf_ui::{FocusDir, PaneId, PaneTree, SplitDir};
 use dolf_window::{Control, Window};
 use tracing::{debug, info, warn};
 
@@ -11,7 +11,7 @@ use super::SEPARATOR_PX;
 use super::list::Tabs;
 use super::pane::{enter_state, leave_state};
 use super::starter::{Start, spawn_starter};
-use super::tab::{Tab, TabId};
+use super::tab::{Tab, TabId, TerminalTab};
 use crate::app::chrome::Chrome;
 use crate::app::{Terminal, merge};
 
@@ -51,15 +51,20 @@ pub(crate) fn take_pane(
 }
 
 impl Terminal {
-    /// `SplitAuto` (`dir` is `None`: along the focused pane's longer side), `SplitDown` or
-    /// `SplitRight` (E12): splits the active tab's focused pane, and the new pane, which takes
-    /// the focus, starts the default shell in the folder the focused pane's shell is in.
-    /// Refused, doing nothing, at `MAX_PANES` or when a half would be under the minimum size.
-    pub(in crate::app) fn split_pane(&mut self, window: &Window, dir: Option<SplitDir>) -> Control {
+    /// `SplitAuto` (`dir` is `None`: along the longer side), `SplitDown` or `SplitRight` (E12), or
+    /// the buttons of a header (E17): splits the pane `pane` of the active tab (`None`: the one
+    /// with the focus), and the new pane, which takes the focus, starts the default shell in the
+    /// folder its shell is in. Refused, doing nothing, when [`TerminalTab::no_split`] says why.
+    pub(in crate::app) fn split_pane(
+        &mut self,
+        window: &Window,
+        pane: Option<PaneId>,
+        dir: Option<SplitDir>,
+    ) -> Control {
         let Some(cell) = self.metrics() else {
             return Control::Idle;
         };
-        let (area, pad) = (self.chrome.terminal_rect(), padding_px(self.dpi));
+        let (area, dpi) = (self.chrome.terminal_rect(), self.dpi);
         let Some(tab) = self.tabs.active().filter(|t| t.is_terminal()).map(|t| t.id) else {
             return Control::Idle;
         };
@@ -67,17 +72,22 @@ impl Terminal {
         let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) else {
             return Control::Idle;
         };
-        let Some(from) = term.focused_pane() else {
+        let from = pane.unwrap_or(term.focused);
+        let Some(cwd) = term.pane(from).map(|from| from.cwd.clone()) else {
             return Control::Idle;
         };
-        let (from_id, cwd) = (from.id, from.cwd.clone());
-        let dir = dir.unwrap_or_else(|| PaneTree::auto_dir(from.rect));
-        if !term.split(new, dir, area, cell, pad) {
+        // Its place among the others, also while it is maximized.
+        let leaves = term.tree.layout(area, SEPARATOR_PX).panes;
+        let leaf = leaves.iter().find(|(id, _)| *id == from);
+        let longer = leaf.map_or(SplitDir::Right, |&(_, leaf)| PaneTree::auto_dir(leaf));
+        let dir = dir.unwrap_or(longer);
+        if let Err(why) = term.split((from, new), dir, area, cell, dpi) {
             debug!(
                 tab = tab.0,
-                pane = from_id.0,
+                pane = from.0,
                 panes = term.panes.len(),
-                "split refused: no room or the pane limit"
+                ?why,
+                "split refused"
             );
             return Control::Idle;
         }
@@ -142,9 +152,43 @@ impl Terminal {
             return Control::Idle;
         }
         let left = self.leave_pane(window);
+        let was_maximized = self.is_maximized();
         self.tabs.focus(index, to);
         debug!(pane = to.0, "pane focused");
+        if was_maximized {
+            // The other panes are seen again.
+            self.relayout(window, self.client);
+        }
         merge(left, self.enter_pane(window))
+    }
+
+    fn is_maximized(&self) -> bool {
+        let term = self.tabs.active().and_then(Tab::terminal);
+        term.is_some_and(TerminalTab::is_maximized)
+    }
+
+    /// `ToggleMaximize` (`Alt+Shift+Enter`) or the button of a header (E17): the pane `pane` of
+    /// the active tab (`None`: the one with the focus) gets the whole tab and the focus, or goes
+    /// back to its place. The others go on behind it with the size they had, so their
+    /// applications notice nothing. Nothing happens in a tab of one pane.
+    pub(in crate::app) fn toggle_maximize(
+        &mut self,
+        window: &Window,
+        pane: Option<PaneId>,
+    ) -> Control {
+        let maximize = !self.is_maximized();
+        let control = pane.map_or(Control::Idle, |pane| self.switch_pane(window, pane));
+        let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) else {
+            return control;
+        };
+        term.set_maximized(maximize);
+        debug!(
+            maximized = term.is_maximized(),
+            "pane maximized or restored"
+        );
+        self.relayout(window, self.client);
+        self.render_visible();
+        merge(control, self.redraw())
     }
 
     /// Before the focused pane of the active tab gives the focus to another pane: the buttons

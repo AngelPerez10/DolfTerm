@@ -54,7 +54,7 @@ use frame::{merge, rect_origin};
 use gfx::Gfx;
 use procs::ProcWorker;
 use search::{SearchBar, SearchWorker};
-use tabs::{Tab, TabId, Tabs};
+use tabs::{Pane, Tab, TabId, Tabs};
 use tooltip::Tooltip;
 
 pub(crate) use shared::Shared;
@@ -72,6 +72,8 @@ mod chrome;
 mod deadline;
 
 mod fields;
+
+mod header;
 
 mod input;
 
@@ -156,6 +158,10 @@ struct Terminal {
     text_gate: input::TextGate,
     /// The separator being dragged, if any (E12).
     separator_drag: Option<input::SeparatorDrag>,
+    /// The tab that is pressed, maybe to move it (E18).
+    tab_drag: Option<input::TabDrag>,
+    /// The pointer over the headers of the panes (E17).
+    header: input::HeaderPointer,
     /// The text fields: which one has the focus, and the sidebar's search.
     fields: Fields,
     /// The search bar of the focused pane, while it is open.
@@ -173,7 +179,7 @@ struct Terminal {
     /// When the spinner of the Working rows last moved, and how many frames it has moved.
     spinner_at: Instant,
     spinner_frames: u64,
-    /// The readings of the project of each pane, for the bar over the terminal.
+    /// The readings of the project of each pane, for its header.
     projects: project::Projects,
     /// The readings of the agents' logs, for Agent usage.
     usage: usage::Reader,
@@ -206,7 +212,8 @@ impl Terminal {
 
     /// Lays the chrome out for `client_px` and the current tabs, gives the window its regions,
     /// lays every terminal tab's panes out in the pane area and recomputes the grid of every
-    /// pane for its rectangle (at least 1 x 1), resizing each session whose grid changed.
+    /// pane that is seen in its tab for its rectangle (at least 1 x 1), resizing each session whose
+    /// grid changed.
     fn relayout(&mut self, window: &Window, client_px: (u32, u32)) {
         self.client = client_px;
         if client_px.0 == 0 || client_px.1 == 0 {
@@ -214,28 +221,33 @@ impl Terminal {
         }
         let composing = self.tabs.composing_origin();
         let in_view = !self.terminal_active();
-        let mut regions = self
-            .chrome
-            .relayout(client_px, self.dpi, self.tabs.len(), in_view);
+        let mut regions = self.chrome.relayout(client_px, self.dpi, self.tabs.len());
+        let (area, dpi) = (self.chrome.terminal_rect(), self.dpi);
+        if let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) {
+            term.place(area, dpi);
+        }
         if in_view {
             // A view's pane holds buttons, not text: the arrow cursor there.
             regions.text_area = None;
         }
         self.field_regions(&mut regions);
+        self.check_tab_drag();
+        self.check_pane_drag();
+        self.header_regions(&mut regions);
         // The separators of the active tab show a resize cursor, and the whole client area
         // while one is dragged; the window never clears that cursor itself.
         self.check_separator_drag();
         (regions.resize, regions.drag_cursor) = self.separator_regions();
+        if self.moving_pane().is_some() {
+            regions.resize.clear();
+        }
         window.set_chrome_regions(regions);
         // The pane changed size: Agent usage's scroll stays within its content.
         let pane = self.chrome.layout().pane;
         if let Some(usage) = self.tabs.active_mut().and_then(Tab::usage_mut) {
             let _ = usage.layout(pane);
         }
-        let area = self.chrome.terminal_rect();
-        if let Some(term) = self.tabs.active_mut().and_then(Tab::terminal_mut) {
-            term.place(area);
-        }
+        self.header_relaid();
         // The composing pane moved: its IME windows follow on the next frame.
         if tabs::ime_moved(composing, self.tabs.composing_origin()) {
             self.ime_area_due = true;
@@ -243,11 +255,14 @@ impl Terminal {
         let Some(cell) = self.metrics() else {
             return;
         };
-        let (dpi, shared) = (self.dpi, &self.shared);
+        let shared = &self.shared;
         let now = Instant::now();
         for (id, tab) in self.tabs.terminals_mut() {
-            tab.place(area);
-            for term in &mut tab.panes {
+            tab.place(area, dpi);
+            // A pane behind the maximized one keeps its size until it is seen (E17).
+            let (focused, maximized) = (tab.focused, tab.is_maximized());
+            let seen = |pane: &&mut Pane| !maximized || pane.id == focused;
+            for term in tab.panes.iter_mut().filter(seen) {
                 let Some(grid) = term.screen.on_layout(tabs::rect_size(term.rect), cell, dpi)
                 else {
                     continue;

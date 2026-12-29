@@ -16,8 +16,13 @@ impl Clock {
     }
 
     fn poll(&mut self, wanted: Option<&str>, ms: u64) -> Option<Start> {
+        self.poll_all(wanted.as_slice(), ms)
+    }
+
+    fn poll_all(&mut self, wanted: &[&str], ms: u64) -> Option<Start> {
         let now = self.at(ms);
-        self.0.poll(wanted.map(Path::new), now)
+        let wanted: Vec<_> = wanted.iter().map(Path::new).collect();
+        self.0.poll(&wanted, now)
     }
 
     /// Reads `folder` as soon as it may from `ms` on; when it started.
@@ -33,8 +38,10 @@ impl Clock {
         self.0.finish(start.id, now, Duration::from_millis(took))
     }
 
+    /// Only `folder` is seen now, and has to be read.
     fn leave_for(&mut self, folder: &str) -> Option<PathBuf> {
-        self.0.leave(Some(Path::new(folder)))
+        let folder = [Path::new(folder)];
+        self.0.leave(&folder, &folder, self.1)
     }
 }
 
@@ -91,7 +98,7 @@ fn a_folder_that_is_left_is_stopped_and_the_next_one_starts() {
     let mut c = Clock::new();
     let (first, _) = c.start(ONE, 0);
     // A view, or a pane that is up to date: it may be shown again.
-    assert_eq!(c.0.leave(None), None);
+    assert_eq!(c.0.leave(&[], &[], c.1), None);
     assert_eq!(c.leave_for(ONE), None);
     assert!(!is_stopped(&first));
 
@@ -103,6 +110,62 @@ fn a_folder_that_is_left_is_stopped_and_the_next_one_starts() {
     assert!(!c.finish(&first, 620, 320), "it was stopped");
     assert!(!is_stopped(&second));
     assert!(c.finish(&second, 630, 20));
+}
+
+/// Several panes are seen: each folder is read in its turn, one at a time.
+#[test]
+fn what_matters_most_is_read_first_and_nothing_is_stopped_for_it() {
+    let mut c = Clock::new();
+    assert!(c.poll_all(&[ONE, TWO], 0).is_none());
+    let one = c.poll_all(&[ONE, TWO], 300).unwrap();
+    assert_eq!(one.folder, Path::new(ONE));
+    // The other one waits for the end, not for its clock.
+    assert!(c.poll_all(&[TWO], 310).is_none());
+    assert_eq!(c.0.due(), Some(c.at(4300)), "unless the end does not come");
+    let (seen, wanted) = ([Path::new(TWO), Path::new(ONE)], [Path::new(TWO)]);
+    assert_eq!(c.0.leave(&seen, &wanted, c.at(4299)), None);
+    assert!(!is_stopped(&one));
+    assert!(c.finish(&one, 400, 90));
+    // Its calm was long ago.
+    let two = c.poll_all(&[TWO], 400).unwrap();
+    assert_eq!(two.folder, Path::new(TWO));
+    // Both changed: each has its own rest, and the first to be due is the one that is told.
+    assert!(c.finish(&two, 1400, 1000));
+    assert!(c.poll_all(&[TWO, ONE], 1400).is_none());
+    assert_eq!(c.0.due(), Some(c.at(1700)));
+    assert_eq!(
+        c.poll_all(&[TWO, ONE], 1700).unwrap().folder,
+        Path::new(ONE)
+    );
+}
+
+/// Both panes are seen, and the folder of the first is on a disk that does not answer.
+#[test]
+fn a_folder_that_does_not_answer_does_not_keep_the_others_waiting() {
+    let mut c = Clock::new();
+    let (seen, wanted) = ([Path::new(ONE), Path::new(TWO)], [Path::new(TWO)]);
+    let (one, at) = c.start(ONE, 0);
+    // Alone, it has all the time it needs.
+    let alone = [Path::new(ONE)];
+    assert_eq!(c.0.leave(&alone, &alone, c.at(at + 60_000)), None);
+    assert_eq!(c.0.due(), None);
+
+    assert!(c.poll_all(&[TWO], at + 10).is_none());
+    assert_eq!(c.0.due(), Some(c.at(at + 4000)));
+    assert_eq!(c.0.leave(&seen, &wanted, c.at(at + 3999)), None);
+    let left = c.0.leave(&seen, &wanted, c.at(at + 4000));
+    assert_eq!(left.as_deref(), Some(Path::new(ONE)));
+    assert!(is_stopped(&one));
+    // It is not asked again while it does not answer: nothing is due once the other was read.
+    assert!(c.poll_all(&[ONE, TWO], at + 4000).is_none());
+    let two = c.poll_all(&[ONE, TWO], at + 4300).unwrap();
+    assert_eq!(two.folder, Path::new(TWO));
+    assert!(c.finish(&two, at + 4310, 10));
+    assert!(c.poll_all(&[ONE], at + 9000).is_none());
+    assert_eq!(c.0.due(), None);
+    // It does at last.
+    assert!(!c.finish(&one, at + 9000, 9000));
+    assert_eq!(c.start(ONE, at + 9000).1, at + 9300);
 }
 
 #[test]

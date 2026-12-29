@@ -12,7 +12,9 @@
 
 mod launch;
 mod list;
+mod moves;
 mod pane;
+mod place;
 mod refused;
 mod split;
 mod starter;
@@ -30,7 +32,9 @@ use tracing::{debug, info, warn};
 use super::{Terminal, lock, merge};
 
 pub(crate) use list::{MAX_TABS, Tabs};
-pub(crate) use pane::{Pane, dragged_tree, ime_moved, rect_size};
+pub(crate) use moves::dropped;
+pub(crate) use pane::{Pane, ime_moved};
+pub(crate) use place::{dragged_tree, leaf_grid, rect_size};
 pub(crate) use starter::{Launched, Start, spawn_starter};
 pub(crate) use tab::{Tab, TabContent, TabId, TerminalTab};
 
@@ -145,6 +149,8 @@ impl Terminal {
     /// Removes the tab `id` and closes the sessions of all its panes; activates its neighbour if
     /// it was active. `Exit` when it was the last tab.
     pub(super) fn remove_tab(&mut self, window: &Window, id: TabId) -> Control {
+        // The place a dragged tab goes back to is counted with this one.
+        self.cancel_tab_drag();
         let was_active = self.tabs.active().is_some_and(|tab| tab.id == id);
         let mut control = Control::Idle;
         if was_active && !self.closing {

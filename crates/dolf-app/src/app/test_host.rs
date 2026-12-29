@@ -93,10 +93,11 @@ impl Terminal {
             Command::CloseTab => self.close_focused_pane(window),
             Command::NextTab => self.cycle_tab(window, true),
             Command::PrevTab => self.cycle_tab(window, false),
-            Command::SplitAuto => self.split_pane(window, None),
-            Command::SplitDown => self.split_pane(window, Some(SplitDir::Down)),
-            Command::SplitRight => self.split_pane(window, Some(SplitDir::Right)),
+            Command::SplitAuto => self.split_pane(window, None, None),
+            Command::SplitDown => self.split_pane(window, None, Some(SplitDir::Down)),
+            Command::SplitRight => self.split_pane(window, None, Some(SplitDir::Right)),
             Command::FocusPane(dir) => self.move_focus(window, dir),
+            Command::ToggleMaximize => self.toggle_maximize(window, None),
             Command::Copy | Command::Paste | Command::Scroll(_) | Command::Find => Control::Idle,
         }
     }
@@ -107,7 +108,8 @@ impl Terminal {
     /// `Terminal::dump_rows`), 6 = `SplitRight`, 7 = `SplitDown`, 8 to 11 = `FocusPane` left,
     /// right, up and down, 12 = `Find`, 13 and 14 = the text fields' (debug builds only,
     /// `Terminal::on_field_test_command`), 15 = write what is known of the project (debug builds
-    /// only, `Terminal::dump_project`), 16 to 18 = rest on either footer logo or leave the row.
+    /// only, `Terminal::dump_project`), 16 to 18 = rest on either footer logo or leave the row,
+    /// 19 = `ToggleMaximize`.
     pub(super) fn on_test_command(&mut self, window: &Window, code: u32) -> Control {
         if !self.test_commands {
             return Control::Idle;
@@ -129,6 +131,7 @@ impl Terminal {
             10 => Command::FocusPane(FocusDir::Up),
             11 => Command::FocusPane(FocusDir::Down),
             12 => return self.open_search(window),
+            19 => Command::ToggleMaximize,
             #[cfg(debug_assertions)]
             15 => {
                 self.dump_project();

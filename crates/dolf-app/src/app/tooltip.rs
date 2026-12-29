@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use dolf_render::{LogoId, RectF};
 use dolf_ui::chrome::sidebar::quota::meter_at;
-use dolf_ui::{ChromeHit, ChromeNow, OnEnter, START, SearchHit, chrome_name, search_name};
+use dolf_ui::{
+    ChromeHit, ChromeNow, HeaderButton, OnEnter, PaneId, START, SearchHit, chrome_name,
+    header_button, search_name,
+};
 use dolf_window::CaptionButton;
 
 use super::Terminal;
@@ -27,6 +30,8 @@ pub(crate) enum TipTarget {
     Search(SearchHit),
     /// The button of New session that starts the agent.
     Send,
+    /// A button of the header of that pane.
+    Header(PaneId, HeaderButton),
 }
 
 impl TipTarget {
@@ -208,6 +213,11 @@ impl Terminal {
                 let (layout, model) = view.drawn.as_ref()?;
                 let enter = model.on_enter() == OnEnter::StartAgent;
                 (layout.send, (START, enter.then_some("Enter")))
+            }
+            TipTarget::Header(pane, button) => {
+                let header = self.header_of(pane)?;
+                let anchor = header_button(header.rect, header.mode, button)?;
+                (anchor, header.button_name(button))
             }
         };
         Some(Tip {

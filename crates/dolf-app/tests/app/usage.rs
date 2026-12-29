@@ -345,7 +345,7 @@ fn footer_hover_shows_the_agent_card_without_switching_tabs() {
         assert_eq!(blocks_of(hwnd, &before, chart, bar), 0);
     }
     // The limits are in the footer alone: the terminal has all of its area.
-    let terminal = app.chrome(hwnd, 1, true).terminal;
+    let terminal = app.chrome(hwnd, 1, true).pane;
     for bar in [claude_bar, codex_bar] {
         assert_eq!(blocks_of(hwnd, &before, terminal, bar), 0);
     }

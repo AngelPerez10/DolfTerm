@@ -68,16 +68,23 @@ impl Projects {
         self.schedule.stop();
     }
 
-    /// The reading to start `now`, if the bar needs one; `seen` is whether the window is.
+    /// The reading to start `now`, if a header needs one, the focused pane's first; `seen` is
+    /// whether the window is.
     pub(super) fn next(&mut self, tabs: &mut Tabs, seen: bool, now: Instant) -> Option<Start> {
         let settings = self.settings.as_ref()?;
-        let pane = tabs.focused_pane().filter(|_| seen);
-        let wanted = pane
-            .filter(|pane| pane.project.is_stale())
-            .and_then(|pane| pane.cwd.as_deref())
-            .filter(|folder| settings.may_read(folder));
-        let left = self.schedule.leave(wanted);
-        let start = self.schedule.poll(wanted, now);
+        let (mut shown, mut wanted) = (Vec::new(), Vec::new());
+        for pane in tabs.seen().filter(|_| seen) {
+            let Some(folder) = pane.cwd.as_deref() else {
+                continue;
+            };
+            shown.push(folder);
+            let asked = pane.project.is_stale() && !wanted.contains(&folder);
+            if asked && settings.may_read(folder) {
+                wanted.push(folder);
+            }
+        }
+        let left = self.schedule.leave(&shown, &wanted, now);
+        let start = self.schedule.poll(&wanted, now);
         if let Some(folder) = left {
             in_folder(tabs, &folder).for_each(|pane| pane.project.touch());
         }
@@ -87,8 +94,8 @@ impl Projects {
         start
     }
 
-    /// Takes to the panes in its folder what `reading` said when it ended, `now`; `true` if the
-    /// bar says another thing.
+    /// Takes to the panes in its folder what `reading` said when it ended, `now`; `true` if a
+    /// header that is seen says another thing.
     pub(super) fn end(&mut self, tabs: &mut Tabs, reading: &Reading, now: Instant) -> bool {
         if !self.schedule.finish(reading.id, now, reading.took) {
             return false;
@@ -97,10 +104,10 @@ impl Projects {
         let Some(project) = &reading.project else {
             return false;
         };
-        let shown = tabs.focused_pane().map(|pane| pane.id);
+        let shown: Vec<_> = tabs.seen().map(|pane| pane.id).collect();
         let mut redraw = false;
         for pane in in_folder(tabs, &reading.folder) {
-            redraw |= pane.project.set(project, reading.is_cut()) && shown == Some(pane.id);
+            redraw |= pane.project.set(project, reading.is_cut()) && shown.contains(&pane.id);
         }
         redraw
     }

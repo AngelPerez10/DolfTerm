@@ -1,5 +1,5 @@
 //! The split panes of a tab: a binary tree of panes, its pixel layout, separator drags, focus
-//! moves between neighbours and hit testing (E12).
+//! moves between neighbours, hit testing (E12) and moving a pane (E17).
 //!
 //! Pure arithmetic in physical client pixels; no sessions, windows or GPU. The rects of a
 //! [`PaneLayout`] are valid only until the tree next changes; a [`Separator`] names its split by
@@ -7,6 +7,7 @@
 
 mod drag;
 mod geometry;
+mod moves;
 mod nodes;
 
 use dolf_window::RectPx;

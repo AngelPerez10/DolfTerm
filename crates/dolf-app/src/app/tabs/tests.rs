@@ -1,6 +1,8 @@
 mod launch;
 mod list;
+mod moves;
 mod panes;
+mod place;
 
 use dolf_render::CellMetrics;
 use dolf_term::GridSize;
@@ -46,7 +48,12 @@ pub(crate) fn add_pane(tabs: &mut Tabs, tab: TabId) -> PaneId {
     let id = tabs.next_pane_id();
     let term = tabs.by_id(tab).unwrap().terminal_mut().unwrap();
     // Wide enough for eight halvings of the same pane.
-    assert!(term.split(id, SplitDir::Right, area(100_000, 4000), cell(), 10.0));
+    let space = area(100_000, 4000);
+    let halves = (term.focused, id);
+    assert_eq!(
+        term.split(halves, SplitDir::Right, space, cell(), 96),
+        Ok(())
+    );
     id
 }
 
@@ -56,6 +63,10 @@ pub(in crate::app) fn side_by_side(space: RectPx) -> (Tabs, TabId, PaneId, PaneI
     let first = pane(&tabs, a);
     let second = add_pane(&mut tabs, a);
     assert!(tabs.focus(0, second));
-    tabs.by_id(a).unwrap().terminal_mut().unwrap().place(space);
+    tabs.by_id(a)
+        .unwrap()
+        .terminal_mut()
+        .unwrap()
+        .place(space, 96);
     (tabs, a, first, second)
 }

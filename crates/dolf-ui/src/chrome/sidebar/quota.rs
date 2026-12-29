@@ -212,17 +212,8 @@ fn fraction(permille: u32) -> f32 {
 }
 
 fn label(logo: LogoId, meter: Option<&Meter>) -> &str {
-    match logo {
-        LogoId::Claude => "Claude Code",
-        LogoId::OpenAi => "Codex CLI",
-        _ => meter.map_or_else(
-            || {
-                super::AGENTS
-                    .iter()
-                    .find(|(_, id)| *id == logo)
-                    .map_or("Agent", |(n, _)| *n)
-            },
-            |m| m.name.as_str(),
-        ),
+    match (logo, meter) {
+        (LogoId::Claude | LogoId::OpenAi, _) | (_, None) => super::agent_label(logo),
+        (_, Some(meter)) => meter.name.as_str(),
     }
 }

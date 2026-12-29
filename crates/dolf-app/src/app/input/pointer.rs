@@ -13,7 +13,7 @@ use tracing::debug;
 
 use crate::app::agents::InputKind;
 use crate::app::chrome::Chrome;
-use crate::app::tabs::{SEPARATOR_PX, Tab, TerminalTab};
+use crate::app::tabs::{Tab, TerminalTab};
 use crate::app::tooltip::TipTarget;
 use crate::app::{Terminal, merge};
 use crate::host::{chrome_click_accepted, right_click_accepted};
@@ -21,7 +21,10 @@ use crate::host::{chrome_click_accepted, right_click_accepted};
 /// What lies under a point of a terminal tab's pane area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Under {
+    /// The content of this pane.
     Pane(PaneId),
+    /// Its header.
+    Header(PaneId),
     /// Within the grab zone of this separator (of the tab's current layout).
     Separator(Separator),
 }
@@ -50,8 +53,9 @@ pub(in crate::app) fn under_pointer(
     p: (i32, i32),
     grab_px: u32,
 ) -> Option<Under> {
-    let layout = term.tree.layout(area, SEPARATOR_PX);
+    let layout = term.layout(area);
     match PaneTree::hit(&layout, p, grab_px)? {
+        PaneHit::Pane(id) if term.pane(id)?.header.contains(p) => Some(Under::Header(id)),
         PaneHit::Pane(id) => Some(Under::Pane(id)),
         PaneHit::Separator(i) => layout.separators.get(i).copied().map(Under::Separator),
     }
@@ -66,7 +70,7 @@ pub(in crate::app) fn wheel_target(
     grab_px: u32,
 ) -> Option<PaneId> {
     match under_pointer(term, area, p, grab_px)? {
-        Under::Pane(id) => Some(id),
+        Under::Pane(id) | Under::Header(id) => Some(id),
         Under::Separator(_) => Some(term.focused),
     }
 }
@@ -108,14 +112,33 @@ impl Terminal {
     }
 
     /// The pane or separator of the active terminal tab under the client point (`x`, `y`).
-    fn under(&self, x: i32, y: i32) -> Option<Under> {
+    pub(super) fn under(&self, x: i32, y: i32) -> Option<Under> {
         let term = self.tabs.active().and_then(Tab::terminal)?;
         under_pointer(term, self.chrome.terminal_rect(), (x, y), self.grab_px())
     }
 
-    /// Handles a mouse button, move or wheel event: a separator drag takes every event until it
-    /// ends; otherwise the chrome decides whether it goes to the active tab's terminal (see
-    /// `chrome`), redraws or carries out a click.
+    /// A pointer event at `at` of what is held: a separator, the header of a pane or one of its
+    /// buttons (E17), or a tab (E18). `None` if nothing is, or if it is only a press on a tab.
+    fn drag_pointer(
+        &mut self,
+        window: &Window,
+        event: &WindowEvent,
+        at: (i32, i32),
+    ) -> Option<Control> {
+        if self.separator_drag.is_some() {
+            Some(self.separator_pointer(window, event, at))
+        } else if self.header.drag.is_some() {
+            Some(self.pane_drag_pointer(window, event, at))
+        } else if self.header.is_pressed() {
+            Some(self.header_held(window, event, at))
+        } else {
+            self.tab_drag_pointer(window, event)
+        }
+    }
+
+    /// Handles a mouse button, move or wheel event: a drag, or a button held of a header, takes
+    /// every event until it ends (see `drag_pointer`); otherwise the chrome decides whether it goes
+    /// to the active tab's terminal (see `chrome`), redraws or carries out a click.
     ///
     /// In a terminal tab of several panes (E12), a press on a separator starts its drag, and a
     /// press in another pane than the focused one first focuses it (only with the window
@@ -130,23 +153,31 @@ impl Terminal {
         else {
             return Control::Idle;
         };
-        if self.separator_drag.is_some() {
-            return self.separator_pointer(window, event, (x, y));
-        }
         let moved = matches!(event, WindowEvent::MouseMove { .. });
         if !moved {
             self.needs_frame |= self.tooltip.cancel();
         }
-        if let Some(control) = self.on_field_pointer(window, event, (x, y)) {
+        if let Some(control) = self.drag_pointer(window, event, (x, y)) {
             return control;
         }
+        let in_field = self.on_field_pointer(window, event, (x, y));
         let in_pane = self.chrome.in_content(x, y);
         // What is under the pointer in the pane area, while no button is held there.
-        let under = if in_pane && self.chrome.is_free() {
+        let free = in_field.is_none() && self.chrome.is_free();
+        let under = if in_pane && free {
             self.under(x, y)
         } else {
             None
         };
+        if moved {
+            self.header_move(under, (x, y), free);
+        }
+        if let Some(control) = in_field {
+            return merge(control, self.pending_frame());
+        }
+        if let Some(Under::Header(pane)) = under {
+            return self.header_pointer(window, event, pane, (x, y));
+        }
         let mut control = Control::Idle;
         if let WindowEvent::MouseDown { button, .. } = *event {
             match under {
@@ -182,7 +213,11 @@ impl Terminal {
             self.tooltip_move(target, (x, y));
         }
         let routed = match *event {
-            WindowEvent::MouseDown { button, .. } => self.chrome.on_down(button, in_pane, hit),
+            WindowEvent::MouseDown { button, .. } => {
+                let routed = self.chrome.on_down(button, in_pane, hit);
+                self.press_tab(button, x);
+                routed
+            }
             WindowEvent::MouseUp { button, .. } => self.chrome.on_up(button, in_pane, hit),
             WindowEvent::MouseMove { .. } => self.chrome.on_move(in_pane, hit),
             _ => Chrome::on_wheel(in_pane),
@@ -236,7 +271,7 @@ impl Terminal {
             }
             WindowEvent::MouseMove { .. } if !self.chrome.terminal_held() => match under {
                 Some(Under::Pane(pane)) => Some(pane),
-                Some(Under::Separator(_)) => None,
+                Some(Under::Header(_) | Under::Separator(_)) => None,
                 None => self.focused_pane_id(),
             },
             _ => self.focused_pane_id(),

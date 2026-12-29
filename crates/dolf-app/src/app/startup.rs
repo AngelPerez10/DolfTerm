@@ -13,7 +13,7 @@ use dolf_config::{ClipboardSetting, Config};
 use dolf_render::{FontSpec, RenderError, TextSystem};
 use dolf_session::{SessionError, SessionEvent, SessionManager};
 use dolf_term::{ClipboardPolicy, GridSize, TerminalConfig};
-use dolf_ui::{AGENTS, grid_for, padding_px};
+use dolf_ui::AGENTS;
 use dolf_window::{Show, Waker, Window, WindowError, WindowOptions};
 use tracing::{info, warn};
 
@@ -22,10 +22,10 @@ use super::deadline::Deadlines;
 use super::displays::OtherDisplays;
 use super::fields::Fields;
 use super::gfx::Gfx;
-use super::input::TextGate;
+use super::input::{HeaderPointer, TextGate};
 use super::procs::ProcWorker;
 use super::shared::{Shared, lock};
-use super::tabs::{Tab, Tabs};
+use super::tabs::{Tab, Tabs, leaf_grid};
 use super::tooltip::Tooltip;
 use super::{FALLBACK_GRID, Terminal, project, tabs, usage};
 use crate::Options;
@@ -76,7 +76,7 @@ pub(super) fn thread_error(err: &std::io::Error) -> Fatal {
 /// The grid of the first shell. It needs only the metrics of `DirectWrite`, which are cheap.
 fn first_grid(text: &TextSystem, dpi: u32, chrome: &Chrome) -> GridSize {
     let cell = text.cell_metrics(&FontSpec::terminal(dpi)).ok();
-    cell.and_then(|cell| grid_for(chrome.terminal_size(), cell, padding_px(dpi)))
+    cell.and_then(|cell| leaf_grid(chrome.terminal_rect(), cell, dpi))
         .unwrap_or_else(|| GridSize::new(FALLBACK_GRID.0, FALLBACK_GRID.1))
 }
 
@@ -96,7 +96,7 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
     let text = TextSystem::new().map_err(Fatal::Graphics)?;
     let mut chrome = Chrome::new();
     chrome.maximized = window.is_maximized();
-    window.set_chrome_regions(chrome.relayout(client, dpi, 1, false));
+    window.set_chrome_regions(chrome.relayout(client, dpi, 1));
     // The GPU device is slow, and is created while the shell starts.
     let grid = first_grid(&text, dpi, &chrome);
 
@@ -164,6 +164,8 @@ pub(crate) fn run(config: &Config, options: &Options, shared: &Arc<Shared>) -> R
         held_keys: super::input::HeldKeys::default(),
         text_gate: TextGate::default(),
         separator_drag: None,
+        tab_drag: None,
+        header: HeaderPointer::default(),
         fields: Fields::default(),
         search: None,
         search_worker: None,

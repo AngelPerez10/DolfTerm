@@ -28,10 +28,10 @@ use tempfile::TempDir;
 use dolf_uiprobe as ui_probe;
 
 pub(crate) use commands::{
-    CLOSE_TAB, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, NEW_TAB, NEXT_TAB, PREV_TAB,
-    SPLIT_DOWN, SPLIT_RIGHT, VK_ESCAPE, VK_F5, VK_RETURN,
+    CLOSE_TAB, FOCUS_DOWN, FOCUS_LEFT, FOCUS_RIGHT, FOCUS_UP, MAXIMIZE, NEW_TAB, NEXT_TAB,
+    PREV_TAB, SPLIT_DOWN, SPLIT_RIGHT, VK_ESCAPE, VK_F5, VK_RETURN,
 };
-pub(crate) use pointer::{MK_LBUTTON, px, scale};
+pub(crate) use pointer::{MK_LBUTTON, content, header, px, scale};
 
 // How long the app or a shell may take, on a computer that is also compiling. A longer limit only
 // makes a failure slower.
@@ -123,7 +123,7 @@ impl Dolfterm {
             .collect()
     }
 
-    /// How many projects were read so far, for the bar over the terminal. The log says it, so that
+    /// How many projects were read so far, for the headers of the panes. The log says it, so that
     /// nobody has to ask the app: a message wakes it, and would hide that it does not wake by
     /// itself.
     pub(crate) fn project_readings(&self) -> usize {

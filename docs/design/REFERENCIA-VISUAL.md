@@ -20,11 +20,12 @@ La sección 6 describe el dibujo actual de DolfTerm para Windows 11 con Direct3D
 
 ## 2. Tipografía
 
-- La interfaz nativa usa **Inter** y los iconos de Segoe Fluent Icons.
+- La interfaz nativa usa **Geist** (E19; antes, Inter) y los iconos de Segoe Fluent Icons. Destacan el
+  color y un solo grado de peso (500), nunca la negrita.
 - Jerarquía observada: KPI ~32 px semibold; título de vista ("Agent usage") ~15 px semibold;
   cuerpo ~14 px regular; etiquetas de sección ~12 px en mayúsculas; subtítulos ~12 px gris.
-- Fuente monoespaciada del terminal: no aparece en las capturas. **Decidida:** Cascadia Mono
-  14 DIP (OFL, incluida en Windows 11), con Consolas como respaldo.
+- Fuente monoespaciada del terminal: no aparece en las capturas. **Decidida:** JetBrains Mono
+  14 DIP (OFL, embebida; E19), con peso 500 y negritas en 700, y Consolas como respaldo.
 
 ## 3. Estructura de la ventana
 
@@ -137,7 +138,7 @@ proyecto comparten una línea con la rama, si cabe, y **Open terminal**. El nomb
 proyecto tiene más contraste y conserva el espacio frente al resto de la ruta.
 
 El campo se dibuja sobre el fondo negro, sin caja. El logo original del agente aparece
-una sola vez junto a la primera línea visible. Mide 40 DIP, con Inter de 32 DIP e
+una sola vez junto a la primera línea visible. Mide 40 DIP, con Geist de 32 DIP e
 interlínea de 40 DIP. Si la columna mide menos de 600 DIP, el logo pasa a 34 DIP y
 el texto a 20 DIP con interlínea de 28 DIP. Se centran hasta tres líneas. La sugerencia
 puede ocupar dos. El cursor, la selección y el subrayado de composición usan la misma
@@ -161,7 +162,7 @@ espacio. Los avisos sin historial pueden ocupar dos líneas en ventanas estrecha
 **Plan limits** va primero, en una superficie sin contorno. Cada límite muestra
 el logo de 24 DIP (22 en una columna compacta), el nombre del agente, el
 intervalo y el reinicio. El porcentaje queda alineado con el extremo derecho
-de la barra de 6 DIP. Usa Inter de 20 DIP y baja a 15 o 13 cuando hace falta.
+de la barra de 6 DIP. Usa Geist de 20 DIP y baja a 15 o 13 cuando hace falta.
 Los límites por modelo pueden repartir el nombre y el intervalo en dos líneas.
 
 Las cuotas forman hasta cuatro columnas. Si hay tres límites, caben en una
@@ -173,7 +174,7 @@ Los límites disponibles siguen visibles sin agentes abiertos. Si solo se conoce
 las cuotas, los totales muestran una raya.
 
 Los cinco indicadores se identifican por su etiqueta. Comparten tamaño de
-cifra, alineación y posición de la variación. Usan Inter de 32 o 20 DIP y
+cifra, alineación y posición de la variación. Usan Geist de 32 o 20 DIP y
 minigráficas a la derecha cuando caben. A partir de 940 DIP forman una fila.
 Entre 600 y 939 DIP se reparten en tres y dos. En anchos menores se distribuyen
 en dos, dos y uno.

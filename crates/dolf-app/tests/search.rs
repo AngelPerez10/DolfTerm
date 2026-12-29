@@ -51,7 +51,7 @@ fn the_bar_finds_shows_and_gives_the_keys_back() {
     app.wait_fields(hwnd, "Enter", |f| f.num("current") == 2);
     ui_probe::post_key(hwnd, app.pid, VK_F3).unwrap();
     app.wait_fields(hwnd, "F3", |f| f.num("current") == 3);
-    let bar = SearchBarLayout::compute(app.chrome(hwnd, 1, true).terminal);
+    let bar = SearchBarLayout::compute(common::content(&app.chrome(hwnd, 1, true)));
     let previous = bar.rect_of(SearchHit::Previous);
     app.click_focused(hwnd, "the previous button", previous, |f| {
         f.num("current") == 2

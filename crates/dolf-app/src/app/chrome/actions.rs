@@ -82,6 +82,7 @@ impl Terminal {
         ChromeState {
             tabs,
             active: self.tabs.active_index(),
+            dragged_x: self.dragged_tab_x(),
             sidebar_open: self.chrome.sidebar_open,
             maximized: self.chrome.maximized,
             focused: self.focused,

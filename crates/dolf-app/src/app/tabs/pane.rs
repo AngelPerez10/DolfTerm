@@ -3,78 +3,23 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use dolf_render::CellMetrics;
 use dolf_session::{Session, SessionId};
 use dolf_term::{GridSize, KeyEvent, ShellReport};
-use dolf_ui::{
-    Composition, MIN_COLS, MIN_ROWS, PaneId, PaneTree, PointerAction, PointerController, Separator,
-    TerminalPane, grid_for,
-};
+use dolf_ui::{Composition, PaneId, PointerAction, PointerController, TerminalPane};
 use dolf_window::{KeyInput, RectPx, wheel_scroll_lines};
 
-use super::SEPARATOR_PX;
 use super::starter::folder_name;
-use super::tab::TerminalTab;
 use super::unread::Unread;
 use crate::app::agents::{AgentTrack, InputKind};
 use crate::app::input::Keyboard;
 use crate::app::project::PaneProject;
 use crate::app::views::{NewSessionState, VK_RETURN};
 
-/// The cell size in whole pixels, rounded up: what [`PaneTree`] checks its minimum with.
-pub(super) fn whole_cell(cell: CellMetrics) -> (u32, u32) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let px = (
-        cell.width_px.ceil().max(1.0) as u32,
-        cell.height_px.ceil().max(1.0) as u32,
-    );
-    px
-}
-
 /// Whether a relayout that took the composing pane's corner from `before` to `after` (both
 /// [`Tabs::composing_origin`]) must move the IME windows: the composition's cell may be the
 /// same while the pane moved (a separator drag, a neighbour closing, the sidebar toggling).
 pub(crate) fn ime_moved(before: Option<(i32, i32)>, after: Option<(i32, i32)>) -> bool {
     after.is_some() && after != before
-}
-
-/// The tree of `term` with the separator `sep` (from its layout in `area`) dragged so its line
-/// starts at `to_px` (E12): as far towards it as keeps every pane at [`MIN_COLS`] x
-/// [`MIN_ROWS`] cells of `cell` inside the padding `pad_px` (a pane already smaller is not made
-/// smaller). `None` when nothing moves: the separator is there already, its split is gone, or
-/// the minimum holds it.
-pub(crate) fn dragged_tree(
-    term: &TerminalTab,
-    sep: &Separator,
-    to_px: i32,
-    area: RectPx,
-    cell: CellMetrics,
-    pad_px: f32,
-) -> Option<PaneTree> {
-    let grids = |tree: &PaneTree| -> Vec<(PaneId, GridSize)> {
-        tree.layout(area, SEPARATOR_PX)
-            .panes
-            .iter()
-            .map(|&(id, r)| {
-                let grid = grid_for(rect_size(r), cell, pad_px).unwrap_or(GridSize::new(1, 1));
-                (id, grid)
-            })
-            .collect()
-    };
-    let before = grids(&term.tree);
-    let fits = |tree: &PaneTree| {
-        grids(tree).iter().all(|(id, g)| {
-            before.iter().find(|(b, _)| b == id).is_none_or(|(_, b)| {
-                g.cols >= b.cols.min(MIN_COLS) && g.rows >= b.rows.min(MIN_ROWS)
-            })
-        })
-    };
-    // The tree stops the line at the minimum of bare cells; the padding is checked by `fits`.
-    let mut tree = term.tree.clone();
-    tree.drag_within(sep, to_px, area, whole_cell(cell), fits);
-    // Compared by the layout: the same line at another ratio is no move.
-    let changed = tree.layout(area, SEPARATOR_PX) != term.tree.layout(area, SEPARATOR_PX);
-    changed.then_some(tree)
 }
 
 /// What the focused pane `pane` gets when another pane takes the focus: its translators forget
@@ -95,18 +40,14 @@ pub(crate) fn enter_state(pane: &mut Pane, now: Instant) {
     pane.agent.on_user_input(now, InputKind::Focus);
 }
 
-/// The size of `r` in pixels, at least 1 x 1 (a pane always has a grid).
-pub(crate) fn rect_size(r: RectPx) -> (u32, u32) {
-    let side = |v: i32| u32::try_from(v).unwrap_or(0).max(1);
-    (side(r.w), side(r.h))
-}
-
 /// One pane of a terminal tab: its grid, its input state and (once its starter thread
 /// delivered it) its session.
 #[derive(Debug)]
 pub(crate) struct Pane {
     pub(crate) id: PaneId,
-    /// Where the pane lies in the client area, in pixels, from the last layout.
+    /// Where its header and its content lie in the client area, in pixels, from the last layout
+    /// it was seen in.
+    pub(crate) header: RectPx,
     pub(crate) rect: RectPx,
     /// The title the shell set (sanitised by `dolf-term`); empty if none. Never logged (S17).
     pub(crate) title: String,
@@ -159,6 +100,7 @@ impl Pane {
     pub(super) fn new(id: PaneId, grid: GridSize) -> Pane {
         Pane {
             id,
+            header: RectPx::default(),
             rect: RectPx::default(),
             title: String::new(),
             changed_at: Instant::now(),

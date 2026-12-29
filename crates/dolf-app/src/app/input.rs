@@ -1,14 +1,18 @@
 //! The input wiring of the window app: keys and text (VT or win32-input-mode, chosen per event),
 //! shortcuts, the IME composition, the pointer (selection, mouse reports, wheel, the panes'
-//! separators), copy and paste, and the focus. All of it acts on the active tab: the keys on
+//! separators and headers), copy and paste, and the focus. All of it acts on the active tab: the keys on
 //! its focused pane, the pointer on the pane under it (E12).
 
 mod clipboard;
+mod drag;
+mod header;
 mod held;
 mod ime;
 mod keyboard;
+mod pane_drag;
 mod pointer;
 mod separator;
+mod tab_drag;
 mod text_gate;
 mod typing;
 
@@ -23,11 +27,13 @@ use super::agents::InputKind;
 use super::tabs::Tab;
 use super::{Terminal, merge, with_session};
 
+pub(super) use header::HeaderPointer;
 pub(super) use held::HeldKeys;
 pub(super) use keyboard::Keyboard;
 #[cfg(test)]
 pub(super) use keyboard::{Encoded, KeyboardEvent};
 pub(super) use separator::SeparatorDrag;
+pub(super) use tab_drag::TabDrag;
 pub(super) use text_gate::{KeyTarget, TextGate};
 
 /// The focus report (mode 1004) a pane gets when the focus moves between panes: a focus-in
@@ -96,8 +102,7 @@ impl Terminal {
             self.touch_projects();
         } else {
             // The window reports a cancel with buttons held; a drag never outlives the focus.
-            self.end_separator_drag(window);
-            self.cancel_field_press();
+            self.end_drags(window);
             self.end_field_composition();
             self.tooltip.cancel();
             // The keys held now are released elsewhere.

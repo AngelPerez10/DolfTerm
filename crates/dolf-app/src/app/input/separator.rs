@@ -1,12 +1,12 @@
 //! Dragging the separator between two panes.
 
-use dolf_ui::{PaneId, Separator, SplitDir, padding_px};
+use dolf_ui::{PaneId, Separator, SplitDir};
 use dolf_window::Control;
 use dolf_window::{MouseButton, RectPx, ResizeCursor, Window, WindowEvent};
 use tracing::debug;
 
 use crate::app::Terminal;
-use crate::app::tabs::{SEPARATOR_GRAB_DIP, SEPARATOR_PX, Tab, TabId, TerminalTab, dragged_tree};
+use crate::app::tabs::{SEPARATOR_GRAB_DIP, Tab, TabId, TerminalTab, dragged_tree};
 use crate::host::chrome_click_accepted;
 
 /// Where a press drags the separator `sep`: its line widened by half of `grab_px` on either
@@ -53,8 +53,7 @@ pub(in crate::app) struct SeparatorDrag {
 impl SeparatorDrag {
     /// The dragged separator in the layout of `term` in `area`, if its split still exists.
     fn find(&self, term: &TerminalTab, area: RectPx) -> Option<Separator> {
-        term.tree
-            .layout(area, SEPARATOR_PX)
+        term.layout(area)
             .separators
             .into_iter()
             .find(|s| s.between == self.between && s.dir == self.dir)
@@ -132,7 +131,7 @@ impl Terminal {
         let Some(cell) = self.metrics() else {
             return self.pending_frame();
         };
-        let (area, pad) = (self.chrome.terminal_rect(), padding_px(self.dpi));
+        let (area, dpi) = (self.chrome.terminal_rect(), self.dpi);
         let Some(term) = self
             .tabs
             .active_mut()
@@ -150,7 +149,7 @@ impl Terminal {
             SplitDir::Right => at.0,
             SplitDir::Down => at.1,
         };
-        let Some(tree) = dragged_tree(term, &sep, along - drag.offset, area, cell, pad) else {
+        let Some(tree) = dragged_tree(term, &sep, along - drag.offset, area, cell, dpi) else {
             return self.pending_frame();
         };
         term.tree = tree;
@@ -197,8 +196,7 @@ impl Terminal {
             .active()
             .and_then(Tab::terminal)
             .map_or_else(Vec::new, |term| {
-                term.tree
-                    .layout(self.chrome.terminal_rect(), SEPARATOR_PX)
+                term.layout(self.chrome.terminal_rect())
                     .separators
                     .iter()
                     .map(|s| (grab_zone(s, self.grab_px()), resize_cursor(s.dir)))

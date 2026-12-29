@@ -173,13 +173,13 @@ impl Terminal {
             | SessionEvent::Exited(id, _) => *id,
         };
         // The focused pane of the active tab: it gets the input, the clipboard and the window
-        // title. Every pane of the active tab is visible.
+        // title. Every pane of the active tab is visible, but behind a maximized one (E17).
         let active = self.session() == Some(id);
         let shared = &self.shared;
         let Some((tab_id, pane_id)) = self.tabs.by_session(id) else {
             return Control::Idle;
         };
-        let visible = self.tabs.active().is_some_and(|t| t.id == tab_id);
+        let visible = self.tabs.is_seen(tab_id, pane_id);
         let Some(pane) = self.tabs.pane_mut(tab_id, pane_id) else {
             return Control::Idle;
         };
@@ -196,8 +196,8 @@ impl Terminal {
                 self.redraw()
             }
             SessionEvent::Output(_) => {
-                // A background tab: acknowledge (or its session sends no more output events)
-                // without rendering, and render it when it is activated.
+                // Not seen: acknowledge (or its session sends no more output events) without
+                // rendering, and render it when it is.
                 let _ = with_session(shared, Some(id), |s| s.with_terminal(|_| ()));
                 pane.dirty = true;
                 Control::Idle

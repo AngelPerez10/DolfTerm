@@ -30,9 +30,21 @@ pub enum Command {
     SplitRight,
     /// Moves the focus to the neighbouring pane (`Alt+arrows`; only with more than one pane).
     FocusPane(FocusDir),
+    /// Maximizes the focused pane over the others of its tab, or restores it (`Alt+Shift+Enter`,
+    /// E17; only with more than one pane).
+    ToggleMaximize,
+}
+
+impl Command {
+    /// Whether it does something in a tab of `panes` panes. If not, its keys are the shell's.
+    #[must_use]
+    pub fn acts_with(self, panes: usize) -> bool {
+        panes > 1 || !matches!(self, Command::FocusPane(_) | Command::ToggleMaximize)
+    }
 }
 
 const VK_TAB: u16 = 0x09;
+const VK_RETURN: u16 = 0x0D;
 const VK_PRIOR: u16 = 0x21;
 const VK_NEXT: u16 = 0x22;
 const VK_END: u16 = 0x23;
@@ -55,16 +67,15 @@ const VK_OEM_MINUS: u16 = 0xBD;
 ///
 /// A tab chord ([`tab_chord`]) or pane chord ([`pane_chord`]) that is an auto-repeat gives
 /// `None` (S19: holding the keys never opens or closes tabs or panes); the caller still consumes
-/// it, so it never reaches the application. `Alt+arrows` focus a pane only when the tab has
-/// `pane_count > 1`; with one pane they are not a shortcut and reach the shell.
+/// it, so it never reaches the application. The chords that need another pane are not a shortcut in
+/// a tab of one and reach the shell ([`Command::acts_with`]).
 #[must_use]
 pub fn shortcut(k: &KeyInput, has_selection: bool, pane_count: usize) -> Option<Command> {
     if let Some(command) = tab_chord(k) {
         return (!k.repeat).then_some(command);
     }
     if let Some(command) = pane_chord(k) {
-        let wanted = pane_count > 1 || !matches!(command, Command::FocusPane(_));
-        return (wanted && !k.repeat).then_some(command);
+        return (command.acts_with(pane_count) && !k.repeat).then_some(command);
     }
     let m = k.mods;
     if m.alt_gr || m.alt {
@@ -103,10 +114,9 @@ pub fn tab_chord(k: &KeyInput) -> Option<Command> {
 }
 
 /// The pane command of a key-down, auto-repeat or not: `Alt` alone as modifier (never `Ctrl` or
-/// `AltGr`), with `Shift` for the splits and without it for the focus moves. A split chord is
-/// always consumed by the UI. This returns `FocusPane` whatever the pane count, so the caller
-/// must consume a focus chord only when the tab has more than one pane (with one, `Alt+arrows`
-/// reach the shell).
+/// `AltGr`), with `Shift` for the splits and the maximize and without it for the focus moves. This
+/// returns it whatever the pane count, so the caller must consume it only if
+/// [`Command::acts_with`] says so.
 #[must_use]
 pub fn pane_chord(k: &KeyInput) -> Option<Command> {
     let m = k.mods;
@@ -117,6 +127,7 @@ pub fn pane_chord(k: &KeyInput) -> Option<Command> {
         (true, VK_D) => Some(Command::SplitAuto),
         (true, VK_OEM_MINUS) => Some(Command::SplitDown),
         (true, VK_OEM_PLUS) => Some(Command::SplitRight),
+        (true, VK_RETURN) => Some(Command::ToggleMaximize),
         (false, VK_LEFT) => Some(Command::FocusPane(FocusDir::Left)),
         (false, VK_RIGHT) => Some(Command::FocusPane(FocusDir::Right)),
         (false, VK_UP) => Some(Command::FocusPane(FocusDir::Up)),
@@ -300,6 +311,11 @@ mod tests {
             // Shift changes an arrow into a plain key for the shell.
             assert_eq!(pane_chord(&alt_key(vk, true)), None);
         }
+        // Alt+Shift+Enter, as the arrows, needs another pane; Alt+Enter is the shell's.
+        let enter = alt_key(VK_RETURN, true);
+        assert_eq!(shortcut(&enter, true, 2), Some(Command::ToggleMaximize));
+        assert_eq!(shortcut(&enter, false, 1), None);
+        assert_eq!(pane_chord(&alt_key(VK_RETURN, false)), None);
         let mut gr = key(VK_D, false, true);
         gr.mods.alt_gr = true;
         assert_eq!(pane_chord(&gr), None);
@@ -327,6 +343,7 @@ mod tests {
             VK_D,
             VK_OEM_MINUS,
             VK_OEM_PLUS,
+            VK_RETURN,
         ] {
             for shift in [false, true] {
                 let mut gr = key(vk, false, shift);

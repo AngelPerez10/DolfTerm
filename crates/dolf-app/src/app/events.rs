@@ -279,9 +279,8 @@ impl Terminal {
             // press): forget the press, whose release the window drops, and release the buttons
             // the application saw pressed.
             WindowEvent::MouseCancel => {
-                // A separator drag ends where it is, and its cursor goes.
-                self.end_separator_drag(window);
-                self.cancel_field_press();
+                self.end_drags(window);
+                self.needs_frame |= self.header.cancel();
                 self.chrome.on_cancel();
                 // A view's pressed button is drawn: it goes back to normal on the next frame.
                 let view_pressed = self.tabs.active_mut().is_some_and(|tab| {
@@ -311,6 +310,7 @@ impl Terminal {
             WindowEvent::MouseLeave => {
                 self.tooltip_leave(false);
                 self.leave_bar();
+                self.needs_frame |= self.header.leave();
                 let changed = self.chrome.on_leave().redraw;
                 let view = self.view_pointer_left();
                 self.chrome_changed(changed || view)
