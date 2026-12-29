@@ -160,6 +160,7 @@ pub struct Terminal {
     size: GridSize,
     title: Option<String>,
     numbering: Numbering,
+    trim_startup_cache: bool,
 }
 
 impl fmt::Debug for Terminal {
@@ -195,6 +196,7 @@ impl Terminal {
             size,
             title: None,
             numbering: Numbering::new(history),
+            trim_startup_cache: history > 0,
         }
     }
 
@@ -211,6 +213,7 @@ impl Terminal {
         } = self;
         scanner.scan(bytes);
         guard.filter(bytes, &mut |chunk| numbering.feed(processor, term, chunk));
+        history::trim_startup_cache(term, &mut self.trim_startup_cache);
         history::keep_view_inside(term);
         if let Some(progress) = guard.take_progress() {
             ProgressReport::merge_into(&mut lock(&self.outbox).progress, progress);

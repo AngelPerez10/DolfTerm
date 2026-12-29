@@ -68,6 +68,20 @@ use alacritty_terminal::term::search::RegexSearch;
 
 type Engine = Term<EventProxy>;
 
+/// The initial `ConPTY` clear can push one row into history. Alacritty allocates
+/// 1,000 rows for it. Release just the spare rows, once, while the first prompt
+/// is still above the bottom. Keep the cache when output is already scrolling.
+pub(crate) fn trim_startup_cache(term: &mut Engine, pending: &mut bool) {
+    if !*pending || term.grid().history_size() == 0 {
+        return;
+    }
+    *pending = false;
+    let grid = term.grid_mut();
+    if grid.history_size() == 1 && grid.cursor.point.line < grid.bottommost_line() {
+        grid.truncate();
+    }
+}
+
 /// `Lines(n)` is clamped to the scrollable extent: the engine adds it to the offset unchecked.
 pub(crate) fn to_engine_scroll(term: &Engine, s: Scroll) -> EngineScroll {
     match s {

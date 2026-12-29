@@ -224,3 +224,45 @@ fn evicted_selection_never_panics() {
         "{text:?}"
     );
 }
+
+#[test]
+fn initial_clear_preserves_the_first_history_row_and_its_number() {
+    let mut t = Terminal::new(GridSize::new(32, 4), &TerminalConfig::default());
+    t.advance(b"first\x1b[2");
+    t.advance(b"J\x1b[Hprompt");
+    assert_eq!(t.scrollback_len(), 1);
+    assert_eq!(t.screen_text(), "prompt");
+    t.scroll(Scroll::Top);
+    assert_eq!(t.first_visible_line(), 0);
+    assert_eq!(t.screen_text(), "first\nprompt");
+    t.scroll(Scroll::Bottom);
+    t.advance(b"\r\nsecond\r\nthird\r\nfourth\r\nfifth");
+    assert_eq!(t.scrollback_len(), 2);
+    t.scroll(Scroll::Top);
+    assert_eq!(t.first_visible_line(), 0);
+    assert_eq!(t.screen_text(), "first\nprompt\nsecond\nthird");
+}
+
+#[test]
+fn startup_clear_allows_regrowth_across_the_row_cache_boundary() {
+    let mut t = Terminal::new(
+        GridSize::new(32, 4),
+        &TerminalConfig {
+            scrollback_lines: 1_004,
+            ..TerminalConfig::default()
+        },
+    );
+    t.advance(b"previous\x1b[2J\x1b[H");
+    for n in 0..1_010 {
+        t.advance(format!("row {n}\r\n").as_bytes());
+    }
+    assert_eq!(t.scrollback_len(), 1_004);
+    assert_eq!(t.screen_text(), "row 1007\nrow 1008\nrow 1009");
+    t.scroll(Scroll::Top);
+    assert_eq!(t.first_visible_line(), 4);
+    assert_eq!(t.screen_text(), "row 3\nrow 4\nrow 5\nrow 6");
+    t.scroll(Scroll::Bottom);
+    t.advance(b"\x1b[3J");
+    assert_eq!(t.scrollback_len(), 0);
+    assert_eq!(t.screen_text(), "row 1007\nrow 1008\nrow 1009");
+}
