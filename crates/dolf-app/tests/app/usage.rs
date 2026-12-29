@@ -341,3 +341,53 @@ fn footer_hover_shows_the_agent_chart_without_switching_tabs() {
     ui_probe::post_close(hwnd, app.pid).unwrap();
     assert!(app.wait_exit().is_some());
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn status_line_receives_json_without_opening_a_window_or_logging_the_payload() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let host = tempfile::tempdir().unwrap();
+    let mut helper = Command::new(common::exe())
+        .args(["--claude-status-line", "--test-host-dir"])
+        .arg(host.path())
+        .env("TERM_PROGRAM", "DolfTerm")
+        .env("DOLFTERM_SESSION", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let now = i64::try_from(now).unwrap();
+    let data = serde_json::json!({
+        "workspace":{"current_dir":"do not record this"},
+        "rate_limits":{"five_hour":{"used_percentage":33.4,"resets_at":now+1800}}
+    });
+    helper
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(data.to_string().as_bytes())
+        .unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while helper.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= end {
+            let _ = helper.kill();
+            let _ = helper.wait();
+            panic!("status helper did not finish");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let result = helper.wait_with_output().unwrap();
+    assert!(result.status.success());
+    assert_eq!(result.stdout, [] as [u8; 0]);
+    assert_eq!(result.stderr, [] as [u8; 0]);
+    let limits = dolf_usage::claude_status::limits(host.path(), now);
+    assert_eq!(limits.len(), 1);
+    assert_eq!(limits[0].used_permille, 334);
+    assert_eq!(std::fs::read_dir(host.path()).unwrap().count(), 1);
+}

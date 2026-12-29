@@ -40,6 +40,8 @@ pub(crate) struct Logs {
     roots: Roots,
     /// `usage.json`; `None` without a data folder.
     cache: Option<PathBuf>,
+    /// Only a normal window can start a status line. Never a test or a measurement.
+    claude_status: bool,
 }
 
 /// The logs to read: the user's, or those under `home` in the test directory (a test never reads
@@ -62,11 +64,13 @@ pub(crate) fn logs(config: &Config, options: &Options) -> Option<Logs> {
         return Some(Logs {
             roots: Roots::new(&dir.join("home"), None, None),
             cache: Some(dir.join("usage.json")),
+            claude_status: false,
         });
     }
     Some(Logs {
         roots: Roots::from_env(&paths::home_dir()?),
         cache: paths::data_dir().map(|dir| dir.join("usage.json")),
+        claude_status: true,
     })
 }
 
@@ -125,6 +129,12 @@ impl Reader {
             && self
                 .last_read
                 .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(15))
+    }
+
+    pub(super) fn supply_status(&self) -> bool {
+        self.logs
+            .as_ref()
+            .is_some_and(|logs| logs.claude_status && logs.cache.is_some())
     }
 
     /// Where the data of a view just opened stands.
@@ -199,7 +209,7 @@ fn read(logs: &Logs, stop: &AtomicBool) -> Reading {
         .and_then(|d| i64::try_from(d.as_millis()).ok())
         .unwrap_or(0);
     let mut clock = LocalClock::system(now_ms);
-    let Some(usage) = scan(&logs.roots, logs.cache.as_deref(), &mut clock, stop) else {
+    let Some(mut usage) = scan(&logs.roots, logs.cache.as_deref(), &mut clock, stop) else {
         return failed();
     };
     info!(
@@ -211,6 +221,10 @@ fn read(logs: &Logs, stop: &AtomicBool) -> Reading {
         ms = started.elapsed().as_millis(),
         "agent logs read"
     );
+    if let Some(dir) = logs.cache.as_deref().and_then(std::path::Path::parent) {
+        let limits = dolf_usage::claude_status::limits(dir, now_ms / 1000);
+        usage.limits.extend(limits);
+    }
     let data = view_data(&usage, &mut clock);
     let stamp = time(clock.local(now_ms));
     let meters = data::meters(&usage, &data, &stamp);

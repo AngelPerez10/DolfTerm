@@ -183,6 +183,19 @@ y se omite la gráfica. Al retirarse el puntero, pulsar una tecla o perder el fo
 cierra el panel. Comparte el lector de Agent usage, sin sondeo periódico ni animación.
 La muestra de depuración se identifica como **Sample data**.
 
+Codex aporta las cuotas que haya publicado en su registro local. Al iniciar Claude
+Code desde New session, DolfTerm puede recibir `rate_limits.five_hour` y
+`rate_limits.seven_day` por la entrada de la línea de estado. Pasa `--settings`
+solo a esa sesión, sin editar la configuración de Claude. La integración automática
+se omite si hay una línea personalizada, ajustes de proyecto, un perfil alternativo,
+una ruta del ejecutable que no se puede usar literalmente en ambas shells o si se
+desactiva `agent_usage`. Tampoco se inyecta en órdenes escritas a mano en la shell.
+
+Claude puede omitir las ventanas hasta obtener una respuesta o si no están
+disponibles en el plan. Se guardan únicamente cifras validadas y tiempos en
+`%LOCALAPPDATA%\DolfTerm\claude-quota.json`. Los tokens de los registros locales
+no se usan para inferir porcentajes. La lectura no requiere red ni credenciales.
+
 La propuesta de consumo por panel reserva 34 DIP bajo la última fila del terminal.
 El diseño identifica al agente y muestra su ventana de cuota, el porcentaje usado y
 el reinicio. En ausencia de cuota puede mostrar los tokens de entrada y salida del

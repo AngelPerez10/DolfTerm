@@ -96,7 +96,10 @@ impl Terminal {
             self.session_config.clone(),
             new,
             grid,
-            Start { cwd, agent: None },
+            Start {
+                cwd,
+                ..Start::default()
+            },
         );
         if let Err(err) = started {
             warn!(error = %err, "pane not opened");

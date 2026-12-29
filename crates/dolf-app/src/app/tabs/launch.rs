@@ -132,7 +132,11 @@ impl Terminal {
             self.session_config.clone(),
             pane,
             grid,
-            Start { cwd, agent },
+            Start {
+                cwd,
+                agent,
+                supply_status: self.usage.supply_status(),
+            },
         );
         if let Err(err) = started {
             warn!(error = %err, "terminal not opened");
