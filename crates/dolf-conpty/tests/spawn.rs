@@ -247,7 +247,7 @@ fn cwd_and_env_are_applied() {
     let dir = tempfile::tempdir().unwrap();
     let mut r = req(cmd(), &["/c", "cd & echo %DOLF_TEST_VAR%"], 250, 30);
     r.cwd = Some(dir.path().to_path_buf());
-    r.env = vec![("DOLF_TEST_VAR".into(), "env-ok".into())];
+    r.env = vec![("DOLF_TEST_VAR".into(), Some("env-ok".into()))];
     let out = run_to_exit(&r);
     assert!(out.contains("env-ok"), "{out:?}");
     assert!(
@@ -327,7 +327,7 @@ fn invalid_cwd_is_rejected() {
 #[test]
 fn invalid_env_is_rejected() {
     let mut r = req(cmd(), &["/c", "exit 0"], 80, 24);
-    r.env = vec![("A=B".into(), "x".into())];
+    r.env = vec![("A=B".into(), Some("x".into()))];
     assert!(matches!(Pty::spawn(&r), Err(PtyError::InvalidEnv)));
 }
 

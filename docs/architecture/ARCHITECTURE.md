@@ -903,7 +903,13 @@ terminales que quedan detrás no cambian de tamaño (`Chrome::terminal_rect` y `
     redirigido (scripts, `cargo test`), el hijo no debe heredarlos y saltarse ConPTY.
   - Bloque de entorno explícito: entorno del padre + `TERM_PROGRAM=DolfTerm`,
     `TERM_PROGRAM_VERSION=<versión>`, `COLORTERM=truecolor`, `DOLFTERM_SESSION=<id>`.
-    Es la única modificación, está documentada y es estándar entre terminales.
+    Es estándar entre terminales. Además, si el padre dice `TERM=dumb`, `TERM`, `NO_COLOR`, `PAGER`,
+    `GIT_PAGER` y `GH_PAGER` pasan a ser los guardados en Windows, o ninguno
+    (`dolf-session::environment`, D112).
+  - Límite conocido: si el padre está aislado, lo está todo lo que se abra aquí. Codex abrió DolfTerm en
+    un AppContainer de integridad baja (visto en el token del proceso). Ahí Git Bash no arranca
+    (`NtCreateDirectoryObject … 0xC0000022`, igual sin DolfTerm), así que fallan los *hooks* de Claude
+    Code que lo usan. No se sale del aislamiento: hay que abrir DolfTerm desde Windows.
 - `PSEUDOCONSOLE_INHERIT_CURSOR` no se usa (exige responder DSR en el arranque; se evalúa en Fase 3).
 - `ResizePseudoConsole` y `Terminal::resize` se aplican juntos bajo el mutex de la sesión. El tamaño
   pedido no va en la cola de entrada, que puede estar llena: se guarda aparte, sólo el último, y el
@@ -1666,3 +1672,4 @@ de datos SQLite que preveía este apartado se descarta mientras la vista lea tod
 | D109 | 2026-12-28 | El proyecto se relee por avisos (prompt, fin de turno de un agente, foco de la ventana), sin vigilar el disco ni preguntar cada cierto tiempo | `ReadDirectoryChangesW` sobre el repositorio despertaría con cada archivo de una compilación y dejaría la carpeta abierta: no se podría borrar ni renombrar. Un temporizador rompe el reposo a cero. Quien cambia los archivos es casi siempre una orden de la shell o un agente, y de los dos se sabe cuándo terminan |
 | D110 | 2026-12-28 | Cada tecla que sigue abajo se recuerda con el panel donde bajó, no sólo si fue en una vista o un campo; una que nadie vio bajar es del primer panel donde se repite | Al terminar una shell, el foco pasa al panel de al lado con la tecla todavía abajo, y su repetición era una orden que nadie dio. Una tecla abajo desde antes de que la ventana tuviera el foco no viene de ningún otro panel |
 | D111 | 2026-12-28 | Los objetos de un pack los arma código propio; de `gix-pack` quedan el índice, las cabeceras y el mapeo | `decode_entry` no se puede cortar y sigue cada flujo comprimido hasta donde acabe. En un pack hecho para eso, los de una cadena comparten una cola que no da ningún byte y se recorre una vez por cada uno: 9,0 s con 52 MB, que son 80 KB en un zip; ahora, 44 ms. Son unas 170 líneas, cotejadas con el SHA-1 de 46 337 objetos de tres repositorios reales |
+| D112 | 2026-12-28 | Si quien abre DolfTerm dice `TERM=dumb`, las variables que dicen cómo escribir sin terminal (`TERM`, `NO_COLOR`, `PAGER`, `GIT_PAGER` y `GH_PAGER`) pasan a ser las que el usuario tiene guardadas en Windows | Un agente dice a lo que lanza que no hay terminal (Codex: `NO_COLOR=1`, `TERM=dumb`, `PAGER=cat`). Si lo que lanza es DolfTerm, aquí sí la hay: Claude Code salía sin colores y `git log`, sin páginas. No se rehace todo el entorno porque se perdería lo que se necesita heredar (carpeta temporal, *proxy*); `LANG`, `LC_*` y `CODEX_CI` se quedan, porque no hablan de la terminal. Nunca se fuerza el color: un `NO_COLOR` sin `TERM=dumb`, o con un `TERM=dumb` guardado por el usuario, se respeta. Lo que cuesta: un `NO_COLOR` puesto a mano en una consola que ya decía `TERM=dumb` se pierde, y lo guardado no se ve si el agente usa otra cuenta de Windows |

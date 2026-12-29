@@ -1,6 +1,5 @@
 //! `Session`: a `Pty` joined with a `Terminal` (ARCHITECTURE.md §5.2, §5.3).
 
-use std::ffi::OsString;
 use std::fmt;
 use std::io;
 use std::sync::atomic::Ordering;
@@ -10,8 +9,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dolf_conpty::{Pty, PtyError, PtySize, SpawnRequest};
+use dolf_platform::RealSystem;
 use dolf_term::{GridSize, KeyEvent, ProgressReport, ShellReport, Terminal, encode_key};
 
+use crate::environment;
 use crate::event::{ExitStatus, SessionEvent, SessionId, SessionState};
 use crate::program::{Program, SessionSpec};
 
@@ -95,18 +96,6 @@ impl fmt::Debug for Session {
     }
 }
 
-fn session_env(id: SessionId) -> Vec<(OsString, OsString)> {
-    [
-        ("TERM_PROGRAM", "DolfTerm".to_owned()),
-        ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION").to_owned()),
-        ("COLORTERM", "truecolor".to_owned()),
-        ("DOLFTERM_SESSION", id.0.to_string()),
-    ]
-    .into_iter()
-    .map(|(name, value)| (OsString::from(name), OsString::from(value)))
-    .collect()
-}
-
 fn thread_error(err: &io::Error) -> SessionError {
     SessionError::Spawn(PtyError::Win32 {
         call: "CreateThread",
@@ -151,11 +140,16 @@ impl Session {
         events: Sender<SessionEvent>,
     ) -> Result<Session, SessionError> {
         let size = pty_size(spec.size)?;
+        let env = environment::changes(id, &RealSystem);
         let request = |program: Program| SpawnRequest {
             program: program.path,
             args: program.args,
             cwd: spec.cwd.clone(),
-            env: [session_env(id), program.env].concat(),
+            env: env
+                .iter()
+                .cloned()
+                .chain(program.env.into_iter().map(|(name, v)| (name, Some(v))))
+                .collect(),
             size,
         };
         let next = spec.then.map(request);
