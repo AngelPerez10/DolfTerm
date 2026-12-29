@@ -644,7 +644,8 @@ Diseño: [`2026-12-28-consumo-real-de-agentes-design.md`](../superpowers/specs/2
   su gasto, así que cada lectura del límite semanal se añade a `plan-pace.json`, una por media hora
   como mucho y sólo de la ventana abierta. La tarjeta de cada agente dibuja esas lecturas desde el
   0 % con el que empieza la semana y prolonga la media hasta el reinicio: «At this pace, 53% used by
-  the reset», o cuánto antes se acaba. Con menos de 6 horas de semana no se prevé nada. La cifra
+  the reset», o cuánto antes se acaba. Con menos de 6 horas de semana, o si la última lectura
+  tiene más de 12, no se prevé nada; más de un día sin lecturas se dibuja a trazos. La cifra
   grande, las barras, los anillos y la franja dicen lo que **queda**; lo usado va con su palabra.
 - **Versiones**: hace falta Claude Code 2.1.273 o posterior; con una anterior no se pregunta, porque
   podría tomar la orden por una tarea. Si alguna vez lo hace, no se le vuelve a preguntar.

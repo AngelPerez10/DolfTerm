@@ -19,7 +19,7 @@ fn pace(gone: i64, used: u32) -> Pace {
 
 #[test]
 fn the_same_pace_says_how_the_week_ends() {
-    let outlook = |gone, used| pace(gone, used).outlook();
+    let outlook = |gone, used| pace(gone, used).outlook(START + gone);
     assert_eq!(outlook(TOO_EARLY - 1, 10), Outlook::TooEarly);
     assert_eq!(outlook(TOO_EARLY, 10), Outlook::Lasts(280));
     assert_eq!(outlook(WEEK / 2, 0), Outlook::Lasts(0));
@@ -33,7 +33,7 @@ fn the_same_pace_says_how_the_week_ends() {
     assert_eq!(outlook(WEEK + 1, 100), Outlook::TooEarly);
     let mut none = pace(DAY, 0);
     none.points.clear();
-    assert_eq!(none.outlook(), Outlook::TooEarly);
+    assert_eq!(none.outlook(START), Outlook::TooEarly);
 }
 
 #[test]
@@ -120,4 +120,39 @@ fn everything_stays_in_its_place_whatever_it_is_given() {
             assert!(x <= 302.0 && y <= 50.0 + HEIGHT, "{op:?}");
         }
     }
+}
+
+/// What was spent since an old reading is not known: nothing is foretold from it.
+#[test]
+fn an_old_reading_foretells_nothing() {
+    let read = pace(2 * DAY, 500);
+    let at = START + 2 * DAY;
+    assert_eq!(read.outlook(at + TOO_OLD), Outlook::RunsOut(3 * DAY));
+    assert_eq!(read.outlook(at + 4 * DAY), Outlook::TooOld(4 * DAY));
+    assert_eq!(say(Outlook::TooOld(4 * DAY)), "Last read 4 days ago");
+}
+
+/// The plan may start again before its time: the pace is the one since then.
+#[test]
+fn the_pace_is_measured_from_the_last_time_it_began() {
+    let mut again = pace(DAY, 400);
+    again.points.extend([
+        (START + 3 * DAY, 800),
+        (START + 4 * DAY, 0),
+        (START + 5 * DAY, 100),
+    ]);
+    assert_eq!(again.outlook(START + 5 * DAY), Outlook::Lasts(300));
+    again.points.pop();
+    assert_eq!(again.outlook(START + 4 * DAY), Outlook::TooEarly);
+}
+
+#[test]
+fn days_without_a_reading_are_drawn_as_unknown() {
+    let solid = |p: &Pace| {
+        let ops = drawn(p, START + 3 * DAY).ops;
+        let is = |op: &&Op| matches!(op, Op::Line { width, .. } if *width > 1.0);
+        ops.iter().filter(is).count()
+    };
+    assert_eq!(solid(&pace(DAY, 100)), 1);
+    assert_eq!(solid(&pace(3 * DAY, 100)), 0);
 }

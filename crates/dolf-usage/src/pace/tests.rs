@@ -37,7 +37,7 @@ fn the_readings_of_a_window_are_kept_apart_for_each_agent() {
     let at = NOW + 2 * DAY;
     let paces = record(dir.path(), &[weekly(Agent::Codex, 60, at, ends)], at);
     assert_eq!(paces.len(), 1);
-    assert_eq!(read(dir.path())[0].points.len(), 2);
+    assert_eq!(read(dir.path()).unwrap()[0].points.len(), 2);
 }
 
 #[test]
@@ -148,4 +148,45 @@ fn a_file_that_is_not_ours_is_left_out() {
         let text: String = text.chars().take(80).collect();
         assert_eq!(paces[0].points, [(NOW, 100)], "{text}");
     }
+}
+
+#[test]
+fn readings_of_a_clock_that_was_ahead_do_not_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let ends = NOW + 5 * DAY;
+    let ahead = NOW + 2 * DAY;
+    let _ = record(dir.path(), &[weekly(Agent::Claude, 300, NOW, ends)], NOW);
+    let _ = record(
+        dir.path(),
+        &[weekly(Agent::Claude, 310, ahead, ends)],
+        ahead,
+    );
+    let at = NOW + 3600;
+    let paces = record(dir.path(), &[weekly(Agent::Claude, 320, at, ends)], at);
+    assert_eq!(paces[0].points, [(NOW, 300), (at, 320)]);
+}
+
+/// Another program has it open: a copy, an antivirus.
+#[test]
+fn a_file_that_cannot_be_read_now_is_not_written_over() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_DELETE: u32 = 4;
+    let dir = tempfile::tempdir().unwrap();
+    let ends = NOW + 5 * DAY;
+    for n in 0..3 {
+        let at = NOW + n * 3600;
+        let _ = record(dir.path(), &[weekly(Agent::Claude, 100, at, ends)], at);
+    }
+    let path = dir.path().join(FILE);
+    let before = fs::read(&path).unwrap();
+    let mut held = fs::OpenOptions::new();
+    let held = held.read(true).share_mode(FILE_SHARE_DELETE).open(&path);
+    let held = held.unwrap();
+    let at = NOW + 9 * 3600;
+    let limit = weekly(Agent::Claude, 200, at, ends);
+    let paces = record(dir.path(), std::slice::from_ref(&limit), at);
+    assert_eq!(paces[0].points, [(at, 200)]);
+    drop(held);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(record(dir.path(), &[limit], at)[0].points.len(), 4);
 }

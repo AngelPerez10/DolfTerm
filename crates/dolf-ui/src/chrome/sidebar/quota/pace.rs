@@ -12,6 +12,12 @@ const CHART: f32 = 78.0;
 const DAY: i64 = 24 * 3600;
 /// With less than this of the week gone, a task more or less changes everything.
 const TOO_EARLY: i64 = 6 * 3600;
+/// A forecast from an older reading would leave out what was spent, or not, since then.
+const TOO_OLD: i64 = 12 * 3600;
+/// Longer than this without a reading is drawn as what it is: unknown.
+const GAP: i64 = DAY;
+/// Spending that goes down this much, in thousandths, began again before its time.
+const FALL: u32 = 50;
 /// Narrowest part of a day that has its letter.
 const LETTER_W: f32 = 14.0;
 
@@ -31,6 +37,8 @@ pub struct Pace {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outlook {
     TooEarly,
+    /// The last reading is this many seconds old.
+    TooOld(i64),
     /// What will be spent by the reset, in thousandths.
     Lasts(u32),
     /// It runs out this many seconds before the reset.
@@ -47,23 +55,34 @@ impl Pace {
         fraction(u32::try_from(gone * 1000 / whole).unwrap_or(1000))
     }
 
-    pub(super) fn outlook(&self) -> Outlook {
+    /// Since when it is spending: the beginning of the window, or the last time it began again.
+    fn base(&self) -> (i64, u32) {
+        let falls = self.points.windows(2).rev();
+        let mut falls = falls.filter(|w| w[0].1 >= w[1].1.saturating_add(FALL));
+        falls.next().map_or((self.starts_at, 0), |w| w[1])
+    }
+
+    pub(super) fn outlook(&self, now: i64) -> Outlook {
         let Some(&(at, used)) = self.points.last() else {
             return Outlook::TooEarly;
         };
         if used >= 1000 {
             return Outlook::Spent;
         }
-        let (gone, whole) = (at - self.starts_at, self.resets_at - self.starts_at);
-        if gone < TOO_EARLY || gone > whole {
+        let (since, before) = self.base();
+        let (gone, rest) = (at - since, self.resets_at - at);
+        if gone < TOO_EARLY || rest < 0 {
             return Outlook::TooEarly;
         }
-        let used = i64::from(used);
-        let end = used * whole / gone;
+        if now - at > TOO_OLD {
+            return Outlook::TooOld(now - at);
+        }
+        let (used, spent) = (i64::from(used), i64::from(used.saturating_sub(before)));
+        let end = used + spent * rest / gone;
         if end < 1000 {
             Outlook::Lasts(u32::try_from(end).unwrap_or_default())
         } else {
-            Outlook::RunsOut((whole - gone * 1000 / used).max(0))
+            Outlook::RunsOut((rest - gone * (1000 - used) / spent.max(1)).max(0))
         }
     }
 }
@@ -81,6 +100,7 @@ fn span(secs: i64) -> String {
 fn say(outlook: Outlook) -> String {
     match outlook {
         Outlook::TooEarly => "Too early to tell the pace".to_owned(),
+        Outlook::TooOld(ago) => format!("Last read {} ago", span(ago)),
         Outlook::Lasts(used) => {
             // Whole: a forecast has no tenths.
             format!("At this pace, {}% used by the reset", (used + 5) / 10)
@@ -149,23 +169,27 @@ pub(super) fn draw(c: &mut dyn Canvas, r: RectF, pace: &Pace, color: Color, now:
     dashes(c, top, (3.0, 3.0), BAR_BORDER);
     rule(c, rect(chart.x, bottom, chart.w, 1.0));
 
-    let outlook = pace.outlook();
+    let outlook = pace.outlook(now);
     let last = pace.points.last().copied().unwrap_or((pace.starts_at, 0));
     let end = match outlook {
         Outlook::Lasts(used) => Some((pace.resets_at, used)),
         Outlook::RunsOut(before) => Some((pace.resets_at - before, 1000)),
-        Outlook::TooEarly | Outlook::Spent => None,
+        Outlook::TooEarly | Outlook::TooOld(_) | Outlook::Spent => None,
     };
     if let Some(end) = end {
         dashes(c, (at(last), at(end)), (1.5, 3.0), MINI_BAR);
     }
     // Every window begins with nothing spent.
-    let mut from = at((pace.starts_at, 0));
+    let mut before = (pace.starts_at, 0);
     for &point in &pace.points {
-        let to = at(point);
-        c.line(from, to, 1.5, color);
-        from = to;
+        if point.0 - before.0 > GAP {
+            dashes(c, (at(before), at(point)), (3.0, 3.0), color);
+        } else {
+            c.line(at(before), at(point), 1.5, color);
+        }
+        before = point;
     }
+    let from = at(before);
     let dot = |radius: f32| {
         // Whole inside the chart, also at its ends.
         let x = from.0.clamp(chart.x + 3.0, chart.x + chart.w - 3.0);

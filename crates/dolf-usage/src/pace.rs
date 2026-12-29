@@ -22,6 +22,8 @@ const BETWEEN: i64 = 30 * 60;
 const MAX_POINTS: usize = 400;
 /// The same window may be said to end some seconds sooner or later.
 const SAME_WINDOW: i64 = 3600;
+/// How far ahead of the clock a reading may be.
+const SLACK: i64 = 300;
 const MAX_PERMILLE: u32 = 10_000;
 
 /// The readings of a weekly limit since its window began, in Unix seconds.
@@ -56,8 +58,10 @@ impl Kept {
     }
 
     /// Adds what `limit` says.
-    fn add(&mut self, limit: &PlanLimit) {
+    fn add(&mut self, limit: &PlanLimit, now: i64) {
         let at = limit.seen_ms / 1000;
+        // Read while the clock was ahead.
+        self.points.retain(|p| p.0 <= now.saturating_add(SLACK));
         if (self.resets_at - limit.resets_at).abs() > SAME_WINDOW {
             self.points.clear();
         }
@@ -76,18 +80,25 @@ impl Kept {
     }
 }
 
-fn read(dir: &Path) -> Vec<Kept> {
+/// What is kept: nothing if there is no file, or if it is not one of this module.
+///
+/// # Errors
+/// If it is there and cannot be read now: then it must not be written over.
+fn read(dir: &Path) -> io::Result<Vec<Kept>> {
     let path = dir.join(FILE);
-    let ours = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && is_here(&m));
-    if !ours {
-        return Vec::new();
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.is_file() && is_here(&meta) => {}
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => return Ok(Vec::new()),
     }
-    let text = read_bounded(&path, MAX_BYTES).ok().flatten();
+    let text = match read_bounded(&path, MAX_BYTES) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::InvalidData => None,
+        Err(err) => return Err(err),
+    };
     let kept = text.and_then(|t| serde_json::from_str::<Vec<Kept>>(&t).ok());
-    kept.unwrap_or_default()
-        .into_iter()
-        .filter(Kept::is_sound)
-        .collect()
+    let kept = kept.unwrap_or_default().into_iter();
+    Ok(kept.filter(Kept::is_sound).collect())
 }
 
 /// Whether `limit` is the weekly one of a whole plan, in a window that is open at `now`.
@@ -99,7 +110,7 @@ fn is_weekly(limit: &PlanLimit, now: i64) -> bool {
         && limit.used_permille <= MAX_PERMILLE
         && limit.resets_at > now
         && limit.resets_at.saturating_sub(WEEK_SECS) <= seen
-        && seen <= now.saturating_add(300)
+        && seen <= now.saturating_add(SLACK)
 }
 
 /// Adds `limits`, read at `now`, to the readings kept in `dir`, and returns those of the windows
@@ -109,7 +120,13 @@ pub fn record(dir: &Path, limits: &[PlanLimit], now: i64) -> Vec<Pace> {
     if !is_local(dir) {
         return Vec::new();
     }
-    let before = read(dir);
+    let (before, readable) = match read(dir) {
+        Ok(kept) => (kept, true),
+        Err(err) => {
+            warn!(code = err.raw_os_error(), "plan pace not read");
+            (Vec::new(), false)
+        }
+    };
     let mut kept = Vec::new();
     let mut paces = Vec::new();
     for agent in Agent::ALL {
@@ -126,7 +143,7 @@ pub fn record(dir: &Path, limits: &[PlanLimit], now: i64) -> Vec<Pace> {
             resets_at: limit.resets_at,
             points: Vec::new(),
         });
-        all.add(limit);
+        all.add(limit, now);
         paces.push(Pace {
             agent,
             starts_at: all.resets_at.saturating_sub(WEEK_SECS),
@@ -135,7 +152,8 @@ pub fn record(dir: &Path, limits: &[PlanLimit], now: i64) -> Vec<Pace> {
         });
         kept.push(all);
     }
-    if kept != before
+    if readable
+        && kept != before
         && let Err(err) = save(dir, &kept)
     {
         warn!(code = err.raw_os_error(), "plan pace not saved");

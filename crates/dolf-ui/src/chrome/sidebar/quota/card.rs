@@ -117,6 +117,11 @@ fn main(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit) {
 fn other(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit) {
     rule(c, r);
     let amount = format!("{} available", percentage(left(limit.used_permille)));
+    // Always in less than 5 hours: the day, past midnight, is not needed and does not fit.
+    let reset = match limit.resets.rsplit(' ').next() {
+        Some(time) if !time.is_empty() => format!("Resets {time}"),
+        _ => limit.when(),
+    };
     let name_w = c.measure("5 hours", TextStyle::BodySemi);
     let line = rect(r.x, r.y + 10.0, r.w, 18.0);
     c.text(
@@ -129,7 +134,7 @@ fn other(c: &mut dyn Canvas, r: RectF, limit: &UsageLimit) {
     sides(
         c,
         rect(r.x + name_w + 10.0, line.y, r.w - name_w - 10.0, 18.0),
-        (&limit.when(), TextStyle::Small, TEXT_SECONDARY),
+        (&reset, TextStyle::Small, TEXT_SECONDARY),
         (&amount, TextStyle::Small, LABEL),
     );
     bar(c, rect(r.x, r.y + 34.0, r.w, 3.0), limit);
