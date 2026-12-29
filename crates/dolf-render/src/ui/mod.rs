@@ -2,7 +2,7 @@
 //! sidebar), drawn with Direct2D over what the grid renderer left in the target.
 //!
 //! Every coordinate and size is in DIPs (device-independent pixels, 1/96 inch); the renderer
-//! scales them by `dpi / 96`. Text uses Inter (embedded, see `fonts`) or, for the caption
+//! scales them by `dpi / 96`. Text uses Geist (embedded, see `fonts`) or, for the caption
 //! glyphs, Segoe Fluent Icons.
 
 mod canvas;
@@ -59,26 +59,27 @@ impl Color {
     }
 }
 
-/// The text styles of the prototype, in DIP size / weight.
+/// The text styles, in DIP size / weight. What stands out does it by its colour first and one step
+/// of weight, never with a bold one (E19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextStyle {
-    /// Inter 15 / 600.
+    /// Geist 15 / 500.
     Title,
-    /// Inter 13 / 400.
+    /// Geist 13 / 400.
     Body,
-    /// Inter 13 / 600.
+    /// Geist 13 / 500.
     BodySemi,
-    /// Inter 14 / 600.
+    /// Geist 14 / 500.
     BodyMed,
-    /// Inter 12 / 400.
+    /// Geist 12 / 400.
     Small,
-    /// Inter 11.5 / 500, with 0.6 DIP of extra spacing after each character.
+    /// Geist 12 / 500.
     Label,
-    /// Inter 11 / 400.
+    /// Geist 11 / 400.
     Tiny,
-    /// Inter 32 / 500, with -0.32 DIP of spacing after each character: the Agent usage KPIs.
+    /// Geist 32 / 500, with -0.32 DIP of spacing after each character: the Agent usage KPIs.
     Kpi,
-    /// Inter 20 / 500, with -0.2 DIP of spacing after each character: the KPIs of a narrow view.
+    /// Geist 20 / 500, with -0.2 DIP of spacing after each character: the KPIs of a narrow view.
     KpiSmall,
     /// Segoe Fluent Icons (fallback Segoe MDL2 Assets) 10: caption button glyphs.
     Glyph,
@@ -113,8 +114,7 @@ impl TextStyle {
             TextStyle::Title => 15.0,
             TextStyle::Body | TextStyle::BodySemi => 13.0,
             TextStyle::BodyMed => 14.0,
-            TextStyle::Small => 12.0,
-            TextStyle::Label => 11.5,
+            TextStyle::Small | TextStyle::Label => 12.0,
             TextStyle::Tiny => 11.0,
             TextStyle::Kpi => 32.0,
             TextStyle::KpiSmall => 20.0,
@@ -126,8 +126,12 @@ impl TextStyle {
     /// OpenType weight (100-900).
     pub(crate) fn weight(self) -> i32 {
         match self {
-            TextStyle::Title | TextStyle::BodySemi | TextStyle::BodyMed => 600,
-            TextStyle::Label | TextStyle::Kpi | TextStyle::KpiSmall => 500,
+            TextStyle::Title
+            | TextStyle::BodySemi
+            | TextStyle::BodyMed
+            | TextStyle::Label
+            | TextStyle::Kpi
+            | TextStyle::KpiSmall => 500,
             TextStyle::Body
             | TextStyle::Small
             | TextStyle::Tiny
@@ -139,14 +143,13 @@ impl TextStyle {
     /// Extra spacing after each character, in DIPs (negative: tighter).
     pub(crate) fn tracking(self) -> f32 {
         match self {
-            TextStyle::Label => 0.6,
             TextStyle::Kpi => -0.32,
             TextStyle::KpiSmall => -0.2,
             _ => 0.0,
         }
     }
 
-    /// Whether the style uses the icon font instead of Inter.
+    /// Whether the style uses the icon font instead of Geist.
     pub(crate) fn is_glyph(self) -> bool {
         matches!(self, TextStyle::Glyph | TextStyle::GlyphLarge)
     }
@@ -245,19 +248,23 @@ mod tests {
     use super::{Color, TextStyle};
 
     #[test]
-    fn styles_follow_the_prototype() {
+    fn styles_have_the_sizes_and_weights_of_the_spec() {
         for (i, style) in TextStyle::ALL.iter().enumerate() {
             assert_eq!(style.index(), i);
         }
         assert_eq!(
             (TextStyle::Title.size(), TextStyle::Title.weight()),
-            (15.0, 600)
+            (15.0, 500)
         );
         assert_eq!(
             (TextStyle::Label.size(), TextStyle::Label.weight()),
-            (11.5, 500)
+            (12.0, 500)
         );
-        assert!((TextStyle::Label.tracking() - 0.6).abs() < f32::EPSILON);
+        assert!(
+            TextStyle::ALL
+                .iter()
+                .all(|s| matches!(s.weight(), 400 | 500))
+        );
         assert_eq!(
             (TextStyle::Kpi.size(), TextStyle::Kpi.weight()),
             (32.0, 500)

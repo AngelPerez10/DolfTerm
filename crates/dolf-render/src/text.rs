@@ -1,6 +1,7 @@
 //! DirectWrite text system: font lookup with fallback and pixel-snapped cell metrics.
 
 use std::fmt;
+use std::rc::Rc;
 
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::DirectWrite::{
@@ -11,24 +12,25 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::core::{BOOL, HSTRING};
 
 use crate::RenderError;
+use crate::embedded::{EmbeddedFonts, GRID_FAMILY};
 use crate::gpu::{hresult_bits, map_err};
 
 /// Character whose advance defines the cell width (the grid fonts are monospaced).
 const WIDTH_REFERENCE: char = '0';
 
-/// A font request: a family, the family used when it is not installed, and the em size.
+/// A font request: a family, the family used when it is missing, and the em size.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FontSpec {
-    /// Preferred family name (for example "Cascadia Mono").
+    /// Preferred family name, embedded (see `embedded`) or installed.
     pub family: String,
-    /// Family used when `family` is not installed.
+    /// Family used when `family` is neither.
     pub fallback: String,
     /// Em size in physical pixels.
     pub size_px: f32,
 }
 
 impl FontSpec {
-    /// The terminal font of the spec: Cascadia Mono 14 DIP, falling back to Consolas, at `dpi`.
+    /// The terminal font of the spec: `JetBrains Mono` 14 DIP, falling back to Consolas, at `dpi`.
     #[must_use]
     pub fn terminal(dpi: u32) -> FontSpec {
         #[expect(
@@ -37,7 +39,7 @@ impl FontSpec {
         )]
         let dpi = dpi as f32;
         FontSpec {
-            family: "Cascadia Mono".to_owned(),
+            family: GRID_FAMILY.to_owned(),
             fallback: "Consolas".to_owned(),
             size_px: 14.0 * dpi / 96.0,
         }
@@ -64,11 +66,24 @@ pub struct CellMetrics {
     pub strike_y_px: f32,
 }
 
-/// The DirectWrite factory and the system font collection. Cloning shares both.
+/// The DirectWrite factory, the system font collection and the embedded fonts. Cloning shares
+/// them. Whoever keeps something made from a font keeps one too, declared after it: the embedded
+/// ones are read through it.
 #[derive(Clone)]
 pub struct TextSystem {
     factory: IDWriteFactory,
     fonts: IDWriteFontCollection,
+    /// `None` if they could not be loaded: the system ones are used instead.
+    embedded: Option<Rc<EmbeddedFonts>>,
+}
+
+/// A family that was found.
+pub(crate) struct Resolved {
+    /// Its name and the collection it is in, which `IDWriteTextFormat` needs.
+    pub(crate) family: HSTRING,
+    pub(crate) fonts: IDWriteFontCollection,
+    /// Its regular face.
+    pub(crate) font: IDWriteFont,
 }
 
 impl fmt::Debug for TextSystem {
@@ -78,7 +93,8 @@ impl fmt::Debug for TextSystem {
 }
 
 impl TextSystem {
-    /// Creates the shared DirectWrite factory and loads the system font collection.
+    /// Creates the shared DirectWrite factory and loads the system font collection and the embedded
+    /// fonts; without these, a warning is logged and the system ones are used.
     ///
     /// # Errors
     /// `RenderError::Hresult` if DirectWrite fails.
@@ -92,18 +108,32 @@ impl TextSystem {
         let fonts = fonts.ok_or(RenderError::Hresult(hresult_bits(
             windows::Win32::Foundation::E_POINTER,
         )))?;
-        Ok(TextSystem { factory, fonts })
+        let embedded = match EmbeddedFonts::load(&factory, &fonts) {
+            Ok(embedded) => Some(Rc::new(embedded)),
+            Err(err) => {
+                tracing::warn!(
+                    hresult = hresult_bits(err.code()),
+                    "embedded fonts unavailable; using the system fonts"
+                );
+                None
+            }
+        };
+        Ok(TextSystem {
+            factory,
+            fonts,
+            embedded,
+        })
     }
 
     /// The pixel-snapped cell metrics of `font` (its `fallback` family if `family` is missing).
     ///
     /// # Errors
-    /// `RenderError::FontUnavailable` if neither family is installed, or if the resolved font has
+    /// `RenderError::FontUnavailable` if there is neither family, or if the resolved font has
     /// no glyph for the width reference character (`0`);
     /// `RenderError::Hresult(E_INVALIDARG)` if `size_px` is not a positive finite number;
     /// `RenderError::Hresult` if DirectWrite fails.
     pub fn cell_metrics(&self, font: &FontSpec) -> Result<CellMetrics, RenderError> {
-        let (_, dw_font) = self.resolve(font)?;
+        let dw_font = self.resolve(font)?.font;
         let mut fm = DWRITE_FONT_METRICS::default();
         // SAFETY: the out-pointer refers to a live local.
         unsafe { dw_font.GetMetrics(&raw mut fm) };
@@ -128,45 +158,30 @@ impl TextSystem {
     /// # Errors
     /// As `cell_metrics`.
     pub fn has_glyph(&self, font: &FontSpec, ch: char) -> Result<bool, RenderError> {
-        let (_, dw_font) = self.resolve(font)?;
+        let dw_font = self.resolve(font)?.font;
         // SAFETY: plain query on a live font.
         let has = unsafe { dw_font.HasCharacter(u32::from(ch)) }.map_err(map_err)?;
         Ok(has.as_bool())
     }
 
-    /// Finds the family to use for `font` (`family`, else `fallback`) and its regular face.
-    ///
-    /// Returns the resolved family name, which `IDWriteTextFormat` needs, and the font.
-    pub(crate) fn resolve(&self, font: &FontSpec) -> Result<(HSTRING, IDWriteFont), RenderError> {
+    /// Finds the family to use for `font` (`family`, else `fallback`), each among the embedded
+    /// fonts first and then among the installed ones.
+    pub(crate) fn resolve(&self, font: &FontSpec) -> Result<Resolved, RenderError> {
         if !(font.size_px.is_finite() && font.size_px > 0.0) {
             return Err(RenderError::Hresult(hresult_bits(E_INVALIDARG)));
         }
+        let embedded = self.embedded.as_deref().map(EmbeddedFonts::collection);
         for name in [&font.family, &font.fallback] {
-            let name = HSTRING::from(name.as_str());
-            let mut index = 0u32;
-            let mut exists = BOOL(0);
-            // SAFETY: `name` is a NUL-terminated string that outlives the call; the
-            // out-pointers refer to live locals.
-            unsafe {
-                self.fonts
-                    .FindFamilyName(&name, &raw mut index, &raw mut exists)
+            let family = HSTRING::from(name.as_str());
+            for fonts in embedded.into_iter().chain([&self.fonts]) {
+                if let Some(font) = regular_face(fonts, &family)? {
+                    return Ok(Resolved {
+                        family,
+                        fonts: fonts.clone(),
+                        font,
+                    });
+                }
             }
-            .map_err(map_err)?;
-            if !exists.as_bool() {
-                continue;
-            }
-            // SAFETY: `index` was just returned by `FindFamilyName` on this collection.
-            let dw_font = unsafe {
-                self.fonts.GetFontFamily(index).and_then(|family| {
-                    family.GetFirstMatchingFont(
-                        DWRITE_FONT_WEIGHT_NORMAL,
-                        DWRITE_FONT_STRETCH_NORMAL,
-                        DWRITE_FONT_STYLE_NORMAL,
-                    )
-                })
-            }
-            .map_err(map_err)?;
-            return Ok((name, dw_font));
         }
         Err(RenderError::FontUnavailable)
     }
@@ -174,10 +189,32 @@ impl TextSystem {
     pub(crate) fn factory(&self) -> &IDWriteFactory {
         &self.factory
     }
+}
 
-    pub(crate) fn fonts(&self) -> &IDWriteFontCollection {
-        &self.fonts
+/// The regular face of `family` in `fonts`; `None` if it is not there.
+fn regular_face(
+    fonts: &IDWriteFontCollection,
+    family: &HSTRING,
+) -> Result<Option<IDWriteFont>, RenderError> {
+    let mut index = 0u32;
+    let mut exists = BOOL(0);
+    // SAFETY: `family` is a NUL-terminated string that outlives the call; the out-pointers refer to
+    // live locals.
+    unsafe { fonts.FindFamilyName(family, &raw mut index, &raw mut exists) }.map_err(map_err)?;
+    if !exists.as_bool() {
+        return Ok(None);
     }
+    // SAFETY: `index` was just returned by `FindFamilyName` on this collection.
+    let font = unsafe {
+        fonts.GetFontFamily(index).and_then(|family| {
+            family.GetFirstMatchingFont(
+                DWRITE_FONT_WEIGHT_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                DWRITE_FONT_STYLE_NORMAL,
+            )
+        })
+    };
+    font.map(Some).map_err(map_err)
 }
 
 /// The glyph index of `WIDTH_REFERENCE` in the resolved font. Index 0 is `.notdef`: the font

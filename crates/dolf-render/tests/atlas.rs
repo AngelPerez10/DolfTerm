@@ -37,7 +37,7 @@ fn terminal_font_spec_uses_the_spec_values() {
     assert_eq!(
         FontSpec::terminal(96),
         FontSpec {
-            family: "Cascadia Mono".to_owned(),
+            family: "JetBrains Mono".to_owned(),
             fallback: "Consolas".to_owned(),
             size_px: 14.0,
         }
@@ -46,13 +46,11 @@ fn terminal_font_spec_uses_the_spec_values() {
 }
 
 #[test]
-fn cascadia_metrics_are_sane() {
+fn the_terminal_font_is_the_embedded_one() {
     let ts = TextSystem::new().unwrap();
+    // The cell of JetBrains Mono: that of Cascadia Mono and of Consolas is 16 px high.
     let m = ts.cell_metrics(&FontSpec::terminal(96)).unwrap();
-    assert!(m.width_px >= 7.0 && m.width_px <= 10.0, "{m:?}");
-    assert!(m.height_px >= 15.0 && m.height_px <= 22.0, "{m:?}");
-    assert_eq!(m.width_px.fract(), 0.0);
-    assert_eq!(m.height_px.fract(), 0.0);
+    assert_eq!((m.width_px, m.height_px), (8.0, 18.0), "{m:?}");
 }
 
 #[test]
@@ -372,7 +370,7 @@ fn wide_glyph_in_single_column_atlas() {
 fn fallback_glyph_comes_from_another_family() {
     let ts = TextSystem::new().unwrap();
     let font = FontSpec::terminal(96);
-    // Cascadia Mono really lacks the character, and has the reference digit.
+    // JetBrains Mono really lacks the character, and has the reference digit.
     assert!(!ts.has_glyph(&font, '漢').unwrap());
     assert!(ts.has_glyph(&font, '0').unwrap());
     let (gpu, mut a) = atlas(16).unwrap();

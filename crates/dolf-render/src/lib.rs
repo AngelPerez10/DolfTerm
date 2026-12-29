@@ -7,6 +7,7 @@ mod atlas;
 mod boxdraw;
 mod color_atlas;
 mod drivers;
+mod embedded;
 mod error;
 mod gpu;
 mod grid;

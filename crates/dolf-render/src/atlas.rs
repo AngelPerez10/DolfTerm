@@ -45,7 +45,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE, DWRITE_FONT_STYLE_ITALIC,
     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_WORD_WRAPPING_NO_WRAP,
     IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -106,6 +106,8 @@ pub struct GlyphAtlas {
     packer: Packer,
     /// Glyphs with a slot but not rasterised yet.
     pending: Vec<(GlyphKey, u32)>,
+    /// What the formats read their font through (see `TextSystem`): last, to outlive them.
+    _text: TextSystem,
 }
 
 impl fmt::Debug for GlyphAtlas {
@@ -179,6 +181,7 @@ impl GlyphAtlas {
             height_px,
             packer: Packer::new(capacity, cols),
             pending: Vec::new(),
+            _text: text.clone(),
         })
     }
 
@@ -317,7 +320,8 @@ pub(crate) fn create_texture(
     texture.ok_or(RenderError::Hresult(hresult_bits(E_POINTER)))
 }
 
-/// A text format for one style: the resolved family, the font size in pixels, no wrapping, and
+/// A text format for one style: the resolved family (medium or bold; a regular `JetBrains Mono` is
+/// thin on black), the font size in pixels, no wrapping, and
 /// a uniform line height equal to the cell with the baseline at the cell's baseline.
 fn text_format(
     text: &TextSystem,
@@ -325,9 +329,9 @@ fn text_format(
     metrics: &CellMetrics,
     style: usize,
 ) -> Result<IDWriteTextFormat, RenderError> {
-    let (family, _) = text.resolve(font)?;
+    let resolved = text.resolve(font)?;
     let weight: DWRITE_FONT_WEIGHT = if style & 1 == 0 {
-        DWRITE_FONT_WEIGHT_NORMAL
+        DWRITE_FONT_WEIGHT_MEDIUM
     } else {
         DWRITE_FONT_WEIGHT_BOLD
     };
@@ -341,8 +345,8 @@ fn text_format(
         let format = text
             .factory()
             .CreateTextFormat(
-                &family,
-                text.fonts(),
+                &resolved.family,
+                &resolved.fonts,
                 weight,
                 slant,
                 DWRITE_FONT_STRETCH_NORMAL,

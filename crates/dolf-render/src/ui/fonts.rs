@@ -1,5 +1,5 @@
-//! The fonts of the UI: Inter, embedded and loaded into a private collection, and the icon font
-//! of the caption buttons from the system collection. One text format per `TextStyle`.
+//! The fonts of the UI: Geist, which is embedded, and the icon font of the caption buttons, of the
+//! system. One text format per `TextStyle`.
 
 use std::fmt;
 
@@ -7,21 +7,18 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_CLUSTER_METRICS, DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
     DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_TEXT_METRICS,
     DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteFactory, IDWriteFactory5, IDWriteFontCollection,
-    IDWriteInMemoryFontFileLoader, IDWriteTextFormat, IDWriteTextLayout, IDWriteTextLayout1,
-    IDWriteTypography,
+    DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteFactory, IDWriteFontCollection, IDWriteTextFormat,
+    IDWriteTextLayout, IDWriteTextLayout1, IDWriteTypography,
 };
-use windows::core::{HSTRING, IUnknown, Interface, w};
+use windows::core::{HSTRING, Interface, w};
 
 use crate::RenderError;
-use crate::gpu::{hresult_bits, map_err};
+use crate::embedded::UI_FAMILY;
+use crate::gpu::map_err;
 use crate::text::{FontSpec, TextSystem};
 use crate::ui::TextStyle;
 
-/// Inter 4 (variable), SIL Open Font License 1.1: see `assets/fonts/Inter-LICENSE.txt`.
-static INTER: &[u8] = include_bytes!("../../assets/fonts/InterVariable.ttf");
-
-/// The UI family when Inter cannot be loaded.
+/// The UI family when Geist cannot be loaded.
 const UI_FALLBACK: &str = "Segoe UI Variable Text";
 /// The family of the caption glyphs, and its fallback on systems without it.
 const GLYPH_FAMILY: &str = "Segoe Fluent Icons";
@@ -40,90 +37,54 @@ pub(crate) struct CachedLayout {
     pub(crate) height: f32,
 }
 
-/// Unregisters the in-memory font file loader of Inter when dropped.
-///
-/// The loader is registered on the process-wide shared DirectWrite factory, so it must be
-/// unregistered once this renderer is done with it (a new `UiRenderer`, for example after a
-/// device loss, registers its own). Declared last in `UiFonts`, so the formats and the
-/// collection that read the font through it are released first.
-struct LoaderRegistration {
-    factory: IDWriteFactory5,
-    loader: IDWriteInMemoryFontFileLoader,
-}
-
-impl Drop for LoaderRegistration {
-    fn drop(&mut self) {
-        // SAFETY: the loader was registered on this factory by `load_inter` and is unregistered
-        // exactly once, here.
-        if let Err(err) = unsafe { self.factory.UnregisterFontFileLoader(&self.loader) } {
-            tracing::debug!(
-                hresult = hresult_bits(err.code()),
-                "font loader unregistration failed"
-            );
-        }
-    }
-}
-
 /// The text formats of every `TextStyle` and what they need to create layouts.
-///
-/// Field order matters: `formats` (which hold the Inter collection) are dropped before
-/// `_registration` unregisters the loader the collection reads from.
 pub(crate) struct UiFonts {
     factory: IDWriteFactory,
     /// Indexed by `TextStyle::index`.
     formats: Vec<IDWriteTextFormat>,
     /// Tabular figures (`tnum`), applied to every layout.
     typography: IDWriteTypography,
-    /// Whether the UI family is the embedded Inter (`false`: the system fallback).
-    inter: bool,
-    _registration: Option<LoaderRegistration>,
+    /// The UI family that was found.
+    family: String,
+    /// What the formats read their font through (see `TextSystem`): last, to outlive them.
+    _text: TextSystem,
 }
 
 impl fmt::Debug for UiFonts {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UiFonts")
-            .field("inter", &self.inter)
+            .field("family", &self.family)
             .finish_non_exhaustive()
     }
 }
 
 impl UiFonts {
-    /// Loads Inter (or, if that fails, uses `Segoe UI Variable Text`) and the icon font, and
-    /// creates one format per style: no wrapping, trimmed at character granularity with "…".
+    /// Finds Geist (or, without it, `Segoe UI Variable Text`) and the icon font, and creates one
+    /// format per style: no wrapping, trimmed at character granularity with "…".
     pub(crate) fn new(text: &TextSystem) -> Result<UiFonts, RenderError> {
         let factory = text.factory().clone();
-        let (ui_family, collection, registration) = match load_inter(text) {
-            Ok((family, collection, registration)) => {
-                (family, Some(collection), Some(registration))
-            }
-            Err(err) => {
-                tracing::warn!(
-                    hresult = hresult_bits(err.code()),
-                    "embedded UI font unavailable; using the system UI font"
-                );
-                (HSTRING::from(UI_FALLBACK), None, None)
-            }
+        let find = |family: &str, fallback: &str| {
+            text.resolve(&FontSpec {
+                family: family.to_owned(),
+                fallback: fallback.to_owned(),
+                size_px: TextStyle::Body.size(),
+            })
         };
-        let inter = collection.is_some();
-        let glyph_spec = FontSpec {
-            family: GLYPH_FAMILY.to_owned(),
-            fallback: GLYPH_FALLBACK.to_owned(),
-            size_px: TextStyle::Glyph.size(),
-        };
-        // Without either icon font the glyphs fall back to whatever DirectWrite finds.
-        let glyph_family = text
-            .resolve(&glyph_spec)
-            .map_or_else(|_| HSTRING::from(GLYPH_FAMILY), |(family, _)| family);
-
+        // Without any of them DirectWrite uses whatever it finds.
+        let ui = find(UI_FAMILY, UI_FALLBACK).ok();
+        let glyphs = find(GLYPH_FAMILY, GLYPH_FALLBACK).ok();
         let mut formats = Vec::with_capacity(TextStyle::ALL.len());
         for style in TextStyle::ALL {
-            let (family, fonts) = if style.is_glyph() {
-                (&glyph_family, Some(text.fonts()))
+            let (found, name) = if style.is_glyph() {
+                (&glyphs, GLYPH_FAMILY)
             } else {
-                // `None` is the system collection, for the fallback family.
-                (&ui_family, collection.as_ref())
+                (&ui, UI_FALLBACK)
             };
-            formats.push(create_format(&factory, family, fonts, style)?);
+            let format = match found {
+                Some(found) => create_format(&factory, &found.family, Some(&found.fonts), style),
+                None => create_format(&factory, &HSTRING::from(name), None, style),
+            };
+            formats.push(format?);
         }
         // SAFETY: plain factory calls; the feature record is passed by value.
         let typography = unsafe {
@@ -136,13 +97,14 @@ impl UiFonts {
                 .map_err(map_err)?;
             typography
         };
-        tracing::debug!(inter, "UI fonts loaded");
+        let family = ui.map_or_else(String::new, |found| found.family.to_string_lossy());
+        tracing::debug!(family, "UI fonts loaded");
         Ok(UiFonts {
             factory,
             formats,
             typography,
-            inter,
-            _registration: registration,
+            family,
+            _text: text.clone(),
         })
     }
 
@@ -228,57 +190,6 @@ impl UiFonts {
         stops.resize(s.chars().count() + 1, x);
         Ok(stops)
     }
-
-    /// Whether the UI family is the embedded Inter.
-    #[cfg(test)]
-    pub(crate) fn is_inter(&self) -> bool {
-        self.inter
-    }
-}
-
-/// Loads the embedded Inter into a private collection: in-memory font file loader, font set
-/// builder, collection. Returns the family name (as DirectWrite reads it from the font), the
-/// collection and the loader registration.
-fn load_inter(
-    text: &TextSystem,
-) -> windows::core::Result<(HSTRING, IDWriteFontCollection, LoaderRegistration)> {
-    let factory: IDWriteFactory5 = text.factory().cast()?;
-    let size = u32::try_from(INTER.len())
-        .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_INVALIDARG))?;
-    // The data is `'static`, so it needs no owner to keep it alive; passing one anyway stops
-    // DirectWrite from copying the 0.9 MB font into private memory. The system collection is a
-    // live object that does not reference this loader, so no reference cycle is created.
-    let owner: IUnknown = text.fonts().cast()?;
-    // SAFETY: the loader is registered before use and unregistered by `LoaderRegistration`;
-    // `INTER` is `'static` and `size` is its exact length; every other call is a plain
-    // factory or query call on live objects.
-    unsafe {
-        let loader = factory.CreateInMemoryFontFileLoader()?;
-        factory.RegisterFontFileLoader(&loader)?;
-        let registration = LoaderRegistration {
-            factory: factory.clone(),
-            loader: loader.clone(),
-        };
-        let file = loader.CreateInMemoryFontFileReference(
-            &factory,
-            INTER.as_ptr().cast(),
-            size,
-            &owner,
-        )?;
-        let builder = factory.CreateFontSetBuilder()?;
-        builder.AddFontFile(&file)?;
-        let set = builder.CreateFontSet()?;
-        let collection = factory.CreateFontCollectionFromFontSet(&set)?;
-        if collection.GetFontFamilyCount() == 0 {
-            return Err(windows::Win32::Foundation::E_FAIL.into());
-        }
-        let names = collection.GetFontFamily(0)?.GetFamilyNames()?;
-        let len = names.GetStringLength(0)?;
-        let mut buf = vec![0u16; len as usize + 1];
-        names.GetString(0, &mut buf)?;
-        buf.truncate(len as usize);
-        Ok((HSTRING::from_wide(&buf), collection.cast()?, registration))
-    }
 }
 
 fn create_format(
@@ -334,8 +245,18 @@ mod tests {
     }
 
     #[test]
-    fn inter_is_loaded_from_the_embedded_file() {
-        assert!(fonts().is_inter());
+    fn the_ui_uses_the_embedded_font() {
+        assert_eq!(fonts().family, "Geist");
+    }
+
+    /// The text system may go first: whoever has the formats can still read the font.
+    #[test]
+    fn the_formats_keep_their_font() {
+        let f = fonts();
+        let width = |style| f.layout("Working", style, 1000.0).unwrap().width;
+        assert!(width(TextStyle::Body) > 40.0);
+        // The weights are of the font, not made up from the regular one.
+        assert!(width(TextStyle::BodySemi) > width(TextStyle::Body));
     }
 
     #[test]
@@ -373,11 +294,6 @@ mod tests {
             (tracked - plain - expected).abs() < 0.05,
             "{style:?}: tracked {tracked}, plain {plain}"
         );
-    }
-
-    #[test]
-    fn label_tracking_adds_spacing_after_each_character() {
-        assert_tracking(TextStyle::Label, "SESSIONS", 0.6);
     }
 
     #[test]

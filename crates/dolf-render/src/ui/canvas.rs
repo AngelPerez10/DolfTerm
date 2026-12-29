@@ -57,7 +57,7 @@ impl fmt::Debug for UiRenderer {
 
 impl UiRenderer {
     /// Creates the renderer for `gpu`: a device context (grayscale text antialiasing) on the
-    /// Direct2D device of `gpu`, shared with the glyph atlases, and the UI fonts (Inter, Segoe
+    /// Direct2D device of `gpu`, shared with the glyph atlases, and the UI fonts (Geist, Segoe
     /// Fluent Icons).
     ///
     /// # Errors

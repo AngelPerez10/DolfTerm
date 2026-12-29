@@ -53,7 +53,9 @@ pub(super) fn color_face(text: &TextSystem) -> Result<Option<IDWriteFontFace>, R
     };
     match text.resolve(&spec) {
         // SAFETY: plain factory call on a live font.
-        Ok((_, font)) => unsafe { font.CreateFontFace() }.map(Some).map_err(map_err),
+        Ok(found) => unsafe { found.font.CreateFontFace() }
+            .map(Some)
+            .map_err(map_err),
         Err(RenderError::FontUnavailable) => Ok(None),
         Err(err) => Err(err),
     }
@@ -109,7 +111,7 @@ impl ColorClassifier {
     ) -> Result<bool, RenderError> {
         if !key.wide {
             if self.primary.is_none() {
-                self.primary = Some(text.resolve(font)?.1);
+                self.primary = Some(text.resolve(font)?.font);
             }
             if let Some(primary) = &self.primary {
                 // SAFETY: plain query on a live font.

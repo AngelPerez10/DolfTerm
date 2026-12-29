@@ -12,10 +12,14 @@ use serde::Deserialize;
 const PROGRAMS: [&str; 2] = ["dolf-app", "dolf-setup"];
 
 /// What is inside besides libraries.
-const ASSETS: [(&str, &str); 2] = [
+const ASSETS: [(&str, &str); 3] = [
     (
-        "The Inter typeface",
-        "crates/dolf-render/assets/fonts/Inter-LICENSE.txt",
+        "The Geist typeface",
+        "crates/dolf-render/assets/fonts/Geist-LICENSE.txt",
+    ),
+    (
+        "The JetBrains Mono typeface",
+        "crates/dolf-render/assets/fonts/JetBrainsMono-LICENSE.txt",
     ),
     ("The logos", "crates/dolf-render/assets/logos/NOTICE.txt"),
 ];
