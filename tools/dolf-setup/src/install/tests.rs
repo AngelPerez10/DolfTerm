@@ -178,7 +178,9 @@ fn an_install_goes_on_after_one_that_was_cut() {
     drop(held);
     own.install("1.1.0").unwrap();
     assert_eq!(fs::read(own.places.program()).unwrap(), b"1.1.0");
-    assert_eq!(fs::read_dir(app).unwrap().count(), 3);
+    let names = fs::read_dir(app).unwrap().map(|e| e.unwrap().file_name());
+    let names: Vec<_> = names.collect();
+    assert_eq!(names.len(), 3, "{names:?}");
 }
 
 #[test]
