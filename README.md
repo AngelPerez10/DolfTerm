@@ -24,9 +24,9 @@ Pestañas, paneles, el estado de tu repositorio y lo que consumen Claude Code y 
 > [!WARNING]
 > **DolfTerm está en pre-alpha.** Es una versión temprana para pruebas: puede tener errores y sus funciones pueden cambiar. El instalador aún no está firmado. Consulta [qué falta](#estado-de-la-pre-alpha).
 
-DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de programación abiertos a la vez. La barra lateral dice cuál trabaja y cuál terminó, la barra del proyecto muestra la rama y los cambios, y Agent usage suma los tokens a partir de los registros que ya hay en tu equipo, sin usar la red.
+DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de programación abiertos a la vez. La barra lateral dice cuál trabaja y cuál terminó, la cabecera de cada panel muestra la rama y los cambios, y Agent usage suma los tokens a partir de los registros que ya hay en tu equipo, sin usar la red.
 
-<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, la barra del proyecto con la rama y los cambios y una terminal con el historial y las diferencias de git; abajo a la izquierda, los logos de Claude Code y Codex con un anillo que dice cuánto queda de su límite" width="100%">
+<img src="docs/images/terminal.webp" alt="Ventana de DolfTerm: a la izquierda, tres sesiones agrupadas por carpeta, con Claude trabajando y Codex terminado; a la derecha, una terminal con la rama y los cambios en su cabecera, con el historial y las diferencias de git; abajo a la izquierda, los logos de Claude Code y Codex con un anillo que dice cuánto queda de su límite" width="100%">
 
 <sub>Capturas de la aplicación con proyectos y datos de ejemplo.</sub>
 
@@ -80,7 +80,7 @@ DolfTerm es una terminal escrita en Rust para quien tiene varios agentes de prog
     <td width="50%" valign="top">
       <img src="docs/images/paneles.webp" alt="Una pestaña dividida en tres paneles: diferencias de git, historial de commits y pruebas de otro proyecto en Python">
       <br><b>Paneles</b>
-      <br><sub>Dos proyectos en una pestaña. La barra del proyecto sigue al panel con foco.</sub>
+      <br><sub>Dos proyectos en una pestaña. La cabecera de cada panel dice dónde está y lo divide, lo mueve o lo maximiza.</sub>
     </td>
     <td width="50%" valign="top">
       <img src="docs/images/busqueda.webp" alt="Búsqueda de la palabra pedido en el historial, con la coincidencia actual en amarillo y el contador 1 of 8">
@@ -118,7 +118,8 @@ cargo run --release -p dolf-app
 | --- | --- |
 | Nueva pestaña | `Ctrl+Shift+T` o `+` |
 | Cambiar de pestaña | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
-| Dividir el panel | `Alt+Shift+D` (automático), `Alt+Shift++` (a la derecha), `Alt+Shift+-` (abajo) |
+| Dividir el panel | Los botones de su cabecera, o `Alt+Shift+D` (automático), `Alt+Shift++` (a la derecha) y `Alt+Shift+-` (abajo) |
+| Maximizar o restaurar el panel | `Alt+Shift+Intro` |
 | Ir a otro panel | `Alt`+flechas |
 | Cerrar el panel o la pestaña | `Ctrl+Shift+W` |
 | Buscar en el historial | `Ctrl+Shift+F` |
@@ -134,6 +135,8 @@ cargo run --release -p dolf-app
 | Abrir Agent usage | El icono de barras de la barra de título. `F5` actualiza y Esc la cierra, salvo si es la única pestaña |
 | Cerrar una pestaña con el ratón | Su `×`. `Ctrl+W` sigue yendo a la shell |
 | Cambiar el tamaño de los paneles | Arrastra el separador |
+| Mover un panel | Arrastra su cabecera: a un borde de otro panel, se pone a ese lado; al centro, se intercambian. Esc cancela |
+| Ordenar las pestañas | Arrástralas por la barra de título. Esc cancela |
 | Mostrar u ocultar la barra lateral | El botón de la izquierda de la barra de título |
 | Moverse por la búsqueda | Intro o `F3`, siguiente (hacia atrás en el historial); `Mayús+Intro` o `Mayús+F3`, anterior; Esc cierra |
 | Filtrar la barra lateral | Clic en «Search agents», o `/` en Agent usage. Esc limpia el texto y después suelta el campo. *All* y *Working* filtran por estado |
@@ -238,7 +241,7 @@ cargo run -p dolf-probe -- --shell "Command Prompt" --input "echo hola\r\nexit\r
 
 ## Estado de la pre-alpha
 
-La terminal, las vistas, los agentes, la barra del proyecto y el instalador ya funcionan. Falta:
+La terminal, las vistas, los agentes, la cabecera de los paneles y el instalador ya funcionan. Falta:
 
 - [ ] Firmar el ejecutable y el instalador
 - [ ] Probar el instalador en un equipo limpio
