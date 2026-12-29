@@ -9,7 +9,7 @@ use dolf_ui::{SearchBarLayout, SearchHit};
 use dolf_window::{Control, KeyInput, MouseButton, Window, WindowEvent};
 use tracing::{debug, warn};
 
-use super::{Reason, SearchBar, SearchWorker, Step};
+use super::{NEWEST, Reason, SearchBar, SearchWorker, Step};
 use crate::app::fields::{FieldId, Focus};
 use crate::app::tooltip::TipTarget;
 use crate::app::{Terminal, lock, with_session};
@@ -52,14 +52,18 @@ impl Terminal {
         };
         if self.search.as_ref().is_none_or(|bar| bar.pane != pane) {
             // The first match is the last one the view shows, or the nearest one above it.
-            let line = self.with_terminal(|t| {
-                t.first_visible_line()
-                    .saturating_add(u64::from(t.size().rows).saturating_sub(1))
+            let anchor = self.with_terminal(|t| {
+                if t.mouse_modes().alt_screen {
+                    // For when the program leaves it.
+                    return NEWEST;
+                }
+                let rows = u64::from(t.size().rows).saturating_sub(1);
+                MatchPoint {
+                    line: t.first_visible_line().saturating_add(rows),
+                    ..NEWEST
+                }
             });
-            let anchor = MatchPoint {
-                line: line.unwrap_or(u64::MAX),
-                col: u16::MAX,
-            };
+            let anchor = anchor.unwrap_or(NEWEST);
             self.search = Some(SearchBar::new(pane, session, anchor));
             debug!(pane = pane.0, "search opened");
             // The pointer over the bar.

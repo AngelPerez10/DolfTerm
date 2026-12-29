@@ -21,6 +21,7 @@ fn found(generation: u64, lines: &[u64]) -> Found {
         generation,
         matches: lines.iter().map(|&l| at(l)).collect(),
         truncated: false,
+        alternate: false,
     }
 }
 
@@ -156,13 +157,14 @@ fn shown_row(t: &mut Terminal, m: Option<TextMatch>) -> String {
     text.lines().nth(row).unwrap_or_default().to_owned()
 }
 
+fn print(t: &mut Terminal, rows: std::ops::Range<u32>) {
+    for i in rows {
+        t.advance(format!("row {i:03}\r\n").as_bytes());
+    }
+}
+
 #[test]
 fn the_current_match_stays_once_the_history_is_full() {
-    let print = |t: &mut Terminal, rows: std::ops::Range<u32>| {
-        for i in rows {
-            t.advance(format!("row {i:03}\r\n").as_bytes());
-        }
-    };
     let search = |t: &Terminal| {
         let mut scan = dolf_term::SearchScan::new(LiteralPattern::new("row").unwrap());
         while !scan.is_done() {
@@ -190,4 +192,33 @@ fn the_current_match_stays_once_the_history_is_full() {
     // Before the next search ends, Enter goes on from what the last one found.
     print(&mut t, 207..210);
     assert_eq!(shown_row(&mut t, m.step(Step::Older)), "row 187");
+}
+
+/// A program that takes the whole screen (an editor) and leaves it, with the bar open.
+#[test]
+fn the_current_match_waits_while_a_program_has_the_screen() {
+    let mut t = Terminal::new(GridSize::new(20, 5), &TerminalConfig::default());
+    print(&mut t, 0..30);
+    let mut b = bar("row");
+    b.edited();
+    let search = |b: &mut SearchBar, t: &Terminal, reason| {
+        let mut scan = dolf_term::SearchScan::new(LiteralPattern::new("row").unwrap());
+        while !scan.is_done() {
+            t.search_step(&mut scan);
+        }
+        b.begin(1, reason, Instant::now());
+        b.on_found(Found::new(1, scan));
+    };
+    search(&mut b, &t, Reason::Pattern);
+    for _ in 0..10 {
+        b.matches.step(Step::Older);
+    }
+    assert_eq!(shown_row(&mut t, b.matches.current()), "row 019");
+    t.advance(b"\x1b[?1049h\x1b[Hrow a\r\nrow b");
+    search(&mut b, &t, Reason::Output);
+    assert_eq!(b.matches.label(), "1 of 2");
+    t.advance(b"\x1b[?1049l");
+    search(&mut b, &t, Reason::Output);
+    assert_eq!(b.matches.label(), "11 of 30");
+    assert_eq!(shown_row(&mut t, b.matches.current()), "row 019");
 }

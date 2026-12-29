@@ -24,6 +24,20 @@ pub(crate) struct Found {
     /// From the newest to the oldest.
     pub(crate) matches: Vec<TextMatch>,
     pub(crate) truncated: bool,
+    /// They are on the alternate screen.
+    pub(crate) alternate: bool,
+}
+
+impl Found {
+    /// What the search `generation` found with `scan`.
+    pub(crate) fn new(generation: u64, scan: SearchScan) -> Found {
+        Found {
+            generation,
+            truncated: scan.is_truncated(),
+            alternate: scan.is_alternate(),
+            matches: scan.into_matches(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -61,11 +75,7 @@ impl SearchWorker {
                         thread::sleep(REST);
                     }
                     if is_wanted() {
-                        deliver(Found {
-                            generation: request.generation,
-                            truncated: scan.is_truncated(),
-                            matches: scan.into_matches(),
-                        });
+                        deliver(Found::new(request.generation, scan));
                     }
                 }
             })?;

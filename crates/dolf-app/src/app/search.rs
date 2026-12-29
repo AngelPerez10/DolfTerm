@@ -31,6 +31,12 @@ pub(crate) use worker::{Found, SearchWorker};
 /// Least time between the starts of two searches of the same pattern.
 const REFRESH: Duration = Duration::from_millis(250);
 
+/// After every line: a search from here starts at the newest match.
+const NEWEST: MatchPoint = MatchPoint {
+    line: u64::MAX,
+    col: u16::MAX,
+};
+
 /// Why a search runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reason {
@@ -51,6 +57,9 @@ pub(crate) struct SearchBar {
     pub(crate) hover: Option<SearchHit>,
     pub(crate) pressed: Option<SearchHit>,
     pub(crate) matches: Matches,
+    /// Those of the history, while a program has the alternate screen: its lines have other
+    /// numbers, and the current match has to be there when the program leaves.
+    aside: Option<Matches>,
     pattern: Option<LiteralPattern>,
     /// The number of the search in progress, and why it runs.
     running: Option<(u64, Reason)>,
@@ -71,6 +80,7 @@ impl SearchBar {
             hover: None,
             pressed: None,
             matches: Matches::new(anchor),
+            aside: None,
             pattern: None,
             running: None,
             started: None,
@@ -87,6 +97,9 @@ impl SearchBar {
         self.pattern = pattern;
         if self.pattern.is_none() {
             self.matches.clear();
+            if let Some(history) = &mut self.aside {
+                history.clear();
+            }
             self.running = None;
             self.stale = false;
         }
@@ -125,11 +138,24 @@ impl SearchBar {
     /// Takes the result of a search, if it is the one in progress; why it ran.
     pub(crate) fn on_found(&mut self, found: Found) -> Option<Reason> {
         let (_, reason) = self.running.take_if(|(g, _)| *g == found.generation)?;
+        self.show_screen(found.alternate);
         match reason {
             Reason::Pattern => self.matches.found(found.matches, found.truncated),
             Reason::Output => self.matches.refreshed(found.matches, found.truncated),
         }
         Some(reason)
+    }
+
+    /// The matches are now those of the alternate screen, or of the history again.
+    fn show_screen(&mut self, alternate: bool) {
+        match self.aside.take() {
+            None if alternate => {
+                let other = Matches::new(NEWEST);
+                self.aside = Some(std::mem::replace(&mut self.matches, other));
+            }
+            Some(history) if !alternate => self.matches = history,
+            aside => self.aside = aside,
+        }
     }
 
     /// The pane's terminal has new output or another grid.
