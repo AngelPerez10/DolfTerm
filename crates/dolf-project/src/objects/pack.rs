@@ -7,7 +7,7 @@ use dolf_platform::{drives, links};
 use gix_hash::{Kind as Hash, oid};
 use gix_object::Kind;
 use gix_pack::cache::Never;
-use gix_pack::data::decode::{entry, header};
+use gix_pack::data::decode::entry;
 use gix_pack::{data, index};
 use gix_zlib::Inflate;
 
@@ -15,15 +15,12 @@ use crate::budget::Budget;
 use crate::error::{Error, Result};
 use crate::files::{folder, plain};
 
+mod chain;
+
 /// Packs of a repository. Git joins them long before.
 const MAX_PACKS: usize = 1_000;
 /// Things listed in the folder of the packs.
 const MAX_LISTED: usize = 20_000;
-/// Differences that make up one object: git leaves 50, or 250 if asked. Each one may copy the
-/// whole object, and applying them cannot be cancelled.
-const MAX_DELTAS: u32 = 256;
-/// Bytes that those differences may write, all of them: some 0.2 seconds.
-const MAX_WORK: u64 = 1024 * 1024 * 1024;
 /// Memory that `gix-pack` may take at once. It needs twice the longest object of a chain and its
 /// differences.
 const MAX_MEMORY: usize = 64 * 1024 * 1024;
@@ -81,9 +78,12 @@ impl Packs {
         id: &oid,
         max: u64,
         inflate: &mut Inflate,
+        budget: &Budget<'_>,
     ) -> Result<Option<(Kind, Vec<u8>)>> {
         for pack in &mut self.all {
             if let Pack::Closed(path) = pack {
+                // It takes a while the first time: whatever watches the files looks at it.
+                budget.check()?;
                 *pack = open(path).map_or(Pack::Useless, |p| Pack::Open(Box::new(p)));
             }
             let Pack::Open(open) = pack else { continue };
@@ -124,12 +124,8 @@ fn extract(
         let at = index.lookup(id).map(|at| index.pack_offset_at_index(at));
         at.map(|offset| data.entry(offset)).transpose()
     };
-    let size = data
-        .decode_header(entry.clone(), inflate, &|id| {
-            Ok(base(id)?.map(header::ResolvedBase::InPack))
-        })
-        .map_err(damaged)?;
-    if size.object_size > max || is_too_much(size.object_size, size.num_deltas) {
+    let named = |id: &oid| base(id).ok().flatten();
+    if chain::length(data, entry.clone(), named, inflate)? > max {
         return Err(Error::TooLong);
     }
     let mut out = Vec::new();
@@ -150,25 +146,32 @@ fn extract(
     Ok((whole.kind, out))
 }
 
-/// Whether applying this many `deltas` to an object of `size` bytes takes too long.
-fn is_too_much(size: u64, deltas: u32) -> bool {
-    deltas > MAX_DELTAS || size.saturating_mul(deltas.into()) > MAX_WORK
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use gix_hash::ObjectId;
+
     use super::*;
+    use crate::Limits;
+    use crate::budget::endless;
 
     #[test]
-    fn a_chain_is_as_long_as_its_object_is_short() {
-        let mib = 1024 * 1024;
-        assert!(
-            !is_too_much(16 * mib, 50),
-            "what git leaves, of the longest text"
-        );
-        assert!(!is_too_much(4 * mib, 250));
-        assert!(is_too_much(16 * mib, 250));
-        assert!(is_too_much(1, MAX_DELTAS + 1));
-        assert!(is_too_much(u64::MAX, 2));
+    fn no_pack_is_opened_once_the_reading_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("pack")).unwrap();
+        std::fs::write(dir.path().join("pack/x.idx"), "nonsense").unwrap();
+        let mut packs = Packs::list(&[dir.path().to_path_buf()], &endless()).unwrap();
+        let id = ObjectId::from([7; 20]);
+        let mut read = |budget: &Budget<'_>| {
+            let found = packs.read(&id, 1, &mut Inflate::default(), budget);
+            found.map(|found| found.is_some())
+        };
+        let stopped = AtomicBool::new(true);
+        let stopped = Budget::new(&Limits::default(), &stopped);
+        assert_eq!(read(&stopped), Err(Error::Cancelled));
+        assert_eq!(read(&endless()), Ok(false));
+        // Already open, there is nothing to wait for.
+        assert_eq!(read(&stopped), Ok(false));
     }
 }

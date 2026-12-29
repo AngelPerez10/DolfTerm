@@ -10,8 +10,12 @@ use crate::mode;
 use crate::objects::{MAX_TREE, Objects};
 
 /// The folder at the root of `commit`.
-pub(crate) fn root(objects: &mut Objects, commit: &ObjectId) -> Result<ObjectId> {
-    let data = objects.read(commit, Kind::Commit, MAX_TREE)?;
+pub(crate) fn root(
+    objects: &mut Objects,
+    commit: &ObjectId,
+    budget: &Budget<'_>,
+) -> Result<ObjectId> {
+    let data = objects.read(commit, Kind::Commit, MAX_TREE, budget)?;
     CommitRefIter::from_bytes(&data, commit.kind())
         .tree_id()
         .map_err(|_| Error::Damaged)
@@ -88,7 +92,7 @@ impl<'a> Tree<'a> {
     }
 
     fn open(&mut self, objects: &mut Objects, id: &ObjectId) -> Result<()> {
-        let data = objects.read(id, Kind::Tree, MAX_TREE)?;
+        let data = objects.read(id, Kind::Tree, MAX_TREE, self.budget)?;
         self.budget.hold(data.len())?;
         self.levels.push(Level {
             data,

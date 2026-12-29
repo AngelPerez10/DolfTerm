@@ -39,7 +39,7 @@ impl<'a> Checkout<'a> {
         let config = settings(&repo, user)?;
         let mut objects = Objects::open(&repo.common, budget)?;
         let head = match repo.head(budget)? {
-            Some(commit) => Some(tree::root(&mut objects, &commit)?),
+            Some(commit) => Some(tree::root(&mut objects, &commit, budget)?),
             None => None,
         };
         let index = Index::open(&repo, budget)?;

@@ -56,12 +56,18 @@ impl Objects {
 
     /// The content of the object `id`, of at most `max` bytes. One that is not here is an error:
     /// a partial clone would get it from the network.
-    pub(crate) fn read(&mut self, id: &oid, kind: Kind, max: u64) -> Result<Vec<u8>> {
+    pub(crate) fn read(
+        &mut self,
+        id: &oid,
+        kind: Kind,
+        max: u64,
+        budget: &Budget<'_>,
+    ) -> Result<Vec<u8>> {
         // Git knows these two even where nobody wrote them.
         if id == ObjectId::empty_blob(id.kind()) || id == ObjectId::empty_tree(id.kind()) {
             return Ok(Vec::new());
         }
-        let found = match self.packs.read(id, max, &mut self.inflate)? {
+        let found = match self.packs.read(id, max, &mut self.inflate, budget)? {
             Some(found) => found,
             None => self.loose(id, max)?.ok_or(Error::Missing)?,
         };
