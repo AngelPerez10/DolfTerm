@@ -5,7 +5,10 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use winreg::RegKey;
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_EXPAND_SZ};
+use winreg::types::FromRegValue;
+
+use crate::expand;
 
 /// Registry hive used by [`SystemView`] queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -22,7 +25,7 @@ pub trait SystemView {
     fn env_var(&self, key: &str) -> Option<OsString>;
     /// Whether `path` exists and is a regular file.
     fn is_file(&self, path: &Path) -> bool;
-    /// A `REG_SZ`/`REG_EXPAND_SZ` value.
+    /// A `REG_SZ` value, or a `REG_EXPAND_SZ` one with its variables expanded.
     fn reg_string(&self, hive: Hive, subkey: &str, value: &str) -> Option<String>;
     /// A `REG_DWORD` value.
     fn reg_dword(&self, hive: Hive, subkey: &str, value: &str) -> Option<u32>;
@@ -54,7 +57,12 @@ impl SystemView for RealSystem {
     }
 
     fn reg_string(&self, hive: Hive, subkey: &str, value: &str) -> Option<String> {
-        open(hive, subkey)?.get_value::<String, _>(value).ok()
+        let raw = open(hive, subkey)?.get_raw_value(value).ok()?;
+        let text = String::from_reg_value(&raw).ok()?;
+        if raw.vtype == REG_EXPAND_SZ {
+            return expand::variables(&text);
+        }
+        Some(text)
     }
 
     fn reg_dword(&self, hive: Hive, subkey: &str, value: &str) -> Option<u32> {
@@ -222,5 +230,39 @@ mod tests {
             sys.reg_dword(Hive::LocalMachine, nt, "NoSuchValue")
                 .is_none()
         );
+    }
+
+    /// A key of this test alone, removed at the end.
+    struct Own(String);
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_value_to_expand_is_read_as_windows_gives_it_to_a_program() {
+        use winreg::RegValue;
+        use winreg::enums::REG_SZ;
+        let own = Own(format!(r"Software\DolfTerm-test-{}", std::process::id()));
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let (key, _) = user.create_subkey(&own.0).unwrap();
+        let text = r"%SystemRoot%\less.exe -%no_such_variable%";
+        let bytes: Vec<u8> = text
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        for (name, vtype) in [("plain", REG_SZ), ("expand", REG_EXPAND_SZ)] {
+            let bytes = bytes.clone().into();
+            key.set_raw_value(name, &RegValue { bytes, vtype }).unwrap();
+        }
+        let read = |name| RealSystem.reg_string(Hive::CurrentUser, &own.0, name);
+        assert_eq!(read("plain").as_deref(), Some(text));
+        let root = std::env::var("SystemRoot").unwrap();
+        let expanded = format!(r"{root}\less.exe -%no_such_variable%");
+        assert_eq!(read("expand"), Some(expanded));
+        assert_eq!(read("missing"), None);
     }
 }

@@ -1087,8 +1087,10 @@ temporal y sin la configuración ni el historial de quien corre las pruebas. Si 
 | Python, Node | Responden, recuperan la línea anterior y la editan; `Ctrl+C` en Python y `Tab` en Node |
 | `ping -t` | `Ctrl+C` lo termina y la shell sigue |
 
-- **Sin probar**: `htop`, que necesita una distribución de WSL, y una sesión de `ssh` con otro equipo
-  (de `ssh` sólo se prueba que arranca).
+- **`ssh`** (`dolf-session/tests/ssh.rs`): una sesión entera con el servidor de Windows, que sólo
+  escucha en este equipo y usa claves hechas para la prueba. Pasan las tildes, el cambio de tamaño y
+  `Ctrl+C`. El código de salida llega siempre como 0: lo pierde ese servidor cuando hay terminal.
+- **Sin probar**: `htop`, que necesita una distribución de WSL, y `ssh` con un equipo de Linux.
 - **Límite conocido**: el `vim` de Git para Windows deja a veces el tamaño nuevo para la tecla
   siguiente, y si es una flecha puede tomarla por `Escape` y dos letras. Se vio también con sólo la
   consola de Windows entre los dos, sin sesión ni emulador: en 17 de 60 veces con las teclas como las
