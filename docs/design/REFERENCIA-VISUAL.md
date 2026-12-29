@@ -91,3 +91,17 @@ guardarse en `design/` (pendiente: el usuario las copia ahí) para la revisión 
   lista de agentes, New session). Se usan los recursos de marca oficiales de cada proveedor; uso
   personal correcto; si algún día se distribuye, revisar sus guías de marca.
 - Maqueta de referencia (HTML, sólo visual): https://claude.ai/artifact/4tstvAvkS5yEP4Fm52QHYm
+
+## 6. Ajustes de la interfaz nativa de Windows 11
+
+Las medidas de esta sección se expresan en DIP. Prevalecen sobre la referencia inicial.
+
+### Barra lateral
+
+La columna mide 280 DIP. Los controles superiores se separan 8 DIP y dejan 14 antes de la
+lista. Una carpeta de Segoe Fluent Icons precede al nombre del grupo. En las filas de 44 DIP
+el logo empieza a 16 DIP del borde, el título y el estado a 42 y el tiempo termina a 12 del
+borde derecho. La sesión activa usa fondo #14202f con una marca azul #4c9ffe. El estado
+Working se distingue en azul claro y Done en verde, ambos con texto e indicador.
+Al dibujar títulos de terminal que sean rutas absolutas se muestra el último componente
+sin la extensión .exe. Los títulos de agentes conservan sus nombres.

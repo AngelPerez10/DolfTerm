@@ -27,3 +27,24 @@ pub(super) fn centered_square(r: RectF, side: f32) -> RectF {
         h: side,
     }
 }
+
+/// Shorten absolute shell paths only at paint time. Keep custom titles and drive roots intact.
+pub(super) fn shell_caption(title: &str) -> &str {
+    let path = std::path::Path::new(title);
+    if !path.is_absolute() {
+        return title;
+    }
+    let Some(name) = path.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return title;
+    };
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .unwrap_or(name);
+    }
+    name
+}

@@ -7,9 +7,9 @@ use super::{center, draw, near, row_rect, state};
 use crate::chrome::ChromeState;
 use crate::chrome::recorder::{Op, RecordingCanvas};
 use crate::chrome::sidebar::*;
-use crate::chrome::theme::TEXT;
 use crate::chrome::theme::TEXT_SECONDARY;
-use crate::chrome::theme::{DISABLED, TAB_ACTIVE};
+use crate::chrome::theme::{DISABLED, SESSION_ACTIVE};
+use crate::chrome::theme::{TEXT, USAGE_ACTIVE_GLYPH};
 
 /// Green of the `Done` dot and subtitle (#4ADE80).
 const GREEN: Color = Color(0x004a_de80);
@@ -92,10 +92,10 @@ fn working_row_has_subtitle_and_spinner() {
     let (l, c) = draw(&s);
     let rect = row_rect(&l, &s, 0).expect("row");
     let (sub, col, style) = text_of(&c, rect, "Working");
-    assert_eq!((col, style), (TEXT_SECONDARY, TextStyle::Small));
-    assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
+    assert_eq!((col, style), (USAGE_ACTIVE_GLYPH, TextStyle::Small));
+    assert!(near(sub.x, rect.x + ROW_TITLE_X) && near(sub.y, rect.y + 23.0) && near(sub.h, 16.0));
     let (title, _, _) = text_of(&c, rect, "Claude Code");
-    assert!(near(title.x, sub.x) && near(title.y, rect.y + 6.0) && near(title.h, 18.0));
+    assert!(near(title.x, sub.x) && near(title.y, rect.y + 4.0) && near(title.h, 18.0));
     let zone = overlay_rect(rect);
     let dots: Vec<(RectF, Color)> = c.fills().filter(|(r, _)| inside(*r, zone)).collect();
     assert_eq!(dots.len(), 8, "{dots:?}");
@@ -114,7 +114,7 @@ fn working_row_has_subtitle_and_spinner() {
     let centre = center(zone);
     let disc = c.ops.iter().position(|op| {
         matches!(*op,
-        Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 10.0) && near(r.h, 10.0)
+        Op::FillRoundRect { r, c, .. } if c == SESSION_ACTIVE && near(r.w, 10.0) && near(r.h, 10.0)
             && near(center(r).0, centre.0) && near(center(r).1, centre.1))
     });
     let first_dot = c.ops.iter().position(|op| {
@@ -149,7 +149,7 @@ fn done_row_is_green() {
     let rect = row_rect(&l, &s, 0).expect("row");
     let (sub, col, style) = text_of(&c, rect, "Done");
     assert_eq!((col, style), (GREEN, TextStyle::Small));
-    assert!(near(sub.y, rect.y + 22.0) && near(sub.h, 16.0));
+    assert!(near(sub.y, rect.y + 23.0) && near(sub.h, 16.0));
     let (dot_at, dot, radius) = c
         .ops
         .iter()
@@ -164,7 +164,7 @@ fn done_row_is_green() {
     // Under it, a 1 DIP ring in the row's fill (the row is active), drawn before the dot.
     let ring_at = c.ops.iter().position(|op| {
         matches!(*op,
-        Op::FillRoundRect { r, c, .. } if c == TAB_ACTIVE && near(r.w, 9.0)
+        Op::FillRoundRect { r, c, .. } if c == SESSION_ACTIVE && near(r.w, 9.0)
             && near(r.x, dot.x - 1.0) && near(r.y, dot.y - 1.0))
     });
     assert!(

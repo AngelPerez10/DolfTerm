@@ -132,7 +132,7 @@ fn the_control_shows_the_counts_and_waiting_none() {
         assert!(c.has_text(label), "{label}");
     }
     let waiting = c.texts_of("Waiting").next().expect("Waiting");
-    assert!(matches!(waiting, Op::Text { c, .. } if *c == DISABLED));
+    assert!(matches!(waiting, Op::Text { c, .. } if *c == MUTED_LABEL));
     // Nothing is counted when no session is working.
     let (_, c) = drawn("cargo", StatusFilter::All, false);
     assert!(c.has_text("1") && !c.has_text("0"));

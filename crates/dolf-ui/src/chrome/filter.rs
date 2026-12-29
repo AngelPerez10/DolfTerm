@@ -17,7 +17,7 @@ use super::sidebar::{
     SidebarParts, display_title,
 };
 use super::theme::{
-    BAR_BORDER, CHIP_BORDER, DISABLED, ICON, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT,
+    ACCENT, CHIP_BORDER, ICON, MUTED_LABEL, SEARCH_BORDER, SURFACE_1, SURFACE_3, TEXT,
     TEXT_SECONDARY,
 };
 use crate::text_field::{FieldLayout, FieldView};
@@ -186,13 +186,23 @@ pub(super) fn label(status: StatusFilter) -> &'static str {
 pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) -> FieldLayout {
     let used = search.focused || !search.field.is_empty();
     let border = if search.focused {
-        BAR_BORDER
+        ACCENT
     } else {
         SEARCH_BORDER
     };
     c.fill_round_rect(r, CONTROL_RADIUS, SURFACE_1);
     c.stroke_round_rect(r, CONTROL_RADIUS, 1.0, border);
-    draw_magnifier(c, (r.x + 13.0, r.y + 12.0), ICON);
+    super::draw::glyph(
+        c,
+        RectF {
+            x: r.x + 10.0,
+            w: 20.0,
+            ..r
+        },
+        '\u{E721}',
+        TextStyle::GlyphLarge,
+        ICON,
+    );
     let end = if used { SEARCH_END } else { SEARCH_END_CHIP };
     let text = RectF {
         x: r.x + ROW_TITLE_X,
@@ -213,19 +223,6 @@ pub(super) fn draw_search(c: &mut dyn Canvas, r: RectF, search: &FieldView<'_>) 
     laid
 }
 
-/// The magnifier whose lens starts at `at`.
-fn draw_magnifier(c: &mut dyn Canvas, at: (f32, f32), color: Color) {
-    let (x, y) = at;
-    let lens = RectF {
-        x,
-        y,
-        w: 10.0,
-        h: 10.0,
-    };
-    c.stroke_round_rect(lens, 5.0, 1.5, color);
-    c.line((x + 8.5, y + 8.5), (x + 12.0, y + 12.0), 1.5, color);
-}
-
 /// Draws the control in `r`, with the count of every segment that has sessions.
 pub(super) fn draw_segments(
     c: &mut dyn Canvas,
@@ -237,7 +234,7 @@ pub(super) fn draw_segments(
     for (i, (status, label)) in SEGMENTS.into_iter().enumerate() {
         let seg = segment_rect(r, i);
         let (color, count) = match status {
-            StatusFilter::Waiting => (DISABLED, 0),
+            StatusFilter::Waiting => (MUTED_LABEL, 0),
             s if s == view.selected => {
                 c.fill_round_rect(seg, SEGMENT_RADIUS, SURFACE_3);
                 (TEXT, view.counts.of(s))
@@ -252,7 +249,12 @@ pub(super) fn draw_segments(
 /// `label` and, if there is any, the `count` after it, centred together in `seg`.
 fn draw_label(c: &mut dyn Canvas, seg: RectF, label: &str, count: usize, color: Color) {
     if count == 0 {
-        c.text(seg, label, TextStyle::Body, color, Align::Center);
+        let style = if color == MUTED_LABEL {
+            TextStyle::Small
+        } else {
+            TextStyle::Body
+        };
+        c.text(seg, label, style, color, Align::Center);
         return;
     }
     let count = count.to_string();

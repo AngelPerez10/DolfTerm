@@ -22,8 +22,14 @@ pub const TEXT_SECONDARY: Color = Color(0x008a_8a8a);
 pub const ICON: Color = Color(0x009a_9a9a);
 /// The `DolfTerm` label next to the sidebar button.
 pub const LABEL: Color = Color(0x00cf_cfcf);
-/// A disabled control: [`ICON`] at 45 % opacity over [`BG`].
+/// Disabled symbols and the faint dots of the working indicator.
 pub const DISABLED: Color = Color(0x0045_4545);
+/// Disabled labels stay readable on dark surfaces.
+pub(crate) const MUTED_LABEL: Color = Color(0x0084_878e);
+pub(crate) const SESSION_ACTIVE: Color = Color(0x0014_202f);
+pub(crate) const SESSION_TEXT: Color = Color(0x00c7_cbd2);
+pub(crate) const SESSION_META: Color = Color(0x0096_9da7);
+pub(crate) const GLYPH_FOLDER: char = '\u{E8B7}';
 /// Fill of the active tab.
 pub const TAB_ACTIVE: Color = Color(0x000f_0f0f);
 /// Fill of a tab under the pointer.
